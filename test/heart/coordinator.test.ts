@@ -40,7 +40,11 @@ test('a turn that did something is settled once; a tick, an interruption, a quie
   expect(look({ type: 'stimulus', source: 'agent:zulip', text: 'hello' }, said('[teneral: no reply]'))).toBe(false);
   expect(look({ type: 'stimulus', source: 'agent:zulip', text: 'hello' }, said('Hello.'))).toBe(false);
   expect(look({ type: 'stimulus', source: 'agent:github', text: 'a commit' }, tool('bash'), said('Fetched it.'))).toBe(true);
-  // It recorded the state itself: asking again would only cost a request.
+  // A turn in a chat ends with nothing said here, its words having gone out by a tool: what it began is settled like any other's.
+  expect(look({ type: 'stimulus', source: 'owner:zulip', text: 'and what about the model?' }, tool('bash'), tool('zulip_send'), said('[teneral: no reply]'))).toBe(true);
+  expect(look({ type: 'stimulus', source: 'owner:zulip', text: 'thanks' }, said('[teneral: no reply]'))).toBe(false);
+  expect(look({ type: 'stimulus', source: 'owner:zulip', text: 'record it' }, tool('work'), said('[teneral: no reply]'))).toBe(false);
+  expect(look({ type: 'stimulus', source: 'agent:github', text: 'a commit' }, tool('bash'), said('[teneral: no reply]'))).toBe(false);
   expect(look(asked, tool('bash'), tool('work'), said('Recorded.'))).toBe(false);
   // Stopped by the limit of rounds, it is asked whatever it recorded.
   expect(look(asked, tool('work'), tool('bash'), said('[round limit reached; waiting for the next stimulus]'))).toBe(true);

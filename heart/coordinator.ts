@@ -58,7 +58,7 @@ export function restInOf(owner: string, now: number, restMs: number): number {
 /**
  * Whether the turn that has just ended is worth settling. Not a turn of the agent's own time,
  * which is told what to do with its agenda already. Not one the owner stopped, one that ended
- * with nothing to say, or one that only talked with someone who is not the owner. And not one in
+ * with nothing to say (unless it worked for the owner, whom it answers in a chat by a tool), or one that only talked with someone who is not the owner. And not one in
  * which the agent kept its agenda itself, unless the limit of rounds stopped it mid-way.
  */
 export function afterTurn(state: HeartState, events: JournalEvent[], enabled = true, from?: number): void {
@@ -73,11 +73,14 @@ export function afterTurn(state: HeartState, events: JournalEvent[], enabled = t
   if (ordinary < 0) return;
   if (recent.slice(ordinary + 1).some(e => e.type === 'turn.interrupted')) return;
   const said = recent.findLast(e => e.type === 'assistant');
-  if (said?.type !== 'assistant' || said.text.trim() === QUIET_REPLY) return;
+  if (said?.type !== 'assistant') return;
   const cut = said.text === ROUND_LIMIT_REPLY;
   const calls = recent.flatMap(e => e.type === 'tool.intent' ? [e.name] : []);
   if (!cut && calls.some(name => AGENDA_TOOLS.has(name))) return;
   const owners = recent.some(e => e.type === 'stimulus' && fromOwner(e.source));
+  // Nothing said leaves nothing behind, but for one case: a turn with the owner in a chat ends
+  // so, its words having gone out by a tool, and what it began is as easily lost as any other's.
+  if (said.text.trim() === QUIET_REPLY && !(owners && calls.length > 0)) return;
   if (cut || owners || calls.length > 0) state.look = true;
 }
 /** Something the agent can take up now by itself: a ready step, an idea of its own, or a question not yet put. */
