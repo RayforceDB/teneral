@@ -472,7 +472,7 @@ There are three ways to change those lines:
 - **`./one setup`, in another terminal**, for another provider, a new key or a new sign-in. It tests before it writes, as always, and the running agent takes up what it wrote.
 - **Editing `.env` by hand.** Nothing is tested then: a model's name the provider does not know shows in `./one talk` as an agent that cannot get an answer from its model, and putting the line right mends it the same way.
 
-Only those four lines are taken up while the agent runs; every other setting still waits for `./one down` and `./one up`. A variable you gave the container yourself, through `ONE_DOCKER_ARGS`, stands until `.env` is next changed. A provider that refuses two requests at once may refuse `/model`'s test while the agent is in the middle of a turn: try it when the agent is at rest.
+Only those four lines are taken up while the agent runs; every other setting still waits for `./one down` and `./one up`. When the stem starts, it takes those four from `.env` as the file then stands, not from the container: a container that is started again keeps the variables it was made with, and those may be older than the file. So for these four `.env` is the one place that counts, and one of them given through `ONE_DOCKER_ARGS` does not stand against it. A provider that refuses two requests at once may refuse `/model`'s test while the agent is in the middle of a turn: try it when the agent is at rest.
 
 ### How your lines reach it
 

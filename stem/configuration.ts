@@ -71,15 +71,29 @@ export interface Watch {
 
 /**
  * Watches `.env` in `root` for the owner changing the provider. What the file says when the watch
- * begins is what the agent is taken to run with, whatever `env` holds: a variable given to the
- * container by hand stands until the owner changes the file. A file that is not whole (a line
- * half typed, a sign-in not made yet) changes nothing and is said once.
+ * begins is put into `env` there and then, when it is whole: a container that is started again
+ * keeps the variables it was made with, which may be older than the file, and the file is what
+ * the owner is shown and what the owner changes. A file that is not whole (a line half typed, a
+ * sign-in not made yet) changes nothing and is said once.
  */
 export function watchConfiguration(root: string, env: Record<string, string | undefined>, log: (line: string) => void = () => {}): Watch {
   const print = (c: Managed | null): string => JSON.stringify(c === null ? null : MANAGED.map((name) => c[name] ?? null));
   /** What the file said when it was last looked at, and what it said when the agent was last started with it. */
-  let seen = print(configured(root));
-  let running = seen;
+  const first = configured(root);
+  let seen = print(first);
+  if (first !== null && seen !== print(env as Managed)) {
+    const next = withProvider(env, first);
+    const missing = missingConfig(next, root);
+    if (missing.length > 0) log(`.env does not say what this was started with, but as it stands an agent could not be started with it (not configured: ${missing.join(', ')}); the agent goes on as it was started`);
+    else {
+      log(`.env says ${describe(first)}, which is not what this was started with; the agent starts with what .env says`);
+      for (const name of MANAGED) {
+        if (next[name] === undefined) delete env[name];
+        else env[name] = next[name];
+      }
+    }
+  }
+  let running = print(env as Managed);
   return {
     take: () => {
       try {

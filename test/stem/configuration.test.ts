@@ -28,12 +28,11 @@ test('an environment is given the provider whole: what the new one does not name
 test('a change to the provider in .env is taken up once, into the environment given', () => {
   const dir = root();
   writeFileSync(join(dir, '.env'), `${KEYED}TENERAL_MODEL=a\n`);
-  // Given to the container by hand: it stands until the owner changes the file.
-  const env: Record<string, string | undefined> = { TENERAL_MODEL: 'by-hand', TENERAL_HEARTBEAT_MINUTES: '5' };
+  const env: Record<string, string | undefined> = { TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'https://api.test/v1', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'a', TENERAL_HEARTBEAT_MINUTES: '5' };
   const said: string[] = [];
   const watch = watchConfiguration(dir, env, (line) => said.push(line));
   expect(watch.take()).toBeNull();
-  expect(env.TENERAL_MODEL).toBe('by-hand');
+  expect(env.TENERAL_MODEL).toBe('a');
 
   writeFileSync(join(dir, '.env'), `${KEYED}TENERAL_MODEL=b\nTENERAL_HEARTBEAT_MINUTES=9\n`);
   expect(watch.take()).toEqual({ TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'https://api.test/v1', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'b' });
@@ -73,4 +72,33 @@ test('a .env that an agent could not be started with changes nothing, and is sai
   rmSync(join(dir, '.env'));
   expect(watch.take()).toBeNull();
   expect(env).toEqual(before);
+});
+
+test('a container started again with the variables it was made with begins with what .env says now', () => {
+  const dir = root();
+  writeFileSync(join(dir, '.env'), `${KEYED}TENERAL_MODEL=b\n`);
+  // What the container was made with, before the owner changed the file.
+  const env: Record<string, string | undefined> = { TENERAL_PROVIDER: 'chatgpt', TENERAL_MODEL: 'a', TENERAL_HEARTBEAT_MINUTES: '5' };
+  const said: string[] = [];
+  const watch = watchConfiguration(dir, env, (line) => said.push(line));
+  expect(env).toEqual({ TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'https://api.test/v1', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'b', TENERAL_HEARTBEAT_MINUTES: '5' });
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain('the agent starts with what .env says');
+  expect(said[0]).not.toContain('https://api.test');
+  // Already taken: nothing to start the body again for.
+  expect(watch.take()).toBeNull();
+
+  // A file an agent could not be started with leaves what the container has, and a later whole one is taken up.
+  const other = root();
+  writeFileSync(join(other, '.env'), 'TENERAL_PROVIDER=openai\nTENERAL_BASE_URL=https://api.test/v1\nTENERAL_MODEL=b\n');
+  const kept: Record<string, string | undefined> = { TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'https://api.test/v1', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'a' };
+  const told: string[] = [];
+  const later = watchConfiguration(other, kept, (line) => told.push(line));
+  expect(kept.TENERAL_MODEL).toBe('a');
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain('not configured: TENERAL_API_KEY');
+  expect(later.take()).toBeNull();
+  writeFileSync(join(other, '.env'), `${KEYED}TENERAL_MODEL=b\n`);
+  expect(later.take()).toMatchObject({ TENERAL_MODEL: 'b' });
+  expect(kept.TENERAL_MODEL).toBe('b');
 });
