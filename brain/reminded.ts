@@ -1,4 +1,5 @@
 import type { JournalEvent } from './journal';
+import { fromOwner } from './owned';
 import { MEMORY_MARK } from './logbook';
 import { shown, sinceLines, type Found, type Past } from './past';
 import type { Provider } from './provider';
@@ -38,6 +39,25 @@ const MEMORY_CHARS = 900;
 export const QUESTION_MIN = 40;
 /** How much of what was said is looked by: a pasted file is not a question. */
 export const QUESTION_MAX = 2000;
+/**
+ * The words of something said to the agent, by which the past is looked: '' for what nobody said
+ * (a tick of the clock, a notification, another agent's message). A line of the owner's in a chat
+ * comes as a header, a line of the service's and a line of JSON with the words in `content`; only
+ * the words are looked by, for the header and the keys of the JSON are in every such line and
+ * would answer for any of them.
+ */
+export function saidIn(stimulus: { source: string; text: string }): string {
+  if (stimulus.source !== 'birth' && !fromOwner(stimulus.source)) return '';
+  if (stimulus.source === 'terminal' || stimulus.source === 'birth') return stimulus.text;
+  for (const line of stimulus.text.split('\n').reverse()) {
+    if (!line.startsWith('{')) continue;
+    try {
+      const content = (JSON.parse(line) as { content?: unknown } | null)?.content;
+      if (typeof content === 'string') return content;
+    } catch { /* a line that only looks like one: the next */ }
+  }
+  return stimulus.text;
+}
 /** A memory answers only if it shares at least this many of the question's words. */
 const TERMS_MIN = 2;
 /** And only if it answers nearly as well as the best one. */

@@ -1,4 +1,4 @@
-import { QUESTION_MAX, QUESTION_MIN, REMINDED_KIND, type Reminder, OFFERED_KIND, type Offer } from './reminded';
+import { QUESTION_MAX, QUESTION_MIN, REMINDED_KIND, saidIn, type Reminder, OFFERED_KIND, type Offer } from './reminded';
 import { acceptanceNotes } from "../body/acceptance";
 import { REFUSED_KIND, SENT_KIND, type BudgetDecision } from '../body/adaptive-budget';
 import { appendEvent, journalSize, readEvents, readEventsFrom, type JournalEvent } from './journal';
@@ -240,7 +240,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     if (round === 0 && d.remind !== undefined) {
       // Before the first request of the turn, and only for something said that is a question to look by.
       const asked = events.findLast((e) => e.type === 'stimulus');
-      const question = asked?.type === 'stimulus' && !mayStayQuiet(asked.source) ? asked.text.slice(0, QUESTION_MAX) : '';
+      const question = asked?.type === 'stimulus' ? saidIn(asked).slice(0, QUESTION_MAX) : '';
       const answered = asked === undefined || events.slice(events.indexOf(asked) + 1).some((e) => e.type === 'assistant' || (e.type === 'note' && e.kind === REMINDED_KIND));
       if (question.length >= QUESTION_MIN && !answered) {
         let reminder: Reminder | null = null;
@@ -261,7 +261,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     if (round === 0 && d.offer !== undefined) {
       // As with a reminder: before the first request of the turn, for something said, and once.
       const asked = events.findLast((e) => e.type === 'stimulus');
-      const question = asked?.type === 'stimulus' && !mayStayQuiet(asked.source) ? asked.text.slice(0, QUESTION_MAX) : '';
+      const question = asked?.type === 'stimulus' ? saidIn(asked).slice(0, QUESTION_MAX) : '';
       const answered = asked === undefined || events.slice(events.indexOf(asked) + 1).some((e) => e.type === 'assistant' || (e.type === 'note' && e.kind === OFFERED_KIND));
       if (question.length >= QUESTION_MIN && !answered) {
         let offer: Offer | null = null;

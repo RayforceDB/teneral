@@ -9,7 +9,7 @@ import { OUTDATED_KIND } from '../../brain/links';
 import { journalPast, type Found } from '../../brain/past';
 import type { ChatMessage, Provider } from '../../brain/provider';
 import { EPISODE_KIND } from '../../brain/remembered';
-import { QUESTION_MIN, REMINDED_KIND, REMINDER_MEMORIES, chooseReminder, lately, lookedBy, otherThanEnglish, remindedNote } from '../../brain/reminded';
+import { QUESTION_MIN, REMINDED_KIND, REMINDER_MEMORIES, chooseReminder, lately, lookedBy, otherThanEnglish, remindedNote, saidIn } from '../../brain/reminded';
 import type { ToolContext } from '../../body/tools';
 
 let n = 0;
@@ -111,6 +111,19 @@ test('nothing is brought back for a short remark, a tick of the clock, or when t
   const tick = setup(counting, 'It is a new hour. Is there anything of your own to do, or to look at again?', 'clock');
   await runTurn(tick.deps);
   expect(asked).toBe(0);
+  // What another agent says in a chat, or a notification, is not a question of the owner's.
+  for (const source of ['agent:zulip', 'agent:github', 'work']) await runTurn(setup(counting, QUESTION, source).deps);
+  expect(asked).toBe(0);
+  // The owner's line in a chat is one: its words are looked by, and neither the header nor the keys of its JSON.
+  const looked: string[] = [];
+  const chat = `Zulip private 12345\nAPI-verified owner message. Use chat_reply for ordinary conversation.\n${JSON.stringify({ sender_id: 997799, sender: 'Ann', type: 'private', content: QUESTION })}`;
+  expect(await runTurn(setup((question) => { looked.push(question); return null; }, chat, 'owner:zulip').deps)).toBe('done');
+  expect(looked).toEqual([QUESTION]);
+  // A short line in a chat is as short as at the terminal, whatever the header adds to it.
+  await runTurn(setup(counting, chat.replace(JSON.stringify(QUESTION), '"ok, go on"'), 'owner:zulip').deps);
+  expect(asked).toBe(0);
+  // With no line of JSON that holds the words, what came is looked by as it is.
+  expect(saidIn({ source: 'owner:rayboard', text: QUESTION })).toBe(QUESTION);
   const none = setup(counting, QUESTION);
   expect(await runTurn(none.deps)).toBe('done');
   expect(asked).toBe(1);
