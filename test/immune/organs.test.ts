@@ -767,3 +767,42 @@ test('the seed pins the engine of its memory in its brain, by a pin the stem rea
   // A release, or a build of the development branch published for the time before a release carries what the brain needs.
   expect(pins[0]!.url).toMatch(/^https:\/\/github\.com\/RayforceDB\/rayforce\/releases\/download\/[\w.-]+\/rayforce-[\w.-]+-linux-x86_64\.tar\.gz$/);
 });
+
+test('an archive that is fetched is never held whole or read past the limit: one that says it is too large is not read at all', async () => {
+  const { dir } = makeLineage({ 'body/a.ts': 'export const a = 1;\n' });
+  const good = tarGz(tool('good'));
+  const pins = parsePins({ organs: JSON.stringify({ ...pinOf('good', sha(good)), ...pinOf('huge', 'e'.repeat(64)) }), engines: null });
+  let handed = 0;
+  const get = (async (url: string | URL | Request) => {
+    if (String(url) === URL_OF('good')) return new Response(new Uint8Array(good));
+    // Without end: whoever read it through would never come back.
+    const body = new ReadableStream<Uint8Array>({ pull(controller) { handed += 1; controller.enqueue(new Uint8Array(1024)); } });
+    return new Response(body, { headers: { 'content-length': String(MAX_ARCHIVE_BYTES + 1) } });
+  }) as typeof fetch;
+  const problems = await fetchMissing(dir, pins, { get });
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain(`huge: ${URL_OF('huge')} could not be fetched: it is ${MAX_ARCHIVE_BYTES + 1} bytes; the limit is ${MAX_ARCHIVE_BYTES}`);
+  expect(handed).toBeLessThan(8);
+  // What came in pieces is the pinned bytes, and nothing half written stays beside it.
+  expect(sha(readFileSync(archivePath(dir, sha(good))))).toBe(sha(good));
+  expect(readdirSync(organCache(dir).archives)).toEqual([`${sha(good)}.tar.gz`]);
+});
+
+test('a stop is heard while organs are made ready: before one is begun and in the middle of an unpacking, and nothing half unpacked is left', async () => {
+  const { dir } = makeLineage({ 'body/a.ts': 'export const a = 1;\n' });
+  const many = tarGz(Array.from({ length: 200 }, (_, i) => ({ name: `tool/file-${i}.txt`, data: `${i}\n` })));
+  stock(dir, many);
+  const organs = parseOrgans(JSON.stringify(pinOf('many', sha(many))));
+  const before = new AbortController();
+  before.abort();
+  expect(await provideOrgans(dir, organs, { verify: true, signal: before.signal })).toMatchObject({ interrupted: true });
+  // Told to stop once the unpacking has begun: at its first wait for the archive's bytes.
+  const during = new AbortController();
+  queueMicrotask(() => during.abort());
+  expect(await provideOrgans(dir, organs, { verify: true, signal: during.signal })).toMatchObject({ interrupted: true });
+  expect(unpackedIn(dir)).toEqual([]);
+  expect(readdirSync(organCache(dir).trees)).toEqual([]);
+  // And without a stop the same archive is unpacked whole.
+  expect((await provideOrgans(dir, organs, { verify: true })).problem).toBeUndefined();
+  expect(existsSync(join(treePath(dir, sha(many)), 'tool', 'file-199.txt'))).toBe(true);
+}, SLOW);

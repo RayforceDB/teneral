@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSy
 import { dirname, join } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { runGates } from '../../immune/gates';
-import { ORGANS_FILE, archiveKind, archivePath, fetchMissing, organCache, parseOrgans, treePath } from '../../immune/organs';
+import { ORGANS_FILE, archiveKind, archivePath, fetchMissing, organCache, parseOrgans, provideOrgans, treePath } from '../../immune/organs';
 import { commitAll, makeLineage, writeFiles } from '../helpers';
 
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
@@ -180,4 +180,19 @@ test('a zip that is not in the cache rejects the mutation and says where to put 
   expect(problems).toEqual([]);
   expect(lstatSync(archivePath(dir, sha(bytes), 'zip')).isFile()).toBe(true);
   expect(await runGates(dir, seed, next, [])).toMatchObject({ ok: true });
+});
+
+test('a stop is heard in the middle of unpacking a zip, and nothing half unpacked is left', async () => {
+  const bytes = zip(Array.from({ length: 200 }, (_, i) => ({ name: `tool/file-${i}.txt`, data: `${i}\n` })));
+  const { dir } = makeLineage({ 'body/a.ts': 'export const a = 1;\n' });
+  mkdirSync(organCache(dir).archives, { recursive: true });
+  writeFileSync(archivePath(dir, sha(bytes), 'zip'), bytes);
+  const organs = parseOrgans(JSON.stringify({ tool: { url: URL_OF('tool'), sha256: sha(bytes) } }));
+  // Everything a zip is unpacked with is done at once; the loop steps aside every so often, and that is where this lands.
+  const stop = new AbortController();
+  setImmediate(() => stop.abort());
+  expect(await provideOrgans(dir, organs, { verify: true, signal: stop.signal })).toMatchObject({ interrupted: true });
+  expect(readdirSync(organCache(dir).trees)).toEqual([]);
+  expect((await provideOrgans(dir, organs, { verify: true })).problem).toBeUndefined();
+  expect(existsSync(join(treePath(dir, sha(bytes)), 'tool', 'file-199.txt'))).toBe(true);
 });

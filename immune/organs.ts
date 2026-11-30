@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync, createReadStream, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync,
-  readSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync,
+  readSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
@@ -307,7 +307,7 @@ const MAX_META_BYTES = 1024 * 1024;
  * above an entry are real ones made here, so the climb is counted against real depth, and every
  * step down lands on something in the tree, which by the same rule leads nowhere else.
  */
-async function unpackInto(archive: string, dest: string): Promise<void> {
+async function unpackInto(archive: string, dest: string, signal?: AbortSignal): Promise<void> {
   const file = createReadStream(archive);
   const gunzip = createGunzip();
   file.on('error', (err) => gunzip.destroy(err));
@@ -326,6 +326,7 @@ async function unpackInto(archive: string, dest: string): Promise<void> {
 
   try {
     for (;;) {
+      if (signal?.aborted) throw new Stopped();
       const header = await bytes.take(512);
       // Two empty blocks end an archive; so does the end of the stream, for one written without them.
       if (header === null || header.every((byte) => byte === 0)) break;
@@ -428,7 +429,7 @@ async function unpackInto(archive: string, dest: string): Promise<void> {
  * refused, not guessed at: an encrypted entry, a compression other than deflate, an archive in
  * parts or of the 64-bit form. Each file's bytes are checked against the checksum the archive gives.
  */
-function unzipInto(archive: string, dest: string): void {
+async function unzipInto(archive: string, dest: string, signal?: AbortSignal): Promise<void> {
   const fd = openSync(archive, 'r');
   try {
     const total = lstatSync(archive).size;
@@ -459,6 +460,10 @@ function unzipInto(archive: string, dest: string): void {
     let unpacked = 0;
     const links: string[] = [];
     for (let at = 0, seen = 0; seen < count; seen++) {
+      // Everything here is done at once and in turn, so a signal to stop is not even heard meanwhile:
+      // every so often the loop steps aside for it, and then looks.
+      if (seen % 32 === 31) await new Promise<void>((resolve) => { setImmediate(resolve); });
+      if (signal?.aborted) throw new Stopped();
       if (at + 46 > directory.length || directory.readUInt32LE(at) !== 0x02014b50) throw new Error('it is not a zip archive, or it is damaged: its directory cannot be read');
       const flags = directory.readUInt16LE(at + 8), method = directory.readUInt16LE(at + 10), sum = directory.readUInt32LE(at + 16);
       const packed = directory.readUInt32LE(at + 20), size = directory.readUInt32LE(at + 24);
@@ -523,7 +528,7 @@ function unzipInto(archive: string, dest: string): void {
  * It is unpacked beside that place and renamed into it, so a tree that is there is a whole one.
  * Returns why it could not, or null.
  */
-async function unpackOrgan(root: string, organ: Organ): Promise<string | null> {
+async function unpackOrgan(root: string, organ: Organ, signal?: AbortSignal): Promise<string | null> {
   const tree = treePath(root, organ.sha256);
   const trees = dirname(tree);
   mkdirSync(trees, { recursive: true });
@@ -534,11 +539,12 @@ async function unpackOrgan(root: string, organ: Organ): Promise<string | null> {
   const tmp = join(trees, `.${organ.sha256}.${randomUUID()}`);
   mkdirSync(tmp);
   try {
-    if (archiveKind(organ) === 'zip') unzipInto(archiveOf(root, organ), tmp);
-    else await unpackInto(archiveOf(root, organ), tmp);
+    if (archiveKind(organ) === 'zip') await unzipInto(archiveOf(root, organ), tmp, signal);
+    else await unpackInto(archiveOf(root, organ), tmp, signal);
     renameSync(tmp, tree);
     return null;
   } catch (err) {
+    if (err instanceof Stopped) throw err;
     return `archive ${organ.sha256} cannot be unpacked: ${reasonOf(err)}`;
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -594,7 +600,13 @@ function linkSet(root: string, organs: readonly Organ[]): string {
   return dir;
 }
 
-export type Provided = { dir: string | null; problem?: undefined } | { problem: string };
+/** `interrupted`: `signal` was aborted before the organs were ready; nothing is wrong with them that anyone knows of. */
+export type Provided = { dir: string | null; problem?: undefined } | { problem: string; interrupted?: boolean };
+
+/** Thrown out of an unpacking that was told to stop. What it had made so far is removed by whoever unpacks. */
+class Stopped extends Error {
+  constructor() { super('the unpacking was stopped before it finished'); }
+}
 
 /**
  * Makes the pinned organs available and returns the directory that holds them, null when none is
@@ -605,10 +617,13 @@ export type Provided = { dir: string | null; problem?: undefined } | { problem: 
  * there is taken as it is, and only a missing one is made again from its archive, which is then
  * verified first. The start must not depend on an archive the gate has already seen.
  */
-export async function provideOrgans(root: string, organs: readonly Organ[], o: { verify: boolean }): Promise<Provided> {
+export async function provideOrgans(root: string, organs: readonly Organ[], o: { verify: boolean; signal?: AbortSignal }): Promise<Provided> {
   if (organs.length === 0) return { dir: null };
+  const stopped: Provided = { problem: 'the organs were not made ready: the stem was told to stop', interrupted: true };
   try {
     for (const organ of organs) {
+      // Hashing an archive and unpacking it take seconds each: a stop is heard between two organs, and inside an unpacking.
+      if (o.signal?.aborted) return stopped;
       const at = `organ ${organ.name}`;
       const unpacked = existsSync(treePath(root, organ.sha256));
       if (o.verify || !unpacked) {
@@ -616,7 +631,7 @@ export async function provideOrgans(root: string, organs: readonly Organ[], o: {
         if (problem !== null) return { problem: `${at}: ${unpacked ? '' : 'it is not unpacked, and '}${problem}` };
       }
       if (!unpacked) {
-        const problem = await unpackOrgan(root, organ);
+        const problem = await unpackOrgan(root, organ, o.signal);
         if (problem !== null) return { problem: `${at}: ${problem}` };
       }
       if (organ.dir !== '') {
@@ -630,6 +645,7 @@ export async function provideOrgans(root: string, organs: readonly Organ[], o: {
     }
     return { dir: linkSet(root, organs) };
   } catch (err) {
+    if (err instanceof Stopped) return stopped;
     return { problem: `the organs could not be prepared: ${reasonOf(err)}` };
   }
 }
@@ -654,12 +670,33 @@ export async function fetchMissing(
       o.log?.(`fetching ${organ.name} from ${organ.url}`);
       const response = await get(organ.url, { redirect: 'follow', signal: AbortSignal.timeout(o.timeoutMs ?? 300_000) });
       if (!response.ok) throw new Error(`the address answered ${response.status}`);
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length > MAX_ARCHIVE_BYTES) throw new Error(`it is ${bytes.length} bytes; the limit is ${MAX_ARCHIVE_BYTES}`);
-      const actual = createHash('sha256').update(bytes).digest('hex');
-      if (actual !== organ.sha256) throw new Error(`what came has sha256 ${actual}, not the pinned ${organ.sha256}`);
+      // Never held whole in memory, and never read past the limit: an address that answers with
+      // something else may answer with any amount of it.
+      const said = Number(response.headers.get('content-length') ?? '');
+      if (Number.isFinite(said) && said > MAX_ARCHIVE_BYTES) throw new Error(`it is ${said} bytes; the limit is ${MAX_ARCHIVE_BYTES}`);
+      if (response.body === null) throw new Error('the address answered with nothing');
       mkdirSync(organCache(root).archives, { recursive: true });
-      writeFileSync(tmp, bytes);
+      const hash = createHash('sha256');
+      const fd = openSync(tmp, 'w');
+      let size = 0;
+      try {
+        const reader = response.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > MAX_ARCHIVE_BYTES) {
+            void reader.cancel().catch(() => {});
+            throw new Error(`it is more than ${MAX_ARCHIVE_BYTES} bytes, the limit`);
+          }
+          hash.update(value);
+          for (let offset = 0; offset < value.length;) offset += writeSync(fd, value, offset, value.length - offset);
+        }
+      } finally {
+        closeSync(fd);
+      }
+      const actual = hash.digest('hex');
+      if (actual !== organ.sha256) throw new Error(`what came has sha256 ${actual}, not the pinned ${organ.sha256}`);
       renameSync(tmp, path);
     } catch (err) {
       rmSync(tmp, { force: true });
