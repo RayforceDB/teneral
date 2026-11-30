@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scriptTool } from '../../body/script';
+import { ARG_CHARS, journaled, scriptTool } from '../../body/script';
 import { TOOLS, type Tool, type ToolContext } from '../../body/tools';
 import { eventChars, ruleStart, ruleStep, slimOf } from '../../brain/episodes';
 import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal';
@@ -191,4 +191,19 @@ test('a script that hears nothing, in a loop of its own, does not outlive the bo
     p.kill('SIGKILL');
     if (pid > 1) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone, as it should be */ } }
   }
+});
+
+test('a scripted call is given its arguments whole, and the journal keeps the beginning of a long one with its length and hash', { timeout: 30_000 }, async () => {
+  const { dir, ctx } = setup();
+  await scriptTool(tools).run({ code: `await tools.write({ path: 'big.txt', content: 'A' + 'x'.repeat(50_000) + 'Z' }); await tools.write({ path: 'small.txt', content: 'short' });` }, ctx, undefined, { id: 'call-9' });
+  const written = await Bun.file(join(dir, 'big.txt')).text();
+  expect(written.length).toBe(50_002);
+  expect(written.endsWith('Z')).toBe(true);
+  const intents = inner(ctx.journal).filter((e) => e.type === 'tool.intent') as unknown as { args: { path: string; content: string } }[];
+  expect(intents[0]!.args.path).toBe('big.txt');
+  expect(intents[0]!.args.content.length).toBeLessThan(ARG_CHARS + 200);
+  expect(intents[0]!.args.content).toContain(`[50002 characters in all, sha256 ${new Bun.CryptoHasher('sha256').update(written).digest('hex')}`);
+  expect(intents[1]!.args).toEqual({ path: 'small.txt', content: 'short' });
+  // Texts wherever they lie, and nothing else changed.
+  expect(journaled({ n: 1, list: ['a', 'y'.repeat(ARG_CHARS + 1)], deep: { ok: true, none: null } })).toMatchObject({ n: 1, list: ['a', expect.stringContaining('characters in all')], deep: { ok: true, none: null } });
 });
