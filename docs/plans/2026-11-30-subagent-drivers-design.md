@@ -210,18 +210,19 @@ of the agent's own tokens of a day, since another plan pays; it is shown beside 
 
 ## Installing and signing in
 
-**Where the programs come from.** Not from the image. A program is a package of the body
-(`body/package.json`, installed by the stem with no script run) or an organ (`body/organs.json`,
-a release archive by its hash). An individual found out in its own container, on Linux x86-64,
-with an empty home and nothing signed in, that both run there with no Node and no install script:
+**Where the programs come from.** Not from the image: both are packages of the body, named in
+`body/package.json` and pinned by `body/bun.lock`, installed by the stem with no script run. One
+way for both, so that a third kind is added the same way and nothing is special about any.
 
-- **Codex as an organ**: the release archive `codex-x86_64-unknown-linux-musl.tar.gz` of
-  `rust-v0.171.0`, SHA-256 `01baa2e47809f8597be5b2f8abd4e4dfe3fb5bcb6e504c2fbaaad97056c15e8d`.
-  It holds one file, the program; `--version` answers `codex-cli 0.171.0`.
-- **Claude Code as a package**: `@anthropic-ai/claude-code` 2.1.332. Installed with scripts
-  ignored it brings the package of its platform, whose file is a native program that
-  `node_modules/.bin/claude` points at; `--version` answers `2.1.332 (Claude Code)`. No organ is
-  wanted for it.
+- `@openai/codex` 0.171.0 brings the package of its platform; `node_modules/.bin/codex` is a
+  script that starts the native program in it, and runs under Bun, which is `node` in the image.
+  `--version` answers `codex-cli 0.171.0`.
+- `@anthropic-ai/claude-code` 2.1.332 brings the package of its platform, whose file is a native
+  program that `node_modules/.bin/claude` points at. `--version` answers `2.1.332 (Claude Code)`.
+
+Both were installed with scripts ignored and started in the image, on Linux x86-64, with nothing
+signed in. (Codex is also published as a release archive, which would make it an organ; an
+individual tried that and it runs too. It is not the way taken, for the sake of one way.)
 
 What a driver has to know of each, read from those versions:
 
@@ -303,5 +304,6 @@ every individual shares.
   It is taken from a real event when one happens, with what is private removed; no plan is used
   up to see it.
 - An answer from a model and a session gone on with were not tried: both want a sign-in.
-- Codex, run under `/tmp`, would not make its helper links on the PATH, though the program ran;
-  whether that matters where a worker really runs is to be seen at the first trial.
+- Codex, run from its release archive under `/tmp`, would not make its helper links on the PATH,
+  though the program ran; whether the package does the same where a worker really runs is to be
+  seen at the first trial.
