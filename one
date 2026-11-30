@@ -453,13 +453,20 @@ clip_clear() {
 # would have the helper work somewhere else on this machine.
 clip_env=()
 clip_start() {
-  local base="$PWD/.teneral/owner/.clip" old pid
+  local base="$PWD/.teneral/owner/.clip" here part step old pid
   clip_env=(--env "TENERAL_HOST_DIR=$PWD")
-  mkdir -p "$base" 2>/dev/null || true
-  if [ "$(cd "$base" 2>/dev/null && pwd -P)" != "$(pwd -P)/.teneral/owner/.clip" ]; then
-    echo "No helper for images was started: .teneral/owner/.clip here is not a directory of this install. Ctrl+V and files of this machine are off for this talk." >&2
-    return 0
-  fi
+  # Each directory on the way is made if it is not there, one at a time, and must then be where
+  # its name says: nothing is made through a link, not even an empty directory.
+  here="$(pwd -P)"
+  part=""
+  for step in .teneral owner .clip; do
+    part="$part/$step"
+    [ -e "$here$part" ] || [ -L "$here$part" ] || mkdir "$here$part" 2>/dev/null || true
+    if [ "$(cd "$here$part" 2>/dev/null && pwd -P)" != "$here$part" ]; then
+      echo "No helper for images was started: .teneral/owner/.clip here is not a directory of this install. Ctrl+V and files of this machine are off for this talk." >&2
+      return 0
+    fi
+  done
   for old in "$base"/[0-9]*; do
     [ -d "$old" ] || [ -L "$old" ] || continue
     pid="${old##*/}"
