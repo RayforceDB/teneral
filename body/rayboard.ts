@@ -74,9 +74,21 @@ export function rayboardToken(path: string | undefined): string | undefined {
   if (!path) return;
   try { const token = readFileSync(path, 'utf8').trim(); return /^rb_a_[a-z0-9]{8}_[A-Za-z0-9_-]{43}$/.test(token) ? token : undefined; } catch { return; }
 }
+/** Whether a host is this machine or lies in a private network: a loopback, private or link-local address, or a name no public resolver answers for. */
+function nearby(host: string): boolean {
+  const name = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (name === 'localhost' || name.endsWith('.localhost') || name.endsWith('.local') || name.endsWith('.internal') || name.endsWith('.lan') || name.endsWith('.home.arpa')) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(name);
+  if (v4) { const [a, b] = [Number(v4[1]), Number(v4[2])]; return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254); }
+  if (name.includes(':')) return name === '::1' || /^f[cd][0-9a-f]{2}:/.test(name) || /^fe[89ab][0-9a-f]:/.test(name);
+  // A name of one label is resolved by the machine or its network, never publicly.
+  return !name.includes('.');
+}
 export function rayboardUrl(value: string): string {
   const u = new URL(value);
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Rayboard URL must use HTTP or HTTPS');
+  // The token travels with every request. In the clear it goes only to this machine or to a network that is the owner's own.
+  if (u.protocol === 'http:' && !nearby(u.hostname)) throw new Error('Rayboard URL must use HTTPS unless the board is on this machine or a private network');
   if (u.username || u.password || u.search || u.hash || u.pathname !== '/') throw new Error('Rayboard URL must be a credential-free origin');
   return u.origin;
 }
@@ -114,21 +126,27 @@ async function whole(send: typeof fetch, url: string, token: string, n: Row, ms:
   } catch { /* told as cut, below */ }
   return { ...n, cut: true };
 }
-export function rayboardPoller(o: Options, emit: (s: Stimulus) => void): { poll: () => Promise<void>; stop: () => void } {
+export function rayboardPoller(o: Options, emit: (s: Stimulus) => void): { poll: () => Promise<boolean>; stop: () => void } {
   const url = rayboardUrl(o.url), send = o.send ?? fetch, ms = o.requestMs ?? 65_000, ca = o.ca;
   let stopped = false, busy = false;
+  // What the last poll failed with, said once for as long as it stays the same; '' while the board answers.
+  let failing = '';
   const delivered = new Set<number>();
   for (const e of o.events()) if (e.type === 'stimulus' && (e.source === RAYBOARD_SOURCE || e.source === RAYBOARD_OWNER_SOURCE)) {
-    const seq = Number(RAYBOARD_LINE.exec(e.text.split('\n', 1)[0] ?? '')?.[1]); if (Number.isSafeInteger(seq) && seq > 0) delivered.add(seq);
+    // Only what this sensor journaled says what was delivered: its first line is one of its own, with the notification's seq.
+    const seq = Number(RAYBOARD_LINE.exec(e.text.split('\n', 1)[0] ?? '')?.[1]);
+    if (!Number.isSafeInteger(seq) || seq <= 0) continue;
+    delivered.add(seq);
     // Talk that came along as context with a later message was delivered too.
     for (const m of e.text.matchAll(/^\{"seq":([1-9][0-9]*),/gm)) delivered.add(Number(m[1]));
   }
   const attention = o.chat ? chat({ words: WORDS, emit, ambient: o.ambient === true, ownName: () => '', ...(o.now ? { now: o.now } : {}), ...(o.who ? { who: o.who } : {}), ...(o.peer ? { peer: o.peer } : {}), ...(o.mode ? { mode: o.mode } : {}), ...(o.heard ? { heard: o.heard } : {}), ...(o.owners ? { owners: o.owners } : {}) }) : null;
-  async function poll(): Promise<void> {
-    if (stopped || busy) return;
+  /** True when the board was asked and answered, or there is nothing to ask it with; false when asking failed, so that the caller waits longer before the next time. */
+  async function poll(): Promise<boolean> {
+    if (stopped || busy) return true;
     busy = true;
     try {
-      const token = o.token(); if (!token) return;
+      const token = o.token(); if (!token) return true;
       let more = true;
       for (let page = 0; page < MAX_ITEMS && more && !stopped; page++) {
         const result = await request(send, url, token, { peek: true }, ms, ca);
@@ -141,7 +159,7 @@ export function rayboardPoller(o: Options, emit: (s: Stimulus) => void): { poll:
           return n;
         });
         for (const n of items) {
-          if (stopped) return;
+          if (stopped) return true;
           if (!delivered.has(n.seq as number) && attention !== null && TALK.has(n.type as string)) {
             await attention.take(rayboardChat(await whole(send, url, token, n, ms, ca), o.ownerId));
             delivered.add(n.seq as number);
@@ -157,14 +175,29 @@ export function rayboardPoller(o: Options, emit: (s: Stimulus) => void): { poll:
         more = result.more === true;
       }
       attention?.paused();
-    } catch { /* Retry the same unread page; journal delivery suppresses its already emitted prefix. */ }
+      if (failing !== '' && !stopped) console.error('[rayboard] the board answers again');
+      failing = '';
+      return true;
+    } catch (err) {
+      // The same unread page is asked for again; journal delivery suppresses its already emitted prefix.
+      // Said once for each way of failing, with what this code itself knows of it: never a response, the token or the address.
+      const said = err instanceof Error && /^(Rayboard HTTP \d{3}|Rayboard refused [a-z_]+|Invalid Rayboard [a-z ]+|Rayboard response too large)$/.test(err.message) ? err.message : 'the request did not get through';
+      if (said !== failing && !stopped) console.error(`[rayboard] the board could not be asked (${said}); it is asked again, less and less often while that lasts`);
+      failing = said;
+      return false;
+    }
     finally { busy = false; }
   }
   return { poll, stop: () => { stopped = true; } };
 }
+const POLL_MS = 2_000;
+/** How long to wait before the board is asked again: the usual time after an answer, and twice the last wait after a failure, a minute at most. */
+export const nextWait = (answered: boolean, last: number): number => (answered ? POLL_MS : Math.min(60_000, Math.max(POLL_MS, last) * 2));
 export function rayboard(o: Options): (emit: (s: Stimulus) => void) => () => void {
   return emit => { const p = rayboardPoller(o, emit); let stopped = false; let timer: ReturnType<typeof setTimeout> | undefined;
-    const run = async () => { if (stopped) return; await p.poll(); if (!stopped) timer = setTimeout(() => void run(), 2_000); };
+    // Every two seconds while the board answers; after a failure twice as long each time, up to a minute.
+    let wait = POLL_MS;
+    const run = async () => { if (stopped) return; wait = nextWait(await p.poll(), wait); if (!stopped) timer = setTimeout(() => void run(), wait); };
     const start = setTimeout(() => void run(), 60_000);
     return () => { stopped = true; clearTimeout(start); if (timer) clearTimeout(timer); p.stop(); };
   };

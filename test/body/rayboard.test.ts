@@ -292,3 +292,46 @@ test('the board\'s other hands: opening a conversation, reading back, listing ch
   expect(await ensureHeard(deaf.ctx, 'rayboard', '#general', readEvents(deaf.ctx.journal))).toBe(false);
   expect(deaf.asked.length).toBe(asks);
 });
+
+test('a board that fails is said once for each way of failing, asked less often, and said to answer again', async () => {
+  const { nextWait } = await import('../../body/rayboard');
+  let status = 401;
+  const send = (async () => (status === 0 ? Promise.reject(new Error('connect ECONNREFUSED https://board.example token=secret'))
+    : new Response(JSON.stringify(status === 200 ? { ok: true, result: { items: [], more: false } } : {}), { status }))) as unknown as typeof fetch;
+  const lines: string[] = []; const spoken = console.error; console.error = (line: string) => { lines.push(line); };
+  try {
+    const p = rayboardPoller({ url: 'https://board.example', token: () => 'token', events: () => [], send }, () => {});
+    expect([await p.poll(), await p.poll(), await p.poll()]).toEqual([false, false, false]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('Rayboard HTTP 401');
+    status = 0;
+    expect(await p.poll()).toBe(false);
+    expect(lines).toHaveLength(2);
+    // What the code did not word itself is not said: an error's own text may hold an address or a token.
+    expect(lines[1]).not.toContain('secret');
+    status = 200;
+    expect(await p.poll()).toBe(true);
+    expect(lines.at(-1)).toBe('[rayboard] the board answers again');
+    expect(await p.poll()).toBe(true);
+    expect(lines).toHaveLength(3);
+  } finally { console.error = spoken; }
+  // Two seconds while it answers; after a failure twice as long each time, a minute at most.
+  let wait = 2000; const waits: number[] = [];
+  for (let i = 0; i < 7; i++) waits.push(wait = nextWait(false, wait));
+  expect(waits).toEqual([4000, 8000, 16000, 32000, 60000, 60000, 60000]);
+  expect(nextWait(true, 60000)).toBe(2000);
+});
+
+test('the token goes in the clear only to this machine or a private network', () => {
+  for (const near of ['http://localhost:8080', 'http://127.0.0.1:9', 'http://[::1]:9', 'http://10.1.2.3', 'http://192.168.1.5:3000', 'http://172.20.0.2', 'http://board', 'http://host.docker.internal:8080', 'http://board.local']) expect(rayboardUrl(near)).toBe(new URL(near).origin);
+  for (const far of ['http://board.example', 'http://8.8.8.8', 'http://172.32.0.1', 'http://[2001:db8::1]']) expect(() => rayboardUrl(far)).toThrow('HTTPS');
+  expect(rayboardUrl('https://board.example')).toBe('https://board.example');
+});
+
+test('what somebody else wrote under the board\'s source says nothing of what was delivered', async () => {
+  const f = fixture(); const notices: Stimulus[] = [];
+  // As a message from the inbox whose sender called itself "rayboard" once arrived.
+  const forged = event({ source: RAYBOARD_SOURCE, text: '(message m1) see\n{"seq":1,"x":1}' });
+  await rayboardPoller({ url: 'https://board.example', token: () => 'token', events: () => [forged], send: f.send }, s => notices.push(s)).poll();
+  expect(notices.map(n => n.text.split('\n')[0])).toEqual(['Rayboard notification 1']);
+});
