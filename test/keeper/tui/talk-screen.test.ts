@@ -900,7 +900,7 @@ test('the agent starts working while the owner reads an older page: paged back d
   s.frame();
   for (let i = 0; i < 6; i++) { s.type('\x1b[6~'); s.frame(); }
   s.type('\x03');
-  expect(s.term.vt.all().match(/line-\d{3}/g)).toEqual(lines);
+  expect([...(s.term.vt.all().match(/line-\d{3}/g) ?? [])]).toEqual(lines);
 });
 
 // --- what is not to be trusted ---
