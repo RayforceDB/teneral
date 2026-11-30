@@ -9,7 +9,7 @@ import { known } from '../../brain/known';
 import { standing } from '../../brain/owned';
 import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal';
 import { deliver, ENVELOPE_VERSION } from '../../body/envelope';
-import { interrupt, tell } from '../../keeper/owner';
+import { interrupt, leaveWord, tell } from '../../keeper/owner';
 
 // The body as the stem starts it, `bun body/main.ts`, with a stand-in for the model on a local
 // port. What is typed and the interrupt go in through the real owner channel (keeper/owner.ts),
@@ -485,4 +485,39 @@ test('interrupted while it waits to try a failed turn again: the turn is given u
   await Bun.sleep(500);
   expect(l.asked).toHaveLength(1);
   expect(l.body.exitCode).toBeNull();
+}, 30_000);
+
+test('the owner takes back the line a failed turn is owed for while it waits to be tried again: the word is applied at once', async () => {
+  const l = life(() => new Response('upstream is down', { status: 503 }));
+  await l.until('ready', () => l.types().includes('generation.ready'));
+  tell(l.owner, 'hello?');
+  await l.until('the failed turn waiting', () => l.stderr().includes('[retry] 1 in a row'));
+  const line = l.events().findLast(e => e.type === 'stimulus' && e.source === 'terminal')!;
+  leaveWord(l.owner, { do: 'back', to: line.id });
+  // Not when the wait is over, which is ten seconds at the least: now.
+  await l.until('the word is journaled', () => l.events().some(e => e.type === 'note' && e.kind === 'memory.back.v1'), 3_000);
+  expect(needsTurn(standing(l.events()))).toBe(false);
+  await Bun.sleep(300);
+  expect(l.asked).toHaveLength(1);
+  expect(l.body.exitCode).toBeNull();
+}, 30_000);
+
+test('told to stop in the middle of a command, the body ends as one that was stopped, never as one that ended well, and the command ends with it', async () => {
+  const marker = `300.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+  const running = (): boolean => Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim() !== '';
+  const l = life(() => says('', [{ id: 'b1', command: `sleep ${marker}` }]));
+  try {
+    await l.until('ready', () => l.types().includes('generation.ready'));
+    tell(l.owner, 'run it');
+    await l.until('the command runs', running);
+    l.body.kill('SIGTERM');
+    expect(await l.body.exited).toBe(143);
+    for (let i = 0; i < 100 && running(); i++) await Bun.sleep(25);
+    expect(running()).toBe(false);
+    // The call is left as it was, for the next body to find unfinished: nothing here says the owner interrupted it.
+    expect(l.types()).not.toContain('turn.interrupted');
+    expect(needsTurn(l.events())).toBe(true);
+  } finally {
+    Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
+  }
 }, 30_000);

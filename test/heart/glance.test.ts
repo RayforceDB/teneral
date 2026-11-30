@@ -143,3 +143,22 @@ test('the heart glances between turns, before anything of its own, and the turn 
   expect(glances).toBe(1);
   expect(await heart.next()).toBe('turn');
 });
+
+test('a glance given up for something that arrived decides nothing: the talk waits, and costs no turn', async () => {
+  const l = life(() => 'ignore: lunch');
+  setDown(l.journal, 'g', l.events(), TALK);
+  const gone = new AbortController();
+  // The request as a provider ends it when its caller gives it up.
+  const provider: Provider = (_messages, _tools, options) => new Promise((_resolve, reject) => {
+    options?.signal?.addEventListener('abort', () => reject(new Error('the request was given up')), { once: true });
+  });
+  const run = glance({ journal: l.journal, gen: 'g', provider, who: () => '# Mica', events: l.events, emit: l.emit, signal: gone.signal });
+  gone.abort();
+  expect(await run).toBeNull();
+  expect(l.events().some((e) => e.type === 'note' && e.kind === GLANCE_KIND)).toBe(false);
+  expect(needsTurn(l.events())).toBe(false);
+  // It is there for the next glance, which decides it.
+  expect(overheard(l.events())).toHaveLength(1);
+  expect(await l.run()).toBe('ignore');
+  expect(overheard(l.events())).toHaveLength(0);
+});

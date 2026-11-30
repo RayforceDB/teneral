@@ -175,6 +175,7 @@ export interface GlanceDeps {
   asks?: { said: () => string[]; agenda: (now: number) => string; waiting: () => Overheard[]; ignored: () => Overheard[] };
   /** Journals a stimulus and lets the turn it owes begin, as for anything that arrives. */
   emit: (s: Stimulus) => void;
+  /** Aborts when something arrived that calls for a turn: the request is given up and the talk waits. */
   signal?: AbortSignal;
   now?: () => number;
 }
@@ -182,7 +183,7 @@ export interface GlanceDeps {
 /**
  * Decides, in one request, about everything overheard that waits, and journals the decision. A
  * look is emitted at once; an ignore is only decided here (`settleIgnored`). May run beside a turn.
- * Returns the verdict, or null when nothing waited. Never throws: what cannot be glanced at is looked at.
+ * Returns the verdict, or null when nothing waited or `signal` gave the request up. Never throws: what cannot be glanced at is looked at.
  */
 export async function decide(d: GlanceDeps): Promise<'look' | 'ignore' | null> {
   const talk = d.asks !== undefined ? d.asks.waiting() : overheard(d.events());
@@ -194,6 +195,9 @@ export async function decide(d: GlanceDeps): Promise<'look' | 'ignore' | null> {
     usage = reply.usage;
     decided = reply.toolCalls.length > 0 ? { verdict: 'look', why: 'the glance gave no plain answer' } : verdictOf(reply.text);
   } catch (err) {
+    // Given up for something that arrived, not failed: nothing is decided, and the talk waits for the next glance.
+    // Taken for a look, every line the owner wrote during a glance would cost a turn on talk nobody had read yet.
+    if (d.signal?.aborted) return null;
     decided = { verdict: 'look', why: `the glance could not be made: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}` };
   }
   appendEvent(d.journal, d.gen, { type: 'note', kind: GLANCE_KIND, data: { of: talk.map(t => t.id), ...decided, ...(usage === undefined ? {} : { usage: { ...usage } }) } });
