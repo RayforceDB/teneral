@@ -37,6 +37,11 @@ const capable = library !== null && (() => {
   }
 })();
 
+// Said where it cannot be overlooked: with a library that cannot do this, everything below that needs it is skipped, and
+// a run that shows no failure has then said nothing of the vectors. The build pinned in brain/engines.json is such a one
+// until the pin moves to a release that has `.emb.*`.
+if (library !== null && !capable) console.warn(`\n[vectors] NOT TESTED: the database at ${library} cannot embed, keep and search vectors (.emb.*, nearest:), so the tests of brain/vectors.ts against a real database are SKIPPED\n`);
+
 let n = 0;
 const ev = (body: Record<string, unknown>, day = 1): JournalEvent =>
   ({ v: 1, id: `v${++n}`, ts: new Date(Date.parse(`2026-04-0${day}T00:00:00.000Z`) + n * 1000).toISOString(), gen: 'g1', ...body }) as JournalEvent;

@@ -336,6 +336,21 @@ test('a question the database refuses is answered from the journal and the datab
   expect([past.by, closed, stopped]).toEqual(['journal', 1, 1]);
   expect(logs.at(-1)).toStartWith(`[memory] the database failed, the journal is read through from here on: ${ODD_MAX} questions in a row came back with an error`);
 
+  // Whoever keeps tables of their own in the database asks it through a handle that outlives one start of it, and says
+  // so when it finds the database gone: the journal is read through from then on, and the handle is no longer handed out.
+  const asked: string[] = [];
+  let lost = false;
+  const db = { query(source: string) { asked.push(source); if (lost) throw new RayError('io', 'connection closed'); return 7; }, commit: 'c0ffee1', build: 'version 1' };
+  const third = guarded({ ...serving, served: { ...store, ray: db as never } }, () => Promise.reject(new Error('none')), journal, (line) => logs.push(line), 60_000);
+  const handle = third.ray!;
+  expect([handle.query('(+ 3 4)'), handle.commit, third.by]).toEqual([7, 'c0ffee1', 'store']);
+  lost = true;
+  expect(() => handle.query('(+ 3 4)')).toThrow('connection closed');
+  expect([third.by, third.ray]).toEqual(['journal', undefined]);
+  // Kept from before, it does not reach a database that is not there.
+  expect(() => handle.query('(+ 3 4)')).toThrow('the database is not running');
+  expect(asked.length).toBe(2);
+
   // Gone: given up at the first question.
   const second = guarded({ ...serving, served: { ...store, count() { throw new RayError('io', 'connection closed'); } } }, () => Promise.reject(new Error('none')), journal, (line) => logs.push(line), 60_000);
   expect([second.count(), second.by]).toEqual([1, 'journal']);
