@@ -13,7 +13,7 @@ import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool } fro
 import { GLANCE_SAID, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
 import { dueWorkOf, heldByInterrupt, importLegacyWork, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
-import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { appendEvent, readEvents, readEventsFrom, type JournalEvent } from '../brain/journal';
@@ -34,6 +34,7 @@ import { clockText } from './sensors';
 import { followUps, lookedAt, offered, reportAsk, settle, tickDueOf, worthATick } from '../brain/agenda';
 import { WORK_KIND, known } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
+import { bringModel, modelPin, modelState } from '../brain/model';
 import { OVER_KIND, TROUBLE_KIND, ender, teller } from '../brain/trouble';
 import { REMINDED_KIND, chooseReminder, lately, lookedBy } from '../brain/reminded';
 import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
@@ -69,6 +70,10 @@ const journal = env('TENERAL_JOURNAL');
 const organs = process.env.TENERAL_ORGANS ?? '';
 /** Between two portions the database embeds while the agent waits, how long the agent listens for anything said to it. */
 const EMBED_PAUSE_MS = 250;
+/** How long after a fetch of the model failed it is tried again. */
+const MODEL_RETRY_MS = 60 * 60_000;
+let modelBusy = false, modelNext = 0;
+const modelStop = new AbortController();
 // What the body says of its own working: said as ever, and what says that something failed is set down too, so that the owner sees it (brain/trouble.ts).
 // A state that has ended: the owner is not shown for a day a trouble that was over in a minute. Only of one that was open (brain/trouble.ts).
 const ended = ender((data) => { appendEvent(journal, gen, { type: 'note', kind: OVER_KIND, data }); });
@@ -956,6 +961,23 @@ for (;;) {
   const waitFor = heart.waitFor();
   const until = waitFor === undefined ? Number.POSITIVE_INFINITY : Date.now() + waitFor;
   let woken = false;
+  // The model the vectors are made with, when the seed pins one and this agent has none: fetched beside these waits, by an
+  // agent that was born (a smoke run and a first start fetch nothing), and tried again an hour after a failure (brain/model.ts).
+  if (!modelBusy && Date.now() >= modelNext && existsSync(soulDir) && readdirSync(soulDir).some((name) => name.endsWith('.md'))) {
+    modelNext = Number.POSITIVE_INFINITY;
+    try {
+      const pin = modelPin();
+      const state = modelState(journal, pin);
+      if (state === 'wanted' || state === 'own') {
+        modelBusy = true;
+        void bringModel(journal, pin, { signal: modelStop.signal, log: say })
+          .catch((err) => { modelNext = Date.now() + MODEL_RETRY_MS; if (!modelStop.signal.aborted) say(`[memory] the model for vectors could not be fetched: ${err instanceof Error ? err.message : String(err)}`); })
+          .finally(() => { modelBusy = false; });
+      }
+    } catch (err) {
+      say(`[memory] the model for vectors could not be fetched: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   try {
     for (let covered = -1; !quitting && !woken && Date.now() < until;) {
       const now = past.embed(0);
@@ -969,6 +991,7 @@ for (;;) {
   if (!woken && !quitting && Date.now() < until) await idle(waitFor === undefined ? undefined : until - Date.now());
 }
 
+modelStop.abort();
 stopBackground();
 journalFormed();
 // What was laid out since the store was last written: a body that ends in good order leaves nothing for the next to lay out again.
