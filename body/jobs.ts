@@ -98,17 +98,21 @@ function sameMember(a: JobMember, b: JobMember): boolean {
   return a.pid === b.pid && a.started === b.started;
 }
 
-/** A PGID is safe to signal only while at least one originally recorded member still proves its identity. */
-function verified(job: JobRecord): boolean {
-  const now = groupMembers(job.pgid);
-  return job.members.some((old) => now.some((p) => sameMember(old, p)));
-}
-
+/**
+ * How a job stands. `gone` also when its group's number is now another's: a group is named by the
+ * process that leads it, a number is not given out again while any process is left in the group it
+ * named, and a job is recorded after its own bash, which led it, has ended. So a leader that is
+ * there now and was not recorded was born after the last of the job had gone. Without this such a
+ * job was `unverified` for good: never told as ended, never closed, and looked at every two seconds.
+ * What stays `unverified` is a group with processes in it, none of them recorded and none its leader:
+ * what the job started later, perhaps, which nothing here can prove.
+ */
 export function jobStatus(job: JobRecord): 'running' | 'stopped' | 'gone' | 'unverified' {
   if (job.state === 'stopped') return 'stopped';
   const members = groupMembers(job.pgid);
   if (members.length === 0) return 'gone';
-  return verified(job) ? 'running' : 'unverified';
+  if (job.members.some((old) => members.some((p) => sameMember(old, p)))) return 'running';
+  return members.some((p) => p.pid === job.pgid) ? 'gone' : 'unverified';
 }
 
 function stop(journal: string, gen: string, job: JobRecord, reason: string): string {

@@ -77,7 +77,7 @@ test('an active name cannot be overwritten and a missing name cannot stop anythi
   }
 });
 
-test('a reused PGID is not killed when none of the recorded member identities survives', async () => {
+test('a group number that is now another group\'s is a job that has ended: it is closed and told, and the other group is never killed', async () => {
   const { ctx } = setup();
   const bash = Bun.spawn(['bash', '-c', 'sleep 300'], { detached: true, stdout: 'ignore', stderr: 'ignore' });
   const other = Bun.spawn(['bash', '-c', `kill -STOP ${bash.pid}; kill -CONT ${bash.pid}; sleep 300`], { detached: true, stdout: 'ignore', stderr: 'ignore' });
@@ -86,17 +86,40 @@ test('a reused PGID is not killed when none of the recorded member identities su
     const { appendEvent } = await import('../../brain/journal');
     const members = (await import('../../body/jobs')).groupMembers(bash.pid);
     expect(members.length).toBeGreaterThan(0);
+    // The group `other` leads was never this job's: none of the recorded processes is in it, and its leader is there.
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: 'body.job.v1', data: {
       name: 'stale', gen: ctx.gen, pgid: other.pid, cwd: ctx.workspace, command: 'unrelated', members, state: 'running',
     } });
-    const status = await tool('jobs').run({ action: 'list' }, ctx);
-    expect(status).toContain('stale: unverified');
-    expect(alive(other.pid)).toBe(true);
-    await expect(tool('jobs').run({ action: 'stop', name: 'stale' }, ctx)).resolves.toBe('stale: unverified');
+    expect(await tool('jobs').run({ action: 'list' }, ctx)).toContain('stale: gone');
+    // Told as ended, once, which closes the record: nobody looks at it every two seconds for the rest of the generation.
+    expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))?.text).toContain('stale');
+    expect(jobsLeftRunning(readEvents(ctx.journal), ctx.gen)).toBe(false);
+    expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))).toBeNull();
+    await expect(tool('jobs').run({ action: 'stop', name: 'stale' }, ctx)).resolves.toBe('stale: stopped');
     expect(alive(other.pid)).toBe(true);
   } finally {
     try { process.kill(-bash.pid, 'SIGKILL'); } catch {}
     try { process.kill(-other.pid, 'SIGKILL'); } catch {}
+  }
+});
+
+test('a group that still holds processes, none of them recorded and none its leader, is not killed and not called ended', async () => {
+  const { ctx } = setup();
+  const marker = `300.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+  // The leader ends and leaves one of its own in the group: what a job that started something later looks like.
+  const bash = Bun.spawn(['bash', '-c', `sleep ${marker} & disown; exit 0`], { detached: true, stdout: 'ignore', stderr: 'ignore' });
+  await bash.exited;
+  try {
+    const { appendEvent } = await import('../../brain/journal');
+    appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: 'body.job.v1', data: {
+      name: 'later', gen: ctx.gen, pgid: bash.pid, cwd: ctx.workspace, command: 'x', members: [{ pid: bash.pid, started: '1' }], state: 'running',
+    } });
+    expect(await tool('jobs').run({ action: 'list' }, ctx)).toContain('later: unverified');
+    await expect(tool('jobs').run({ action: 'stop', name: 'later' }, ctx)).resolves.toBe('later: unverified');
+    expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))).toBeNull();
+    expect(Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim()).not.toBe('');
+  } finally {
+    Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
   }
 });
 
