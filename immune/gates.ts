@@ -10,6 +10,7 @@ import { PACKAGES_FILE, PACKAGES_LOCK, linkPackages, providePackages, type Insta
 import { protectedChanges } from './protected';
 import { judgeApproval, type ApprovalOptions } from './approval';
 import { QUESTIONS_MIN, cloze, examine, lastResult, questionsOf, rate } from '../brain/exam';
+import { importClosure } from './closure';
 
 export interface GateResult {
   ok: boolean;
@@ -17,6 +18,11 @@ export interface GateResult {
   output: string;
   /** A rejection that judged nothing, so that the same commit may be asked for again: the owner has yet to approve it. */
   undecided?: boolean;
+  /**
+   * A rejection that says nothing of the commit: the gate run could not be made (git failed, the
+   * registry could not be reached, the run itself threw). It is not held against the commit.
+   */
+  fault?: boolean;
 }
 
 export interface Check {
@@ -199,6 +205,54 @@ export function linkModules(root: string, dir: string): void {
     return;
   }
   symlinkSync(source, target);
+}
+
+/**
+ * The packages in the install's `node_modules` that its lock does not name, at most `max` of them.
+ * Every checkout lies under the install, so code in any of them finds such a package by its name:
+ * it type-checks, passes the gates and runs here, and is missing from every other install, because
+ * nothing pins it. What the body takes belongs in body/package.json (immune/packages.ts).
+ */
+export function strayModules(root: string, max = 8): { names: string[]; more: number } {
+  const none = { names: [], more: 0 };
+  let locked: Set<string>;
+  try {
+    const lock = Bun.JSONC.parse(readFileSync(join(root, 'bun.lock'), 'utf8')) as { packages?: Record<string, unknown> } | null;
+    // A key is where the package lies in the tree: `a` or `@scope/a` at the top, `a/b` inside another.
+    locked = new Set(Object.keys(lock?.packages ?? {}).filter((name) => name.split('/').length === (name.startsWith('@') ? 2 : 1)));
+  } catch {
+    return none;
+  }
+  const found: string[] = [];
+  try {
+    for (const name of readdirSync(join(root, 'node_modules')).sort()) {
+      if (name.startsWith('.')) continue;
+      if (!name.startsWith('@')) { if (!locked.has(name)) found.push(name); continue; }
+      for (const inner of readdirSync(join(root, 'node_modules', name)).sort()) if (!locked.has(`${name}/${inner}`)) found.push(`${name}/${inner}`);
+    }
+  } catch {
+    return none;
+  }
+  return { names: found.slice(0, max), more: Math.max(0, found.length - max) };
+}
+
+/** The files of `commit` that the files `entries` are made of: themselves and whatever they load (immune/closure.ts). */
+export function closureAt(dir: string, commit: string, entries: readonly string[]): string[] {
+  const files = new Set(gitPaths(dir, 'ls-tree', '-r', '-z', '--name-only', commit));
+  return importClosure(entries, (path) => (files.has(path) ? gitRaw(dir, 'show', `${commit}:${path}`) : null));
+}
+
+/** Where a stem is started from, under the name the directory has now and the one it had before. */
+export const STEM_ENTRIES: readonly string[] = ['stem/main.ts', 'kernel/main.ts'];
+
+/**
+ * The paths in which commits `a` and `b` differ that the stem of either is made of: what it is
+ * started from and everything that loads. Some of those are the agent's own files, which it changes
+ * on its own word; a commit that changes one still brings another stem than the one running.
+ */
+export function stemDiff(dir: string, a: string, b: string): string[] {
+  const made = new Set([...closureAt(dir, a, STEM_ENTRIES), ...closureAt(dir, b, STEM_ENTRIES)]);
+  return gitPaths(dir, 'diff', '--name-only', '--no-renames', '-z', a, b).filter((path) => made.has(path));
 }
 
 /** What `commit` pins as its organs: the text of its body/organs.json, or null when it has no such file. */
@@ -426,8 +480,8 @@ export async function runCheck(
 export async function tryOrgans(
   root: string, organs: readonly Organ[], tmp: string, o: { signal?: AbortSignal; graceMs?: number; timeoutMs?: number } = {},
 ): Promise<{ dir: string | null; problem?: string; interrupted?: boolean }> {
-  const provided = await provideOrgans(root, organs, { verify: true });
-  if (provided.problem !== undefined) return { dir: null, problem: provided.problem };
+  const provided = await provideOrgans(root, organs, { verify: true, signal: o.signal });
+  if (provided.problem !== undefined) return provided.interrupted ? { dir: null, interrupted: true } : { dir: null, problem: provided.problem };
   if (provided.dir === null) return { dir: null };
   const env = { ...checkEnv(tmp), TENERAL_ORGANS: provided.dir };
   const timeoutMs = o.timeoutMs ?? ORGAN_CHECK_TIMEOUT_MS;
@@ -574,6 +628,43 @@ async function smokeRun(
   }
 }
 
+/** The gate at which a candidate whose stem does not load is refused. */
+export const STEM_CHECK_GATE = 'stem-starts';
+/** What a stem that can be asked to show it loads says so by: the argument, as it stands in its stem/main.ts. */
+export const STEM_CHECK_FLAG = '--check';
+
+/**
+ * Starts the candidate's stem as far as a start goes before anything is supervised: `bun
+ * stem/main.ts --check` loads the supervisor, the gates and the owner's commands, reads the
+ * configuration as a start does, and exits. Some of what those load is the agent's own code
+ * (the providers, the journal's readers, the memory the exam is counted with), which a mutation
+ * changes on its own word; the tests run with a bare environment and the smoke run starts only the
+ * body, so a change there that the stem cannot load passed every gate and showed at the next start,
+ * when no stem was left to go back with. A stem from before it could be asked this is not asked.
+ */
+async function stemCheck(
+  tree: string, env: Record<string, string>, o: { signal?: AbortSignal; graceMs: number; timeoutMs: number; provider?: string },
+): Promise<{ problem: string | null; interrupted: boolean }> {
+  const main = join(tree, 'stem', 'main.ts');
+  let source = '';
+  try { source = readFileSync(main, 'utf8'); } catch { /* no stem of its own under that name */ }
+  if (!source.includes(`'${STEM_CHECK_FLAG}'`)) return { problem: null, interrupted: false };
+  // An install that is not there: nothing of the real one is read, and nothing is made.
+  const home = join(tree, GATE_SMOKE, 'stem-check');
+  const r = await runCheck(['bun', 'stem/main.ts', STEM_CHECK_FLAG], tree, {
+    ...env, TENERAL_ROOT: home, ...(o.provider ? { TENERAL_PROVIDER: o.provider } : {}),
+    TENERAL_BASE_URL: 'http://127.0.0.1:9/v1', TENERAL_API_KEY: 'smoke', TENERAL_MODEL: 'smoke',
+  }, o);
+  if (r.interrupted) return { problem: null, interrupted: true };
+  if (r.code === 0) return { problem: null, interrupted: false };
+  return {
+    problem: `${r.output.trimEnd().slice(-3000)}
+The candidate's stem was started as far as a start goes before anything is supervised (bun stem/main.ts ${STEM_CHECK_FLAG}) and exited with ${r.code}. `
+      + 'The stem loads some of your own files (what stem/main.ts and the owner\'s commands import from brain/ and body/): with this commit it would not start again after the next stop, and neither would ./one back.',
+    interrupted: false,
+  };
+}
+
 export interface GateOptions {
   /** Aborting it stops the running check and ends the gate run with gate `interrupted`. */
   signal?: AbortSignal;
@@ -581,6 +672,8 @@ export interface GateOptions {
   killGraceMs?: number;
   /** Whether to end with the smoke run. Default: yes for the default checks, no for a list of one's own. */
   smoke?: boolean;
+  /** Whether the candidate's stem is started far enough to show that it loads (see `stemCheck`). Default: as `smoke`. */
+  stemCheck?: boolean;
   /** How long the smoke run has to become ready and reply. Default 30 s. */
   smokeTimeoutMs?: number;
   /** How long one check may run. Default 10 minutes. */
@@ -602,6 +695,18 @@ export const MEMORY_FILES = [
   'entities-table', 'episodes', 'exam', 'frame', 'frame-table', 'known', 'known-table', 'lessons', 'lessons-table', 'links', 'logbook', 'memory', 'memory-table', 'owned', 'past',
   'ray', 'rayserver', 'recall', 'remembered', 'semantic', 'semantic-map', 'shown', 'sleep', 'store', 'ties-table', 'uses-table', 'wire',
 ].map((name) => `brain/${name}.ts`);
+/** Where the memory's exam is sat from: what that file loads is what answers it. */
+const EXAM_ENTRY = 'brain/exam.ts';
+
+/**
+ * The files the memory of either commit is made of: the list above, and whatever the exam of each
+ * loads. The list alone goes out of date with every file the memory gains (the vectors were not in
+ * it), and a change to such a file would pass unexamined.
+ */
+export function memoryFiles(dir: string, from: string, to: string): string[] {
+  return [...new Set([...MEMORY_FILES, ...closureAt(dir, from, [EXAM_ENTRY]), ...closureAt(dir, to, [EXAM_ENTRY])])].sort();
+}
+
 /** How much lower than the generation running a candidate may score, as a share of the questions, and never less than one question. */
 export const EXAM_SLACK = 0.02;
 
@@ -623,7 +728,7 @@ async function memoryExam(
 ): Promise<{ interrupted: boolean; problem: string | null }> {
   const pass = { interrupted: false, problem: null };
   if (from === to || !existsSync(journal)) return pass;
-  if (git(root, 'diff', '--name-only', from, to, '--', ...MEMORY_FILES).trim() === '') return pass;
+  if (git(root, 'diff', '--name-only', from, to, '--', ...memoryFiles(root, from, to)).trim() === '') return pass;
   const events = readEvents(journal);
   const held = lastResult(events);
   const own = questionsOf(events);
@@ -708,6 +813,8 @@ export async function runGates(
   dir: string, from: string, to: string, checks: readonly Check[] = DEFAULT_CHECKS, opts: GateOptions = {},
 ): Promise<GateResult> {
   const fail = (gate: string, output: string): GateResult => ({ ok: false, gate, output: output.slice(-4000) });
+  /** The run could not be made: said as a rejection, and not held against the commit. */
+  const fault = (gate: string, output: string): GateResult => ({ ...fail(gate, output), fault: true });
   const interrupted = (): GateResult => fail('interrupted', 'the gate run was stopped before it finished; nothing was decided');
   const smoke = opts.smoke ?? checks === DEFAULT_CHECKS;
   const graceMs = opts.killGraceMs ?? 5_000;
@@ -733,7 +840,7 @@ export async function runGates(
     pins = pinsAt(dir, to);
     packages = packagesAt(dir, to);
   } catch (err) {
-    return fail('git', err instanceof Error ? err.message : String(err));
+    return fault('git', err instanceof Error ? err.message : String(err));
   }
   let organs: Organ[];
   try {
@@ -741,14 +848,14 @@ export async function runGates(
   } catch (err) {
     return fail('organs', err instanceof Error ? err.message : String(err));
   }
-  if (checks.length === 0 && !smoke && organs.length === 0 && packages === null && opts.journal === undefined) return { ok: true, gate: 'all', output: '' };
+  if (checks.length === 0 && !smoke && !(opts.stemCheck ?? smoke) && organs.length === 0 && packages === null && opts.journal === undefined) return { ok: true, gate: 'all', output: '' };
   if (opts.signal?.aborted) return interrupted();
 
   let tree: string;
   try {
     tree = makeGateTree(root, to);
   } catch (err) {
-    return fail('git', err instanceof Error ? err.message : String(err));
+    return fault('git', err instanceof Error ? err.message : String(err));
   }
   try {
     let env = checkEnv(join(tree, GATE_TMP));
@@ -761,7 +868,7 @@ export async function runGates(
     // The packages the candidate takes, installed from its lock and linked into this checkout, so its
     // tests and its smoke run import and run exactly what it will have when it is live.
     const provided = await providePackages(root, packages, { install: opts.install, signal: opts.signal });
-    if (provided.problem !== undefined) return provided.interrupted ? interrupted() : fail('packages', provided.problem);
+    if (provided.problem !== undefined) return provided.interrupted ? interrupted() : (provided.unreachable ? fault : fail)('packages', provided.problem);
     if (!linkPackages(tree, provided.dir)) return fail('packages', 'body/node_modules is in the commit; it must be a directory the stem links, never a tracked one');
     for (const check of checks) {
       const r = await runCheck(check.cmd, tree, env, { signal: opts.signal, graceMs, timeoutMs: opts.checkTimeoutMs ?? 600_000 });
@@ -770,6 +877,11 @@ export async function runGates(
       const problem = check.bunSummary ? bunSummaryProblem(r.stderr) : null;
       // The reason goes last: fail() keeps the end of the output.
       if (problem) return fail(check.gate, `${r.output}\n${problem}`);
+    }
+    if (opts.stemCheck ?? smoke) {
+      const r = await stemCheck(tree, env, { signal: opts.signal, graceMs, timeoutMs: opts.checkTimeoutMs ?? 600_000, provider: opts.provider });
+      if (r.interrupted) return interrupted();
+      if (r.problem !== null) return fail(STEM_CHECK_GATE, r.problem);
     }
     if (opts.journal !== undefined) {
       const exam = await memoryExam(root, from, to, tree, env, opts.journal, { signal: opts.signal, graceMs, timeoutMs: opts.checkTimeoutMs ?? 600_000 });
@@ -784,7 +896,7 @@ export async function runGates(
     }
     return { ok: true, gate: 'all', output: '' };
   } catch (err) {
-    return fail('immune', `the gate run itself failed: ${err instanceof Error ? err.message : String(err)}`);
+    return fault('immune', `the gate run itself failed: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
     dropGateTree(root, tree);
   }

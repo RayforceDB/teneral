@@ -1,8 +1,10 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { RELAUNCH_EXIT } from './launcher';
 import { missingConfig } from '../brain/providers';
 import { pinsAt } from '../immune/gates';
 import { fetchMissing, parsePins } from '../immune/organs';
-import { init, installRoot, supervise } from './supervisor';
+import { init, installRoot, paths, supervise } from './supervisor';
 
 // The supervisor of one install. The launcher (stem/launcher.ts) starts it, from the checkout of
 // the generation whose stem this is, and says in TENERAL_ROOT which install it is for.
@@ -22,6 +24,24 @@ if (process.argv[2] === '--prepare') {
     process.exit(0);
   } catch (err) {
     console.error(`[teneral] cannot prepare ${root}: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
+if (process.argv[2] === '--check') {
+  // For the gates (immune/gates.ts, `stemCheck`), on a candidate: everything a start loads is loaded by now,
+  // the lines above this one included; what the owner's commands load is loaded here; and the configuration is
+  // read as a start reads it. Nothing is made and nothing is supervised. A stem that cannot do this much would
+  // not start again after the next stop, and `./one back` would not run either.
+  try {
+    missingConfig(process.env, root);
+    paths(root);
+    for (const command of ['back', 'approve', 'talk', 'acp']) {
+      const file = join(import.meta.dir, '..', 'keeper', `${command}.ts`);
+      if (existsSync(file)) await import(file);
+    }
+    process.exit(0);
+  } catch (err) {
+    console.error(`[teneral] the stem does not load: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
     process.exit(1);
   }
 }

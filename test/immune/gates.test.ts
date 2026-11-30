@@ -4,8 +4,9 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
-  DEFAULT_CHECKS, git, runGates, sh, startStubProvider, type GateOptions,
+  DEFAULT_CHECKS, MEMORY_FILES, STEM_CHECK_GATE, closureAt, git, memoryFiles, runGates, sh, startStubProvider, stemDiff, type GateOptions,
 } from '../../immune/gates';
+import { importClosure, specifiers } from '../../immune/closure';
 import { readResponsesStream } from '../../brain/provider';
 import { PROVIDERS } from '../../brain/providers';
 import { heldOut } from '../../brain/recall';
@@ -832,3 +833,115 @@ test('what a gate run started does not outlive the run: killed outright in the m
   expect(await until(() => !alive(), 10_000)).toBe(true);
   rmSync(pidFile, { force: true });
 }, SLOW);
+
+// --- what a program is made of, read from a commit ---
+
+test('what a file loads is read from its words: imports and exports that load a module, never one that only names a type', () => {
+  expect(specifiers(`
+import a from './a';
+import { b, type B } from "../b";
+import type { C } from './c';
+import type D from './d';
+import * as e from './e';
+import './f';
+export { g } from './g';
+export * from './h';
+export type { I } from './i';
+import {
+  j,
+  k,
+} from './jk';
+const l = await import('./l');
+const m = require('./m');
+import fs from 'node:fs';
+import type from './named-type';
+`).sort()).toEqual(['../b', './a', './e', './f', './g', './h', './jk', './l', './m', './named-type', 'node:fs']);
+});
+
+test('the closure of a file is itself and everything it loads through relative imports, by the endings a runtime tries; what is not there is no part of it', () => {
+  const files: Record<string, string> = {
+    'stem/main.ts': "import { p } from '../brain/providers';\nimport data from './launch.json';\nimport { x } from '../keeper/tui';\nimport { gone } from './gone';\nimport 'left-pad';\n",
+    'stem/launch.json': '{ "launcher": 2 }',
+    'brain/providers.ts': "import { t } from '../body/text';\nimport { p } from './providers';\n",
+    'body/text.ts': "import { out } from '../../outside';\n",
+    'keeper/tui/index.ts': 'export const x = 1;\n',
+    'brain/unrelated.ts': 'export const u = 1;\n',
+  };
+  const read = (path: string): string | null => files[path] ?? null;
+  expect(importClosure(['stem/main.ts', 'kernel/main.ts'], read)).toEqual(['body/text.ts', 'brain/providers.ts', 'keeper/tui/index.ts', 'stem/launch.json', 'stem/main.ts']);
+  expect(importClosure(['nowhere.ts'], read)).toEqual([]);
+});
+
+test('the files the memory is made of are whatever the exam of either commit loads, beside the list: a file the list does not know is examined all the same', async () => {
+  const { journal, examiner } = examined(20, 29);
+  const { dir, seed } = makeRepo({ 'brain/exam.ts': `import './vectors';\n${examiner}`, 'brain/vectors.ts': 'export const near = 1;\n', 'brain/apart.ts': 'export const a = 1;\n' });
+  expect(MEMORY_FILES).not.toContain('brain/vectors.ts');
+  // Not loaded by the exam and not on the list: no part of the memory, and not examined.
+  writeFiles(dir, { 'brain/apart.ts': 'export const a = 2;\n' });
+  const apart = commitAll(dir, 'beside the memory');
+  expect(await runGates(dir, seed, apart, NO_CHECKS, { journal })).toEqual({ ok: true, gate: 'all', output: '' });
+  // Loaded by the exam: the candidate sits it, and this one finds 20 of 30 where 29 were found.
+  writeFiles(dir, { 'brain/vectors.ts': 'export const near = 2;\n' });
+  const next = commitAll(dir, 'the vectors');
+  expect(memoryFiles(dir, apart, next)).toContain('brain/vectors.ts');
+  expect(closureAt(dir, next, ['brain/exam.ts'])).toEqual(['brain/exam.ts', 'brain/vectors.ts']);
+  expect(await runGates(dir, apart, next, NO_CHECKS, { journal })).toMatchObject({ ok: false, gate: 'memory' });
+});
+
+test('the seed\'s own stem loads files the agent changes on its own word, and a change to one of them is a change of stem', () => {
+  const root = resolve(import.meta.dir, '..', '..');
+  const made = closureAt(root, 'HEAD', ['stem/main.ts']);
+  expect(made).toContain('stem/supervisor.ts');
+  expect(made).toContain('immune/gates.ts');
+  // Why the rule is there: these are free paths, and the stem cannot start without them.
+  expect(made).toContain('brain/providers.ts');
+  expect(made).toContain('brain/journal.ts');
+  expect(stemDiff(root, 'HEAD', 'HEAD')).toEqual([]);
+});
+
+// --- the stem of a candidate is started as far as a start goes ---
+
+/** A stem that can be asked to show it loads, as the seed's can: `rest` is what it does when asked. */
+const CHECKED_STEM = (rest: string) => `if (process.argv[2] === '--check') {\n${rest}\n}\nthrow new Error('this test never supervises');\n`;
+
+test('a candidate whose stem does not load is refused at its own gate, with what it said; one that loads passes, and a stem from before it could be asked is not asked', async () => {
+  const run = async (main: string | null) => {
+    const { dir, seed } = makeRepo({ 'body/a.ts': 'export const a = 1;\n', ...(main === null ? {} : { 'stem/main.ts': main }) });
+    writeFiles(dir, { 'body/a.ts': 'export const a = 2;\n' });
+    return runGates(dir, seed, commitAll(dir, 'the body alone'), NO_CHECKS, { stemCheck: true, killGraceMs: 200 });
+  };
+  expect(await run(CHECKED_STEM('process.exit(0);'))).toEqual({ ok: true, gate: 'all', output: '' });
+  // What it is given: the provider's shape with nothing real in it, an install that is not there, and no more of the stem's environment than a check has.
+  const sees = await run(CHECKED_STEM("const e = process.env; process.exit(e.TENERAL_API_KEY === 'smoke' && e.TENERAL_MODEL === 'smoke' && e.TENERAL_ROOT.includes('.smoke') && e.TENERAL_OWNER === undefined ? 0 : 5);"));
+  expect(sees).toEqual({ ok: true, gate: 'all', output: '' });
+  const broken = await run(CHECKED_STEM("console.error('STEM-CHECK-MARK: providerFor is not a function'); process.exit(1);"));
+  expect(broken).toMatchObject({ ok: false, gate: STEM_CHECK_GATE });
+  expect(broken.fault).toBeUndefined();
+  expect(broken.output).toContain('STEM-CHECK-MARK');
+  expect(broken.output).toContain('bun stem/main.ts --check');
+  // A stem that would take the argument for a start is never given it.
+  expect(await run("throw new Error('started');\n")).toEqual({ ok: true, gate: 'all', output: '' });
+  expect(await run(null)).toEqual({ ok: true, gate: 'all', output: '' });
+}, 60_000);
+
+test('the seed\'s own stem shows that it loads, with the owner\'s commands, and changes nothing', () => {
+  const root = resolve(import.meta.dir, '..', '..');
+  const home = join(tmpdir(), `teneral-stem-check-${randomUUID()}`);
+  const r = sh(['bun', 'stem/main.ts', '--check'], root, 120_000, {
+    PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', TENERAL_ROOT: home, TENERAL_BASE_URL: 'http://127.0.0.1:9/v1', TENERAL_API_KEY: 'smoke', TENERAL_MODEL: 'smoke',
+  });
+  expect(r.output).toBe('');
+  expect(r.code).toBe(0);
+  expect(existsSync(home)).toBe(false);
+});
+
+// --- a gate run that could not be made ---
+
+test('a gate run that could not be made says so apart from a verdict: git that fails is a fault, a candidate that is not what was asked for is not', async () => {
+  const { dir, seed } = makeRepo({ 'body/a.ts': 'export const a = 1;\n' });
+  writeFiles(dir, { 'body/a.ts': 'export const a = 2;\n' });
+  const next = commitAll(dir, 'change');
+  // A commit git does not have to compare with.
+  expect(await runGates(dir, 'f'.repeat(40), next, NO_CHECKS)).toMatchObject({ ok: false, gate: 'git', fault: true });
+  expect((await runGates(dir, seed, 'e'.repeat(40), NO_CHECKS)).fault).toBeUndefined();
+});
