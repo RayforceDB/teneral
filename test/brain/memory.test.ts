@@ -82,6 +82,19 @@ test('a rollback note gives its outcome first and multiline stderr last', () => 
   expect(note.endsWith('first error\nsecond error')).toBe(true);
 });
 
+test('a rollback note reads the reasons as the supervisor and the launcher write them: the outcome first, what the failed generation printed last', () => {
+  // The two strings as stem/supervisor.ts and stem/launcher.ts put them together.
+  const supervisor = `exited with 1 before it was ready. Its stderr ended with:\nTypeError: x is not a function\n    at main (body/main.ts:10)`;
+  const launcher = `came with a new stem, and that stem ended with status 1 before the generation was ready, so the launcher went back to the generation before it. That stem's stderr ended with:\nerror: Cannot find module './gone'`;
+  const told = (reason: string): string => buildMessages([ev({ type: 'generation.rolledback', commit: 'bad', to: 'good', reason })], 'S')[1]!.content!;
+  expect(told(supervisor)).toBe('[stem] Generation bad exited with 1 before it was ready and was rolled back. You are running good again. Your workspace still holds the code that failed.\n'
+    + 'Its stderr ended with:\nTypeError: x is not a function\n    at main (body/main.ts:10)');
+  expect(told(launcher)).toBe('[stem] Generation bad came with a new stem, and that stem ended with status 1 before the generation was ready, so the launcher went back to the generation before it and was rolled back. '
+    + "You are running good again. Your workspace still holds the code that failed.\nThat stem's stderr ended with:\nerror: Cannot find module './gone'");
+  // A reason with nothing printed is the sentence alone.
+  expect(told('crashed 3 times without a reply')).toBe('[stem] Generation bad crashed 3 times without a reply and was rolled back. You are running good again. Your workspace still holds the code that failed.');
+});
+
 test('a rejection journaled under its former name, molt.rejected, is the same [stem] message and owes a turn the same', () => {
   const fields = { commit: 'bbb', gate: 'tests', output: '1 fail' };
   const now = buildMessages([ev({ type: 'mutation.rejected', ...fields }, 'aaa')], 'S');

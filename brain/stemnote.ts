@@ -29,10 +29,12 @@ export function stemNote(e: JournalEvent): string | null {
     case 'generation.rolledback': {
       // A failed generation's stderr is at the end of the reason. Keep it out of the middle of
       // the sentence: first what happened and what is running now, then the evidence, unchanged.
+      // The supervisor writes `<why>. Its stderr ended with:\n<stderr>` and the launcher `<why>. That
+      // stem's stderr ended with:\n<stderr>`; a journal may also hold the form with a line break before it.
       const reason = brief(e.reason);
-      const split = reason.indexOf('\nIts stderr ended with: ');
-      const why = split < 0 ? reason : reason.slice(0, split);
-      const detail = split < 0 ? '' : reason.slice(split + 1).replace('Its stderr ended with: ', 'Its stderr ended with:\n');
+      const at = /(?:\.\s|\n)((?:Its|That stem's) stderr ended with:)[ \n]/.exec(reason);
+      const why = at === null ? reason : reason.slice(0, at.index);
+      const detail = at === null ? '' : `${at[1]}\n${reason.slice(at.index + at[0].length)}`;
       return `[stem] Generation ${e.commit} ${why} and was rolled back. You are running ${e.to} again. Your workspace still holds the code that failed.${detail ? `\n${detail}` : ''}`;
     }
     default:
