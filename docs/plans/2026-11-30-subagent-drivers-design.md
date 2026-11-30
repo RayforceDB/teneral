@@ -212,16 +212,28 @@ of the agent's own tokens of a day, since another plan pays; it is shown beside 
 
 **Where the programs come from.** Not from the image. A program is a package of the body
 (`body/package.json`, installed by the stem with no script run) or an organ (`body/organs.json`,
-a release archive by its hash). Which fits each is not known yet and is the first thing to find
-out:
+a release archive by its hash). An individual found out in its own container, on Linux x86-64,
+with an empty home and nothing signed in, that both run there with no Node and no install script:
 
-- Codex is published as release archives of a native program, which is the form of an organ.
-- Claude Code as a package is made for Node, and the image has Bun; it may also need an install
-  script, which the gate does not run. If it does not run that way, its native program is wanted
-  as an archive at an address that does not change.
+- **Codex as an organ**: the release archive `codex-x86_64-unknown-linux-musl.tar.gz` of
+  `rust-v0.171.0`, SHA-256 `01baa2e47809f8597be5b2f8abd4e4dfe3fb5bcb6e504c2fbaaad97056c15e8d`.
+  It holds one file, the program; `--version` answers `codex-cli 0.171.0`.
+- **Claude Code as a package**: `@anthropic-ai/claude-code` 2.1.332. Installed with scripts
+  ignored it brings the package of its platform, whose file is a native program that
+  `node_modules/.bin/claude` points at; `--version` answers `2.1.332 (Claude Code)`. No organ is
+  wanted for it.
 
-Should Claude Code fit neither, the choice is Node in the image (a change to the `Dockerfile`,
-which is the owner's) or that driver later. The interface is the same either way.
+What a driver has to know of each, read from those versions:
+
+- Codex: `codex exec --json PROMPT`, and `codex exec resume --json SESSION_ID PROMPT` to go on. A
+  session is named by its id, never as "the last one". Its profile is where `CODEX_HOME` says:
+  `config.toml`, the sign-in, and `sessions/`.
+- Claude Code: `claude -p --verbose --output-format stream-json PROMPT`, with `--resume
+  SESSION_ID` to go on. `--verbose` is needed: without it the program ends before the stream
+  begins. Its profile is where `CLAUDE_CONFIG_DIR` says, with the sessions under `projects/`.
+- **A stream that says success is not enough.** Not signed in, Claude Code printed a `result` of
+  subtype `success` and ended with status 1. A turn has ended well only when the stream says so
+  and the program ended with status 0.
 
 **Signing in.** `./one setup agents`, a step of the setup as `./one setup github` is. For each
 kind of worker it runs that program's own sign-in in a container, with its directory of settings
@@ -285,11 +297,11 @@ every individual shares.
 
 ## Left open
 
-- Whether Claude Code runs in the image without Node.
 - Whether a session of each program can be gone on with under another model, or a change of tier
   has to be a handoff.
 - What each program prints when a plan's limit is reached, so that `limit` is told from `failed`.
   It is taken from a real event when one happens, with what is private removed; no plan is used
   up to see it.
-- The flags were read from the versions on the owner's machine (Claude Code 2.1.332, Codex
-  0.171.0); they are to be read again from the versions a body pins.
+- An answer from a model and a session gone on with were not tried: both want a sign-in.
+- Codex, run under `/tmp`, would not make its helper links on the PATH, though the program ran;
+  whether that matters where a worker really runs is to be seen at the first trial.
