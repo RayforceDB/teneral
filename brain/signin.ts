@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
-  chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync,
+  chmodSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { credentialFile, userAgent } from './providers';
@@ -432,6 +432,25 @@ const REFRESH_IS_OVER = new Set([
 const LOCK_STALE_MS = 60_000;
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
+/**
+ * Removes a lock its holder left behind. Two that both saw the old lock must not both remove "it":
+ * the second would remove the lock the first had just taken, and both would then hold it and spend
+ * the same refresh token. So the lock is first moved aside under a name of the taker's own, which
+ * only one of them can do to any one file, and looked at again there: if what was moved turns out
+ * to be a fresh lock, somebody took it over in the meantime, and it is put back.
+ */
+function takeOverStale(file: string): void {
+  const aside = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.stale`;
+  try { renameSync(file, aside); } catch { return; /* somebody else took it over, or its holder let go */ }
+  let fresh = false;
+  try { fresh = Date.now() - statSync(aside).mtimeMs <= LOCK_STALE_MS; } catch { return; }
+  if (fresh) {
+    // Put back only where no lock stands: `link` never replaces one. Should one stand already, its taker holds it and this one is spare.
+    try { linkSync(aside, file); } catch { /* another lock stands */ }
+  }
+  rmSync(aside, { force: true });
+}
+
 /** Runs `work` while holding `file`, which exists exactly as long as someone holds it. */
 async function withLock<T>(file: string, work: () => Promise<T>): Promise<T> {
   const deadline = Date.now() + 2 * LOCK_STALE_MS;
@@ -444,7 +463,7 @@ async function withLock<T>(file: string, work: () => Promise<T>): Promise<T> {
       let age = 0;
       try { age = Date.now() - statSync(file).mtimeMs; } catch { continue; }
       if (age > LOCK_STALE_MS) {
-        rmSync(file, { force: true });
+        takeOverStale(file);
         continue;
       }
       if (Date.now() > deadline) throw new Error(`the sign-in is locked by another process and stayed so (${file})`);
@@ -499,6 +518,14 @@ export async function accessToken(dir: string, o: TokenOptions = {}): Promise<st
       }, o.fetch ?? fetch);
     } catch (err) {
       if (err instanceof TokenError && REFRESH_IS_OVER.has(err.code)) {
+        // Before anything is thrown away the file is read once more. Another process may have renewed the tokens
+        // while this one asked (a lock taken over, a new sign-in made by the setup): then the token refused here
+        // was simply the old one, what is stored is good, and wiping it would end a sign-in that is alive.
+        const latest = readCredentials(dir, id);
+        if (latest !== null && latest.refresh_token !== '' && latest.refresh_token !== cred.refresh_token) {
+          if (latest.access_token !== '' && latest.access_token !== o.rejected && latest.expires_at > now()) return latest.access_token;
+          throw new Error('the ChatGPT sign-in was renewed by another process while this one asked; the next request uses it');
+        }
         // The tokens are of no more use. The registration is kept, so the next sign-in reuses it.
         saveCredentials(dir, id, { ...cred, access_token: '', refresh_token: '', expires_at: 0 });
         throw new SignInNeeded(`the ChatGPT sign-in has ended (${err.code})`);
