@@ -41,6 +41,8 @@ export interface ToolContext {
   peers: string;
   /** The only directory outside the candidate that read/write/edit may reach. */
   soul: string;
+  /** The directory `look` keeps images under, as `memory/images`, when it is not the one the journal's own path gives: a subagent's journal lies elsewhere. */
+  images?: string;
   /** The agent's past, for the tools that ask it. body/main.ts opens it over the database when there is one; a context without it reads the journal through. */
   past?: Past;
   /** Who said what where, laid out for asking (body/community.ts). A context without it goes through the journal's notes. */
@@ -218,7 +220,7 @@ const look: Tool = {
     parameters: params({ path: 'Image file path' }),
   },
   async run(args, ctx) {
-    const kept = await keepImage(rootOf(ctx.journal), resolve(ctx.workspace, str(args, 'path')));
+    const kept = await keepImage(ctx.images ?? rootOf(ctx.journal), resolve(ctx.workspace, str(args, 'path')));
     // The last line is what brain/memory.ts shows the image by; it is honoured only in the result of this tool.
     return `${str(args, 'path')}: ${kept.mime}, ${kept.bytes} bytes\n${kept.marker}`;
   },
