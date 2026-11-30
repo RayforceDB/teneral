@@ -91,7 +91,7 @@ test('while anything is wrong, the agent is told so in every request, after what
   const { stretches, now, end } = life(4);
   const late = { ...now, ts: new Date(end + 7 * HOUR).toISOString() };
   const shown = buildMessages([...stretches.flat(), late], 'S').map((m) => m.content);
-  expect(shown[1]).toBe('[memory] Your memory is behind: 4 episodes wait to be remembered, the oldest for 9 hours.');
+  expect(shown.at(-1)).toBe('[memory] Your memory is behind: 4 episodes wait to be remembered, the oldest for 9 hours.');
 });
 
 test('the exam is due once something is remembered, and again after enough more', () => {

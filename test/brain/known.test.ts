@@ -122,10 +122,29 @@ test('when the facts outgrow their room, the newest are shown and a line says ho
 test('every request shows what is known, also while nothing has been swapped for a memory', () => {
   const events = [said('hello'), fact('The owner is in Lisbon'), replied('hi'), said('where am I?')];
   const shown = buildMessages(events, 'S').map((m) => m.content);
-  expect(shown[1]).toStartWith('[memory] What you know');
-  expect(shown.slice(2)).toEqual(['hello', 'hi', 'where am I?']);
+  // After the conversation, not before it: what is known changes, and what follows a change is read again at the full price.
+  expect(shown.at(-1)).toStartWith('[memory] What you know');
+  expect(shown.slice(1, -1)).toEqual(['hello', 'hi', 'where am I?']);
   // With nothing known, a request is as it always was.
   expect(buildMessages([events[0]!, events[2]!, events[3]!], 'S').map((m) => m.content)).toEqual(['S', 'hello', 'hi', 'where am I?']);
+});
+
+test('a thing set down in the middle of a turn changes nothing of the request before it: only what is known, which stands last', () => {
+  const call = { id: 'c1', name: 'bash', args: { command: 'ls' } };
+  const before = [said('hello'), fact('The owner is in Lisbon'), replied('hi'), said('look around'), ev({ type: 'assistant', text: '', toolCalls: [call] }), ev({ type: 'tool.intent', callId: 'c1', name: 'bash', args: call.args }), ev({ type: 'tool.result', callId: 'c1', ok: true, output: 'a.txt' })];
+  const first = buildMessages(before, 'S');
+  // The agent sets a fact down, and goes on.
+  const noted = { id: 'c2', name: 'know', args: { text: 'x' } };
+  const after = [...before, ev({ type: 'assistant', text: '', toolCalls: [noted] }), ev({ type: 'tool.intent', callId: 'c2', name: 'know', args: noted.args }), fact('The workspace holds a.txt', 'seen'), ev({ type: 'tool.result', callId: 'c2', ok: true, output: 'Known.' })];
+  const second = buildMessages(after, 'S');
+  expect(first.at(-1)!.content).not.toContain('The workspace holds a.txt');
+  expect(second.at(-1)!.content).toContain('The workspace holds a.txt');
+  // Everything the first request showed, but what was known then, stands at the head of the second as it stood.
+  expect(second.slice(0, first.length - 1)).toEqual(first.slice(0, -1));
+  // A question put after everything is still the last thing said, with what is known just before it.
+  const asked = buildMessages(after, 'S', undefined, undefined, { ask: 'What follows?' });
+  expect(asked.at(-1)!.content).toBe('What follows?');
+  expect(asked.at(-2)!.content).toStartWith('[memory] What you know');
 });
 
 test('a fact is found by recall like a memory', () => {
@@ -207,7 +226,7 @@ test('intend takes something on, done closes it by its mark', async () => {
   const out = await tool('intend').run({ text: 'Send the weekly report to the owner', due }, ctx);
   const [open] = known(readEvents(ctx.journal)).intentions;
   expect(out).toBe(`Taken on as ${open!.mark}, due ${due}. It stays in front of you until you call done for it.`);
-  expect(buildMessages(readEvents(ctx.journal), 'S')[1]!.content).toContain(`${open!.mark} [due ${due}] Send the weekly report to the owner`);
+  expect(buildMessages(readEvents(ctx.journal), 'S').at(-1)!.content).toContain(`${open!.mark} [due ${due}] Send the weekly report to the owner`);
 
   await expect(tool('done').run({ intention: 'I00000000', how: 'x' }, ctx)).rejects.toThrow(`Open: ${open!.mark}`);
   // Closing a step is where what it belonged to is most easily lost: the reply asks for what follows.
