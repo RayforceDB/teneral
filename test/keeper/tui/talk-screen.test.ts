@@ -774,6 +774,41 @@ test('without a helper, or without a clipboard tool, Ctrl+V says precisely why a
   expect(readdirSync(gone.clip)).toEqual(['helper']);
 });
 
+test('with four images attached, Enter on a line that is only a path still leaves the keys the owner\'s', async () => {
+  const s = stage(100, 34, { helper: 'xclip' });
+  settled(s);
+  s.clock.at = 1000;
+  for (let i = 1; i <= 4; i++) {
+    s.type('\x16');
+    helper(s, () => ({ first: 'ok', data: png(10 * i, 10) }));
+    await s.ready();
+  }
+  // No fifth image is asked for. A path that names no picture is the words it is, and goes with the four.
+  s.type('/home/me/notes.txt\r');
+  await s.ready();
+  expect(helper(s, () => ({ first: 'error not-image' }))).toEqual([]);
+  expect(sentFiles(s).map((text) => text.split('\n')[0])).toEqual(['/home/me/notes.txt']);
+  expect(sentFiles(s)[0]!.match(/^\[image: /gm)?.length).toBe(4);
+  s.type('still here');
+  expect(typed(s).at(-1)).toBe('› still here');
+  s.type('\x15');
+
+  // One named like a picture is not sent as words in its place: it stays in the box, with the reason, and so do the keys.
+  for (let i = 1; i <= 4; i++) {
+    s.type('\x16');
+    helper(s, () => ({ first: 'ok', data: png(10 * i, 12) }));
+    await s.ready();
+  }
+  s.type('/home/me/fifth.png\r');
+  await s.ready();
+  expect(helper(s, () => ({ first: 'error not-found' }))).toEqual([]);
+  expect(sentFiles(s).length).toBe(1);
+  expect(s.all()).toContain('  A message carries at most 4 images. Backspace at the start of the line removes the last one.');
+  expect(typed(s).at(-1)).toBe('› /home/me/fifth.png');
+  s.type('\x15and typing goes on');
+  expect(typed(s).at(-1)).toBe('› and typing goes on');
+});
+
 // --- what is not to be trusted ---
 
 test('hostile text from the model, a tool and another agent cannot move the cursor, set the title, draw over the client or pass for its marks', () => {

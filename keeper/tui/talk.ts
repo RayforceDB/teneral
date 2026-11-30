@@ -956,8 +956,13 @@ export class TalkScreen {
     // A line that is a file's path and nothing else, as a terminal types it when a file is dragged in: an image is attached, anything else is sent as the words it is.
     const paths = line.text === text ? pathsIn(text) : null;
     if (paths !== null && paths.length === 1 && (this.clip.there || this.readable(paths[0]!))) {
-      this.held = [];
-      return this.bring(paths[0]!, text, 'enter');
+      // A message that already carries all the images it may: nothing more is asked for. A path named like a picture stays in the box with the reason; any other is the words it is.
+      const room = this.edit.chips.length + this.asks.length < IMAGES_PER_MESSAGE;
+      if (room) {
+        this.held = [];
+        return this.bring(paths[0]!, text, 'enter');
+      }
+      if (namedLikeImage(paths[0]!)) return void this.full();
     }
     this.send(line.text, text);
   }
@@ -1196,7 +1201,11 @@ export class TalkScreen {
   private bring(path: string, raw: string, origin: Ask['origin']): void {
     const ask: Ask = { n: null, origin, path, raw };
     if (this.held !== null && origin !== 'enter') return this.say('Finish the image being attached before asking for another.');
-    if (this.full()) return;
+    if (this.full()) {
+      // Whatever ends the asking gives the keys back: a line held for a file that is never asked for would hold them for good.
+      if (origin === 'enter') this.held = null;
+      return;
+    }
     if (this.clip.there) {
       ask.n = this.clip.ask('file', path);
       if (ask.n === null) return this.failed(ask, 'gone', '');
