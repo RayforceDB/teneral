@@ -323,6 +323,16 @@ test('once a day, when there is something to tell, a tick asks for one message t
   expect(ask).toContain('Waiting for their word:');
   expect(ask).toContain('Steps of work in time of your own: 1.');
   expect(offered(known(events), NOW, 0, ask).startsWith('It is time to tell your owner')).toBe(true);
+  // Asked of a tick whose turn sent it without the mark, or not at all: it is not asked again with every tick, only a day on.
+  clock = NOW;
+  const tick = ev({ type: 'stimulus', source: 'clock', text: `tick\n${ask}` });
+  const unmarked = [tick, ev({ type: 'assistant', text: '', toolCalls: [{ id: 'u', name: 'zulip_reply', args: { text: 'Today I made the deploy retry by itself.' } }] }), ev({ type: 'assistant', text: 'Told them.', toolCalls: [] })];
+  expect(reportAsk([...events, ...unmarked], NOW + 1_800_000)).toBe('');
+  expect(reportAsk([...events, ...unmarked], NOW + 23 * 3_600_000)).toBe('');
+  // Nothing was counted as told by that: a day on it is asked again, of the same things.
+  expect(reportAsk([...events, ...unmarked], NOW + DAY + 60_000)).toContain('- done: Make the deploy retry by itself');
+  // A tick whose turn has not come to an end yet has not been asked: should the body die there, the next tick asks.
+  expect(reportAsk([...events, tick], NOW + 1_800_000)).toContain('with the mark R20261110 in it');
   // Sent, by whatever way: not asked again until a day has passed and there is something new.
   clock = NOW;
   const sent = ev({ type: 'assistant', text: '', toolCalls: [{ id: 'm', name: 'zulip_reply', args: { text: 'R20261110 Today I made the deploy retry by itself.' } }] });

@@ -354,6 +354,9 @@ const LISTED = 8;
 export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS, held: Known = known(events)): string {
   if (!(everyMs > 0)) return '';
   let last = '';
+  // When a tick last asked for the report and its turn came to an end, whatever the turn did about it.
+  let asked = '';
+  let asking = '';
   let worked = 0;
   let pending = 0;
   let own = false;
@@ -366,6 +369,7 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
       // possibility of initiative: its tools count when they name or close an idea of the agent's own.
       own = e.source === 'work' && ownWake(e.source, e.text, held);
       pending = 0;
+      asking = e.source === 'clock' && REPORT_MARK.test(e.text) ? e.ts : '';
       continue;
     }
     // A done record a later generation undid is reportable work, but not a surviving success.
@@ -391,6 +395,8 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
     if (e.type !== 'assistant') continue;
     const calls = Array.isArray(e.toolCalls) && e.toolCalls.length > 0;
     const words = `${e.text}\n${calls ? JSON.stringify(e.toolCalls) : ''}`;
+    // The turn the report was asked of has answered: the asking is done for this time, with the mark or without.
+    if (asking !== '' && !calls) { asked = asking; asking = ''; }
     if (REPORT_MARK.test(words)) {
       last = e.ts;
       worked = 0;
@@ -405,6 +411,10 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
     }
   }
   if (last !== '' && now - Date.parse(last) < everyMs) return '';
+  // Asked for, and sent without the mark or not sent at all: it is not asked for again with every tick. The mark is
+  // the model's to remember, and a report that went out without it would otherwise go out again and again, a
+  // message to the owner each half hour. What was not told is told with the next one: nothing here is counted as told.
+  if (asked !== '' && now - Date.parse(asked) < everyMs) return '';
   // Never told before: of the last week, not of a whole life. Only the agent's own initiative, never delegated tasks.
   const since = last !== '' ? last : new Date(now - 7 * DAY_MS).toISOString();
   const brief = (text: string): string => (text.length > 120 ? `${text.slice(0, 119)}…` : text).replace(/\s+/g, ' ');
