@@ -252,3 +252,16 @@ test('a character asked for in its emoji form is two columns wide, so a row with
   expect(plain(clip([{ text: 'ab❤️cd' }], 4))).toBe('ab❤️');
   expect(plain(fit([{ text: '❤️' }], 4))).toBe('❤️  ');
 });
+
+test('one very long line of marks that open nothing is read once, not once for every mark on it', () => {
+  // A minified file in a reply: tens of thousands of brackets, asterisks or backticks on one line. Each used to be looked up to the end of the line.
+  for (const text of ['['.repeat(60_000), `${'['.repeat(60_000)}] (x)`, '*a '.repeat(20_000), '_a '.repeat(20_000), '**a '.repeat(20_000), '<'.repeat(60_000), '[a] '.repeat(20_000)]) {
+    const began = performance.now();
+    const rows = markdown(text, 78, glyphs(true));
+    expect(performance.now() - began).toBeLessThan(400);
+    // Nothing opened, so nothing is taken away: the line is all there, as the text it is.
+    expect(rows.map(plain).join('').replace(/ /g, '')).toBe(text.replace(/ /g, ''));
+  }
+  // What does close is still what it was, among what does not.
+  expect(plain(inline('*a *b* [x [y](http://z.q) `c ``d`` <http://e.f> [g]'))).toBe('a *b x [y (http://z.q) `c d http://e.f [g]');
+});
