@@ -41,7 +41,7 @@ import { libraryAt } from '../brain/ray';
 import { memoryHealth, sleep, waitingOf } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
 import { mail, mailKey, MAIL_READS } from './mail';
-import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, type ZulipQueueCursor, ZULIP_READS } from './zulip';
+import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, ZULIP_MESSAGE_CURSOR_KIND, type ZulipQueueCursor, ZULIP_READS } from './zulip';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, type ToolContext } from './tools';
 import { scriptTool } from './script';
@@ -506,6 +506,8 @@ const sensors: Sensor[] = [
     who: (speakers) => whoSpeaks('zulip', speakers),
     mode: (stream) => listening('zulip', stream), heard: heardOn('zulip'), peer: peerOn('zulip'),
     entered: (stream, members) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), 'zulip', stream, members === null ? null : members.map((m) => ({ service: 'zulip', ...m }))),
+    // How far the messages were taken, for the next start: where listening began, and then the place of five minutes ago (body/zulip.ts).
+    reached: (cursor) => { appendEvent(journal, gen, { type: 'note', kind: ZULIP_MESSAGE_CURSOR_KIND, data: cursor }); },
     // Checkpointed only after delivery: a reaction is told of once across restarts.
     checkpoint: (cursor: ZulipQueueCursor) => {
       const pending = past.latest('note', ZULIP_QUEUE_CURSOR_KIND);

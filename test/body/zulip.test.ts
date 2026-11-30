@@ -185,7 +185,7 @@ test('a message whose stimulus could not be journaled is fetched and told again'
   expect(notices[1]!.text).toStartWith('Zulip private 2\n');
 });
 
-import { zulipLive, zulipReactionPoller, ZULIP_REACTION_SOURCE, ZULIP_QUEUE_CURSOR_KIND, type ZulipQueueCursor } from '../../body/zulip';
+import { zulipLive, zulipReactionPoller, ZULIP_REACTION_SOURCE, ZULIP_QUEUE_CURSOR_KIND, ZULIP_MESSAGE_CURSOR_KIND, type ZulipQueueCursor } from '../../body/zulip';
 
 test('Zulip reaction queue baselines history, emits add/remove, and checkpoints after delivery', async () => {
   const notices: Stimulus[] = [];
@@ -198,6 +198,8 @@ test('Zulip reaction queue baselines history, emits add/remove, and checkpoints 
       registrations.push(String(init.body));
       return new Response(JSON.stringify({queue_id:'q1',last_event_id:10}));
     }
+    // The message the reactions are on is the agent's own.
+    if (url.pathname.startsWith('/api/v1/messages/')) return new Response(JSON.stringify({message:{id:7,sender_id:99,type:'stream',stream_id:3,display_recipient:'general',flags:[]}}));
     eventCalls++;
     expect(url.searchParams.get('queue_id')).toBe('q1');
     return new Response(JSON.stringify({events:eventCalls === 1 ? [
@@ -264,6 +266,7 @@ test('Zulip reaction queue retries a partial batch and does not checkpoint befor
   const send=(async(url:URL)=>new Response(JSON.stringify(
     url.pathname==='/api/v1/users/me'?{user_id:99}:
     url.pathname==='/api/v1/register'?{queue_id:'q',last_event_id:0}:
+    url.pathname.startsWith('/api/v1/messages/')?{message:{id:7,sender_id:99,type:'stream',stream_id:3,display_recipient:'general',flags:[]}}:
     {events:batches++===0?[]:[
       {id:1,type:'reaction',op:'add',message_id:1,user_id:10,emoji_name:'a',emoji_code:'1',reaction_type:'unicode_emoji'},
       {id:2,type:'reaction',op:'add',message_id:1,user_id:11,emoji_name:'b',emoji_code:'2',reaction_type:'unicode_emoji'},
@@ -609,6 +612,8 @@ test('the event queue is the bell: a message rings the poller, edits and deletio
       expect(new URLSearchParams(String(init.body)).get('event_types')).toBe('["reaction","message","update_message","delete_message","subscription"]');
       return new Response(JSON.stringify({ queue_id: 'q1', last_event_id: 0 }));
     }
+    // The message the reaction is on addressed the agent.
+    if (url.pathname.startsWith('/api/v1/messages/')) return new Response(JSON.stringify({ message: { id: 40, sender_id: 7, type: 'private', flags: [] } }));
     if (first) { first = false; return new Response(JSON.stringify({ events: [] })); }
     return new Response(JSON.stringify({ events: batches.shift() ?? [] }));
   }) as unknown as typeof fetch;
@@ -816,6 +821,8 @@ test('a subscription the event queue tells of reaches the poller, which wakes th
   const qsend = (async (url: URL) => {
     if (url.pathname === '/api/v1/users/me') return new Response(JSON.stringify({ user_id: 99 }));
     if (url.pathname === '/api/v1/register') return new Response(JSON.stringify({ queue_id: 'q', last_event_id: 0 }));
+    // The message the reaction is on addressed the agent.
+    if (url.pathname.startsWith('/api/v1/messages/')) return new Response(JSON.stringify({ message: { id: 40, sender_id: 7, type: 'private', flags: [] } }));
     if (first) { first = false; return new Response(JSON.stringify({ events: [] })); }
     return new Response(JSON.stringify({ events: batches.shift() ?? [] }));
   }) as unknown as typeof fetch;
@@ -934,4 +941,161 @@ test('a stale pass finishing does not release the latch under the running recove
   releaseSecond(); await pass2; await pass3; await Bun.sleep(10);
   p.stop();
   expect(pages).toBe(2);
+});
+
+test('a reaction wakes the agent only on its own message or one that addressed it, and never in a stream it has muted', async () => {
+  const about: Record<number, unknown> = {
+    1: { sender_id: 99, type: 'stream', stream_id: 3, display_recipient: 'general', flags: [] },       // its own
+    2: { sender_id: 8, type: 'stream', stream_id: 3, display_recipient: 'general', flags: ['mentioned'] }, // mentions it
+    3: { sender_id: 8, type: 'private', flags: [] },                                                   // said to it
+    4: { sender_id: 8, type: 'stream', stream_id: 3, display_recipient: 'general', flags: [] },         // others among themselves
+    5: { sender_id: 99, type: 'stream', stream_id: 9, display_recipient: 'noise', flags: [] },          // its own, in a muted stream
+  };
+  const looked: string[] = [];
+  let batches = 0;
+  const react = (id: number, message_id: number) => ({ id, type: 'reaction', op: 'add', message_id, user_id: 8, emoji_name: 'x', emoji_code: '1', reaction_type: 'unicode_emoji' });
+  const send = (async (url: URL) => {
+    if (url.pathname === '/api/v1/users/me') return new Response(JSON.stringify({ user_id: 99 }));
+    if (url.pathname === '/api/v1/register') return new Response(JSON.stringify({ queue_id: 'q', last_event_id: 0 }));
+    if (url.pathname.startsWith('/api/v1/messages/')) {
+      const id = Number(url.pathname.split('/').pop());
+      looked.push(String(id));
+      return id === 6 ? new Response('{"result":"error"}', { status: 400 }) : new Response(JSON.stringify({ message: about[id] }));
+    }
+    return new Response(JSON.stringify({ events: batches++ === 0 ? [] : batches === 2 ? [react(1, 1), react(2, 2), react(3, 3), react(4, 4), react(5, 5), react(6, 6), react(7, 4), react(8, 1)] : [] }));
+  }) as unknown as typeof fetch;
+  const got: Stimulus[] = []; const checkpoints: any[] = [];
+  const q = zulipReactionPoller({ credentials, events: () => [], send, checkpoint: (c) => checkpoints.push(c), mode: (stream) => (stream.id === '9' ? 'muted' : 'ambient') }, (s) => got.push(s));
+  await q.poll(); await q.poll();
+  expect(got.map((s) => JSON.parse(s.text.split('\n')[2]!).message_id)).toEqual([1, 2, 3, 1]);
+  // Each message is asked about once, and what was passed over is behind the queue's cursor all the same.
+  expect(looked).toEqual(['1', '2', '3', '4', '5', '6']);
+  expect(checkpoints.at(-1).eventId).toBe(8);
+});
+
+test('a batch the queue cannot read as it was meant, or a larger one than is told, never holds the queue', async () => {
+  let calls = 0; const cps: any[] = []; const got: Stimulus[] = [];
+  const many = Array.from({ length: 130 }, (_, i) => ({ id: i + 1, type: 'reaction', op: 'add', message_id: 5, user_id: 8, emoji_name: 'x', emoji_code: '1', reaction_type: 'unicode_emoji' }));
+  const odd = [{ id: 131, type: 'reaction', op: 'toggle', message_id: 5, user_id: 8 }, { type: 'reaction' }, null, { id: 132, type: 'heartbeat' }];
+  const send = (async (url: URL) => {
+    if (url.pathname === '/api/v1/users/me') return new Response(JSON.stringify({ user_id: 99 }));
+    if (url.pathname === '/api/v1/register') return new Response(JSON.stringify({ queue_id: 'q', last_event_id: 0 }));
+    if (url.pathname.startsWith('/api/v1/messages/')) return new Response(JSON.stringify({ message: { sender_id: 99, type: 'private', flags: [] } }));
+    calls += 1;
+    return new Response(JSON.stringify({ events: calls === 1 ? [] : calls === 2 ? [...many, ...odd] : [] }));
+  }) as unknown as typeof fetch;
+  const errors: string[] = []; const spoken = console.error; console.error = (line: string) => { errors.push(line); };
+  try {
+    const q = zulipReactionPoller({ credentials, events: () => [], send, wide: true, checkpoint: (c) => cps.push(c), on: { message() {}, edited() {}, deleted() {} } }, (s) => got.push(s));
+    expect([await q.poll(), await q.poll(), await q.poll()]).toEqual([true, true, true]);
+  } finally { console.error = spoken; }
+  expect(got).toHaveLength(100);
+  expect(cps.at(-1).eventId).toBe(132);
+  expect(errors.some((line) => line.includes('30 more reactions'))).toBe(true);
+});
+
+test('a queue the server will not answer for is given up for a new one, after a pause, and a limit on the rate is waited out', async () => {
+  let queues = 0; const asked: string[] = [];
+  const send = (async (url: URL) => {
+    if (url.pathname === '/api/v1/users/me') return new Response(JSON.stringify({ user_id: 99 }));
+    if (url.pathname === '/api/v1/register') return new Response(JSON.stringify({ queue_id: `q${++queues}`, last_event_id: 0 }));
+    const queue = url.searchParams.get('queue_id')!;
+    asked.push(queue);
+    // The place in the old queue was pruned: a 400 that does not say the queue is gone.
+    if (queue === 'old') return new Response(JSON.stringify({ result: 'error', code: 'BAD_REQUEST', msg: 'An event newer than 4 has already been pruned!' }), { status: 400 });
+    if (asked.filter((q) => q === 'q1').length === 2) return new Response('{"result":"error"}', { status: 429, headers: { 'retry-after': '7' } });
+    return new Response(JSON.stringify({ events: [] }));
+  }) as unknown as typeof fetch;
+  const events = [{ type: 'note', kind: ZULIP_QUEUE_CURSOR_KIND, data: { queueId: 'old', eventId: 4, site: 'https://example.test', email: 'mica@test' } } as JournalEvent];
+  const errors: string[] = []; const spoken = console.error; console.error = (line: string) => { errors.push(line); };
+  try {
+    const q = zulipReactionPoller({ credentials, events: () => events, send }, () => {});
+    expect(await q.poll()).toBe(true);
+    // Not at once again.
+    expect(q.held()).toBe(2000);
+    expect(q.held()).toBe(0);
+    expect(await q.poll()).toBe(true);
+    expect(queues).toBe(1);
+    // The server limits the rate: the poll failed, and the wait is the one the server named.
+    expect(await q.poll()).toBe(false);
+    expect(q.held()).toBe(7000);
+    expect(await q.poll()).toBe(true);
+    expect(queues).toBe(1);
+  } finally { console.error = spoken; }
+});
+
+test('where the messages were taken to is the sensor\'s own record: a joined stream and a stranger\'s envelope move nothing', async () => {
+  const anchors: string[] = []; const got: Stimulus[] = [];
+  const send = (async (url: URL) => {
+    if (url.pathname === '/api/v1/users/me') return new Response(JSON.stringify({ user_id: 99, full_name: 'Mica' }));
+    if (url.pathname === '/api/v1/messages') {
+      anchors.push(`${url.searchParams.get('anchor')} after=${url.searchParams.get('num_after')}`);
+      return new Response(JSON.stringify({ messages: url.searchParams.get('anchor') === 'newest' ? [{ id: 4000, sender_id: 8, type: 'private', content: 'old', flags: [] }] : [{ id: 5000, sender_id: 7, type: 'private', display_recipient: [{ id: 7 }, { id: 99 }], content: 'owner speaking', flags: [] }] }));
+    }
+    return new Response(JSON.stringify({ result: 'success' }));
+  }) as unknown as typeof fetch;
+  const events = [
+    { type: 'stimulus', source: 'agent:zulip', text: 'Zulip joined 5\nYou were added to #project on Zulip.' },
+    { type: 'stimulus', source: 'agent:zulip', text: '(message note-1) hello 9007199254740991' },
+    { type: 'stimulus', source: 'agent:zulip', text: 'Zulip private 9007199254740991 and more\n{}' },
+  ] as unknown as JournalEvent[];
+  await zulipPoller({ credentials, events: () => events, send, ownerId: 7 }, (s) => got.push(s)).poll();
+  // Nothing was ever heard: listening begins at the newest message, and the owner's message after it arrives.
+  expect(anchors).toEqual(['newest after=0', '4000 after=100']);
+  expect(got).toHaveLength(1);
+  expect(got[0]!.source).toBe('owner:zulip');
+});
+
+test('where listening began, and how far the messages were taken, are set down, so that a restart passes nothing over and fetches little again', async () => {
+  let at = 1_000_000; let newest = 50; let page: unknown[] = [];
+  const anchors: string[] = []; const reached: any[] = []; const journal: JournalEvent[] = [];
+  const send = (async (url: URL) => {
+    if (url.pathname === '/api/v1/users/me') return new Response(JSON.stringify({ user_id: 99, full_name: 'Mica' }));
+    if (url.pathname === '/api/v1/messages') {
+      const anchor = url.searchParams.get('anchor')!;
+      anchors.push(anchor);
+      return new Response(JSON.stringify({ messages: anchor === 'newest' ? [{ id: newest, sender_id: 8, type: 'private', content: 'old', flags: [] }] : page }));
+    }
+    return new Response(JSON.stringify({ result: 'success' }));
+  }) as unknown as typeof fetch;
+  const start = () => zulipPoller({ credentials, events: () => journal, send, now: () => at,
+    reached: (c) => { reached.push(c); journal.push({ type: 'note', kind: ZULIP_MESSAGE_CURSOR_KIND, data: c } as JournalEvent); } }, (s) => { journal.push({ type: 'stimulus', ...s } as JournalEvent); });
+  await start().poll();
+  expect(reached).toEqual([{ site: 'https://example.test', email: 'mica@test', id: 50 }]);
+  // The body is down while someone writes; the next one begins where the last one listened from, not at the newest.
+  newest = 60;
+  page = [{ id: 55, sender_id: 8, sender_full_name: 'Bea', type: 'private', display_recipient: [{ id: 8 }, { id: 99 }], content: 'are you there?', flags: [] }];
+  const second = start();
+  await second.poll();
+  expect(anchors).toEqual(['newest', '50', '50']);
+  expect(journal.filter((e) => e.type === 'stimulus')).toHaveLength(1);
+  // The agent's own messages wake nobody, and move the place all the same: it is set down once it is five minutes old.
+  page = [{ id: 70, sender_id: 99, type: 'stream', stream_id: 3, display_recipient: 'general', subject: 't', content: 'mine', flags: [] }];
+  await second.poll();
+  expect(reached).toHaveLength(1);
+  at += 6 * 60_000; page = [];
+  await second.poll();
+  expect(reached.at(-1)).toEqual({ site: 'https://example.test', email: 'mica@test', id: 70 });
+  anchors.length = 0;
+  await start().poll();
+  expect(anchors).toEqual(['70']);
+});
+
+test('a full page is followed at once by the next', async () => {
+  const anchors: string[] = [];
+  const send = (async (url: URL) => {
+    if (url.pathname === '/api/v1/users/me') return new Response(JSON.stringify({ user_id: 99, full_name: 'Mica' }));
+    if (url.pathname === '/api/v1/messages') {
+      const anchor = Number(url.searchParams.get('anchor'));
+      anchors.push(String(anchor));
+      // The agent's own messages: nothing to wake for, three hundred and twenty of them.
+      return new Response(JSON.stringify({ messages: Array.from({ length: Math.max(0, Math.min(100, 330 - anchor)) }, (_, i) => ({ id: anchor + 1 + i, sender_id: 99, type: 'stream', stream_id: 3, subject: 't', content: 'x', flags: [] })) }));
+    }
+    return new Response(JSON.stringify({ result: 'success' }));
+  }) as unknown as typeof fetch;
+  const events = [{ type: 'stimulus', source: 'agent:zulip', text: 'Zulip private 10\n{}' }] as unknown as JournalEvent[];
+  const p = zulipPoller({ credentials, events: () => events, send }, () => {});
+  await p.poll();
+  for (let i = 0; i < 20 && anchors.length < 4; i++) await new Promise((resolve) => setTimeout(resolve, 1));
+  expect(anchors).toEqual(['10', '110', '210', '310']);
 });
