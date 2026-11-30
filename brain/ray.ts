@@ -21,8 +21,11 @@ import { join } from 'node:path';
 //
 // What is read at fixed places in a value is its 32-byte header, as include/rayforce.h of the
 // pinned build declares it: the length at byte 24, an atom's value there too. That file promises
-// no stability from one build to the next, which is why the build is pinned by its hash, and why
-// `openRay` can be told the commit it expects and refuses any other.
+// no stability from one build to the next, which is why the build is pinned by its hash. `openRay`
+// can be told the commit it expects and refuses any other, and a client refuses a server that says
+// another version or day of building than its own library does: the two halves of one archive
+// agree, and a library or a program put there by hand that does not is said so and not used
+// (brain/rayserver.ts looks for the library's very commit in the program).
 //
 // Only source text written in this repository is ever evaluated. Rayfall can end the process
 // (`exit`) and run commands (`.sys.exec`); nothing a model or a message wrote may reach `run` or
@@ -43,7 +46,7 @@ export class RayError extends Error {
 
 // Type tags of include/rayforce.h. A vector has the positive tag, an atom of the same type the negative one.
 const LIST = 0, BOOL = 1, U8 = 2, I16 = 3, I32 = 4, I64 = 5, F32 = 6, F64 = 7, DATE = 8, TIME = 9, TIMESTAMP = 10, SYM = 12, STR = 13, TIMESPAN = 16;
-const TABLE = 98, DICT = 99, LAZY = 104, NULL = 126;
+const TABLE = 98, DICT = 99, NULL = 126;
 /** Columns of a partitioned table as they lie on disk, one segment a partition, and its virtual key column. They are the library's own forms. */
 const PARTED_FROM = 32, PARTED_TO = 64;
 /** Byte offsets in a value's header: its length or an atom's value; for a slice, the vector it is a slice of; for a symbol vector, its dictionary. */
@@ -115,7 +118,6 @@ const SYMBOLS = {
   ray_pool_init_total: { args: ['u32'], returns: 'i32' },
   ray_git_commit: { args: [], returns: 'ptr' },
   ray_eval_str: { args: ['ptr'], returns: 'ptr' },
-  ray_lazy_materialize: { args: ['ptr'], returns: 'ptr' },
   ray_release: { args: ['ptr'], returns: 'void' },
   ray_err_code: { args: ['ptr'], returns: 'ptr' },
   ray_error_msg: { args: [], returns: 'ptr' },
@@ -145,6 +147,7 @@ const SYMBOLS = {
   ray_table_add_col: { args: ['ptr', 'i64', 'ptr'], returns: 'ptr' },
   ray_env_set: { args: ['i64', 'ptr'], returns: 'i32' },
   ray_poll_create: { args: [], returns: 'ptr' },
+  ray_poll_destroy: { args: ['ptr'], returns: 'void' },
   ray_runtime_set_poll: { args: ['ptr'], returns: 'void' },
 } as const;
 
@@ -163,19 +166,38 @@ export interface RayOptions {
    * back as an error of kind `io` when the server is gone.
    */
   server?: { host?: string; port: number };
+  /**
+   * How long one question to a server may take, there and back, in milliseconds, and how long one
+   * that is known to be long may (`slow`: writing a day out, embedding a portion). A call into the
+   * library holds this thread until it returns, so a server that hangs without dying would hold
+   * the agent for good: past the limit the connection is closed by the library and the question
+   * comes back as an error of kind `io`, exactly as when the server is gone.
+   */
+  timeoutMs?: number;
+  slowMs?: number;
 }
+
+/** See `RayOptions.timeoutMs`: far above what any question takes (a find at a year's journal is a tenth of a second), and short enough that a hang is noticed within a turn. */
+export const ASK_MS = 30_000;
+/** For what writes or embeds: a day of a long life written out compressed takes seconds, a portion embedded about one. */
+export const SLOW_MS = 600_000;
+
+/** What may be said of one call: that it is one of the long ones (`RayOptions.slowMs`). */
+export interface Asking { slow?: boolean }
 
 export interface Ray {
   /** Evaluates source for what it does; whatever it returns is dropped. */
-  run(source: string): void;
+  run(source: string, asking?: Asking): void;
   /** Evaluates source and gives back its result, copied out of the database. */
-  query(source: string): Value;
+  query(source: string, asking?: Asking): Value;
   /** The same for a result that is a table; anything else is an error of this side. */
-  table(source: string): Table;
+  table(source: string, asking?: Asking): Table;
   /** Makes a table of these columns and binds it to `name` in the database, for source to use. */
   bind(name: string, columns: Record<string, Column>): void;
   /** The commit the library was built from. */
   commit: string;
+  /** What the library says of its build (`.sys.build`: its version and the day it was built), as one line. */
+  build: string;
   /** How the bytes travel to the server this is the client of (`shm`, `tcp`, ...); undefined for the database inside this process. */
   transport?: string;
   /** Ends the runtime. Nothing may be called after it. */
@@ -190,6 +212,13 @@ const at = (pointer: unknown): Pointer => pointer as Pointer;
 const orNull = (pointer: unknown): Pointer | null => pointer as Pointer | null;
 
 let live = false;
+
+/** What a database says of its own build (`.sys.build`) as one line, `version 3.0.2, build-date 2026-11-14`; '' when it says nothing that can be read. */
+function buildOf(said: Value): string {
+  if (said === null || typeof said !== 'object' || !('keys' in said) || !Array.isArray(said.keys) || !Array.isArray(said.values)) return '';
+  const values = said.values as unknown[];
+  return (said.keys as unknown[]).map((key, i) => `${String(key)} ${String(values[i])}`).join(', ');
+}
 
 /**
  * Loads the library and starts its runtime. Throws when the library cannot be loaded, is another
@@ -209,12 +238,21 @@ export function openRay(options: RayOptions): Ray {
     lib.close();
     throw new Error('rayforce could not start its runtime');
   }
-  c.ray_pool_init_total(Math.max(1, Math.floor(options.cores ?? 2)));
+  // Its threads: 0 says they are there. Without them the library would make one for every processor at its first query.
+  if (c.ray_pool_init_total(Math.max(1, Math.floor(options.cores ?? 2))) !== 0) {
+    c.ray_runtime_destroy(runtime);
+    lib.close();
+    throw new Error('rayforce could not start its threads');
+  }
   live = true;
   let open = true;
   // Set once this runtime is the client of a server: see `RayOptions.server`.
   let remote = false;
   let transport: string | undefined;
+  let lost = false;
+  /** The loop for connections a client makes for its runtime: this side's to detach and destroy, before the runtime. */
+  let poll: Pointer | null = null;
+  const askMs = Math.max(1, Math.floor(options.timeoutMs ?? ASK_MS)), slowMs = Math.max(1, Math.floor(options.slowMs ?? SLOW_MS));
 
   const decoder = new TextDecoder('utf-8', { fatal: false });
   const encoder = new TextEncoder();
@@ -359,16 +397,11 @@ export function openRay(options: RayOptions): Ray {
     if (!open) throw new Error('rayforce was closed');
     if (source.includes('\0')) throw new Error('source may not hold a NUL character');
     // C reads the source up to its first NUL.
-    let value = orNull(c.ray_eval_str(encoder.encode(`${source}\0`)));
+    // What comes back is a value: a plan that has not run yet is run by `ray_eval_str` itself before it returns.
+    const value = orNull(c.ray_eval_str(encoder.encode(`${source}\0`)));
     if (value === null) throw new RayError('null', 'the database returned no value');
-    let problem = errorOf(value);
+    const problem = errorOf(value);
     if (problem !== null) fail(value, problem);
-    // A query may answer with a plan that has not run yet; this runs it, and gives any other value back as it is.
-    if (c.ray_obj_type(value) === LAZY) {
-      value = at(c.ray_lazy_materialize(value));
-      problem = errorOf(value);
-      if (problem !== null) fail(value, problem);
-    }
     try {
       return use(value);
     } finally {
@@ -387,7 +420,10 @@ export function openRay(options: RayOptions): Ray {
       throw new Error(`column ${name}: a ${column.type} column is handed over as a ${ARRAYS[column.type].name}`);
     }
     if (column.type === 'sym') {
-      const cellIds = BigInt64Array.from(column.data, intern);
+      // A symbol travels to a server as text that ends at its first NUL (the library's own form), and one that holds a NUL
+      // is then not the symbol that was sent: the table is not bound and nothing says so. No name here has one by right, so
+      // it is replaced, the same way wherever the database is, and what is stored is what is asked for.
+      const cellIds = BigInt64Array.from(column.data, (cell) => intern(cell.includes('\0') ? cell.replaceAll('\0', '\uFFFD') : cell));
       made = orNull(c.ray_vec_from_raw(SYM, rows === 0 ? null : cellIds, rows));
     } else if (column.type === 'str') {
       // All the text in one buffer, and for each cell where it starts and how long it is.
@@ -414,14 +450,21 @@ export function openRay(options: RayOptions): Ray {
   }
 
   /** Evaluates `source` where this `Ray` has its database: here, or in the server it is the client of. */
-  function ask<T>(source: string, use: (value: Pointer) => T): T {
+  function ask<T>(source: string, use: (value: Pointer) => T, asking?: Asking): T {
     if (!remote) return evaluate(source, use);
     if (source.includes('\0')) throw new Error('source may not hold a NUL character');
     // The source goes over as a value, a cell of a table made here, and is never written into the
     // statement that sends it: nothing in it can end that statement or add to it.
     bindHere(SOURCE, { s: { type: 'str', data: [source] } });
-    return evaluate(`(.ipc.send ${HANDLE} (at (at ${SOURCE} 's) 0))`, use);
+    return sent(() => evaluate(`(.ipc.send ${HANDLE} (at (at ${SOURCE} 's) 0) ${asking?.slow === true ? slowMs : askMs})`, use));
   }
+  /** Notes when the connection is lost, so that nothing more is said over it, not even that it is to be closed. */
+  function sent<T>(send: () => T): T {
+    try { return send(); } catch (err) { if (err instanceof RayError && err.code === 'io') lost = true; throw err; }
+  }
+
+  let build = '';
+  try { build = buildOf(evaluate('(.sys.build)', read)); } catch { /* a build that does not say: nothing to compare with */ }
 
   if (options.server !== undefined) {
     const host = options.server.host ?? '127.0.0.1';
@@ -434,14 +477,24 @@ export function openRay(options: RayOptions): Ray {
     }
     try {
       // A runtime made by this side has no loop for connections of its own; a client needs one.
-      c.ray_runtime_set_poll(at(c.ray_poll_create()));
+      poll = orNull(c.ray_poll_create());
+      if (poll === null) throw new Error('rayforce could not make the loop a client needs');
+      c.ray_runtime_set_poll(poll);
       evaluate(`(set ${HANDLE} (.ipc.open "${host}:${port}"))`, () => undefined);
       const landed = evaluate(`(get (.ipc.handle ${HANDLE}) 'transport)`, read);
       transport = typeof landed === 'string' ? landed : undefined;
       remote = true;
+      // The server says its version and the day it was built, as the library does of itself. Two that differ are not
+      // halves of one archive, and values are exchanged in a form each build has for itself: such a server is refused.
+      const theirs = buildOf(ask('(.sys.build)', read));
+      if (theirs !== '' && build !== '' && theirs !== build) {
+        throw new Error(`the database's server is another build (${theirs}) than the library that would be its client (${build}, commit ${built})`);
+      }
     } catch (err) {
+      if (remote) { try { evaluate(`(.ipc.close ${HANDLE})`, () => undefined); } catch { /* never opened, or gone */ } }
       open = false;
       live = false;
+      unpoll();
       c.ray_runtime_destroy(runtime);
       lib.close();
       throw err;
@@ -451,17 +504,18 @@ export function openRay(options: RayOptions): Ray {
   return {
     commit: built,
     ...(transport === undefined ? {} : { transport }),
-    run(source) {
+    build,
+    run(source, asking) {
       // What a statement leaves is not asked for, so the server is not made to send it: `(set name
       // (.db.parted.get ...))` leaves the whole table, which a server would decode and write to
       // this side only for it to be dropped here.
-      ask(remote ? `(do ${source}\n0)` : source, () => undefined);
+      ask(remote ? `(do ${source}\n0)` : source, () => undefined, asking);
     },
-    query(source) {
-      return ask(source, read);
+    query(source, asking) {
+      return ask(source, read, asking);
     },
-    table(source) {
-      const result = ask(source, read);
+    table(source, asking) {
+      const result = ask(source, read, asking);
       if (result === null || typeof result !== 'object' || !('rows' in result)) throw new RayError('type', 'the query did not return a table');
       return result;
     },
@@ -471,21 +525,33 @@ export function openRay(options: RayOptions): Ray {
       // Made here, sent as it is, bound there: `set` is called with the name and the table, and nothing is parsed.
       bindHere(OUTGOING, columns);
       try {
-        // `set` leaves the table it bound: the reply is the 0 after it, not the table sent back.
-        evaluate(`(.ipc.send ${HANDLE} (list do (list set (quote ${name}) ${OUTGOING}) 0))`, () => undefined);
+        // `set` leaves the table it bound: the reply is the 0 after it, not the table sent back. Anything else
+        // says the table was not bound there, and the next statement would read whatever the name held before.
+        const reply = sent(() => evaluate(`(.ipc.send ${HANDLE} (list do (list set (quote ${name}) ${OUTGOING}) 0) ${askMs})`, read));
+        if (reply !== 0 && reply !== 0n) throw new RayError('bind', `the server did not bind ${name}`);
       } finally {
         evaluate(`(set ${OUTGOING} null)`, () => undefined);
       }
     },
     close() {
       if (!open) return;
-      if (remote) { try { evaluate(`(.ipc.close ${HANDLE})`, () => undefined); } catch { /* the server is gone already */ } }
+      // A connection that was lost is closed already, by the library, and its other end may be a process that answers nothing.
+      if (remote && !lost) { try { evaluate(`(.ipc.close ${HANDLE})`, () => undefined); } catch { /* the server is gone already */ } }
       open = false;
       live = false;
+      unpoll();
       c.ray_runtime_destroy(runtime);
       lib.close();
     },
   };
+
+  /** Takes the loop from the runtime and ends it: the runtime only borrows it, and must not be destroyed holding it. */
+  function unpoll(): void {
+    if (poll === null) return;
+    c.ray_runtime_set_poll(null);
+    c.ray_poll_destroy(poll);
+    poll = null;
+  }
 
   function bindHere(name: string, columns: Record<string, Column>): void {
       if (!open) throw new Error('rayforce was closed');

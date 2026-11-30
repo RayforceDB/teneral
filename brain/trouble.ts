@@ -32,8 +32,12 @@ const SAYS_FAILED = /\b(failed|could not|cannot be|can not be|not seeded|not imp
 export const OVER_KIND = 'body.trouble.over.v1';
 /** The lines that say a state is over, and the troubles each ends. */
 const ENDS: { where: string; says: RegExp; was: string[] }[] = [
-  // The database is asked again, by this body or the next: nothing is read through the journal any more.
-  { where: 'memory', says: /^the database runs (in a process of its own|again)\b/, was: ['the database failed, the journal is read through', 'the database is gone, the journal is read through'] },
+  // The database is asked again, by this body or the next: nothing is read through the journal any more. Only the lines
+  // that say it answers: that its process was started says nothing yet of whether the store in it could be opened.
+  {
+    where: 'memory', says: /^the database (answers\b|runs again, and is asked\b)/,
+    was: ['the database failed, the journal is read through', 'the database is gone, the journal is read through', 'the database could not be used, the journal is read through'],
+  },
 ];
 
 /** What a line the body says ends, when it says that something is well again. */
@@ -77,6 +81,31 @@ export function teller(
     said.set(key, at);
     try { note(trouble); } catch { /* the journal could not be written: the line was still said */ }
   };
+}
+
+/**
+ * Whether a state that is said to be over was a trouble at all, by the journal's own notes: one
+ * that began, in this body or one before it, and was not said to be over since. A body says at
+ * every start that its database answers, and that ends something only when something was wrong.
+ */
+export function open(events: JournalEvent[], ended: { where: string; was: string }): boolean {
+  return troubles(events, Number.NEGATIVE_INFINITY).some((t) => t.where === ended.where && t.text.startsWith(ended.was));
+}
+
+/**
+ * What writes the notes of states that are over, for a body: only of those that were open. The
+ * notes are read where the body reads its past, which it has only once its database is open, and
+ * the first line that ends anything is said while that is still being opened: what is said to be
+ * over until then is held, and settled when `from` gives the way to read the notes.
+ */
+export function ender(write: (data: { where: string; was: string }) => void): { over: (data: { where: string; was: string }) => void; from: (read: () => JournalEvent[]) => void } {
+  let notes: (() => JournalEvent[]) | null = null;
+  const held: { where: string; was: string }[] = [];
+  const over = (data: { where: string; was: string }): void => {
+    if (notes === null) { held.push(data); return; }
+    if (open(notes(), data)) write(data);
+  };
+  return { over, from(read) { notes = read; for (const data of held.splice(0)) over(data); } };
 }
 
 /** One trouble as the owner is shown it: what failed, how often since `since`, and when first and last. */

@@ -35,6 +35,19 @@ import { reply } from './wire';
  */
 export function frameFrom(past: Past, room: number, chosen: Sizes = {}, sees = false, end?: number): Frame {
   if (past.by !== 'store' || past.ray === undefined) return narrow(frameOf(past.standingFrom(0, end), past.known()), room, chosen, sees);
+  try {
+    return framed(past, room, chosen, sees, end);
+  } catch (err) {
+    // The database went away in the middle of it (brain/past.ts says so, and reads the journal through from then on): the
+    // frame is the one the journal gives, the same request. Any other error is this function's own.
+    if (past.by === 'store' && past.ray !== undefined) throw err;
+    return narrow(frameOf(past.standingFrom(0, end), past.known()), room, chosen, sees);
+  }
+}
+
+/** `frameFrom`, asked of the database. */
+function framed(past: Past, room: number, chosen: Sizes, sees: boolean, end: number | undefined): Frame {
+  if (past.ray === undefined) throw new Error('a frame is asked of the database');
   const ray = past.ray;
   const told = past.remembered();
   // The remembered episodes with the running sum of what they count for, and what all episodes count for: sums the database keeps.

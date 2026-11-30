@@ -203,16 +203,34 @@ export function recall(index: Index, question: string, options: RecallOptions = 
   };
   /** What every term of the question would come to together: a term nothing holds is the rarest of all. */
   const whole = terms.reduce((sum, term) => sum + rarity(term), 0) || 1;
-  const hits = new Map<number, Hit>();
+  // What each document holds of each term of the question, by the term's place in it. The sums below are then taken in
+  // the question's own order whatever order the matches came in: a sum of fractions depends on its order in its last
+  // digit, and the same documents must come back in the same order from whatever keeps the terms.
+  const place = new Map(terms.map((term, i) => [term, i]));
+  const held = new Map<number, { kind: Kind; w: (number | undefined)[] }>();
   for (const m of found) {
     if (options.kinds !== undefined && !options.kinds.includes(m.kind)) continue;
-    let hit = hits.get(m.doc);
-    if (hit === undefined) hits.set(m.doc, hit = { doc: m.doc, kind: m.kind, score: 0, terms: [], cover: 0 });
-    hit.score += m.w * rarity(m.term) * (KIND_WEIGHT[m.kind] ?? KIND_WEIGHT.reply);
-    hit.terms.push(m.term);
-    hit.cover += rarity(m.term) / whole;
+    const at = place.get(m.term);
+    if (at === undefined) continue;
+    let one = held.get(m.doc);
+    if (one === undefined) held.set(m.doc, one = { kind: m.kind, w: [] });
+    one.w[at] = (one.w[at] ?? 0) + m.w;
   }
-  return [...hits.values()].sort((a, b) => b.score - a.score || b.doc - a.doc).slice(0, options.limit ?? 10);
+  const rare = terms.map(rarity);
+  const hits: Hit[] = [];
+  for (const [doc, one] of held) {
+    const hit: Hit = { doc, kind: one.kind, score: 0, terms: [], cover: 0 };
+    const weight = KIND_WEIGHT[one.kind] ?? KIND_WEIGHT.reply;
+    for (let i = 0; i < terms.length; i++) {
+      const w = one.w[i];
+      if (w === undefined) continue;
+      hit.score += w * rare[i]! * weight;
+      hit.terms.push(terms[i]!);
+      hit.cover += rare[i]! / whole;
+    }
+    hits.push(hit);
+  }
+  return hits.sort((a, b) => b.score - a.score || b.doc - a.doc).slice(0, options.limit ?? 10);
 }
 
 /** How many of the best by words and of the nearest by meaning are put together, and how gently a place in either counts. */

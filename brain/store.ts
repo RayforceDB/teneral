@@ -52,6 +52,8 @@ const TABLES = {
 } as const;
 type TableName = keyof typeof TABLES;
 const NAMES = Object.keys(TABLES) as TableName[];
+/** The order a day's tables are written in. */
+const WRITTEN: TableName[] = ['terms', 'events'];
 const BOUND = TABLES.events.bound;
 /** The names rows and a question's terms are handed over under, for one statement. */
 const BATCH = 'mem_batch';
@@ -60,8 +62,10 @@ const SAVED = '{compress: true}';
 const ASKED = 'mem_asked';
 /** Events handed over in one piece. A call into the database holds up everything else, and an event has a hundred terms, so a long journal is laid out in portions. */
 const PORTION = 1000;
-/** The most rows of terms one question brings back: the best of them, when a word is in nearly everything. */
-const MATCHES_MAX = 50_000;
+/** Bytes of the journal read in one piece when it is laid out: a journal of a year is hundreds of megabytes, and is never held whole. */
+export const READ_BYTES = 8 * 1024 * 1024;
+/** The name the kinds of notes asked for are handed over under. */
+const KINDS = 'mem_kinds';
 /** A partition's directory: a day as the database writes it. */
 const DAY_DIR = /^\d{4}\.\d{2}\.\d{2}$/;
 
@@ -78,19 +82,30 @@ export interface Line {
  * up to which the file was read as whole lines. A last line that has no end yet is being written
  * and is left for the next time. A line that is not an event (torn by a crash, or foreign) is
  * passed over, as `readEvents` passes it over.
+ *
+ * With `most`, about that many bytes are read and no more, so a long journal is read a portion at
+ * a time and never held whole: the lines that end within them, and always at least one whole line
+ * when there is one, however long it is. `end` is then where the next portion begins, and the
+ * journal is read to its end when a call gives back the `from` it was given.
  */
-export function scan(journal: string, from: number): { lines: Line[]; end: number } {
+export function scan(journal: string, from: number, most = Number.POSITIVE_INFINITY): { lines: Line[]; end: number } {
   if (!existsSync(journal)) return { lines: [], end: 0 };
   const fd = openSync(journal, 'r');
   try {
     const size = fstatSync(fd).size;
     if (from >= size) return { lines: [], end: Math.min(from, size) };
-    const bytes = Buffer.alloc(size - from);
-    let filled = 0;
-    while (filled < bytes.length) {
-      const n = readSync(fd, bytes, filled, bytes.length - filled, from + filled);
-      if (n === 0) break;
-      filled += n;
+    let bytes: Buffer;
+    let filled: number;
+    for (let want = Math.min(size - from, Math.max(1, most)); ; want = Math.min(size - from, want * 2)) {
+      bytes = Buffer.alloc(want);
+      filled = 0;
+      while (filled < bytes.length) {
+        const n = readSync(fd, bytes, filled, bytes.length - filled, from + filled);
+        if (n === 0) break;
+        filled += n;
+      }
+      // A portion that ends inside its first line holds no line: more is read until it holds one, or the file ends.
+      if (want >= size - from || filled < want || bytes.subarray(0, filled).includes(0x0a)) break;
     }
     const lines: Line[] = [];
     let at = 0;
@@ -218,7 +233,7 @@ function quoted(path: string): string {
  * when it cannot be read or reaches past the journal. On return it holds every whole line the
  * journal has.
  */
-export function openStore(ray: Ray, journal: string, dir = storeDir(journal), projections: Projection[] = []): Store {
+export function openStore(ray: Ray, journal: string, dir = storeDir(journal), projections: Projection[] = [], now: () => number = Date.now): Store {
   const root = quoted(dir);
   const symbols = quoted(join(dir, '.sym'));
   const partition = (day: number, table: TableName): string => quoted(join(dir, dayName(day), table));
@@ -230,15 +245,21 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
   let rows = 0;
   /** How many of the events say something, and so have terms: the number of documents recall counts with. */
   let documents = 0;
+  /** The time of the event laid out last, as the database counts it: what an event with no time of its own is given. */
+  let lastNs = 0n;
+  /** The latest day an event may claim: tomorrow, by this machine's clock. See `stamp`. */
+  const ahead = (): number => toRayDay(new Date(now()).toISOString()) + 1;
   const dirty = new Set<number>();
   let currentCache: { notes: number; offsets: Set<number> } | null = null;
+  /** The rows last fetched for a question's terms, and how many events were laid out then. */
+  let matched: { key: string; rows: number; out: Match[] } | null = null;
   const noted = (kinds: readonly string[]): JournalEvent[] => {
     if (!mounted || kinds.length === 0) return [];
-    return eventsOf(ray.table(`(select {from: ${BOUND} where: ${ofKinds(kinds)} asc: off line: line})`));
+    return eventsOf(ray.table(`(select {from: ${BOUND} where: ${ofKinds(ray, kinds)} asc: off line: line})`));
   };
   const notedAt = (kinds: readonly string[]): { event: JournalEvent; seq: number }[] => {
     if (!mounted || kinds.length === 0) return [];
-    const t = ray.table(`(select {from: ${BOUND} where: ${ofKinds(kinds)} asc: seq seq: seq line: line})`);
+    const t = ray.table(`(select {from: ${BOUND} where: ${ofKinds(ray, kinds)} asc: seq seq: seq line: line})`);
     const seqs = t.columns.seq as BigInt64Array | undefined ?? new BigInt64Array(0);
     const out: { event: JournalEvent; seq: number }[] = [];
     (t.columns.line as string[] | undefined ?? []).forEach((cell, i) => {
@@ -248,7 +269,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
   };
   const notedCount = (kinds: readonly string[]): number => {
     if (!mounted || kinds.length === 0) return 0;
-    const n = ray.query(`(count (select {from: ${BOUND} where: ${ofKinds(kinds)} off: off}))`);
+    const n = ray.query(`(count (select {from: ${BOUND} where: ${ofKinds(ray, kinds)} off: off}))`);
     return typeof n === 'bigint' || typeof n === 'number' ? Number(n) : 0;
   };
 
@@ -264,8 +285,9 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
       documents = 0;
       return;
     }
-    const t = ray.table(`(select {from: ${BOUND} m: (max next) d: (max date) s: (sum said)})`);
+    const t = ray.table(`(select {from: ${BOUND} m: (max next) d: (max date) s: (sum said) t: (max ts)})`);
     reached = Number((t.columns.m as BigInt64Array)[0]);
+    lastNs = (t.columns.t as BigInt64Array | undefined)?.[0] ?? 0n;
     documents = Number((t.columns.s as BigInt64Array)[0]);
     lastDay = (t.columns.d as Int32Array)[0]!;
   };
@@ -273,11 +295,27 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
 
   /** The store as it lies on disk, or the reason it has to be built again. */
   const load = (): string | null => {
+    // A day is written terms first and events after (`persistDays`), and how far the store reaches is read from the
+    // events. A body that was killed between the two left terms of events the table does not have: a whole day of them
+    // is removed here, and those in the latest day below, so that the events are laid out again with their terms and no
+    // term is there twice. The other way round, events without their terms, nothing could tell, and they would never be found.
+    for (const day of days()) if (!existsSync(join(dir, day, 'events'))) rmSync(join(dir, day), { recursive: true, force: true });
     const found = days();
     if (found.length === 0) return null;
     try {
       mount();
       measure();
+      const ahead = Number(ray.query(`(count (select {from: ${TABLES.terms.bound} where: (>= doc ${reached}) doc: doc}))`));
+      if (ahead > 0) {
+        const { bound, columns } = TABLES.terms;
+        const day = toRayDay(`${found.at(-1)!.replaceAll('.', '-')}T00:00:00Z`);
+        ray.run(
+          `(.db.splayed.set ${partition(day, 'terms')} (select {from: ${bound} where: (and (== date ${dayName(day)}) (< doc ${reached})) ${columns.map((c) => `${c}: ${c}`).join(' ')}}) ${symbols} ${SAVED})`,
+          { slow: true },
+        );
+        mount();
+        if (Number(ray.query(`(count (select {from: ${bound} where: (>= doc ${reached}) doc: doc}))`)) > 0) return 'its terms reach past its events';
+      }
     } catch (err) {
       return `it could not be read (${err instanceof Error ? err.message : String(err)})`;
     }
@@ -374,7 +412,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
   };
   // What was taken back before now: every such note, in order, so that the stretches are known before anything is made from the events.
   if (mounted && projections.some((projection) => projection.standing === true)) {
-    const t = ray.table(`(select {from: ${BOUND} where: ${ofKinds([BACK_KIND])} asc: seq seq: seq line: line})`);
+    const t = ray.table(`(select {from: ${BOUND} where: ${ofKinds(ray, [BACK_KIND])} asc: seq seq: seq line: line})`);
     const seqs = t.columns.seq as BigInt64Array | undefined ?? new BigInt64Array(0);
     eventsOf(t).forEach((e, i) => { takenBack(e, Number(seqs[i])); });
   }
@@ -409,10 +447,12 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
   function persistDays(): void {
     if (!mounted || dirty.size === 0) return;
     for (const day of [...dirty].sort((a, b) => a - b)) {
-      for (const name of NAMES) {
+      // The terms before the events they are of: see `load` for what a body killed between the two leaves, and why in this order.
+      for (const name of WRITTEN) {
         const { bound, columns } = TABLES[name];
         ray.run(
           `(.db.splayed.set ${partition(day, name)} (select {from: ${bound} where: (== date ${dayName(day)}) ${columns.map((c) => `${c}: ${c}`).join(" ")}}) ${symbols} ${SAVED})`,
+          { slow: true },
         );
       }
     }
@@ -432,34 +472,47 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
   function writeDerived(): void {
     bindChanged();
     for (const projection of unwritten) {
+      // The mark says up to which event the tables were made, and the tables and the mark cannot be written in one
+      // step. So the mark goes first: tables without a mark are made again from the first event, while tables that
+      // are ahead of an older mark would be given the events between the two a second time.
+      rmSync(join(dir, '.derived', projection.name, 'mark'), { recursive: true, force: true });
       for (const [table, columns] of Object.entries(projection.tables())) {
         // A table that is as it was last written is not written again: most of what is made from the events changes rarely.
         const name = boundAs(projection.name, table);
         if (writtenFrom.get(name) === columns) continue;
-        ray.run(`(.db.splayed.set ${derived(projection, table)} ${name} ${symbols})`);
+        ray.run(`(.db.splayed.set ${derived(projection, table)} ${name} ${symbols})`, { slow: true });
         writtenFrom.set(name, columns);
       }
       ray.bind(BATCH, { version: { type: 'i64', data: BigInt64Array.from([BigInt(projection.version)]) }, seq: { type: 'i64', data: BigInt64Array.from([BigInt(rows)]) } });
-      ray.run(`(.db.splayed.set ${derived(projection, 'mark')} ${BATCH} ${symbols})`);
+      ray.run(`(.db.splayed.set ${derived(projection, 'mark')} ${BATCH} ${symbols})`, { slow: true });
     }
     unbound.clear();
     unwritten.clear();
   }
 
+  /** Lays out what the journal has gained, read a portion at a time: a journal laid out from its beginning is never held whole. */
   function sync(): number {
-    const { lines } = scan(journal, reached);
-    if (lines.length === 0) return 0;
+    let laid = 0;
+    for (let cursor = reached; ;) {
+      const { lines, end } = scan(journal, cursor, READ_BYTES);
+      if (lines.length > 0) laid += layOut(lines);
+      // Nothing more that is a whole line: the journal's end, or a line still being written.
+      if (end <= cursor) return laid;
+      cursor = end;
+    }
+  }
+
+  function layOut(lines: Line[]): number {
     let last = Number.isFinite(lastDay) ? lastDay : Number.NEGATIVE_INFINITY;
-    let lastNs = 0n;
     for (let from = 0; from < lines.length;) {
       // One day at a time, and never an earlier day than the one before: the past is closed (see `.db.parted.*`),
       // and an event that claims an earlier time than the line before it is laid out with that line's day.
-      const stamped = stamp(lines[from]!.event, lastNs);
+      const stamped = stamp(lines[from]!.event, lastNs, ahead());
       const day = Math.max(last, stamped.day);
       let to = from;
       const batch: { line: Line; ns: bigint }[] = [];
       while (to < lines.length && batch.length < PORTION) {
-        const next = stamp(lines[to]!.event, lastNs);
+        const next = stamp(lines[to]!.event, lastNs, ahead());
         if (Math.max(last, next.day) !== day) break;
         lastNs = next.ns;
         batch.push({ line: lines[to]!, ns: next.ns });
@@ -469,9 +522,9 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
       if (!mounted) {
         // The first day there is: empty tables of the right columns are written for it, and they are what is mounted.
         const none = { events: rowsOf([], 0), terms: termsOf([]) };
-        for (const name of NAMES) {
+        for (const name of WRITTEN) {
           ray.bind(BATCH, none[name]);
-          ray.run(`(.db.splayed.set ${partition(day, name)} ${BATCH} ${symbols} ${SAVED})`);
+          ray.run(`(.db.splayed.set ${partition(day, name)} ${BATCH} ${symbols} ${SAVED})`, { slow: true });
         }
         mount();
       } else if (Number.isFinite(last) && day !== last) {
@@ -524,11 +577,17 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
       },
       matches(asked) {
         if (!mounted || asked.length === 0) return [];
+        // One question asks for the same terms several times over (its keys, its memories, everything: brain/past.ts),
+        // and the rows are the same until an event is laid out: they are fetched once.
+        const key = asked.join('\n');
+        if (matched !== null && matched.rows === rows && matched.key === key) return matched.out;
         // The terms go over as a column, never as part of the statement: they are words somebody typed.
         // Its column has a name no table here has: inside a select, a quoted name of one of the table's own columns means that column.
         ray.bind(ASKED, { asked: { type: 'sym', data: asked } });
+        // Every row of every term asked for, however many: how rare a term is, is counted from them, and a part of
+        // them would count a word that is everywhere as rare and lose the documents the rest of the rows name.
         const t = ray.table(
-          `(select {from: ${TABLES.terms.bound} where: (in term (at ${ASKED} 'asked)) desc: w take: ${MATCHES_MAX} term: term doc: doc kind: kind w: w})`,
+          `(select {from: ${TABLES.terms.bound} where: (in term (at ${ASKED} 'asked)) term: term doc: doc kind: kind w: w})`,
         );
         const term = t.columns.term as string[];
         const doc = t.columns.doc as BigInt64Array;
@@ -536,6 +595,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
         const w = t.columns.w as Float64Array;
         const out = new Array<Match>(t.rows);
         for (let i = 0; i < t.rows; i++) out[i] = { term: term[i]!, doc: Number(doc[i]), kind: kind[i] as Kind, w: w[i]! };
+        matched = { key, rows, out };
         return out;
       },
     },
@@ -626,12 +686,15 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
   };
 }
 
-/** The condition that a row is a note of one of these kinds. A note's kind is in `source`, where a stimulus has where it came from. */
-function ofKinds(kinds: readonly string[]): string {
-  for (const kind of kinds) if (!/^[a-z][a-z0-9.]*$/.test(kind)) throw new Error(`not the name of a kind of note: ${kind}`);
-  const one = (kind: string): string => `(== source '${kind})`;
-  const any = kinds.slice(1).reduce((all, kind) => `(or ${all} ${one(kind)})`, one(kinds[0]!));
-  return `(and (== type 'note) ${any})`;
+/**
+ * The condition that a row is a note of one of these kinds. A note's kind is in `source`, where a
+ * stimulus has where it came from. The kinds go over as a column and are never part of the
+ * statement, so any kind a journal may hold can be asked for (a note's kind may have `_` and `-`
+ * in it, which a name written into source may not), and none can be read as anything but a name.
+ */
+function ofKinds(ray: Ray, kinds: readonly string[]): string {
+  ray.bind(KINDS, { k: { type: 'sym', data: kinds.map((kind) => kind.slice(0, 64)) } });
+  return `(and (== type 'note) (in source (at ${KINDS} 'k)))`;
 }
 
 /** The events a table's `line` column holds, in its order. A cell that is not an event is passed over, as a line of the journal that is not one is. */
@@ -646,13 +709,18 @@ function eventsOf(table: Table): JournalEvent[] {
   return events;
 }
 
-/** The time of an event as the database counts it, and its day. A time that cannot be read is the time of the event before. */
-function stamp(e: JournalEvent, before: bigint): { ns: bigint; day: number } {
+/**
+ * The time of an event as the database counts it, and its day. A time that cannot be read is the
+ * time of the event before, and so is one that claims a day later than `latest`: the past is
+ * closed, so every later event is laid out with the latest day there is, and one event with a
+ * year too many in its time would otherwise put everything after it under that day for good.
+ */
+function stamp(e: JournalEvent, before: bigint, latest: number): { ns: bigint; day: number } {
   try {
-    return { ns: toRayNs(e.ts), day: toRayDay(e.ts) };
-  } catch {
-    return { ns: before, day: Number(before / 86_400_000_000_000n) };
-  }
+    const day = toRayDay(e.ts);
+    if (day <= latest) return { ns: toRayNs(e.ts), day };
+  } catch { /* not a time */ }
+  return { ns: before, day: Number(before / 86_400_000_000_000n) };
 }
 
 /** The event whose line begins at byte `off` of `journal`: read from there to the end of that line and no further. */
