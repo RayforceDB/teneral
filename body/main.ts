@@ -40,7 +40,7 @@ import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
 import { libraryAt } from '../brain/ray';
 import { memoryHealth, sleep, waitingOf } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
-import { mail, mailKey, MAIL_READS } from './mail';
+import { mail, mailKey, MAIL_BASELINE_KIND, MAIL_READS } from './mail';
 import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, ZULIP_MESSAGE_CURSOR_KIND, type ZulipQueueCursor, ZULIP_READS } from './zulip';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, type ToolContext } from './tools';
@@ -519,6 +519,7 @@ const sensors: Sensor[] = [
     key: () => mailKey(process.env, mailConfigPath),
     events: read(MAIL_READS),
     quiet: id => appendEvent(journal, gen, { type: 'note', kind: 'mail.quiet.v1', data: id }),
+    began: at => appendEvent(journal, gen, { type: 'note', kind: MAIL_BASELINE_KIND, data: at }),
   }),
 ];
 
