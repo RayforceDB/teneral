@@ -33,7 +33,6 @@ test('the code sent in a direct message makes that account the owner\'s, once', 
   expect(owners.any('zulip')).toBe(false);
   expect(owners.claim('zulip', dm('hello there'))).toBe(false);
   expect(owners.claim('rayboard', dm('ABCD-EFGH'))).toBe(false);
-  expect(owners.claim('zulip', dm('ABCD-EFGH', '42', { kind: 'channel' }))).toBe(false);
   expect(owners.claim('zulip', dm('ABCD-EFGH', '42', { own: true }))).toBe(false);
   expect(owners.is('zulip', '42')).toBe(false);
   expect(owners.claim('zulip', dm('<p>pair abcd-efgh</p>'))).toBe(true);
@@ -119,4 +118,50 @@ test('a used code handed over again after a restart is known by its hash, which 
   expect(next.is('zulip', '99')).toBe(false);
   expect(next.claim('zulip', dm('something else', '99'))).toBe(false);
   expect(out).toHaveLength(0);
+});
+
+test('a code written where others read it is void, is not shown as talk, and pairs nobody afterwards', () => {
+  const { owners, out } = setup();
+  const lines: string[] = [];
+  const logged = new Owners({ events: [], emit: (s) => out.push(s), now: () => 1_000, log: (line) => lines.push(line) });
+  logged.offer({ service: 'zulip', code: 'ABCDEFGH', until: 60_000 });
+  // Ordinary talk in a channel is ordinary talk.
+  expect(logged.claim('zulip', dm('good luck', '77', { kind: 'channel' }))).toBe(false);
+  expect(logged.claim('zulip', dm('here it is: ABCD-EFGH, right?', '42', { kind: 'channel', mentioned: true }))).toBe(true);
+  expect(lines.at(-1)).toContain('written where others read it');
+  // Whoever read it there cannot use it, and neither can the owner: a new one is asked for.
+  expect(logged.claim('zulip', dm('ABCD-EFGH', '77'))).toBe(true);
+  expect(logged.is('zulip', '77')).toBe(false);
+  expect(logged.claim('zulip', dm('ABCD-EFGH', '42'))).toBe(true);
+  expect(logged.is('zulip', '42')).toBe(false);
+  expect(out).toHaveLength(0);
+  void owners;
+});
+
+test('what strangers write does not void a pairing the owner is about to answer', () => {
+  const { owners } = setup();
+  owners.offer({ service: 'zulip', code: 'ABCDEFGH', until: 60_000 });
+  // Five messages of a code's length from one stranger, and as many from another.
+  for (const stranger of ['77', '78']) for (let i = 0; i < 6; i++) expect(owners.claim('zulip', dm('thank you', stranger))).toBe(false);
+  expect(owners.claim('zulip', dm('ABCD-EFGH', '42'))).toBe(true);
+  expect(owners.is('zulip', '42')).toBe(true);
+});
+
+test('a pairing asked for before the body was started again still waits, kept by the hash of its code', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'owners-'));
+  const status = join(dir, 'owners.json');
+  const first = new Owners({ events: [], emit: () => {}, status, now: () => 1_000 });
+  first.offer({ service: 'zulip', code: 'ABCDEFGH', until: 60_000 });
+  const kept = readFileSync(join(dir, 'pairing.json'), 'utf8');
+  expect(kept).not.toContain('ABCD');
+  const out: Stimulus[] = [];
+  const next = new Owners({ events: [], emit: (s) => out.push(s), status, now: () => 2_000 });
+  expect(next.claim('zulip', dm('abcd efgh', '42'))).toBe(true);
+  expect(next.is('zulip', '42')).toBe(true);
+  expect(out).toHaveLength(1);
+  // Used, it waits nowhere; and one whose time is over is not taken up at a start.
+  expect(() => readFileSync(join(dir, 'pairing.json'))).toThrow();
+  first.offer({ service: 'zulip', code: 'MNPQRSTU', until: 60_000 });
+  const late = new Owners({ events: [], emit: () => {}, status, now: () => 70_000 });
+  expect(late.claim('zulip', dm('MNPQ-RSTU', '43'))).toBe(false);
 });
