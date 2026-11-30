@@ -1,5 +1,6 @@
 import type { Stimulus } from './sensors';
 import { QUIET_REPLY } from '../brain/quiet';
+import { EARLIER_TALK } from '../brain/owned';
 
 // Taking part in a chat, whatever the service. A service is an adapter: it knows how to fetch
 // what was said and how to say something (body/zulip.ts is one). What is here is what no service
@@ -330,7 +331,7 @@ export function chat(o: ChatOptions): Chat {
     // again and its context goes with it then.
     const waiting = [...talk.values()].flatMap(t => t.lines).filter(l => !held.some(h => h.id === l.id));
     const context = [...held, ...waiting].sort((x, y) => x.id - y.id);
-    const earlier = context.length === 0 ? '' : `\nEarlier subscribed-stream traffic; it did not wake the agent.${dropped > 0 ? ` ${dropped} older message${dropped === 1 ? '' : 's'} omitted.` : ''}\n${context.map(h => h.line).join('\n')}`;
+    const earlier = context.length === 0 ? '' : `\n${EARLIER_TALK}${dropped > 0 ? ` ${dropped} older message${dropped === 1 ? '' : 's'} omitted.` : ''}\n${context.map(h => h.line).join('\n')}`;
     const more = m.more === undefined ? [] : await m.more();
     // An adapter's watchdog may have yielded ownership while attachments were being fetched. The
     // stale message must neither be emitted nor clear context that its recovery still owns.

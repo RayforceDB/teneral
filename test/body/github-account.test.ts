@@ -69,3 +69,10 @@ test('GitHub is asked with the token in a header; a refusal or no answer is no l
   expect(seen).toEqual(['https://api.github.com/user Bearer good', 'https://api.github.com/user Bearer bad']);
   expect(await loginOf('good', (async () => { throw new Error('offline'); }) as unknown as typeof fetch)).toBeNull();
 });
+
+test('the token is never sent on to where a redirect points', async () => {
+  const { loginOf } = await import('../../body/github-account');
+  let how: RequestInit | undefined;
+  await loginOf('t', (async (_url: string, init?: RequestInit) => { how = init; return new Response('{"login":"mica"}'); }) as unknown as typeof fetch);
+  expect(how?.redirect).toBe('error');
+});

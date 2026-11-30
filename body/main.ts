@@ -1,6 +1,6 @@
 import { watchJournal } from "./acceptance";
 import { REFUSED_KIND, SENT_KIND, decideBudget, shares } from './adaptive-budget';
-import { github, githubRepository, githubNotificationPoller, GITHUB_CURSOR_KIND, GITHUB_NOTIFICATION_CURSOR_KIND, type GithubCursor, type GithubNotificationCursor, GITHUB_READS, GITHUB_NOTIFICATION_READS } from './github';
+import { github, githubRepository, watchedRepositories, githubNotificationPoller, GITHUB_CURSOR_KIND, GITHUB_NOTIFICATION_CURSOR_KIND, type GithubCursor, type GithubNotificationCursor, GITHUB_READS, GITHUB_NOTIFICATION_READS } from './github';
 import { rayboard, rayboardCa, rayboardOwnerId, rayboardToken, RAYBOARD_READS } from './rayboard';
 import { workspace as workspaceSensor, WORKSPACE_CURSOR_KIND, type WorkspaceCursor, WORKSPACE_READS } from './workspace';
 import { hasToken } from '../species/github';
@@ -40,9 +40,8 @@ import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
 import { libraryAt } from '../brain/ray';
 import { memoryHealth, sleep, waitingOf } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
-import { mail, mailKey, MAIL_READS } from './mail';
-import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, type ZulipQueueCursor, ZULIP_READS } from './zulip';
-import { confirmedZulipOwnerId } from '../brain/zulip-owner';
+import { mail, mailKey, MAIL_BASELINE_KIND, MAIL_READS } from './mail';
+import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, ZULIP_MESSAGE_CURSOR_KIND, type ZulipQueueCursor, ZULIP_READS } from './zulip';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type ToolContext } from './tools';
 import { scriptTool } from './script';
@@ -176,9 +175,8 @@ try {
     if (repository) upstream = { repository: githubRepository(repository), branch: species.remote.branch };
   }
 } catch { /* A missing local ref still leaves ordinary public repository sensing available. */ }
-// Public read-only repository activity. Empty disables it; no GitHub credential is read or sent.
-// A comma-separated setting preserves the old single-repository configuration.
-const githubRepositories = (process.env.TENERAL_GITHUB_REPOSITORIES?.trim() || process.env.TENERAL_GITHUB_REPOSITORY?.trim() || 'RayforceDB/rayforce,RayforceDB/teneral').split(',').map(s => s.trim()).filter(Boolean);
+// Public read-only repository activity. Set and empty, the setting turns it off; no GitHub credential is read or sent.
+const githubRepositories = watchedRepositories(process.env);
 // Who said what where, in the same database when it is at hand: made from the journal's notes at every start.
 const community = openCommunity(past.ray ?? null, noted(...communityReads()));
 const id = env('TENERAL_ID');
@@ -524,10 +522,13 @@ const sensors: Sensor[] = [
   // One sensor: the message poller, and the event queue that rings it at once for a message, an edit or a deletion and carries reactions.
   zulipLive({
     conversations: true, ambient: process.env.TENERAL_ZULIP_AMBIENT !== '0', credentials: () => zulipCredentials(zulipCredentialPath), events: read(ZULIP_READS),
-    ownerId: confirmedZulipOwnerId(ownerTyped(), zulipOwnerId), owners: ownersOn('zulip'), keepImage: keepZulipImage,
+    // Only the account the settings name is fixed here. One the owner typed or paired is asked of `owners` at each message, so that taking it back holds at once.
+    ownerId: zulipOwnerId, owners: ownersOn('zulip'), keepImage: keepZulipImage,
     who: (speakers) => whoSpeaks('zulip', speakers),
     mode: (stream) => listening('zulip', stream), heard: heardOn('zulip'), peer: peerOn('zulip'),
     entered: (stream, members) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), 'zulip', stream, members === null ? null : members.map((m) => ({ service: 'zulip', ...m }))),
+    // How far the messages were taken, for the next start: where listening began, and then the place of five minutes ago (body/zulip.ts).
+    reached: (cursor) => { appendEvent(journal, gen, { type: 'note', kind: ZULIP_MESSAGE_CURSOR_KIND, data: cursor }); },
     // Checkpointed only after delivery: a reaction is told of once across restarts.
     checkpoint: (cursor: ZulipQueueCursor) => {
       const pending = past.latest('note', ZULIP_QUEUE_CURSOR_KIND);
@@ -539,6 +540,7 @@ const sensors: Sensor[] = [
     key: () => mailKey(process.env, mailConfigPath),
     events: read(MAIL_READS),
     quiet: id => appendEvent(journal, gen, { type: 'note', kind: 'mail.quiet.v1', data: id }),
+    began: at => appendEvent(journal, gen, { type: 'note', kind: MAIL_BASELINE_KIND, data: at }),
   }),
 ];
 

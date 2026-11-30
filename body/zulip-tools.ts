@@ -192,12 +192,24 @@ export const zulipService: ChatService = {
       say: async (writing) => { await zulipRequest(workspace, 'typing', 'POST', { op: writing ? 'start' : 'stop', ...to }); },
     };
   },
+  // A mention of everyone, written as Zulip's silent mention: it reads the same and notifies nobody.
+  hush: (content) => content.replace(/@\*\*(all|everyone|channel|stream|topic)\*\*/g, '@_**$1**'),
+  async channelKey(ctx) {
+    const subscribed = (await zulipRequest(ctx.workspace, 'users/me/subscriptions')).subscriptions;
+    const ids = new Map<string, string>();
+    if (Array.isArray(subscribed)) for (const s of subscribed) if (typeof s?.name === 'string' && Number.isSafeInteger(s.stream_id)) ids.set(s.name.toLowerCase(), String(s.stream_id));
+    return (channel) => { const plain = channel.trim().replace(/^#/, '').toLowerCase(); return ids.get(plain) ?? plain; };
+  },
   knows(_ctx: ToolContext, events: JournalEvent[], user: string) {
     const id = userId(user);
     const owner = Number(process.env.TENERAL_ZULIP_OWNER_ID);
     if (Number.isSafeInteger(owner) && owner > 0 && owner === id) return true;
-    // Someone who has written to the agent: their id stands in a stimulus this service's sensor journaled.
-    return events.some((e) => e.type === 'stimulus' && (e.source === 'agent:zulip' || e.source === 'owner:zulip') && e.text.includes(`"sender_id":${id},`) && /^Zulip (private|mention) /.test(e.text));
+    // Someone who has written to the agent: the message that woke it, the first one a stimulus of this service's
+    // sensor shows, is theirs. Whoever only stands in the talk that came along with it has not written to the agent.
+    return events.some((e) => {
+      if (e.type !== 'stimulus' || (e.source !== 'agent:zulip' && e.source !== 'owner:zulip') || !/^Zulip (private|mention) [1-9][0-9]*\n/.test(e.text)) return false;
+      try { return (JSON.parse(e.text.split('\n').slice(2).find((line) => line.startsWith('{')) ?? '') as { sender_id?: unknown } | null)?.sender_id === id; } catch { return false; }
+    });
   },
 };
 register(zulipService);

@@ -111,6 +111,9 @@ export function clockTick(now: number, at: number | undefined, mayTick: () => bo
   return { source: 'clock', text: `${clockText(new Date(now))} ${todo}` };
 }
 
+/** What the body's own sensors are called in the sources they journal under (`agent:<name>`): no message from the inbox arrives under one of these. */
+const SENSOR_NAMES = new Set(['zulip', 'zulip-reaction', 'rayboard', 'email', 'github', 'workspace']);
+
 /** Messages other agents and programs dropped into this agent's inbox directory. */
 export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: string): Sensor {
   return (emit) => {
@@ -139,7 +142,9 @@ export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: st
       const label = name ?? e.from;
       const identity = peersFile === undefined ? '' : name !== undefined ? `, from ${e.from}` : ', from unknown sender';
       // Journal first, archive second: a crash in between repeats the message rather than losing it.
-      emit({ source: `agent:${label}`, text: `(message ${e.id}${identity}${reply}) ${e.text}` });
+      // A sender that calls itself what a sensor of this body is called does not get that sensor's source: each of
+      // those reads its own place back from what was journaled under it (body/zulip.ts, body/rayboard.ts).
+      emit({ source: `agent:${SENSOR_NAMES.has(label.toLowerCase()) ? `inbox-${label}` : label}`, text: `(message ${e.id}${identity}${reply}) ${e.text}` });
       archive(dir, arrival.file, 'seen');
     };
     // This runs in a timer, where anything thrown ends the process: a file that vanished between

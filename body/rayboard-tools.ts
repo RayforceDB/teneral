@@ -114,8 +114,14 @@ export function rayboardServiceWith(o: Reach = {}): ChatService {
       const wanted = user.replace(/^@/, '').toLowerCase();
       if ((process.env.TENERAL_RAYBOARD_OWNER_ID ?? '') === user) return true;
       // Someone who wrote to the agent there: a direct message or a mention of theirs was journaled by the sensor.
-      return events.some((e) => e.type === 'stimulus' && (e.source === 'agent:rayboard' || e.source === 'owner:rayboard') && /^Rayboard (dm|mention|notification) /.test(e.text)
-        && (e.text.includes(`"sender":"${user}"`) || e.text.toLowerCase().includes(`"text":"${wanted} in `)));
+      // The notification that woke the agent, the first one a stimulus shows: not one that came along with it as earlier talk.
+      return events.some((e) => {
+        if (e.type !== 'stimulus' || (e.source !== 'agent:rayboard' && e.source !== 'owner:rayboard') || !/^Rayboard (dm|mention|notification) [1-9][0-9]*\n/.test(e.text)) return false;
+        try {
+          const first = JSON.parse(e.text.split('\n').slice(1).find((line) => line.startsWith('{')) ?? '') as Row | null;
+          return first?.sender === user || (typeof first?.text === 'string' && first.text.toLowerCase().startsWith(`${wanted} in `));
+        } catch { return false; }
+      });
     },
     typing(stimulus) {
       const first = stimulus.split('\n', 1)[0] ?? '';

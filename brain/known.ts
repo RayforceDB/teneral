@@ -1,5 +1,5 @@
 import type { JournalEvent } from './journal';
-import { WITHDRAW_KIND, fromOwner } from './owned';
+import { WITHDRAW_KIND, fromOwner, ownWords, standsIn } from './owned';
 
 // What the agent knows and what it means to do, as they lie in the journal. Beside the memory of
 // an episode (brain/remembered.ts) there are two smaller things that outlive it.
@@ -388,15 +388,14 @@ export function agenda(held: Known, today: string): Intention[] {
 /**
  * The owner's message that holds `words`, among those that reached the agent after `idea` was set
  * down; null when there is none. It is the owner's when its source says so (`fromOwner`), by
- * whatever sensor it came. Spaces and case aside, the words must stand there as given: a yes is
- * the owner's to say, and is recorded only in the words it was said with.
+ * whatever sensor it came, and only what they wrote themselves is looked at (`ownWords`). Spaces
+ * and case aside, the words must stand there as given, as words of their own: a yes is the
+ * owner's to say, and is recorded only in the words it was said with.
  */
 export function ownerSaid(events: JournalEvent[], idea: Intention, words: string): (JournalEvent & { type: 'stimulus' }) | null {
-  const flat = (value: string): string => value.toLowerCase().replace(/\s+/g, ' ').trim();
-  const wanted = flat(words);
-  if (wanted.length < 2) return null;
   const from = events.findIndex((e) => e.id === idea.id);
   if (from === -1) return null;
-  const found = events.slice(from + 1).findLast((e) => e.type === 'stimulus' && fromOwner(e.source) && typeof e.text === 'string' && flat(e.text).includes(wanted));
+  // Only what the owner wrote themselves: a message of theirs in a chat also holds what others said (`ownWords`).
+  const found = events.slice(from + 1).findLast((e) => e.type === 'stimulus' && standsIn(ownWords(e), words));
   return (found as (JournalEvent & { type: 'stimulus' }) | undefined) ?? null;
 }

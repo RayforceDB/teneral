@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { JournalEvent } from '../brain/journal';
 import { PAIRED_SOURCE, ownerAccounts, pairedLine } from '../brain/owners';
 import type { ChatMessage } from './chat';
@@ -36,8 +36,14 @@ export function readPairing(text: string): Pairing | null {
 export const SPENT_KIND = 'owner.pairing.spent.v1';
 const hashOf = (service: string, code: string): string => createHash('sha256').update(`${service}\n${code}`).digest('hex');
 
-/** How many wrong codes one pairing bears before it is void. */
+/** How many wrong codes one sender has for one pairing; after that nothing of theirs is taken for its code. */
 const TRIES = 5;
+/**
+ * A pairing that waits, as it is kept: the hash of its code and how long the code is, never the
+ * code. So it can lie in a file beside the owner's directory and be there after the body was
+ * started again, which happens often to a body that changes itself.
+ */
+interface Waiting { hash: string; length: number; until: number; tries: Map<string, number> }
 
 export interface OwnersOptions {
   /** The journal as it stands, read when this starts. */
@@ -47,6 +53,8 @@ export interface OwnersOptions {
   settled?: Record<string, readonly string[]>;
   /** Where what is known is written for the owner's terminal to show. Nothing reads it for authority. */
   status?: string;
+  /** Where the pairings that wait are kept, by the hash of their codes, to hold across a restart. Absent: `pairing.json` beside `status`, or nowhere. */
+  pending?: string;
   /** Sets down that a code was used (a note of SPENT_KIND). Absent, a used code is only remembered while this runs. */
   note?: (data: { service: string; hash: string }) => void;
   now?: () => number;
@@ -56,7 +64,8 @@ export interface OwnersOptions {
 /** The owner's accounts, and the pairings that wait for their code. */
 export class Owners {
   private readonly paired: Map<string, Set<string>>;
-  private readonly waiting = new Map<string, Pairing & { tries: number }>();
+  private readonly waiting = new Map<string, Waiting>();
+  private readonly pending: string | undefined;
   private readonly services = new Set<string>();
   private readonly spent = new Set<string>();
   private readonly now: () => number;
@@ -69,7 +78,30 @@ export class Owners {
       if (typeof hash === 'string') this.spent.add(hash);
     }
     this.now = o.now ?? Date.now;
+    this.pending = o.pending ?? (o.status === undefined ? undefined : join(dirname(o.status), 'pairing.json'));
+    // A pairing asked for before this body started still waits for its code.
+    try {
+      if (this.pending !== undefined) for (const [service, w] of Object.entries(JSON.parse(readFileSync(this.pending, 'utf8')) as Record<string, Partial<Waiting>>)) {
+        if (/^[a-z0-9_-]{1,40}$/.test(service) && typeof w.hash === 'string' && /^[a-f0-9]{64}$/.test(w.hash) && Number.isSafeInteger(w.length) && w.length! >= 8 && w.length! <= 64 && typeof w.until === 'number' && w.until > this.now()) {
+          this.waiting.set(service, { hash: w.hash, length: w.length!, until: w.until, tries: new Map() });
+        }
+      }
+    } catch { /* none waits, or the file cannot be read: the owner asks for a new code */ }
   }
+
+  /** Keeps the pairings that wait where the next start finds them; with none, nothing is left there. */
+  private keep(): void {
+    if (this.pending === undefined) return;
+    try {
+      if (this.waiting.size === 0) { rmSync(this.pending, { force: true }); return; }
+      mkdirSync(dirname(this.pending), { recursive: true });
+      writeFileSync(`${this.pending}.tmp`, JSON.stringify(Object.fromEntries([...this.waiting].map(([service, w]) => [service, { hash: w.hash, length: w.length, until: w.until }]))), { mode: 0o600 });
+      renameSync(`${this.pending}.tmp`, this.pending);
+    } catch (err) {
+      this.o.log?.(`[owner] could not write ${this.pending}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  private drop(service: string): void { this.waiting.delete(service); this.keep(); }
 
   /** A service whose chat is listened to: the owner's terminal lists it though it has no account yet. */
   serves(service: string): void {
@@ -92,7 +124,8 @@ export class Owners {
   /** The owner asked, in their terminal, for an account of a service to be paired. */
   offer(p: Pairing): void {
     if (p.until <= this.now()) return;
-    this.waiting.set(p.service, { ...p, tries: 0 });
+    this.waiting.set(p.service, { hash: hashOf(p.service, p.code), length: p.code.length, until: p.until, tries: new Map() });
+    this.keep();
     this.o.log?.(`[owner] waiting for the pairing code in a direct message on ${p.service}`);
   }
 
@@ -110,24 +143,41 @@ export class Owners {
    * message from someone else can be one; a wrong code that looks like one counts against the pairing.
    */
   claim(service: string, m: ChatMessage): boolean {
-    if (m.own || m.kind !== 'direct' || m.sender === undefined) return false;
+    if (m.own || m.sender === undefined) return false;
     const said = bare(m.body ?? m.text).replace(/^PAIR(?=.{8,}$)/, '');
+    const hash = said.length >= 8 && said.length <= 64 ? hashOf(service, said) : '';
     // A code already used, handed over once more: still not talk, and it pairs nobody.
-    if (said.length >= 8 && said.length <= 64 && this.spent.has(hashOf(service, said))) return true;
+    if (m.kind === 'direct' && hash !== '' && this.spent.has(hash)) return true;
     const p = this.waiting.get(service);
     if (p === undefined) return false;
-    if (p.until <= this.now()) { this.waiting.delete(service); return false; }
-    if (said !== p.code) {
+    if (p.until <= this.now()) { this.drop(service); return false; }
+    if (m.kind !== 'direct') {
+      // The code written where others read is no longer a secret between the owner and their terminal: whoever read it
+      // could send it. That pairing is void, and the message is not shown as talk, for it holds the code.
+      const whole = bare(m.body ?? m.text);
+      let shown = false;
+      for (let at = 0; !shown && at + p.length <= whole.length && at < 4000; at++) shown = hashOf(service, whole.slice(at, at + p.length)) === p.hash;
+      if (!shown) return false;
+      this.drop(service);
+      this.spent.add(p.hash);
+      this.o.note?.({ service, hash: p.hash });
+      this.o.log?.(`[owner] the pairing code for ${service} was written where others read it, so that pairing is void: /owner ${service} gives a new one, to be sent in a direct message`);
+      return true;
+    }
+    // Someone who has had their tries is not asked again for this pairing; the owner's own code is still good.
+    const tries = p.tries.get(m.sender.id) ?? 0;
+    if (tries >= TRIES) return false;
+    if (hash !== p.hash) {
       // Only what could have been meant as a code is counted: ordinary talk is not an attempt.
-      if (said.length === p.code.length && ++p.tries >= TRIES) {
-        this.waiting.delete(service);
-        this.o.log?.(`[owner] ${TRIES} wrong codes on ${service}; that pairing is void, and /owner ${service} gives a new one`);
+      if (said.length === p.length) {
+        p.tries.set(m.sender.id, tries + 1);
+        if (tries + 1 >= TRIES) this.o.log?.(`[owner] ${TRIES} wrong codes on ${service} from ${m.sender.id}; nothing more of theirs is taken for this code`);
       }
       return false;
     }
-    this.waiting.delete(service);
-    this.spent.add(hashOf(service, p.code));
-    this.o.note?.({ service, hash: hashOf(service, p.code) });
+    this.drop(service);
+    this.spent.add(p.hash);
+    this.o.note?.({ service, hash: p.hash });
     this.paired.set(service, (this.paired.get(service) ?? new Set()).add(m.sender.id));
     this.write();
     this.o.log?.(`[owner] the ${service} account ${m.sender.id} is paired as the owner's`);
