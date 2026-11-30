@@ -4,7 +4,7 @@ import { formatList, generations } from '../back';
 import { helpRows, takes, type Command } from '../commands';
 import { formatUsage, usageReport } from '../usage';
 import { journalSize, readEvents, readEventsFrom, type JournalEvent } from '../../brain/journal';
-import { install, ownerCommand, publishing, speciesUpdate } from '../../species/offer';
+import { install, ownerCommand, publishing } from '../../species/offer';
 import { readApproval } from '../../immune/approval';
 import { interrupt, leaveWord, tell } from '../owner';
 import { pairingCommand } from '../pairing';
@@ -13,14 +13,9 @@ import { Logins } from '../login';
 import { memoryCommand } from '../memory';
 import { modelCommand } from '../model';
 import { configured } from '../../stem/configuration';
-import { health, healthBadge } from '../../brain/health';
-import { workingBadge } from '../../brain/working';
-import { known } from '../../brain/known';
 import { JOB_KIND, jobHistory, jobStatus, type JobRecord } from '../../body/jobs';
-import { standing } from '../../brain/owned';
 import * as providers from '../../brain/providers';
 import { holder, readState, type Paths } from '../../stem/supervisor';
-import { publication } from '../publication';
 import { Follower } from '../talk';
 import { EMPTY, attach, edit, insert, sent, type Edit } from './editor';
 import {
@@ -33,7 +28,8 @@ import { Inline, Lifeline, terminal, type Term } from './screen';
 import { complete, entered, offer, type Typed } from './slash';
 import { clean, type Line, type Span } from './text';
 import { SPIN_MS, glyphs, type Glyphs } from './theme';
-import { TROUBLE_KIND, troubles, type Trouble } from '../../brain/trouble';
+import { TROUBLE_KIND, type Trouble } from '../../brain/trouble';
+import { memoryApart, offersApart, surveyMemory, surveyOffers, type MemorySurvey, type OffersSurvey } from './survey';
 import { beatOf, beatWords, cacheUse, contextUse, elapsed, entryRows, gap, liveRows, shortDir, status, welcome, type BarAction, type Look, type Offered } from './view';
 
 // The talk client: `./one talk` at a terminal. The owner's lines go out through the owner channel
@@ -58,8 +54,10 @@ const INTERRUPT_MS = 5000;
 const TIP_MS = 20_000;
 /** A pulse older than this, while no turn is owed, was left behind by a body that is gone. */
 const STALE_PULSE_MS = 120_000;
-/** How often the status line works out anew how the memory stands. */
+/** How often the status line asks anew how the memory stands and what waits to go out. */
 const MEMORY_BADGE_MS = 30_000;
+/** How long what the memory's state was worked out from may stand while the journal has not grown: only the passing of time could change it then. */
+const MEMORY_STALE_MS = 5 * 60_000;
 /** How long something the owner said yes to is shown as on its way, when nothing says sooner that it arrived or failed. */
 const IN_PROGRESS_MS = 15 * 60_000;
 /** Entries still under way that the live region lays out; older ones wait unseen. */
@@ -69,8 +67,7 @@ interface MenuItem { name: string; about: string; run: string | null }
 /** A commit as the stem and the agent name it to the owner (./one approve 202b3cf6c50e): the same letters here, so that one is found by the other. */
 const SHORT = 12;
 interface Action extends BarAction { items: () => MenuItem[] }
-/** How far back troubles are shown, and how many a menu lists. */
-const TROUBLE_DAY_MS = 24 * 3_600_000;
+/** How many troubles a menu lists. */
 const TROUBLES_LISTED = 8;
 /** What a menu item that opens a trouble carries in place of a command. */
 const TROUBLE = 'trouble:';
@@ -224,6 +221,16 @@ export interface TalkScreenOptions {
   lifelineMs?: number;
   /** GitHub and gh, for `/login`. Default: the real ones. */
   github?: GithubStep;
+  /**
+   * How the status line learns what only the whole journal and git can tell (keeper/tui/survey.ts).
+   * Default: worked out here, at once, which is for a test and a small journal. The client at a
+   * terminal gives the ones that work it out in a program of their own, so that no key waits for
+   * a journal to be read; an answer that comes later is painted when it comes.
+   */
+  survey?: {
+    memory: (journal: string, now: number) => MemorySurvey | Promise<MemorySurvey>;
+    offers: (root: string, env: Record<string, string | undefined>) => OffersSurvey | Promise<OffersSurvey>;
+  };
 }
 
 /** Something asked of the helper on the owner's machine, and what to do with the answer. */
@@ -519,28 +526,74 @@ export class TalkScreen {
     return alive.supervisor && alive.body && this.standing.turn.busy && this.standing.mutation === null;
   }
 
-  /** How the agent's memory stands, for the status line, and when that was last worked out: the whole journal is read for it, so not often. */
-  private memory: { read: number; badge: string; waits: string } = { read: 0, badge: '', waits: '' };
+  /**
+   * How the agent's memory stands, for the status line: when that was last asked (`read`; 0 asks
+   * again at once), and when and from how long a journal it was last worked out. The whole journal
+   * is read for it, so not often, not while the journal is what it was, and not by this program
+   * where it can be helped (`survey`).
+   */
+  private memory: { read: number; made: number; size: number; badge: string; waits: string } = { read: 0, made: 0, size: -1, badge: '', waits: '' };
   /** What failed in the agent's own working in the last day (brain/trouble.ts), read with the memory's badge; and the newest of it the owner has looked at. */
   private troubled: Trouble[] = [];
   private troubleSeen = '';
+  /** A survey asked of another program that has not answered yet: none is asked beside it. */
+  private readonly surveying = { memory: false, offers: false };
 
   /** The memory's segments of the status line: how it stands, and how much the agent holds that waits for the owner's word. */
   private memoryBadges(now: number): [string, string] {
-    if (this.memory.read !== 0 && now - this.memory.read < MEMORY_BADGE_MS && now >= this.memory.read) return [this.memory.badge, this.memory.waits];
-    let badge = '';
-    let waits = '';
+    const m = this.memory;
+    if (this.surveying.memory || (m.read !== 0 && now - m.read < MEMORY_BADGE_MS && now >= m.read)) return [m.badge, m.waits];
+    const { journal } = this.o.paths;
+    let size = -1;
+    try { size = journalSize(journal); } catch { /* no journal */ }
+    // Nothing was written since: what was worked out stands, for a while. Only time could have changed it.
+    if (m.read !== 0 && size === m.size && now >= m.made && now - m.made < MEMORY_STALE_MS) {
+      m.read = now;
+      return [m.badge, m.waits];
+    }
+    const took = (found: MemorySurvey | null, at: number): void => {
+      if (found !== null) this.troubled = found.troubled;
+      // A journal that cannot be read says nothing of the memory.
+      this.memory = { read: at, made: at, size, badge: found?.badge ?? '', waits: found?.waits ?? '' };
+    };
+    let asked: MemorySurvey | Promise<MemorySurvey>;
     try {
-      const all = readEvents(this.o.paths.journal);
-      // First, and of everything the journal holds, not only the conversation that stands: a trouble is a record, and is shown whatever else cannot be worked out.
-      this.troubled = troubles(all, now - TROUBLE_DAY_MS);
-      const events = standing(all);
-      badge = [healthBadge(health(events, now)) || 'memory well · exam pending', workingBadge(events)].filter((part) => part !== '').join(' · ');
-      const count = known(events).intentions.filter((i) => i.waits && i.to === undefined).length;
-      waits = count === 0 ? '' : `${count} for you`;
-    } catch { /* a journal that cannot be read says nothing of the memory */ }
-    this.memory = { read: now, badge, waits };
-    return [badge, waits];
+      asked = (this.o.survey?.memory ?? surveyMemory)(journal, now);
+    } catch {
+      took(null, now);
+      return ['', ''];
+    }
+    if (!(asked instanceof Promise)) {
+      took(asked, now);
+      return [asked.badge, asked.waits];
+    }
+    this.surveying.memory = true;
+    // A trouble journaled while the answer was on its way asks again (`read` is set to 0 for it), and the answer does not undo that.
+    m.read = now;
+    void asked.then((found) => found, () => null).then((found) => {
+      this.surveying.memory = false;
+      if (this.closed) return;
+      const again = this.memory.read === 0;
+      took(found, this.now());
+      if (again) this.memory.read = 0;
+      this.dirty = true;
+      this.paint();
+    });
+    return [m.badge, m.waits];
+  }
+
+  /** What only git can tell of the lineage and its offers, as it was last told. */
+  private offers(found: OffersSurvey | null): void {
+    this.publishedCommit = found?.commit ?? null;
+    this.publishPending = found?.pending ?? false;
+    this.offersWaiting = found?.waiting ?? 0;
+    this.offersUnsent = found?.unsent ?? 0;
+    this.speciesAhead = found?.ahead ?? 0;
+  }
+
+  /** The owner had the species' update taken: that is over once it shows as a mutation, the species has nothing new, or long enough has passed. */
+  private updateOver(now: number): void {
+    if (this.mutationWaiting !== '' || this.mutationPassing !== '' || this.speciesAhead === 0 || now - this.updateTakenAt >= IN_PROGRESS_MS) this.updateTakenAt = 0;
   }
 
   /** The pulse file as it was last read, and when: it is looked at a few times a second at most. */
@@ -1353,18 +1406,24 @@ export class TalkScreen {
     const s = this.standing;
     const word = stateWord(s, this.alive());
     const now = this.now();
-    if (now - this.publishedAt >= MEMORY_BADGE_MS) {
-      const p = publication(this.o.paths, this.o.env);
+    if (now - this.publishedAt >= MEMORY_BADGE_MS && !this.surveying.offers) {
       this.publishedAt = now;
-      this.publishedCommit = p.commit;
-      this.publishPending = p.pending;
-      // Only what the owner can act on is worth a place in the status line: that a lineage is ahead of its species is its ordinary state.
-      try {
-        const standing = publishing(install(this.o.paths.root));
-        this.offersWaiting = standing.waits.length;
-        this.offersUnsent = standing.approved.length;
-      } catch { this.offersWaiting = 0; this.offersUnsent = 0; }
-      try { this.speciesAhead = speciesUpdate(install(this.o.paths.root))?.ahead ?? 0; } catch { this.speciesAhead = 0; }
+      // What git says of the lineage and its offers: asked of another program where there is one, and taken when it answers.
+      let asked: OffersSurvey | Promise<OffersSurvey> | null = null;
+      try { asked = (this.o.survey?.offers ?? surveyOffers)(this.o.paths.root, this.o.env); } catch { /* nothing known */ }
+      if (asked instanceof Promise) {
+        this.surveying.offers = true;
+        void asked.then((found) => found, () => null).then((found) => {
+          this.surveying.offers = false;
+          if (this.closed) return;
+          this.offers(found);
+          this.updateOver(this.now());
+          this.dirty = true;
+          this.paint();
+        });
+      } else {
+        this.offers(asked);
+      }
       try {
         const approval = readApproval(this.o.paths.root);
         // The owner's yes from this client lies in their directory until the stem takes it, when the agent next asks: from then on the stem's own record says it.
@@ -1376,7 +1435,8 @@ export class TalkScreen {
         this.mutationWaiting = asked !== '' && !given.includes(asked) ? asked.slice(0, 12) : '';
         this.mutationPassing = (asked !== '' && given.includes(asked) ? asked : taken).slice(0, 12);
       } catch { this.mutationWaiting = ''; this.mutationPassing = ''; }
-      if (this.mutationWaiting !== '' || this.mutationPassing !== '' || this.speciesAhead === 0 || now - this.updateTakenAt >= IN_PROGRESS_MS) this.updateTakenAt = 0;
+      // While the answer about the species is still on its way, nothing is concluded from the last one.
+      if (!this.surveying.offers) this.updateOver(now);
     }
     const active = ['waking', 'thinking', 'mutating', 'starting'].includes(word) || word.startsWith('running ');
     const spin = active ? Math.floor(now / SPIN_MS) % g.spinner.length : 0;
@@ -1495,7 +1555,7 @@ export class TalkScreen {
 export async function runTalkScreen(p: Paths, env: Record<string, string | undefined>, banner: string | null, cage: string | null = null): Promise<number> {
   const filled = { ...env };
   for (const key of ['TENERAL_MODEL', 'TENERAL_PROVIDER', 'TENERAL_HEARTBEAT_MINUTES'] as const) filled[key] ??= envLine(p.root, key);
-  const app = new TalkScreen({ term: terminal(env), paths: p, env: filled, banner, cage });
+  const app = new TalkScreen({ term: terminal(env), paths: p, env: filled, banner, cage, survey: { memory: memoryApart, offers: offersApart } });
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => app.close(0));
   const failed = (err: unknown) => {
     app.close(1);

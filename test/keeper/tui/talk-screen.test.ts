@@ -12,6 +12,7 @@ import { clockText } from '../../../body/sensors';
 import { IMAGE_MAX_BYTES } from '../../../keeper/tui/images';
 import { ENTRY_LIMIT } from '../../../keeper/tui/model';
 import { ago, lineage } from '../../../keeper/tui/talk';
+import { memoryApart, offersApart, surveyMemory, surveyOffers, type MemorySurvey, type OffersSurvey } from '../../../keeper/tui/survey';
 import { commitAll, writeFiles } from '../../helpers';
 import { gif, jpeg, png } from './pictures';
 import { A, B, C, T0, expectFrame, stage, type Stage } from './stage';
@@ -808,6 +809,77 @@ test('with four images attached, Enter on a line that is only a path still leave
   s.type('\x15and typing goes on');
   expect(typed(s).at(-1)).toBe('› and typing goes on');
 });
+
+test('how the memory stands is not read from the journal between two keys: it is asked apart, taken when it comes, and not asked again of a journal that has not grown', async () => {
+  // As the client at a terminal has it: the answer comes later, from a program of its own.
+  const asked: { journal: string; answer: (found: MemorySurvey) => void }[] = [];
+  const offers: ((found: OffersSurvey) => void)[] = [];
+  const s = stage(110, 30, {
+    survey: {
+      memory: (journal) => new Promise<MemorySurvey>((answer) => { asked.push({ journal, answer }); }),
+      offers: () => new Promise<OffersSurvey>((answer) => { offers.push(answer); }),
+    },
+  });
+  settled(s);
+  s.clock.at = 1000;
+  // Painted at once, with nothing of the memory yet, and asked once however often it is painted meanwhile.
+  expect(rows(s.live()).at(-2)).toMatch(/^ gpt-6\.1-sol  resting/);
+  expect(rows(s.live()).at(-2)).not.toContain('memory');
+  s.type('abc');
+  s.clock.at += 31_000;
+  s.frame();
+  expect(asked.length).toBe(1);
+  expect(offers.length).toBe(1);
+  expect(asked[0]!.journal).toBe(s.p.journal);
+  // The answers come: the footer and the actions say them, with no key pressed.
+  asked[0]!.answer({ badge: 'memory behind · 3 episodes wait', waits: '2 for you', troubled: [{ where: 'memory', text: 'the database failed', times: 2, first: new Date(T0).toISOString(), last: new Date(T0 + 500).toISOString() }] });
+  offers[0]!({ commit: 'abcdef012345', pending: true, waiting: 2, unsent: 0, ahead: 3 });
+  await Bun.sleep(0);
+  const live = s.term.vt.text();
+  expect(live).toContain('memory behind · 3 episodes wait');
+  expect(live).toContain('2 for you');
+  expect(live).toContain('trouble');
+  expect(live).toContain('2 waiting');
+  expect(live).toContain('3 new');
+  expect(typed(s)).toEqual(['› abc']);
+  // A trouble journaled while the client looks on is asked about at once; a survey that fails leaves what was known of the troubles.
+  s.journal(more({ type: 'note', kind: 'body.trouble.v1', data: { where: 'memory', text: 'the store could not be written' } }));
+  s.frame();
+  expect(asked.length).toBe(2);
+  asked[1]!.answer(Promise.reject(new Error('gone')) as unknown as MemorySurvey);
+  await Bun.sleep(0);
+  expect(s.term.vt.text()).toContain('trouble');
+  expect(s.app.closed).toBe(false);
+
+  // Worked out in the client itself, as a test has it: a journal that has not grown is not read again at every half minute, only when time alone may have changed what it says.
+  let reads = 0;
+  const t = stage(110, 30, { survey: { memory: (journal, now) => { reads += 1; return surveyMemory(journal, now); }, offers: surveyOffers } });
+  settled(t);
+  t.clock.at = 1000;
+  t.frame();
+  expect(reads).toBe(1);
+  for (let i = 0; i < 6; i++) { t.clock.at += 31_000; t.frame(); }
+  expect(reads).toBe(1);
+  t.journal({ type: 'stimulus', source: 'terminal', text: 'more' });
+  t.clock.at += 31_000;
+  t.frame();
+  expect(reads).toBe(2);
+  t.clock.at += 5 * 60_000;
+  t.frame();
+  expect(reads).toBe(3);
+});
+
+test('a survey made by a program of its own says what one made here says', async () => {
+  const s = stage(90, 24, { open: false });
+  settled(s);
+  s.journal(more({ type: 'note', kind: 'body.trouble.v1', data: { where: 'memory', text: 'the store could not be written' } }), 1000);
+  const now = T0 + 5000;
+  expect(await memoryApart(s.p.journal, now)).toEqual(surveyMemory(s.p.journal, now));
+  expect((await memoryApart(s.p.journal, now)).troubled.map((t) => t.where)).toEqual(['memory']);
+  expect(await offersApart(s.p.root, {})).toEqual(surveyOffers(s.p.root, {}));
+  // A journal that is not there is an answer that fails, never one that hangs.
+  expect(await memoryApart(join(s.p.root, 'nowhere', 'journal.jsonl'), now).then(() => 'answered', () => 'failed')).toBe(await Promise.resolve().then(() => surveyMemory(join(s.p.root, 'nowhere', 'journal.jsonl'), now)).then(() => 'answered', () => 'failed'));
+}, 30_000);
 
 // --- what is not to be trusted ---
 
