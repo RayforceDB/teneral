@@ -18,6 +18,17 @@ export function serverAt(organsDir: string): string {
   return join(organsDir, 'rayforce', 'rayforce');
 }
 
+/**
+ * Whether the program at `program` was built from `commit`, as the library beside it says of itself:
+ * a build holds the commit it was made from as text. A library and a program that are not of one
+ * build exchange values each in a form of its own, and nothing else tells them apart when both say
+ * the same version: this is what does. A commit nobody knows (`unknown`, or none) settles nothing.
+ */
+export function builtFrom(program: string, commit: string): boolean {
+  if (!/^[0-9a-f]{7,40}$/.test(commit)) return true;
+  try { return readFileSync(program).includes(commit); } catch { return false; }
+}
+
 /** Where the number of a body's own server process is kept, so that the next body can end one that outlived its own. */
 export function pidFile(journal: string): string {
   return join(dirname(journal), 'rayforce.pid');
@@ -62,6 +73,22 @@ function commandOf(pid: number): string {
 }
 
 /**
+ * Whether the process is dead although nobody has been told yet: ended and not collected, or gone.
+ * Where the system does not show its processes this way, nothing is known and it is taken to live.
+ */
+function dead(pid: number): boolean {
+  if (!existsSync('/proc/self/stat')) return false;
+  try {
+    // The state is the first field after the name, which is in brackets and may itself hold brackets.
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const state = stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3);
+    return state === 'Z' || state === 'X';
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Ends the server an earlier body of this journal left behind: one that was killed had no chance
  * to stop its own. Only a process that was started as this very program is ended; a number that
  * has gone to something else since is left alone.
@@ -97,16 +124,23 @@ export async function startRayServer(program: string, journal: string, o: { core
   const began = Date.now();
   process.once('exit', () => { stopped = true; try { child.kill('SIGKILL'); } catch { /* gone */ } });
   let ended = false;
+  /** Set when this side ended it while it still ran: only then is its end no news. */
   let stopped = false;
+  const how = (): string => (child.signalCode != null ? `killed by ${child.signalCode}` : `with exit code ${child.exitCode}`);
   void child.exited.then(() => {
+    const byItself = !stopped;
     ended = true;
     // Ended by nobody here: said with how it ended, since that is all there is to learn why from. A signal is the system's
     // or another process's doing (KILL is also what the tie to the parent sends); an exit code is the server's own.
-    if (!stopped) o.log?.(`[memory] the database's process failed: it ended by itself, ${child.signalCode != null ? `killed by ${child.signalCode}` : `with exit code ${child.exitCode}`}, ${Math.round((Date.now() - began) / 1000)} s after it started`);
+    if (byItself) o.log?.(`[memory] the database's process failed: it ended by itself, ${how()}, ${Math.round((Date.now() - began) / 1000)} s after it started`);
   });
   const stop = (): void => {
-    stopped = true;
-    if (!ended) { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+    if (!ended) {
+      // The one who stops it is usually a question that failed in this very instant, before this side was told that the
+      // process ended. One that is dead already was not stopped here: its end is still said, with how it came.
+      if (!dead(child.pid)) stopped = true;
+      try { child.kill('SIGKILL'); } catch { /* gone */ }
+    }
     rmSync(pidFile(journal), { force: true });
   };
   const deadline = Date.now() + (o.waitMs ?? 5_000);
@@ -119,5 +153,5 @@ export async function startRayServer(program: string, journal: string, o: { core
   mkdirSync(dirname(pidFile(journal)), { recursive: true });
   writeFileSync(pidFile(journal), `${child.pid}\n`);
   o.log?.(`[memory] the database runs in a process of its own (${child.pid}), on port ${port}`);
-  return { port, pid: child.pid, alive: () => !ended, stop };
+  return { port, pid: child.pid, alive: () => !ended && !dead(child.pid), stop };
 }
