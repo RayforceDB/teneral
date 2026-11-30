@@ -77,6 +77,8 @@ const TROUBLES_LISTED = 8;
 /** What a menu item that opens a trouble carries in place of a command. */
 const TROUBLE = 'trouble:';
 const PENDING_SHOWN = 12;
+/** Someone else's words as one row of this client's own: nothing in them that a terminal would act on, and no line break. */
+const oneRow = (text: string): string => clean(text).replace(/\s+/g, ' ').trim();
 
 const HELP = [
   'Enter sends what you typed to the agent, as its owner. Alt+Enter, or Ctrl-J, starts a new line. Up and Down walk through what you sent before. Ctrl-U, Ctrl-K and Ctrl-W delete to the start of the line, to its end, and the word before the cursor.',
@@ -664,7 +666,7 @@ export class TalkScreen {
 
   /** Something this client says itself: printed at once, whatever else is still under way. */
   private say(text: string): void {
-    this.print({ kind: 'note', text, id: 0, rev: 0 });
+    this.print({ kind: 'note', text: clean(text), id: 0, rev: 0 });
   }
 
   /** The same, unless it is what was said last: a key pressed again does not fill the scrollback. */
@@ -673,7 +675,8 @@ export class TalkScreen {
   }
 
   private page(title: string, text: string[], tools?: Extract<Entry, { kind: 'tool' }>[]): void {
-    this.print({ kind: 'page', title, text, ...(tools ? { tools } : {}), id: 0, rev: 0 });
+    // Whatever a page is made from (a note's fields, a commit's first line, a stimulus's source), it is shown as text and nothing else.
+    this.print({ kind: 'page', title: oneRow(title), text: text.flatMap((line) => clean(line).split('\n')), ...(tools ? { tools } : {}), id: 0, rev: 0 });
   }
 
   /**
@@ -881,7 +884,8 @@ export class TalkScreen {
         const action = actions[this.bar]!;
         const items = action.items();
         // The keys begin on the first thing that can be done, not on a line that only says something.
-        this.menu = { title: action.label, items, chosen: Math.max(0, items.findIndex((item) => item.run !== null)) };
+        // A menu's rows are made from what the journal and git hold: someone else's words, shown as one row of text each.
+        this.menu = { title: oneRow(action.label), items: items.map((item) => ({ ...item, name: oneRow(item.name), about: oneRow(item.about) })), chosen: Math.max(0, items.findIndex((item) => item.run !== null)) };
         return;
       }
       // Esc and Up go back to the input; so does anything typed or pasted, which then goes where it always went.
@@ -1440,7 +1444,7 @@ export class TalkScreen {
       context,
       hint,
       list,
-      bar: { actions: actions.map(({ label, note, hot, icon, tone }) => ({ label, note, hot, icon, tone })), chosen: this.bar },
+      bar: { actions: actions.map(({ label, note, hot, icon, tone }) => ({ label: oneRow(label), note: oneRow(note), hot, icon, tone })), chosen: this.bar },
       menu: this.menu === null || opened === undefined ? null
         : { title: this.menu.title, icon: opened.icon, tone: opened.tone, items: this.menu.items.map((item) => ({ name: item.name, about: item.about, ...(item.run === null ? { says: true } : {}) })), chosen: this.menu.chosen },
     }),

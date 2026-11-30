@@ -412,3 +412,17 @@ test('a region that has not reached the last row of the screen gives its rows ba
   inline.paint(lines('', 'input', ' footer'));
   expect(term.vt.text().split('\n').slice(0, 5)).toEqual(['one', '', 'input', ' footer', '']);
 });
+
+test('whatever a row is made from, nothing a terminal would act on is written with it', () => {
+  const term = fakeTerm(40, 10);
+  const inline = new Inline(term);
+  inline.start();
+  // A row that reached the screen uncleaned: the last door takes what a terminal would act on, and a line break is a blank.
+  inline.print([[{ text: 'fin\x1b]0;owned\x07ished\x1b[2J\nrow\ttab\u{202e}' }]]);
+  inline.paint([[{ text: 'li\x1b[1;1Hve', style: { bold: true } }]]);
+  expect(sequences(term.written).some((sequence) => sequence.startsWith('\x1b]') || sequence === '\x1b[2J' || sequence === '\x1b[1;1H')).toBe(false);
+  expect(term.written.join('')).not.toMatch(/[\x00-\x09\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f\u{202e}]/u);
+  expect(term.vt.text()).toContain('finished row tab');
+  expect(term.vt.text()).toContain('live');
+  inline.stop();
+});

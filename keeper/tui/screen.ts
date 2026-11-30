@@ -1,6 +1,6 @@
 import { writeSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
-import { clip, lineWidth, type Line } from './text';
+import { clean, clip, lineWidth, type Line } from './text';
 import { capsOf, sgr, type Caps } from './theme';
 
 // The terminal itself, in the two ways the owner's programs use it. `Screen` takes the alternate
@@ -43,13 +43,23 @@ const ENTER = '\x1b[?1049h\x1b[?25l\x1b[?2004h';
 /** Everything `ENTER` changed, put back. Safe to send twice. */
 const LEAVE = '\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l';
 
+/** What no row may hold: a control character, or one that reorders or hides the text beside it. */
+const UNSAFE = /[\x00-\x1f\x7f-\x9f\u{61c}\u{200e}\u{200f}\u{202a}-\u{202e}\u{2060}-\u{206f}\u{feff}\u{fff9}-\u{fffb}\u{e0000}-\u{e007f}]/u;
+/**
+ * The text of one span as it is written. Whoever lays a row out cleans what it shows; this is the
+ * last door, for a path that forgot: nothing a terminal would act on passes it, whatever the row
+ * was made from, and a line break or a tab is a blank.
+ */
+const safe = (text: string): string => (UNSAFE.test(text) ? clean(text).replace(/[\n\t]/g, ' ') : text);
+
 /** A row with its colours, cut to `max` columns. */
 function encode(row: Line, max: number, depth: Caps['depth']): string {
   const line = lineWidth(row) > max ? clip(row, max) : row;
   let text = '';
   for (const span of line) {
     const code = sgr(span.style, depth);
-    text += code === '' || span.text === '' ? span.text : `\x1b[${code}m${span.text}\x1b[0m`;
+    const words = safe(span.text);
+    text += code === '' || words === '' ? words : `\x1b[${code}m${words}\x1b[0m`;
   }
   return text;
 }

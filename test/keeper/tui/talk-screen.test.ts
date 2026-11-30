@@ -7,6 +7,7 @@ import { OWNER_REASON } from '../../../keeper/back';
 import { git } from '../../../immune/gates';
 import type { EventBody } from '../../../brain/journal';
 import { readEvents } from '../../../brain/journal';
+import { trackBackground } from '../../../body/jobs';
 import { clockText } from '../../../body/sensors';
 import { IMAGE_MAX_BYTES } from '../../../keeper/tui/images';
 import { ENTRY_LIMIT } from '../../../keeper/tui/model';
@@ -821,6 +822,62 @@ test('hostile text from the model, a tool and another agent cannot move the curs
   expect(sent).not.toContain('\x1b[2J');
   expect(s.term.written.join('')).not.toMatch(/[\x00-\x09\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f\u{202e}]/u);
   expect(s.term.written.join('')).not.toContain('owned');
+});
+
+test('hostile text in a note, a job, a stimulus\'s source reaches no menu, no page and no /usage as anything but its letters', async () => {
+  const evil = '\x1b]0;owned\x07\x1b[2J\x1b[1;1H\u{202e}';
+  const own = /^\x1b\[(\d*[ABKJ]|\d+;\d+H|[\d;]*m|\?(25|1002|1006|2004|2026)[hl])$/;
+  const foreign = (s: Stage): string[] => sequences(s.term.written).filter((sequence) => !own.test(sequence));
+  const raw = (s: Stage): string => s.term.written.join('');
+
+  // What failed in the agent's own working: its menu, and the page of one trouble.
+  const t = stage(110, 36);
+  settled(t);
+  t.frame();
+  t.clock.at += 60_000;
+  t.journal(more({ type: 'note', kind: 'body.trouble.v1', data: { where: `mem${evil}\nory`, text: `provider said ${evil}\nline2 ${evil}` } }));
+  t.clock.at += 40_000;
+  t.frame();
+  t.type('\x1b[B');
+  t.type('\r');
+  expect(t.live()).toContain('mem ory');
+  t.type('\r');
+  expect(t.all()).toContain('provider said');
+  expect(t.all()).toContain('    line2');
+  expect(foreign(t)).toEqual([]);
+  expect(raw(t)).not.toContain('owned');
+  expect(raw(t)).not.toMatch(/\u{202e}/u);
+
+  // /usage names what woke the agent: a source anyone can write into the inbox.
+  const u = stage(110, 36);
+  settled(u);
+  u.journal({ type: 'stimulus', source: `agent:mal${evil}lory`, text: 'hi' }, 0);
+  u.journal(more({ type: 'assistant', text: 'ok', toolCalls: [], usage: { input: 1000, output: 10, cached: 0 } }), 100);
+  u.clock.at = 1000;
+  u.type('/usage\r');
+  expect(u.all()).toContain('mallory');
+  expect(foreign(u)).toEqual([]);
+  expect(raw(u)).not.toContain('owned');
+
+  // A job the agent left running, by the name and the command it gave.
+  const j = stage(100, 35);
+  settled(j);
+  j.frame();
+  const p = Bun.spawn(['setsid', 'sleep', '300'], { stdout: 'ignore', stderr: 'ignore' });
+  try {
+    let job = null as ReturnType<typeof trackBackground>;
+    for (let i = 0; i < 100 && job === null; i++) { await Bun.sleep(10); job = trackBackground(j.p.journal, A, `suite${evil}`, p.pid, j.p.root, `echo ${evil} x`); }
+    expect(job).not.toBeNull();
+    j.app.tick();
+    j.type('\x1b[B');
+    j.type('\r');
+    expect(j.live()).toContain('echo x');
+    expect(foreign(j)).toEqual([]);
+    expect(raw(j)).not.toContain('owned');
+    expect(raw(j)).not.toMatch(/\u{202e}/u);
+  } finally {
+    p.kill('SIGKILL');
+  }
 });
 
 test('hostile text typed or pasted by the owner is kept out of the input box as well', () => {
