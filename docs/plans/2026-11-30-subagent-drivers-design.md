@@ -1,6 +1,6 @@
 # Subagents of other kinds: Codex, Claude Code, and whatever comes next
 
-A design, agreed with the owner on 2026-11-30. Nothing here is built yet.
+A design, agreed with the owner on 2026-11-30 and read by an individual whose body it would change; what it said is taken in below. Nothing here is built yet.
 
 ## What it is for
 
@@ -57,6 +57,8 @@ type AgentEvent =
   | { type: 'step'; kind: 'text' | 'tool'; summary: string }
   | { type: 'usage'; input: number; output: number }
   | { type: 'end'; outcome: 'answered' | 'failed' | 'limit'; text: string };
+// A stream that ends with no `end` is a turn that was cut off, and the keeper says so: the last
+// text that was read is kept and shown, and is never taken for an answer.
 ```
 
 **The keeper of workers**, one for all drivers: what `body/subagents.ts` does today, made general.
@@ -71,28 +73,46 @@ A new kind of worker is then one file with a driver and a line in `body/agents.j
 agent adds by a mutation. The subagent of today is no special case: the same queue, limits and
 count. A driver is tested on recorded streams of events, with no real program.
 
-The interface leaves out, on purpose: permissions (there are none), a terminal, and a word said to
-a worker in the middle of its turn.
+The interface leaves out, on purpose: permissions (there are none) and a terminal. A word said to a
+worker in the middle of its turn is the keeper's to deliver, and how it can depends on the kind
+(below).
 
 ## The tool
 
-`subagent`, with a field `who` that is `own` when it is not given, so that a call of today means
-what it meant.
+`subagent` as it is today, with what it has kept and three things added. Today's actions are
+`start`, `list`, `peek`, `message` and `stop`, and a reader with no hands (`hands: none`, with the
+`material` it is to read): none of these changes its meaning for a subagent of the agent's own.
 
 | Action | Arguments | What it does |
 |---|---|---|
-| `start` | `name`, `who`, `tier`, `where`, `task`, and `from` when it is a handoff | Sets a worker on a task in a copy of the repository `where` (the agent's workspace when not given). |
-| `tell` | `name`, `text`, and `tier` to change it | The next turn of the same session: a question answered, a remark, "do it again". |
-| `status` | `name`, or none for all | Who is at what, the time and tokens it took, its last lines, and the count of outcomes. |
-| `stop` | `name` | Ends the turn under way. The session and the copy stay. |
-| `close` | `name`, `outcome` (`taken`, `dropped`), `why` | Ends the work, records how it ended, removes the copy. |
+| `start` | `name`, `task`; `hands` and `material` as today; new: `who`, `tier`, `where`, `from` | Sets a worker on a task. `who` is `own` when not given, and a call of today means what it meant. `where` is the repository it works in a copy of (the agent's workspace when not given); `from` makes it a handoff. |
+| `list`, `peek` | as today | All of them, with who and at which tier; the last steps of one. |
+| `message` | `name`, `text`; new: `tier` | A line to one. See below for when it arrives. |
+| `stop` | `name` | Ends the work under way. What it changed still comes back. |
+| `close` (new) | `name`, `outcome` (`taken`, `dropped`), `why` | Ends a worker that rests, records how it ended, removes its copy. |
 
-A worker waits for a place, works, has answered (it rests; its copy and its session are whole, and
-it can be told more), and is closed. Between the last two lie as many turns as the agent wants.
+**A reader with no hands stays what it is**: no tools and no copy of any repository, only the task
+and the material. It is of the kind `own` alone. That it has nothing to act with is the point of
+it, and no program of somebody else's is a reader in that sense.
+
+**Where the kinds differ**, said outright because one tool covers both:
+
+| | `own` | `codex`, `claude` |
+|---|---|---|
+| A `message` to one that works | reaches it at its next step, as today | is kept, and is its next turn when this one ends |
+| A `message` to one that rests | there is none: it ends when it has answered | begins its next turn |
+| When it has answered | it is over; its copy is removed and its branch stands, as today | it rests, with its copy and its session, until `close` |
+| `stop` | ends it; what it changed comes back as its branch and the copy is removed, as today | ends the turn; the copy and the session stay, and it rests |
+| The body restarted, same generation | it goes on from its own journal in the copy it had, as today | the turn is lost; it rests, marked as cut off, and a `message` goes on with its session |
+| The body restarted, another generation | closed as cut off, with its last words, as today | the same as above: its program is not the body's code |
+
+A worker of another kind therefore has a life a subagent has not: it waits for a place, works, has
+answered and rests, and is closed, with as many turns between the last two as the agent wants.
 
 **What wakes the agent** is the end of a turn: an answer, a failure, a limit of the plan, a limit
 of time. One message: the name, who and at which tier, what it came to in at most 4,000
-characters, the branch, what it cost. What ended while the agent was in a turn of its own arrives
+characters, the branch with the two commits it lies between (where the copy began and where it
+stands now: the branch moves with the next turn, and a review is of one exact state), what it cost. What ended while the agent was in a turn of its own arrives
 as one message. It is a worker's word, not the owner's, and says so.
 
 - A script of the agent's cannot call `subagent`: it spends somebody's plan and starts what cannot
@@ -100,6 +120,8 @@ as one message. It is a worker's word, not the owner's, and says so.
 - A worker that has rested for more than a day unclosed stands on the agent's agenda, so that
   copies and an unfinished count do not pile up unseen.
 - Nothing of a worker's reaches anywhere by itself. The agent takes a branch with its own hands.
+- A turn whose stream was cut off before its end is `interrupted`, with what was read of it and
+  what reached the branch; it is never reported as an answer.
 
 ## What does not reach the agent
 
@@ -135,8 +157,10 @@ not closed by it: when one writes and another reviews, the writer is told what t
 **What a worker can do outside.** It has every permission, and the environment of the agent's own
 `bash`: no variable named as a key or a token, and no path to the agent's sign-ins, so the agent's
 `git` and `gh` are signed in to nothing in its hands. What is published, the agent publishes, by
-its own ways. This guards against a mistake and not against intent: a worker runs as the same
-user and can read the file that holds a token.
+its own ways. That is a guard against an accident and no guarantee: a worker runs as the same
+user and can read the file that holds a token. A worker that cannot publish at all wants a copy
+and a profile the agent's credentials cannot be reached from, which is privilege separation
+(`BACKLOG.md`) and no part of this.
 
 **Its own state**, sessions and sign-in, lies in `.teneral/auth/agents/<driver>/`. The container's
 home directory goes with the container.
@@ -178,10 +202,10 @@ Guidance in the tool's description, no more:
 Between the two the seed prefers neither. The choice rests on who is `ready`, on the count, and
 on what the agent has learned and set down as a lesson of its own.
 
-**The count.** The note `body.subagent.v1` gains: who, the tier, the repository, the turns, the
+**The count**, which comes after the first driver works and not with it. The note `body.subagent.v1` gains: who, the tier, the repository, the turns, the
 time, the tokens, and the outcome said at `close`. From these, with no model asked: for each kind
 and tier, how many were taken, sent back to be done again, dropped, and what they cost. The agent
-sees it in `status`, the owner as a row of `/usage`. What other kinds of workers cost is no part
+sees it in `list`, the owner as a row of `/usage`. What other kinds of workers cost is no part
 of the agent's own tokens of a day, since another plan pays; it is shown beside them.
 
 ## Installing and signing in
@@ -241,14 +265,23 @@ when the body dies, so does it.
 - Against the real programs by hand, after a sign-in. A pull request says what was run and what
   was not.
 
-## Order of work
+## Order of work, and whose it is
 
-1. How each program is installed and run in the image.
-2. The driver's interface and the keeper; the subagent of today moves onto the driver `own` with
-   nothing changed in what it does.
-3. The driver for Codex, then the one for Claude Code.
-4. Tiers, `tell`, `close`, the count.
-5. `./one setup agents`.
+The individual that read this takes what can only be found out in a body; the species takes what
+every individual shares.
+
+1. **The individual:** how each program is installed and run in the image: the pinned native
+   archive of Codex, and Claude Code as a package with no install script or as its native program;
+   the hash, a start, `--version`, and the flags for JSON and for going on with a session as the
+   pinned versions have them. In a throwaway directory with an empty home, nothing signed in.
+2. **The species:** the driver's interface and the keeper; the subagent of today moves onto the
+   driver `own` with nothing changed in what it does, and the tests of today hold that.
+3. **The species** writes the driver for Codex, then the one for Claude Code; **the individual**
+   tries each on the pinned versions and accepts it: a start, an answer, a turn gone on with, a
+   stop, the branch, and the two restarts apart (the same generation, another one).
+4. **The species:** tiers, `message` with a tier, `close`; then the count and the row of `/usage`.
+5. **The species:** `./one setup agents`. A sign-in by hand for one driver comes earlier, before
+   step 3's trial, since nothing can be tried on a real program without one.
 
 ## Left open
 
@@ -256,5 +289,7 @@ when the body dies, so does it.
 - Whether a session of each program can be gone on with under another model, or a change of tier
   has to be a handoff.
 - What each program prints when a plan's limit is reached, so that `limit` is told from `failed`.
+  It is taken from a real event when one happens, with what is private removed; no plan is used
+  up to see it.
 - The flags were read from the versions on the owner's machine (Claude Code 2.1.332, Codex
   0.171.0); they are to be read again from the versions a body pins.
