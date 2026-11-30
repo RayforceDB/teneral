@@ -143,3 +143,41 @@ test('a lesson is proposed with a topic and its text alone, and kept by its mark
     await expect(f.tool.run({ action: 'check', lesson: mark, outcome: 'observed' }, f.ctx)).rejects.toThrow();
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
+
+test('the lessons a turn is shown are chosen by what was said, and stay the same through its steps', () => {
+  // A lesson about the foreground, kept by a later conversation in another generation.
+  const first = ev({ type: 'stimulus', source: 'terminal', text: 'fix foreground mutation' }, at());
+  const proposed = proposal([first, ev({ type: 'assistant', text: 'done', toolCalls: [] }, at(1))]);
+  const lesson = proposed.at(-1)!;
+  const kept = [
+    ...proposed,
+    ev({ type: 'generation.promoted', commit: 'b', previous: 'a' }, at(600), 'g2'),
+    ev({ type: 'stimulus', source: 'terminal', text: 'keep it' }, at(601), 'g2'),
+    ev({ type: 'note', kind: LESSON_ACCEPT_KIND, data: { lesson: lesson.id, basedOn: 1 } }, at(602), 'g2'),
+    ev({ type: 'assistant', text: 'kept', toolCalls: [] }, at(603), 'g2'),
+    // Enough of other things since, that the word is no longer among what the agent was lately at.
+    ...Array.from({ length: 40 }, (_, i) => ev({ type: 'assistant', text: `other work ${i}`, toolCalls: [] }, at(700 + i), 'g2')),
+  ];
+  expect(lessons(kept)[0]!.accepted).toBeDefined();
+  // A turn about something else, in which a step happens to name the lesson's topic.
+  const said = ev({ type: 'stimulus', source: 'terminal', text: 'please tidy the docs directory' }, at(2000), 'g2');
+  const step = (n: number, command: string): JournalEvent[] => [
+    ev({ type: 'assistant', text: '', toolCalls: [{ id: `c${n}`, name: 'bash', args: { command } }] }, at(2000 + n), 'g2'),
+    ev({ type: 'tool.intent', callId: `c${n}`, name: 'bash', args: { command } }, at(2000 + n), 'g2'),
+    ev({ type: 'tool.result', callId: `c${n}`, ok: true, output: 'ok' }, at(2000 + n), 'g2'),
+  ];
+  const rounds = [[...kept, said], [...kept, said, ...step(1, 'ls docs')], [...kept, said, ...step(1, 'ls docs'), ...step(2, 'grep -r foreground docs')]];
+  const shown = rounds.map((events) => lessonText(events));
+  // What stands before the conversation in a request does not change from one step to the next: a provider keeps what it read.
+  expect(shown[1]).toBe(shown[0]);
+  expect(shown[2]).toBe(shown[0]);
+  expect(shown[0]).toBeNull();
+  // Said to the agent, the same word brings the lesson, and it stays while the turn goes on.
+  const asked = ev({ type: 'stimulus', source: 'terminal', text: 'now the foreground handling' }, at(2100), 'g2');
+  const next = [...rounds[2]!, ev({ type: 'assistant', text: 'tidied', toolCalls: [] }, at(2003), 'g2'), asked];
+  expect(lessonText(next)).toContain('Abort a running foreground turn');
+  expect(lessonText([...next, ...step(3, 'ls')])).toBe(lessonText(next));
+  // And what the steps before it were about still counts: the turn begins where the work stood.
+  const after = [...rounds[2]!, ev({ type: 'assistant', text: 'tidied', toolCalls: [] }, at(2003), 'g2'), ev({ type: 'stimulus', source: 'terminal', text: 'go on' }, at(2004), 'g2')];
+  expect(lessonText(after)).toContain('Abort a running foreground turn');
+});
