@@ -1116,8 +1116,15 @@ export class TalkScreen {
         return;
       }
       case '/heart':
-        // The body turns this owner line into one bounded pulse; it is not a second running turn.
-        return this.send('/heart');
+        // The body turns this owner line into one bounded pulse; it is not a second running turn, and
+        // nothing is journaled for the line itself. So it is not shown as a line on its way: nothing
+        // would ever say that it arrived, and Esc at rest would take it for a turn to interrupt.
+        try {
+          tell(this.o.paths.owner, '/heart');
+          return this.sayOnce(`Asked for one pulse of the agenda. What ${this.who} does with it shows here as it happens.`);
+        } catch (err) {
+          return this.say(`That could not be sent: ${err instanceof Error ? err.message : String(err)}`);
+        }
       case '/memory': {
         let lines: string[];
         try {

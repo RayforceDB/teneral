@@ -268,6 +268,24 @@ test('Enter on a whole name runs it as before; on part of one it runs the chosen
   expect(s.app.closed).toBe(true);
 });
 
+test('/heart is asked for and said, and leaves no line on its way: Esc at rest afterwards interrupts nothing', () => {
+  const s = stage(100, 30);
+  settled(s);
+  s.clock.at = 1000;
+  s.type(`/heart${ENTER}`);
+  expect(channel(s)).toEqual([['.txt', '/heart']]);
+  // The body takes the file and journals nothing for it.
+  for (const name of readdirSync(s.p.owner)) if (!name.startsWith('.')) unlinkSync(join(s.p.owner, name));
+  s.clock.at += 60_000;
+  expect(s.live()).not.toContain('on its way');
+  expect(flowed(s)).toContain('Asked for one pulse of the agenda.');
+  s.type('\x1b');
+  expect(channel(s)).toEqual([]);
+  s.clock.at += 6000;
+  expect(flowed(s)).toContain('is not in the middle of anything: there is nothing to interrupt.');
+  expect(flowed(s)).not.toContain('has not stopped');
+});
+
 test('every command in the table is carried out by the client; /heart alone is an owner pulse for the body', () => {
   for (const c of COMMANDS) {
     const s = stage(90, 40);
