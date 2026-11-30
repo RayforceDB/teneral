@@ -179,19 +179,24 @@ const BASH_LIMIT_MS = 120_000;
 /** How long the pipes may stay open after bash itself is gone. */
 const DRAIN_MS = 500;
 
-/** Reads a pipe whatever its size, so the writer never blocks; `into` decides what is kept. `stop` ends the reading early. */
-export function drain(pipe: ReadableStream<Uint8Array>, into: Clipped): { done: Promise<void>; stop: () => void } {
+/**
+ * Reads a pipe whatever its size, so the writer never blocks; `into` decides what is kept. `stop` ends the
+ * reading early, and closes this end: whatever writes to the pipe afterwards is killed by the write. `discard`
+ * goes on reading and keeps nothing more, for a writer that is to live: it never blocks and is never killed.
+ */
+export function drain(pipe: ReadableStream<Uint8Array>, into: Clipped): { done: Promise<void>; stop: () => void; discard: () => void } {
   const reader = pipe.getReader();
   const decoder = new TextDecoder();
+  let keeping = true;
   const done = (async () => {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      into.add(decoder.decode(value, { stream: true }));
+      if (keeping) into.add(decoder.decode(value, { stream: true }));
     }
-    into.add(decoder.decode());
+    if (keeping) into.add(decoder.decode());
   })().catch(() => {});
-  return { done, stop: () => { void reader.cancel().catch(() => {}); } };
+  return { done, stop: () => { void reader.cancel().catch(() => {}); }, discard: () => { keeping = false; } };
 }
 
 /** What a command may see of the agent's environment: all of it but the provider key. */
@@ -245,7 +250,9 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
     new Promise<boolean>((resolve) => { patience = setTimeout(() => resolve(true), DRAIN_MS); }),
   ]);
   clearTimeout(patience);
-  if (heldOpen) for (const pipe of pipes) pipe.stop();
+  // What was killed and still holds the pipes escaped the kill, and is not waited for. What was left to run is
+  // read on, with nothing kept: closing this end would kill it at the next thing it printed.
+  if (heldOpen) for (const pipe of pipes) if (timedOut || interrupted) pipe.stop(); else pipe.discard();
   const status = interrupted
     ? 'interrupted by your owner and killed, with everything it started'
     : timedOut
@@ -255,7 +262,7 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
     ? trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command)
     : null;
   const note = heldOpen && !timedOut && !interrupted
-    ? '\n[something this command started is still running and holds its output open; it was left running, and what it prints from now on is not read]'
+    ? '\n[something this command started is still running and holds its output open; it was left running, and what it prints from now on is not kept]'
     : '';
   const job = tracked !== null ? `\n[background job ${tracked.name}; you are woken when it ends, so there is no need to wait for it or to set a time to look; jobs action=stop name=${tracked.name} stops it]` : '';
   return `${status}\n${output.text()}${note}${job}`;

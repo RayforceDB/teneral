@@ -8,6 +8,7 @@ import { MAX_HOPS, archive, collect, deliver } from '../../body/envelope';
 import { git } from '../../immune/gates';
 import { readEvents } from '../../brain/journal';
 import { makeRepo, writeFiles } from '../helpers';
+import { Clipped } from '../../body/text';
 
 function tool(name: string) {
   const found = TOOLS.find((t) => t.spec.name === name);
@@ -529,4 +530,27 @@ test('send addresses a peer by the id its owner wrote down, and by its name when
   await tool('send').run({ to: 'bob', text: 'one' }, ctx);
   await tool('send').run({ to: 'carol', text: 'two' }, ctx);
   expect(collect(peerInbox).map((a) => a.envelope!.to).sort()).toEqual(['bob-7', 'carol']);
+});
+
+test('a job left running that prints after the call returned is not killed by its own output', async () => {
+  const dir = ws();
+  const out = await runBash('(sleep 1; echo tick; echo tock >&2; sleep 0.3; touch survived) & echo started', dir);
+  expect(out.startsWith('exit 0\nstarted\n')).toBe(true);
+  expect(out).toContain('still running');
+  expect(out).not.toContain('tick');
+  const until = Date.now() + 5000;
+  while (!existsSync(join(dir, 'survived')) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  expect(existsSync(join(dir, 'survived'))).toBe(true);
+});
+
+test('what is kept of a text that came in pieces is in the order it came, also where the beginning stopped short of a pair', () => {
+  const kept = new Clipped(8);
+  // Four characters of beginning: 'abc' and then a pair that would be split, so the beginning stops at three.
+  kept.add('abc😀');
+  kept.add('xy');
+  expect(kept.text()).toBe('abc😀xy');
+  const long = new Clipped(8);
+  long.add('abc😀');
+  long.add('uvwxyz');
+  expect(long.text()).toBe('abc\n[4 characters dropped here]\nwxyz');
 });

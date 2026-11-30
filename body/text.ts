@@ -11,6 +11,7 @@ export class Clipped {
   private head = '';
   private tail = '';
   private total = 0;
+  private over = false;
 
   constructor(limit: number) {
     this.half = Math.max(1, Math.floor(limit / 2));
@@ -18,8 +19,11 @@ export class Clipped {
 
   add(piece: string): void {
     this.total += piece.length;
-    let room = this.half - this.head.length;
+    // Once a piece did not fit, the beginning is over: it may have stopped one short, not to split a
+    // pair, and what comes later belongs after what already went to the end.
+    let room = this.over ? 0 : this.half - this.head.length;
     if (room > 0 && room < piece.length && isHigh(piece.charCodeAt(room - 1))) room -= 1;
+    if (room < piece.length) this.over = true;
     this.head += piece.slice(0, room);
     const rest = this.tail + piece.slice(room);
     const tail = rest.slice(-this.half);
