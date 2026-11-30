@@ -1,6 +1,6 @@
 import { IMAGES_PER_MESSAGE, type Attachment } from './images';
 import type { Key } from './keys';
-import { charWidth, width } from './text';
+import { cells, width } from './text';
 
 // The line the owner types in, as a value and a function from one key to the next value.
 // Nothing here draws; `layout` says where the text and the cursor fall for whoever does.
@@ -209,8 +209,7 @@ export function placed(text: string, cursor: number, max: number, maxRows: numbe
       row = '';
       w = 0;
     };
-    for (const ch of line) {
-      const cw = charWidth(ch.codePointAt(0)!);
+    for (const { ch, w: cw } of cells(line)) {
       if (w + cw > cols) next();
       here();
       row += ch;

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { EMPTY, attach, edit, insert, layout, placed, sent, type Edit } from '../../../keeper/tui/editor';
 import type { Attachment } from '../../../keeper/tui/images';
-import { KeyParser, type Key } from '../../../keeper/tui/keys';
+import { ESCAPE_MS, KeyParser, PASTE_IDLE_MS, PASTE_LIMIT, SEQUENCE_MS, type Key } from '../../../keeper/tui/keys';
 
 // --- what the terminal sends, read back as keys ---
 
@@ -73,6 +73,67 @@ test('a lone ESC is the Escape key once nothing follows it, and typed text after
   expect(parser.feed('\x1b[1;')).toEqual([]);
   expect(parser.flush()).toEqual([]);
   expect(parser.feed('ok')).toEqual([{ kind: 'text', text: 'ok' }]);
+});
+
+test('the rest of a sequence that comes after it was given up on is still its rest, and never typed text', () => {
+  const clock = { at: 0 };
+  const fresh = () => new KeyParser(() => clock.at);
+  // An arrow whose ESC was already taken for the Escape key: the arrow, not "[A" in the input.
+  let parser = fresh();
+  expect(parser.feed('\x1b')).toEqual([]);
+  expect(parser.patience).toBe(ESCAPE_MS);
+  expect(parser.flush()).toEqual([key('escape')]);
+  clock.at += 60;
+  expect(parser.feed('[A')).toEqual([key('up')]);
+  // A wheel report cut in two, and a word-jump: one report and one key.
+  parser = fresh();
+  expect(parser.feed('\x1b[<64;10')).toEqual([]);
+  expect(parser.patience).toBe(SEQUENCE_MS);
+  expect(parser.flush()).toEqual([]);
+  clock.at += 400;
+  expect(parser.feed(';5M')).toEqual([{ kind: 'wheel', delta: -1 }]);
+  parser = fresh();
+  parser.feed('\x1b[1;5');
+  parser.flush();
+  expect(parser.feed('D\x1b[B')).toEqual([{ kind: 'key', name: 'left', ctrl: true }, key('down')]);
+  parser = fresh();
+  parser.feed('\x1bO');
+  parser.flush();
+  expect(parser.feed('A')).toEqual([key('up')]);
+  // Too late, or not shaped like a rest, it is what the owner typed.
+  parser = fresh();
+  parser.feed('\x1b');
+  parser.flush();
+  clock.at += 1000;
+  expect(parser.feed('[A')).toEqual([{ kind: 'text', text: '[A' }]);
+  parser = fresh();
+  parser.feed('\x1b');
+  parser.flush();
+  expect(parser.feed('[a list]')).toEqual([{ kind: 'text', text: '[a list]' }]);
+  parser = fresh();
+  parser.feed('\x1b[1;');
+  parser.flush();
+  clock.at += 5000;
+  expect(parser.feed('D')).toEqual([{ kind: 'text', text: 'D' }]);
+});
+
+test('a paste whose end never comes does not hold the keys for good, and one that was cut says by how much', () => {
+  const clock = { at: 0 };
+  const parser = new KeyParser(() => clock.at);
+  expect(parser.feed('\x1b[200~abc')).toEqual([]);
+  clock.at += 500;
+  expect(parser.feed('def')).toEqual([]);
+  // Nothing more of it for a while: what came is the paste, and Ctrl-C is Ctrl-C again.
+  clock.at += PASTE_IDLE_MS + 1;
+  expect(parser.feed('\x03')).toEqual([{ kind: 'paste', text: 'abcdef' }, { kind: 'key', name: 'c', ctrl: true }]);
+  expect(parser.feed('x')).toEqual([{ kind: 'text', text: 'x' }]);
+  // A slow paste that keeps coming is one paste, however long it takes.
+  expect(parser.feed('\x1b[200~a')).toEqual([]);
+  for (let i = 0; i < 5; i++) { clock.at += PASTE_IDLE_MS - 1; expect(parser.feed('a')).toEqual([]); }
+  expect(parser.feed('\x1b[201~')).toEqual([{ kind: 'paste', text: 'aaaaaa' }]);
+  // Longer than is taken: the first of it, and how much was dropped.
+  const [long] = parser.feed(`\x1b[200~${'y'.repeat(PASTE_LIMIT)}`).concat(parser.feed(`${'z'.repeat(1234)}\x1b[201~`));
+  expect(long).toEqual({ kind: 'paste', text: 'y'.repeat(PASTE_LIMIT), cut: 1234 });
 });
 
 test('a bracketed paste comes whole, line breaks and all, even when it arrives in pieces', () => {

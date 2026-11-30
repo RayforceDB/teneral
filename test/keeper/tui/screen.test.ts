@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { KeyParser } from '../../../keeper/tui/keys';
-import { Inline, Lifeline, Screen, flowHeight, type Frame } from '../../../keeper/tui/screen';
+import { Inline, Lifeline, STALL_MS, Screen, flowHeight, writeAll, type Frame } from '../../../keeper/tui/screen';
 import type { Line } from '../../../keeper/tui/text';
 import { fakeTerm, sequences } from './vt';
 
@@ -297,17 +297,14 @@ test('returning to live emits rows received while anchored exactly once, without
 
   expect(inline.page(1)).toBe(true);
   inline.paint(live);
-  const written = term.written.join('');
-  expect(written).toContain('while anchored\x1b[K\r\n');
-  expect((written.match(/while anchored\x1b\[K\r\n/g) ?? []).length).toBe(1);
-  expect((written.match(/row14\x1b\[K\r\n/g) ?? []).length).toBe(1);
+  // The row the screen no longer has room for leaves by its top, once; nothing that was in the scrollback is sent there again.
+  expect(term.vt.scrollback.map((row) => row.trimEnd())).toEqual(Array.from({ length: 15 }, (_, i) => `row${i}`));
   expect(term.vt.text()).toBe('row15\nrow16\nrow17\nrow18\nrow19\nwhile anchored\nlive1\nlive2');
   expect(term.vt.all().split('\n').filter((row) => row === 'while anchored')).toHaveLength(1);
 
   inline.page(-1);
   inline.paint(live);
   inline.stop();
-  expect((term.written.join('').match(/while anchored\x1b\[K\r\n/g) ?? []).length).toBe(1);
   expect(term.vt.all().split('\n')).toEqual([...Array.from({ length: 20 }, (_, i) => `row${i}`), 'while anchored']);
 });
 
@@ -323,8 +320,8 @@ test('following output from an old page uses the same native transcript transiti
   inline.print(lines('while anchored'));
   inline.follow();
   inline.paint(live);
-  expect((term.written.join('').match(/while anchored\x1b\[K\r\n/g) ?? []).length).toBe(1);
-  expect((term.written.join('').match(/row14\x1b\[K\r\n/g) ?? []).length).toBe(1);
+  expect(term.vt.scrollback.map((row) => row.trimEnd())).toEqual(Array.from({ length: 15 }, (_, i) => `row${i}`));
+  expect(term.vt.text()).toBe('row15\nrow16\nrow17\nrow18\nrow19\nwhile anchored\nlive1\nlive2');
   inline.stop();
   expect(term.vt.all().split('\n')).toEqual([...Array.from({ length: 20 }, (_, i) => `row${i}`), 'while anchored']);
 });
@@ -411,4 +408,229 @@ test('a region that has not reached the last row of the screen gives its rows ba
   inline.paint(lines('', 'input', '/a', '/b', '/c'));
   inline.paint(lines('', 'input', ' footer'));
   expect(term.vt.text().split('\n').slice(0, 5)).toEqual(['one', '', 'input', ' footer', '']);
+});
+
+test('whatever a row is made from, nothing a terminal would act on is written with it', () => {
+  const term = fakeTerm(40, 10);
+  const inline = new Inline(term);
+  inline.start();
+  // A row that reached the screen uncleaned: the last door takes what a terminal would act on, and a line break is a blank.
+  inline.print([[{ text: 'fin\x1b]0;owned\x07ished\x1b[2J\nrow\ttab\u{202e}' }]]);
+  inline.paint([[{ text: 'li\x1b[1;1Hve', style: { bold: true } }]]);
+  expect(sequences(term.written).some((sequence) => sequence.startsWith('\x1b]') || sequence === '\x1b[2J' || sequence === '\x1b[1;1H')).toBe(false);
+  expect(term.written.join('')).not.toMatch(/[\x00-\x09\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f\u{202e}]/u);
+  expect(term.vt.text()).toContain('finished row tab');
+  expect(term.vt.text()).toContain('live');
+  inline.stop();
+});
+
+// --- the scrollback holds every finished row once ---
+
+const numbered = (from: number, to: number): string[] => Array.from({ length: to - from }, (_, i) => `row${from + i}.`);
+const region = (height: number): Line[] => lines(...Array.from({ length: height }, (_, i) => `~live${i}`));
+/** The finished rows a terminal holds, scrollback and screen together, in order. */
+const held = (all: string): string[] => all.match(/row\d+\./g) ?? [];
+
+test('the live region grows or shrinks while the owner reads an older page: back at the newest, no finished row is lost and none stands twice', () => {
+  for (const [before, during] of [[3, 6], [6, 3], [3, 3], [2, 9], [9, 2]] as const) {
+    const term = fakeTerm(30, 12);
+    const inline = new Inline(term);
+    inline.start();
+    const printed = numbered(0, 40);
+    inline.print(lines(...printed));
+    inline.paint(region(before), true);
+    expect(inline.page(-1)).toBe(true);
+    inline.paint(region(before), true);
+    // The agent starts working, or ends: the region is another height, and rows are finished meanwhile.
+    inline.paint(region(during), true);
+    for (let i = 40; i < 43; i++) {
+      printed.push(`row${i}.`);
+      inline.print(lines(`row${i}.`));
+      inline.paint(region(during), true);
+    }
+    for (let i = 0; i < 6; i++) { inline.page(1); inline.paint(region(during), true); }
+    // On the screen: the newest rows, down to the region on its last rows (a region that lost rows is held by a blank row or two at its top).
+    const screen = term.vt.text().split('\n');
+    const above = screen.filter((row) => row.startsWith('row'));
+    expect(screen.slice(-during)).toEqual(Array.from({ length: during }, (_, i) => `~live${i}`));
+    expect(above.length).toBeGreaterThanOrEqual(12 - during - 2);
+    expect(above).toEqual(printed.slice(-above.length));
+    expect(screen.slice(0, above.length)).toEqual(above);
+    inline.stop();
+    expect(held(term.vt.all())).toEqual(printed);
+  }
+});
+
+test('a conversation shorter than the screen is not paged: what stood on the screen before the client is not written over', () => {
+  const term = fakeTerm(40, 16);
+  term.write('$ ls\r\nREADME.md  one  keeper\r\n$ git status\r\nnothing to commit\r\n$ ./one talk\r\n');
+  const inline = new Inline(term);
+  inline.start();
+  inline.print(lines(...numbered(0, 4)));
+  inline.paint(region(3), true);
+  const before = term.vt.text();
+  expect(before).toContain('$ git status\nnothing to commit\n$ ./one talk\nrow0.');
+  // One notch of the wheel, a page up: there is nothing above to go to, and nothing is drawn.
+  expect(inline.page(-1, true)).toBe(false);
+  inline.paint(region(3), true);
+  expect(inline.page(-1)).toBe(false);
+  inline.paint(region(3), true);
+  expect(term.vt.text()).toBe(before);
+  inline.print(lines('row4.'));
+  inline.paint(region(3), true);
+  inline.stop();
+  expect(term.vt.all()).toBe('$ ls\nREADME.md  one  keeper\n$ git status\nnothing to commit\n$ ./one talk\nrow0.\nrow1.\nrow2.\nrow3.\nrow4.');
+});
+
+test('a list opened and closed on a full screen, then leaving: the rows that came back over the region do not stand twice in the scrollback', () => {
+  const term = fakeTerm(30, 12);
+  const inline = new Inline(term);
+  inline.start();
+  const printed = numbered(0, 40);
+  inline.print(lines(...printed));
+  inline.paint(region(3), true);
+  inline.paint(region(9));
+  inline.paint(region(3), true);
+  // The conversation came down to the region: the screen is full again, with rows the scrollback already has.
+  expect(term.vt.text().split('\n')).toEqual([...printed.slice(-9), '~live0', '~live1', '~live2']);
+  inline.print(lines('You left.'));
+  inline.stop();
+  expect(held(term.vt.all())).toEqual(printed);
+  expect(term.vt.all().split('\n')).toEqual([...printed, 'You left.']);
+  expect(term.vt.cursorVisible).toBe(true);
+  expect(term.vt.modes.size).toBe(0);
+});
+
+test('a region that lost rows where the conversation is too short to come down to it keeps count of what has scrolled away', () => {
+  // Everything said fits on the screen with room to spare: the region ends above the last row, and the next rows take that room before anything scrolls.
+  const term = fakeTerm(36, 33);
+  const inline = new Inline(term);
+  inline.start();
+  const printed = numbered(0, 26);
+  inline.print(lines(...printed));
+  inline.paint(region(8), true);
+  inline.paint(region(12));
+  inline.paint(region(1), true);
+  for (let i = 26; i < 70; i++) {
+    printed.push(`row${i}.`);
+    inline.print(lines(`row${i}.`));
+    inline.paint(region(i % 5 === 0 ? 7 : 2), i % 2 === 0);
+    const off = term.vt.scrollback.map((row) => row.trimEnd()).filter((row) => /^row\d+\.$/.test(row));
+    expect(off).toEqual(printed.slice(0, off.length));
+  }
+  inline.stop();
+  expect(held(term.vt.all())).toEqual(printed);
+});
+
+test('whatever is printed, painted, paged and followed, in any order: after leaving, the terminal holds every finished row once, in order, and nothing of the region', () => {
+  const failures: string[] = [];
+  for (const paging of [false, true]) {
+    for (let seed = 1; seed <= 400; seed++) {
+      let state = seed >>> 0;
+      const random = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 2 ** 32; };
+      const int = (n: number) => Math.floor(random() * n);
+      const cols = 20 + int(60);
+      const rows = 4 + int(30);
+      const term = fakeTerm(cols, rows);
+      const inline = new Inline(term);
+      inline.start();
+      const printed: string[] = [];
+      for (let step = 0; step < 120; step++) {
+        const op = int(10);
+        if (op < 3) {
+          const fresh = numbered(printed.length, printed.length + 1 + int(op === 0 ? 40 : 4));
+          printed.push(...fresh);
+          inline.print(lines(...fresh));
+        } else if (op < 7) {
+          inline.paint(region(1 + int(Math.min(12, rows + 2))), int(2) === 0);
+        } else if (op === 7 && paging) {
+          inline.page(int(2) === 0 ? -1 : 1, int(2) === 0);
+          inline.paint(region(1 + int(6)), true);
+        } else if (op === 8 && paging) {
+          inline.follow();
+          inline.paint(region(1 + int(6)), true);
+        }
+        // At no moment does the scrollback hold a row twice or out of its order.
+        const off = term.vt.scrollback.map((row) => row.trimEnd()).filter((row) => /^row\d+\.$/.test(row));
+        if (off.join() !== printed.slice(0, off.length).join()) { failures.push(`seed ${seed}${paging ? ' paging' : ''}: the scrollback at step ${step} (${cols}x${rows})`); break; }
+      }
+      inline.stop();
+      const all = term.vt.all();
+      if (held(all).join() !== printed.join() || all.includes('~live')) failures.push(`seed ${seed}${paging ? ' paging' : ''}: after leaving (${cols}x${rows})`);
+      if (term.vt.modes.size > 0 || !term.vt.cursorVisible) failures.push(`seed ${seed}${paging ? ' paging' : ''}: the terminal's modes`);
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
+test('rows that wait while the owner reads an older page are not kept without end: past ten thousand the page is left for the newest', () => {
+  const term = fakeTerm(30, 12);
+  const inline = new Inline(term);
+  inline.start();
+  const printed = numbered(0, 40);
+  inline.print(lines(...printed));
+  inline.paint(region(3), true);
+  inline.page(-1);
+  inline.paint(region(3), true);
+  expect(term.vt.text()).toContain('row22.');
+  // The agent goes on for a long time; the owner never comes back to the page.
+  for (let batch = 0; batch < 26; batch++) {
+    const fresh = numbered(printed.length, printed.length + 1000);
+    printed.push(...fresh);
+    inline.print(lines(...fresh));
+    inline.paint(region(3), true);
+  }
+  // The client came back by itself, and nothing that waited was lost on the way: what is past the kept rows went to the scrollback first.
+  expect(term.vt.text().split('\n').slice(0, 9)).toEqual(printed.slice(-9));
+  inline.stop();
+  expect(held(term.vt.all())).toEqual(printed);
+});
+
+test('the terminal is given back even when the last frame cannot be written', () => {
+  const term = fakeTerm(30, 12);
+  const inline = new Inline(term);
+  inline.start();
+  inline.print(lines(...numbered(0, 5)));
+  inline.paint(region(3), true);
+  expect(term.vt.modes.size).toBeGreaterThan(0);
+  const write = term.write;
+  let failing = true;
+  term.write = (data) => {
+    if (failing) { failing = false; throw new Error('the frame could not be written'); }
+    write(data);
+  };
+  inline.print(lines('one more'));
+  expect(() => inline.stop()).toThrow('the frame could not be written');
+  expect(term.vt.modes.size).toBe(0);
+  expect(term.vt.cursorVisible).toBe(true);
+  expect(inline.active).toBe(false);
+});
+
+test('a terminal that takes nothing is waited for a moment and then given up on, and is written to again once it takes something', () => {
+  const again = (): never => { throw Object.assign(new Error('try again'), { code: 'EAGAIN' }); };
+  const bytes = Buffer.from('0123456789');
+  const state = { stalled: false };
+  let slept = 0;
+  const pause = (ms: number) => { slept += ms; };
+  // Slow: it takes a little at a time, with waits between. All of it arrives.
+  let got = '';
+  let turn = 0;
+  expect(writeAll((b, at) => { turn += 1; if (turn % 2 === 0) again(); got += String.fromCharCode(b[at]!); return 1; }, bytes, state, pause)).toBe(true);
+  expect(got).toBe('0123456789');
+  expect(state.stalled).toBe(false);
+  // Stopped: after the wait the rest is dropped, and not waited for again with every frame that follows.
+  slept = 0;
+  let tries = 0;
+  expect(writeAll(() => { tries += 1; return again(); }, bytes, state, pause)).toBe(false);
+  expect(state.stalled).toBe(true);
+  expect(slept).toBe(STALL_MS);
+  tries = 0;
+  slept = 0;
+  expect(writeAll(() => { tries += 1; return again(); }, bytes, state, pause)).toBe(false);
+  expect([tries, slept]).toEqual([1, 0]);
+  // Reading again: it is written to as before.
+  expect(writeAll((b, at) => b.length - at, bytes, state, pause)).toBe(true);
+  expect(state.stalled).toBe(false);
+  // Gone: nothing is waited for, and nothing thrown.
+  expect(writeAll(() => { throw Object.assign(new Error('gone'), { code: 'EIO' }); }, bytes, state, pause)).toBe(false);
 });

@@ -33,7 +33,7 @@ test('the width of a text is the sum over its characters', () => {
   expect(width('й')).toBe(1);
   expect(width('и\u{306}')).toBe(1); // the same letter, written as и and a breve
   expect(width('ok 🙂!')).toBe(6);
-  expect(width('❤\u{fe0f}')).toBe(1);
+  expect(width('❤\u{fe0f}')).toBe(2); // asked for in its emoji form: two columns, as it is drawn today
   expect(width('🇫🇷')).toBe(2);
 });
 
@@ -231,4 +231,37 @@ test('every glyph has an ASCII stand-in for a locale that is not UTF-8', () => {
     for (const glyph of typeof value === 'string' ? [value] : Object.values(value)) expect(`${name}:${/^[\x20-\x7e]*$/.test(glyph)}`).toBe(`${name}:true`);
   }
   expect(Object.keys(ascii).sort()).toEqual(Object.keys(G).sort());
+});
+
+test('a character asked for in its emoji form is two columns wide, so a row with it never wraps in the terminal', () => {
+  // By itself each is one column; with the selector after it, today's terminals draw it two wide.
+  expect(width('❤')).toBe(1);
+  expect(width('❤️')).toBe(2);
+  expect(width('⚠️ ✔️')).toBe(5);
+  expect(width('1️⃣')).toBe(2);
+  expect(width('#️⃣ *️⃣')).toBe(5);
+  // The selector after what is no pictograph, or after what is wide already, adds nothing.
+  expect(width('a\u{fe0f}')).toBe(1);
+  expect(width('🙂\u{fe0f}')).toBe(2);
+  expect(width('日\u{fe0f}')).toBe(2);
+  // Wrapped and clipped by that width: no row wider than asked, and the selector stays with its character.
+  const rows = wrap([{ text: '⚠️⚠️⚠️⚠️⚠️' }], 4);
+  expect(rows.map(plain)).toEqual(['⚠️⚠️', '⚠️⚠️', '⚠️']);
+  expect(rows.every((row) => lineWidth(row) <= 4)).toBe(true);
+  expect(plain(clip([{ text: 'ab❤️cd' }], 3))).toBe('ab');
+  expect(plain(clip([{ text: 'ab❤️cd' }], 4))).toBe('ab❤️');
+  expect(plain(fit([{ text: '❤️' }], 4))).toBe('❤️  ');
+});
+
+test('one very long line of marks that open nothing is read once, not once for every mark on it', () => {
+  // A minified file in a reply: tens of thousands of brackets, asterisks or backticks on one line. Each used to be looked up to the end of the line.
+  for (const text of ['['.repeat(60_000), `${'['.repeat(60_000)}] (x)`, '*a '.repeat(20_000), '_a '.repeat(20_000), '**a '.repeat(20_000), '<'.repeat(60_000), '[a] '.repeat(20_000)]) {
+    const began = performance.now();
+    const rows = markdown(text, 78, glyphs(true));
+    expect(performance.now() - began).toBeLessThan(400);
+    // Nothing opened, so nothing is taken away: the line is all there, as the text it is.
+    expect(rows.map(plain).join('').replace(/ /g, '')).toBe(text.replace(/ /g, ''));
+  }
+  // What does close is still what it was, among what does not.
+  expect(plain(inline('*a *b* [x [y](http://z.q) `c ``d`` <http://e.f> [g]'))).toBe('a *b x [y (http://z.q) `c d http://e.f [g]');
 });

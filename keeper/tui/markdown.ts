@@ -7,10 +7,27 @@ import type { Glyphs, Style } from './theme';
 
 const ESCAPABLE = /[\\`*_{}[\]()#+\-.!>~|]/;
 const WORD = /[\p{L}\p{N}]/u;
+// Both are tried at a place in the line, never on a copy of the rest of it.
+const LINK = /\[([^\]\n]*)\]\(\s*<?([^\s()<>]+(?:\([^\s()]*\)[^\s()<>]*)*)>?(?:\s+"[^"]*")?\s*\)/y;
+const AUTOLINK = /<((?:https?:\/\/|mailto:)[^\s<>]+)>/y;
+
+/**
+ * What one line has already been found not to hold, so that it is not looked for again from every
+ * mark on the line: a line of a hundred thousand brackets or asterisks (a minified file in a
+ * reply) is read once, not once for each of them. Every entry says "from this place on there is
+ * none", which stays true for every later place.
+ */
+interface Dead {
+  /** No `[` before this place starts a link: the `]` that would close it is not followed by `(`, or what follows is no address. */
+  link: number;
+  /** By mark and length of the run (`*2`, `` `1 ``): the first place from which no run closes one. */
+  closer: Map<string, number>;
+}
 
 /** One line's inline markup as styled spans. */
 export function inline(src: string, base: Style = {}): Span[] {
   const out: Span[] = [];
+  const dead: Dead = { link: 0, closer: new Map() };
   let buf = '';
   const flush = () => {
     if (buf !== '') out.push({ text: buf, style: base });
@@ -27,12 +44,14 @@ export function inline(src: string, base: Style = {}): Span[] {
       let n = 1;
       while (src[i + n] === '`') n += 1;
       const fence = '`'.repeat(n);
-      let close = src.indexOf(fence, i + n);
+      const none = dead.closer.get(fence) ?? Infinity;
+      let close = i + n >= none ? -1 : src.indexOf(fence, i + n);
       // The closing run has to be exactly as long as the opening one.
       while (close !== -1 && src[close + n] === '`') {
         while (src[close + n] === '`') close += 1;
         close = src.indexOf(fence, close + n);
       }
+      if (close === -1) dead.closer.set(fence, Math.min(none, i + n));
       if (close !== -1) {
         flush();
         out.push({ text: src.slice(i + n, close).replace(/^ (.*) $/, '$1'), style: { ...base, fg: 'code' } });
@@ -46,7 +65,7 @@ export function inline(src: string, base: Style = {}): Span[] {
     if (c === '*' || c === '_') {
       let n = 1;
       while (src[i + n] === c && n < 3) n += 1;
-      const inner = emphasised(src, i, c, n);
+      const inner = emphasised(src, i, c, n, dead);
       if (inner !== null) {
         flush();
         out.push(...inline(inner, { ...base, ...(n >= 2 ? { bold: true } : {}), ...(n !== 2 ? { italic: true } : {}) }));
@@ -57,8 +76,13 @@ export function inline(src: string, base: Style = {}): Span[] {
       }
       continue;
     }
-    if (c === '[') {
-      const m = /^\[([^\]\n]*)\]\(\s*<?([^\s()<>]+(?:\([^\s()]*\)[^\s()<>]*)*)>?(?:\s+"[^"]*")?\s*\)/.exec(src.slice(i));
+    if (c === '[' && i >= dead.link) {
+      // A link's label holds no `]`, so the first one after this bracket has to be its end, with the address behind it.
+      const end = src.indexOf(']', i + 1);
+      LINK.lastIndex = i;
+      const m = end !== -1 && src[end + 1] === '(' ? LINK.exec(src) : null;
+      // No link here: then none at any bracket before that `]` either, which all end at the same place; and with no `]` left, none on the rest of the line.
+      if (m === null) dead.link = end === -1 ? src.length : end;
       if (m) {
         flush();
         const [whole, label = '', url = ''] = m;
@@ -69,7 +93,8 @@ export function inline(src: string, base: Style = {}): Span[] {
       }
     }
     if (c === '<') {
-      const m = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/.exec(src.slice(i));
+      AUTOLINK.lastIndex = i;
+      const m = AUTOLINK.exec(src);
       if (m) {
         flush();
         out.push({ text: m[1]!, style: { fg: 'dim' } });
@@ -85,18 +110,22 @@ export function inline(src: string, base: Style = {}): Span[] {
 }
 
 /** The text between an opening run of `n` marks at `at` and the run that closes it, or null when nothing does. */
-function emphasised(src: string, at: number, mark: string, n: number): string | null {
+function emphasised(src: string, at: number, mark: string, n: number, dead: Dead): string | null {
   const start = at + n;
   const next = src[start];
   if (next === undefined || next === ' ' || next === mark) return null;
   // An underscore inside a word is part of the word: snake_case stays as it is.
   if (mark === '_' && at > 0 && WORD.test(src[at - 1]!)) return null;
   const delim = mark.repeat(n);
+  // Whether a run closes depends on what stands around it alone, not on what it would close: none found from here on is none for every later opening.
+  const none = dead.closer.get(delim) ?? Infinity;
+  if (start + 1 >= none) return null;
   for (let j = src.indexOf(delim, start + 1); j !== -1; j = src.indexOf(delim, j + 1)) {
     if (src[j - 1] === ' ' || src[j - 1] === mark || src[j + n] === mark) continue;
     if (mark === '_' && src[j + n] !== undefined && WORD.test(src[j + n]!)) continue;
     return src.slice(start, j);
   }
+  dead.closer.set(delim, start + 1);
   return null;
 }
 

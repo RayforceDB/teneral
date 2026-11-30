@@ -1,6 +1,6 @@
 import { writeSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
-import { clip, lineWidth, type Line } from './text';
+import { clean, clip, lineWidth, type Line } from './text';
 import { capsOf, sgr, type Caps } from './theme';
 
 // The terminal itself, in the two ways the owner's programs use it. `Screen` takes the alternate
@@ -16,6 +16,8 @@ export interface Term {
   listen: (onData: (text: string) => void, onEnd: () => void) => () => void;
   onResize: (handler: () => void) => () => void;
   caps: Caps;
+  /** Whether something written since this was last asked did not reach the terminal: what is on the screen is then not what was written. A terminal that takes everything has none. */
+  lost?: () => boolean;
 }
 
 /**
@@ -43,13 +45,23 @@ const ENTER = '\x1b[?1049h\x1b[?25l\x1b[?2004h';
 /** Everything `ENTER` changed, put back. Safe to send twice. */
 const LEAVE = '\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l';
 
+/** What no row may hold: a control character, or one that reorders or hides the text beside it. */
+const UNSAFE = /[\x00-\x1f\x7f-\x9f\u{61c}\u{200e}\u{200f}\u{202a}-\u{202e}\u{2060}-\u{206f}\u{feff}\u{fff9}-\u{fffb}\u{e0000}-\u{e007f}]/u;
+/**
+ * The text of one span as it is written. Whoever lays a row out cleans what it shows; this is the
+ * last door, for a path that forgot: nothing a terminal would act on passes it, whatever the row
+ * was made from, and a line break or a tab is a blank.
+ */
+const safe = (text: string): string => (UNSAFE.test(text) ? clean(text).replace(/[\n\t]/g, ' ') : text);
+
 /** A row with its colours, cut to `max` columns. */
 function encode(row: Line, max: number, depth: Caps['depth']): string {
   const line = lineWidth(row) > max ? clip(row, max) : row;
   let text = '';
   for (const span of line) {
     const code = sgr(span.style, depth);
-    text += code === '' || span.text === '' ? span.text : `\x1b[${code}m${span.text}\x1b[0m`;
+    const words = safe(span.text);
+    text += code === '' || words === '' ? words : `\x1b[${code}m${words}\x1b[0m`;
   }
   return text;
 }
@@ -152,6 +164,10 @@ export class Screen {
  */
 /** The most blank rows a held live region is given to keep its last row in place (`Inline.paint`). */
 const HOLD_ROWS = 2;
+/** Finished rows kept for paging. */
+const HISTORY_ROWS = 20_000;
+/** Finished rows that may wait unprinted while the owner reads an older page. Past it the page is left for the newest: the rows that wait must all still be among those kept. */
+const QUEUE_ROWS = 10_000;
 
 export class Inline {
   /** The live rows as they were last written; null when the region has to be written whole. */
@@ -170,11 +186,23 @@ export class Inline {
   private height = 0;
   /** Rows written since the region's last row was last not known to be the screen's last: finished rows, and the region under them. */
   private fed = 0;
-  /** The region ends on the last row of the screen: enough was written to have scrolled it there, and it has not been let up since. */
+  /**
+   * It is known where the client's rows stand on the screen: enough was written to have scrolled
+   * the region to the screen's last row, and every row written since is accounted for. The screen
+   * is then the client's from its first row: finished rows from `top` on, the region under them,
+   * and `gap` empty rows under that.
+   */
   private pinned = false;
   /** While pinned: the first history row on the screen, and how many history rows have scrolled off into the terminal's own scrollback. */
   private top = 0;
   private sunk = 0;
+  /**
+   * While pinned: the empty rows under the region. A region that lost rows where the conversation
+   * is too short to come down to it (everything said fits on the screen with room to spare) ends
+   * that many rows above the screen's last; what is written next takes those rows before anything
+   * scrolls.
+   */
+  private gap = 0;
   private rows = 0;
 
   constructor(private readonly term: Term) {}
@@ -199,12 +227,13 @@ export class Inline {
   print(rows: Line[]): void {
     this.history.push(...rows);
     this.queue.push(...rows);
-    const excess = Math.max(0, this.history.length - 20_000);
+    const excess = Math.max(0, this.history.length - HISTORY_ROWS);
     if (excess > 0) this.history.splice(0, excess);
     if (this.anchor !== null) this.anchor = Math.max(0, this.anchor - excess);
     this.top = Math.max(0, this.top - excess);
     this.sunk = Math.max(0, this.sunk - excess);
     this.seen = Math.max(0, this.seen - excess);
+    if (this.anchor !== null && this.queue.length > QUEUE_ROWS) this.resume();
   }
 
   /** Page or wheel through only the rows above the live region. */
@@ -216,8 +245,21 @@ export class Inline {
     const before = `${this.anchor}:${this.seen}`;
     if (this.anchor === null) {
       if (delta >= 0) return false;
-      this.anchor = Math.max(0, this.history.length - this.queue.length - room);
-      this.seen = this.history.length - this.queue.length;
+      const committed = this.history.length - this.queue.length;
+      // A conversation that fits over the region has nothing above it to page to. And its rows may
+      // not be the only ones on the screen: what stood there before the client was started is the
+      // owner's, and a page, which is written from the screen's first row, would write over it.
+      if (committed <= room) return false;
+      this.anchor = committed - room;
+      this.seen = committed;
+      // A page has the region on the screen's last rows. Where the terminal's own scrollback ends
+      // is kept as it is known; where it is not (the window changed, or little was written since),
+      // it is taken to end where the screen begins.
+      if (!this.pinned) {
+        this.top = this.sunk = this.anchor;
+        this.pinned = true;
+        this.gap = 0;
+      }
     }
     const step = wheel ? 3 : room;
     const top = Math.max(0, this.history.length - room);
@@ -280,7 +322,7 @@ export class Inline {
     // A window that changed its width has moved every row: there is no place left to hold.
     if (cols !== this.cols || live.length === 0) this.height = 0;
     // Where the region ends is known only by what was written since the window last had this size.
-    if (cols !== this.cols || rows !== this.rows) { this.pinned = false; this.fed = 0; }
+    if (cols !== this.cols || rows !== this.rows) { this.pinned = false; this.fed = 0; this.gap = 0; }
     this.rows = rows;
     if (live.length > 0) {
       // While the owner pages, what is queued is not printed and takes no row's place yet.
@@ -295,26 +337,39 @@ export class Inline {
       out += '\r';
       const first = Math.max(0, rows - Math.max(1, next.length));
       const room = Math.max(0, first);
-      const end = Math.min(this.history.length, Math.max(this.anchor + room, this.seen));
-      for (let i = 0; i < room; i++) {
-        const row = this.anchor + i < end ? this.history[this.anchor + i] : undefined;
-        out += `\x1b[${i + 1};1H${row === undefined ? '' : encode(row, max, depth)}\x1b[K`;
-      }
-      for (let i = 0; i < next.length; i++) out += `\x1b[${first + i + 1};1H${next[i]}\x1b[K`;
-      out += `\x1b[${first + 1};1H`;
-      if (this.seen >= this.history.length - this.queue.length) {
-        // Committed rows already have their native transcript position. Only rows received while
-        // anchored take the CRLF path; redraw the viewport afterward so those rows appear at once.
-        for (const row of this.queue) out += `${encode(row, max, depth)}\x1b[K\r\n`;
+      const committed = this.history.length - this.queue.length;
+      if (this.seen >= committed) {
+        // Back at the newest. The scrollback holds the finished rows up to `sunk`, as it did when
+        // the owner began to page: a page is written over the screen and scrolls nothing. The
+        // region may be taller or lower now than it was then, and rows came meanwhile; so the rows
+        // between what the scrollback has and what the screen will now begin with leave by the top
+        // of the screen, each once, and the screen is written from its first row. With a lower
+        // region the screen begins before `sunk`: those rows stand on it again, as after anything
+        // that gave rows back (see above), until the two agree.
+        const top = Math.max(0, this.history.length - room);
+        // A window that changed while the owner paged: nothing is known of what the terminal kept.
+        if (!this.pinned) this.sunk = Math.max(0, Math.min(committed - room, top));
         this.queue = [];
         this.anchor = null;
-        // A page is written from the first row of the screen to its last: the region ends there now.
-        this.pinned = true;
-        this.top = this.sunk = Math.max(0, this.history.length - first);
-        out += next.map((row) => `${row}\x1b[K`).join('\r\n');
-        out += '\x1b[J';
+        out += this.sink(top, rows, max, depth);
+        // The region stands under the last finished row: on the screen's last rows, unless everything said is shorter than the room over it.
+        const body = Math.min(room, this.history.length - top);
+        for (let i = 0; i < body; i++) out += `\x1b[${i + 1};1H${encode(this.history[top + i]!, max, depth)}\x1b[K`;
+        out += `\x1b[${body + 1};1H${next.map((row) => `${row}\x1b[K`).join('\r\n')}\x1b[J`;
         if (next.length > 1) out += `\x1b[${next.length - 1}A`;
         out += '\r';
+        // A page is written from the first row of the screen: where everything stands is known now.
+        this.pinned = true;
+        this.top = top;
+        this.gap = room - body;
+      } else {
+        const end = Math.min(this.history.length, Math.max(this.anchor + room, this.seen));
+        for (let i = 0; i < room; i++) {
+          const row = this.anchor + i < end ? this.history[this.anchor + i] : undefined;
+          out += `\x1b[${i + 1};1H${row === undefined ? '' : encode(row, max, depth)}\x1b[K`;
+        }
+        for (let i = 0; i < next.length; i++) out += `\x1b[${first + i + 1};1H${next[i]}\x1b[K`;
+        out += `\x1b[${first + 1};1H`;
       }
     } else if (this.queue.length > 0 || this.shown === null || this.shown.length !== next.length || cols !== this.cols) {
       const room = rows - next.length;
@@ -322,20 +377,15 @@ export class Inline {
       const known = this.pinned && this.shown !== null && next.length > 0 && top >= 0;
       // How many rows the region, with what is printed above it, is shorter than it was.
       const lost = known ? this.shown!.length - this.queue.length - next.length : 0;
-      if (known && (lost > 0 || this.top !== this.sunk)) {
+      if (known && (lost > 0 || this.top !== this.sunk || this.gap > 0)) {
         // Rows the scrollback does not have yet leave by the top of the screen, as rows do; those it has are only written over.
-        for (let left = top - this.sunk; left > 0;) {
-          const n = Math.min(left, rows);
-          for (let i = 0; i < n; i++) out += `\x1b[${i + 1};1H${encode(this.history[this.sunk + i]!, max, depth)}\x1b[K`;
-          out += `\x1b[${rows};1H${'\n'.repeat(n)}`;
-          this.sunk += n;
-          left -= n;
-        }
+        out += this.sink(top, rows, max, depth);
         // The screen from its first row: the finished rows that fit, and the region under them on the last rows.
         for (let i = 0; i < room; i++) out += `\x1b[${i + 1};1H${encode(this.history[top + i]!, max, depth)}\x1b[K`;
         for (let i = 0; i < next.length; i++) out += `\x1b[${room + i + 1};1H${next[i]}\x1b[K`;
         out += `\x1b[${room + 1};1H`;
         this.top = top;
+        this.gap = 0;
       } else {
         // From the first row of the region: the finished rows, then the region anew, then nothing below it.
         for (const row of this.queue) out += `${encode(row, max, depth)}\x1b[K\r\n`;
@@ -343,11 +393,20 @@ export class Inline {
         out += '\x1b[J';
         if (next.length > 1) out += `\x1b[${next.length - 1}A`;
         out += '\r';
-        if (this.shown === null || next.length === 0) { this.pinned = false; this.fed = 0; }
-        if (next.length > 0) {
+        if (this.shown === null || next.length === 0) { this.pinned = false; this.fed = 0; this.gap = 0; }
+        if (this.pinned) {
+          // Written from the region's first row, where the finished rows on the screen end: what does not fit on the screen any more has left by its top, and what is left under the region is empty.
+          const bottom = this.history.length - this.top + next.length;
+          this.top += Math.max(0, bottom - rows);
+          this.sunk = Math.max(this.sunk, this.top);
+          this.gap = Math.max(0, rows - bottom);
+        } else if (next.length > 0) {
           this.fed += this.queue.length;
-          if (this.fed + next.length >= rows && top >= 0) this.pinned = true;
-          if (this.pinned) this.top = this.sunk = top;
+          if (this.fed + next.length >= rows && top >= 0) {
+            this.pinned = true;
+            this.top = this.sunk = top;
+            this.gap = 0;
+          }
         }
       }
       this.queue = [];
@@ -364,17 +423,63 @@ export class Inline {
     this.term.write(`\x1b[?2026h\r${out}\x1b[?2026l`);
   }
 
+  /**
+   * The finished rows from `sunk` up to `top` leave by the top of the screen into the terminal's
+   * scrollback, in order: each is written on the screen's first rows and scrolled off from its
+   * last. Whatever stood on the screen goes with them, so the caller writes the screen anew.
+   */
+  private sink(top: number, rows: number, max: number, depth: Caps['depth']): string {
+    let out = '';
+    for (let left = top - this.sunk; left > 0;) {
+      const n = Math.min(left, rows);
+      for (let i = 0; i < n; i++) {
+        const row = this.history[this.sunk + i];
+        out += `\x1b[${i + 1};1H${row === undefined ? '' : encode(row, max, depth)}\x1b[K`;
+      }
+      out += `\x1b[${rows};1H${'\n'.repeat(n)}`;
+      this.sunk += n;
+      left -= n;
+    }
+    return out;
+  }
+
+  /**
+   * Leaving while the screen begins with rows the scrollback already has (a list or a tall input
+   * was closed, and the conversation came down to the region): left so, those rows would stand
+   * twice in what the owner scrolls back through. The screen is written once more from its first
+   * row with only what the scrollback does not have, what is queued with it, and nothing under it.
+   */
+  private settle(rows: number, cols: number): void {
+    const depth = this.term.caps.depth;
+    const max = Math.max(1, cols - 1);
+    const keep = Math.max(0, Math.min(this.history.length - this.sunk, rows - 1));
+    let out = this.sink(this.history.length - keep, rows, max, depth);
+    for (let i = 0; i < keep; i++) out += `\x1b[${i + 1};1H${encode(this.history[this.history.length - keep + i]!, max, depth)}\x1b[K`;
+    out += `\x1b[${keep + 1};1H\x1b[J`;
+    this.queue = [];
+    this.shown = [];
+    this.live = [];
+    this.top = this.sunk = this.history.length - keep;
+    this.term.write(`\x1b[?2026h\r${out}\x1b[?2026l`);
+  }
+
   /** Print what is queued, take the live region away and give the terminal back, its cursor under the last row printed. Safe to call twice. */
   stop(): void {
     if (!this.on) return;
-    if (this.anchor !== null) {
-      this.resume();
-      this.paint(this.live);
+    // Whatever goes wrong in the last frame, the terminal gets its cursor, its paste mode and its mouse back.
+    try {
+      if (this.anchor !== null) {
+        this.resume();
+        this.paint(this.live);
+      }
+      this.anchor = null;
+      const { cols, rows } = this.term.size();
+      if (this.pinned && this.top < this.sunk && cols === this.cols && rows === this.rows) this.settle(rows, cols);
+      else this.paint([]);
+    } finally {
+      this.on = false;
+      this.term.write('\x1b[0m\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?25h');
     }
-    this.anchor = null;
-    this.paint([]);
-    this.on = false;
-    this.term.write('\x1b[0m\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?25h');
   }
 }
 
@@ -416,21 +521,54 @@ export class Lifeline {
   }
 }
 
+/** How long a terminal that takes nothing is waited for within one write, and how long between two tries. */
+export const STALL_MS = 1000;
+const STALL_STEP_MS = 5;
+
+/**
+ * Writes all of `bytes` through `put`, which returns how many it took or throws as `writeSync`
+ * does. A terminal that is slow to take it all is waited for, a moment at a time, but not for
+ * good: one that takes nothing for `STALL_MS` is given up on, and from then on what is written is
+ * dropped at once, until it takes something again. Without that bound a terminal that stopped
+ * reading would hold the program inside this loop, where it can neither notice that the terminal
+ * is gone (`Lifeline`) nor do anything else. Returns false when something was dropped.
+ */
+export function writeAll(put: (bytes: Uint8Array, offset: number) => number, bytes: Uint8Array, state: { stalled: boolean }, pause: (ms: number) => void = (ms) => Bun.sleepSync(ms)): boolean {
+  let waited = 0;
+  for (let offset = 0; offset < bytes.length;) {
+    try {
+      const n = put(bytes, offset);
+      offset += n;
+      if (n > 0) { waited = 0; state.stalled = false; }
+    } catch (err) {
+      // One that is gone ends the program quietly.
+      if ((err as NodeJS.ErrnoException).code !== 'EAGAIN') return false;
+      if (state.stalled || waited >= STALL_MS) {
+        state.stalled = true;
+        return false;
+      }
+      pause(STALL_STEP_MS);
+      waited += STALL_STEP_MS;
+    }
+  }
+  return true;
+}
+
 /** The process's own terminal. Writes are synchronous, so the last frame and the way out are never lost at exit. */
 export function terminal(env: Record<string, string | undefined> = process.env): Term {
   const { stdin, stdout } = process;
+  const state = { stalled: false };
+  let lost = false;
   return {
     size: () => ({ cols: stdout.columns || 80, rows: stdout.rows || 24 }),
     write: (data) => {
-      const bytes = Buffer.from(data, 'utf8');
-      for (let offset = 0; offset < bytes.length;) {
-        try {
-          offset += writeSync(1, bytes, offset);
-        } catch (err) {
-          // A terminal that is slow to take it all is waited for; one that is gone ends the program quietly.
-          if ((err as NodeJS.ErrnoException).code !== 'EAGAIN') return;
-        }
-      }
+      if (!writeAll((bytes, offset) => writeSync(1, bytes, offset), Buffer.from(data, 'utf8'), state)) lost = true;
+    },
+    lost: () => {
+      // Asked only once the terminal takes what it is given again: until then there is nothing to draw anew onto.
+      if (!lost || state.stalled) return false;
+      lost = false;
+      return true;
     },
     listen: (onData, onEnd) => {
       const decoder = new StringDecoder('utf8');

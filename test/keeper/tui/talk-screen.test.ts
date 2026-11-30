@@ -7,10 +7,12 @@ import { OWNER_REASON } from '../../../keeper/back';
 import { git } from '../../../immune/gates';
 import type { EventBody } from '../../../brain/journal';
 import { readEvents } from '../../../brain/journal';
+import { trackBackground } from '../../../body/jobs';
 import { clockText } from '../../../body/sensors';
 import { IMAGE_MAX_BYTES } from '../../../keeper/tui/images';
 import { ENTRY_LIMIT } from '../../../keeper/tui/model';
 import { ago, lineage } from '../../../keeper/tui/talk';
+import { memoryApart, offersApart, surveyMemory, surveyOffers, type MemorySurvey, type OffersSurvey } from '../../../keeper/tui/survey';
 import { commitAll, writeFiles } from '../../helpers';
 import { gif, jpeg, png } from './pictures';
 import { A, B, C, T0, expectFrame, stage, type Stage } from './stage';
@@ -773,6 +775,134 @@ test('without a helper, or without a clipboard tool, Ctrl+V says precisely why a
   expect(readdirSync(gone.clip)).toEqual(['helper']);
 });
 
+test('with four images attached, Enter on a line that is only a path still leaves the keys the owner\'s', async () => {
+  const s = stage(100, 34, { helper: 'xclip' });
+  settled(s);
+  s.clock.at = 1000;
+  for (let i = 1; i <= 4; i++) {
+    s.type('\x16');
+    helper(s, () => ({ first: 'ok', data: png(10 * i, 10) }));
+    await s.ready();
+  }
+  // No fifth image is asked for. A path that names no picture is the words it is, and goes with the four.
+  s.type('/home/me/notes.txt\r');
+  await s.ready();
+  expect(helper(s, () => ({ first: 'error not-image' }))).toEqual([]);
+  expect(sentFiles(s).map((text) => text.split('\n')[0])).toEqual(['/home/me/notes.txt']);
+  expect(sentFiles(s)[0]!.match(/^\[image: /gm)?.length).toBe(4);
+  s.type('still here');
+  expect(typed(s).at(-1)).toBe('› still here');
+  s.type('\x15');
+
+  // One named like a picture is not sent as words in its place: it stays in the box, with the reason, and so do the keys.
+  for (let i = 1; i <= 4; i++) {
+    s.type('\x16');
+    helper(s, () => ({ first: 'ok', data: png(10 * i, 12) }));
+    await s.ready();
+  }
+  s.type('/home/me/fifth.png\r');
+  await s.ready();
+  expect(helper(s, () => ({ first: 'error not-found' }))).toEqual([]);
+  expect(sentFiles(s).length).toBe(1);
+  expect(s.all()).toContain('  A message carries at most 4 images. Backspace at the start of the line removes the last one.');
+  expect(typed(s).at(-1)).toBe('› /home/me/fifth.png');
+  s.type('\x15and typing goes on');
+  expect(typed(s).at(-1)).toBe('› and typing goes on');
+});
+
+test('how the memory stands is not read from the journal between two keys: it is asked apart, taken when it comes, and not asked again of a journal that has not grown', async () => {
+  // As the client at a terminal has it: the answer comes later, from a program of its own.
+  const asked: { journal: string; answer: (found: MemorySurvey) => void }[] = [];
+  const offers: ((found: OffersSurvey) => void)[] = [];
+  const s = stage(110, 30, {
+    survey: {
+      memory: (journal) => new Promise<MemorySurvey>((answer) => { asked.push({ journal, answer }); }),
+      offers: () => new Promise<OffersSurvey>((answer) => { offers.push(answer); }),
+    },
+  });
+  settled(s);
+  s.clock.at = 1000;
+  // Painted at once, with nothing of the memory yet, and asked once however often it is painted meanwhile.
+  expect(rows(s.live()).at(-2)).toMatch(/^ gpt-6\.1-sol  resting/);
+  expect(rows(s.live()).at(-2)).not.toContain('memory');
+  s.type('abc');
+  s.clock.at += 31_000;
+  s.frame();
+  expect(asked.length).toBe(1);
+  expect(offers.length).toBe(1);
+  expect(asked[0]!.journal).toBe(s.p.journal);
+  // The answers come: the footer and the actions say them, with no key pressed.
+  asked[0]!.answer({ badge: 'memory behind · 3 episodes wait', waits: '2 for you', troubled: [{ where: 'memory', text: 'the database failed', times: 2, first: new Date(T0).toISOString(), last: new Date(T0 + 500).toISOString() }] });
+  offers[0]!({ commit: 'abcdef012345', pending: true, waiting: 2, unsent: 0, ahead: 3 });
+  await Bun.sleep(0);
+  const live = s.term.vt.text();
+  expect(live).toContain('memory behind · 3 episodes wait');
+  expect(live).toContain('2 for you');
+  expect(live).toContain('trouble');
+  expect(live).toContain('2 waiting');
+  expect(live).toContain('3 new');
+  expect(typed(s)).toEqual(['› abc']);
+  // A trouble journaled while the client looks on is asked about at once; a survey that fails leaves what was known of the troubles.
+  s.journal(more({ type: 'note', kind: 'body.trouble.v1', data: { where: 'memory', text: 'the store could not be written' } }));
+  s.frame();
+  expect(asked.length).toBe(2);
+  asked[1]!.answer(Promise.reject(new Error('gone')) as unknown as MemorySurvey);
+  await Bun.sleep(0);
+  expect(s.term.vt.text()).toContain('trouble');
+  expect(s.app.closed).toBe(false);
+
+  // Worked out in the client itself, as a test has it: a journal that has not grown is not read again at every half minute, only when time alone may have changed what it says.
+  let reads = 0;
+  const t = stage(110, 30, { survey: { memory: (journal, now) => { reads += 1; return surveyMemory(journal, now); }, offers: surveyOffers } });
+  settled(t);
+  t.clock.at = 1000;
+  t.frame();
+  expect(reads).toBe(1);
+  for (let i = 0; i < 6; i++) { t.clock.at += 31_000; t.frame(); }
+  expect(reads).toBe(1);
+  t.journal({ type: 'stimulus', source: 'terminal', text: 'more' });
+  t.clock.at += 31_000;
+  t.frame();
+  expect(reads).toBe(2);
+  t.clock.at += 5 * 60_000;
+  t.frame();
+  expect(reads).toBe(3);
+});
+
+test('a survey made by a program of its own says what one made here says', async () => {
+  const s = stage(90, 24, { open: false });
+  settled(s);
+  s.journal(more({ type: 'note', kind: 'body.trouble.v1', data: { where: 'memory', text: 'the store could not be written' } }), 1000);
+  const now = T0 + 5000;
+  expect(await memoryApart(s.p.journal, now)).toEqual(surveyMemory(s.p.journal, now));
+  expect((await memoryApart(s.p.journal, now)).troubled.map((t) => t.where)).toEqual(['memory']);
+  expect(await offersApart(s.p.root, {})).toEqual(surveyOffers(s.p.root, {}));
+  // A journal that is not there is an answer that fails, never one that hangs.
+  expect(await memoryApart(join(s.p.root, 'nowhere', 'journal.jsonl'), now).then(() => 'answered', () => 'failed')).toBe(await Promise.resolve().then(() => surveyMemory(join(s.p.root, 'nowhere', 'journal.jsonl'), now)).then(() => 'answered', () => 'failed'));
+}, 30_000);
+
+test('the agent starts working while the owner reads an older page: paged back down and left, the terminal holds every line of the reply once', () => {
+  const s = stage(80, 24);
+  s.journal({ type: 'generation.started', commit: A }, -60_000);
+  s.journal({ type: 'generation.ready', commit: A }, -59_000);
+  s.journal({ type: 'stimulus', source: 'terminal', text: 'count' }, -58_000);
+  const lines = Array.from({ length: 60 }, (_, i) => `line-${String(i + 1).padStart(3, '0')}`);
+  s.journal({ type: 'assistant', text: lines.join('\n'), toolCalls: [] }, -50_000);
+  s.clock.at = 1000;
+  s.frame();
+  s.type('\x1b[5~');
+  s.frame();
+  // From another terminal the agent is given work: an activity line and three running calls now stand over the box.
+  s.journal({ type: 'stimulus', source: 'terminal', text: 'go on' }, 2000);
+  s.journal(more({ type: 'assistant', text: '', toolCalls: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] }), 2100);
+  for (const id of ['a', 'b', 'c']) s.journal({ type: 'tool.intent', callId: id, name: 'bash', args: { command: `sleep ${id}` } }, 2200);
+  s.clock.at = 3000;
+  s.frame();
+  for (let i = 0; i < 6; i++) { s.type('\x1b[6~'); s.frame(); }
+  s.type('\x03');
+  expect([...(s.term.vt.all().match(/line-\d{3}/g) ?? [])]).toEqual(lines);
+});
+
 // --- what is not to be trusted ---
 
 test('hostile text from the model, a tool and another agent cannot move the cursor, set the title, draw over the client or pass for its marks', () => {
@@ -823,12 +953,80 @@ test('hostile text from the model, a tool and another agent cannot move the curs
   expect(s.term.written.join('')).not.toContain('owned');
 });
 
+test('hostile text in a note, a job, a stimulus\'s source reaches no menu, no page and no /usage as anything but its letters', async () => {
+  const evil = '\x1b]0;owned\x07\x1b[2J\x1b[1;1H\u{202e}';
+  const own = /^\x1b\[(\d*[ABKJ]|\d+;\d+H|[\d;]*m|\?(25|1002|1006|2004|2026)[hl])$/;
+  const foreign = (s: Stage): string[] => sequences(s.term.written).filter((sequence) => !own.test(sequence));
+  const raw = (s: Stage): string => s.term.written.join('');
+
+  // What failed in the agent's own working: its menu, and the page of one trouble.
+  const t = stage(110, 36);
+  settled(t);
+  t.frame();
+  t.clock.at += 60_000;
+  t.journal(more({ type: 'note', kind: 'body.trouble.v1', data: { where: `mem${evil}\nory`, text: `provider said ${evil}\nline2 ${evil}` } }));
+  t.clock.at += 40_000;
+  t.frame();
+  t.type('\x1b[B');
+  t.type('\r');
+  expect(t.live()).toContain('mem ory');
+  t.type('\r');
+  expect(t.all()).toContain('provider said');
+  expect(t.all()).toContain('    line2');
+  expect(foreign(t)).toEqual([]);
+  expect(raw(t)).not.toContain('owned');
+  expect(raw(t)).not.toMatch(/\u{202e}/u);
+
+  // /usage names what woke the agent: a source anyone can write into the inbox.
+  const u = stage(110, 36);
+  settled(u);
+  u.journal({ type: 'stimulus', source: `agent:mal${evil}lory`, text: 'hi' }, 0);
+  u.journal(more({ type: 'assistant', text: 'ok', toolCalls: [], usage: { input: 1000, output: 10, cached: 0 } }), 100);
+  u.clock.at = 1000;
+  u.type('/usage\r');
+  expect(u.all()).toContain('mallory');
+  expect(foreign(u)).toEqual([]);
+  expect(raw(u)).not.toContain('owned');
+
+  // A job the agent left running, by the name and the command it gave.
+  const j = stage(100, 35);
+  settled(j);
+  j.frame();
+  const p = Bun.spawn(['setsid', 'sleep', '300'], { stdout: 'ignore', stderr: 'ignore' });
+  try {
+    let job = null as ReturnType<typeof trackBackground>;
+    for (let i = 0; i < 100 && job === null; i++) { await Bun.sleep(10); job = trackBackground(j.p.journal, A, `suite${evil}`, p.pid, j.p.root, `echo ${evil} x`); }
+    expect(job).not.toBeNull();
+    j.app.tick();
+    j.type('\x1b[B');
+    j.type('\r');
+    expect(j.live()).toContain('echo x');
+    expect(foreign(j)).toEqual([]);
+    expect(raw(j)).not.toContain('owned');
+    expect(raw(j)).not.toMatch(/\u{202e}/u);
+  } finally {
+    p.kill('SIGKILL');
+  }
+});
+
 test('hostile text typed or pasted by the owner is kept out of the input box as well', () => {
   const s = stage(60, 20);
   settled(s);
   s.type(PASTE('safe\x1b]0;title\x07\x1b[2J\x00 text'));
   expect(typed(s)).toEqual(['› safe]0;title[2J text']);
   expect(sequences(s.term.written).some((sequence) => sequence.startsWith('\x1b]'))).toBe(false);
+});
+
+test('a paste longer than is taken is said to be cut, and an arrow whose ESC came alone is no letters in the box', () => {
+  const s = stage(80, 24);
+  settled(s);
+  s.type(PASTE(`${'log line\n'.repeat(22_300)}`));
+  expect(s.all().replace(/\n {2}/g, ' ')).toContain('That paste was longer than 200,000 characters: the first 200,000 were taken and the last 700 dropped.');
+  s.type('\x15');
+  // Over a slow line the ESC of an arrow can come alone and be taken for the Escape key; its rest is still the arrow.
+  s.type('\x1b');
+  s.type('[A');
+  expect(typed(s).join('')).not.toContain('[A');
 });
 
 // --- leaving ---

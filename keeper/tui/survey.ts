@@ -1,0 +1,86 @@
+import { readEvents } from '../../brain/journal';
+import { health, healthBadge } from '../../brain/health';
+import { known } from '../../brain/known';
+import { standing } from '../../brain/owned';
+import { troubles, type Trouble } from '../../brain/trouble';
+import { workingBadge } from '../../brain/working';
+import { install, publishing, speciesUpdate } from '../../species/offer';
+import { paths } from '../../stem/supervisor';
+import { publication } from '../publication';
+
+// What the talk client's status line says of the whole journal and of the lineage, worked out
+// away from the client. How the memory stands is told from every event the journal holds, and
+// what waits to go out is asked of git several times over: neither belongs between two key
+// presses. A journal of a hundred megabytes is a few tenths of a second to read and parse and
+// most of a gigabyte while it is held, and it grows for as long as the agent lives. So the client
+// starts this file as a program of its own, which reads, says what it found in one line of JSON
+// and ends; the client goes on painting what it knew, and holds none of the journal itself.
+
+/** How long something that failed in the agent's own working is shown. */
+export const TROUBLE_DAY_MS = 24 * 3_600_000;
+
+/** How the memory stands, how much the agent holds that waits for the owner's word, and what failed in its own working in the last day. */
+export interface MemorySurvey { badge: string; waits: string; troubled: Trouble[] }
+/** What the lineage has that the species has not, the offers that wait for the owner or were approved and not sent, and what the species has that the lineage has not. */
+export interface OffersSurvey { commit: string | null; pending: boolean; waiting: number; unsent: number; ahead: number }
+
+/** Read from the whole journal, here and now. */
+export function surveyMemory(journal: string, now: number): MemorySurvey {
+  const all = readEvents(journal);
+  // First, and of everything the journal holds, not only the conversation that stands: a trouble is a record, and is shown whatever else cannot be worked out.
+  const troubled = troubles(all, now - TROUBLE_DAY_MS);
+  let badge = '';
+  let waits = '';
+  try {
+    const events = standing(all);
+    badge = [healthBadge(health(events, now)) || 'memory well · exam pending', workingBadge(events)].filter((part) => part !== '').join(' · ');
+    const count = known(events).intentions.filter((i) => i.waits && i.to === undefined).length;
+    waits = count === 0 ? '' : `${count} for you`;
+  } catch { /* a journal that cannot be worked out says nothing of the memory; what failed is still told */ }
+  return { badge, waits, troubled };
+}
+
+/** Asked of git and of the offers' own files, here and now. Only what the owner can act on is counted: that a lineage is ahead of its species is its ordinary state. */
+export function surveyOffers(root: string, env: Record<string, string | undefined>): OffersSurvey {
+  const p = publication(paths(root), env as NodeJS.ProcessEnv);
+  let waiting = 0;
+  let unsent = 0;
+  let ahead = 0;
+  try {
+    const standing = publishing(install(root));
+    waiting = standing.waits.length;
+    unsent = standing.approved.length;
+  } catch { /* nothing to count */ }
+  try { ahead = speciesUpdate(install(root))?.ahead ?? 0; } catch { /* not known here */ }
+  return { commit: p.commit, pending: p.pending, waiting, unsent, ahead };
+}
+
+/** The longest a survey is waited for; one that takes longer is given up, and asked for again in its turn. */
+const APART_MS = 120_000;
+
+async function apart<T>(args: string[], env: Record<string, string | undefined>): Promise<T> {
+  const child = Bun.spawn([process.execPath, import.meta.path, ...args], {
+    stdin: 'ignore', stdout: 'pipe', stderr: 'ignore',
+    env: Object.fromEntries(Object.entries({ ...process.env, ...env }).filter((pair): pair is [string, string] => typeof pair[1] === 'string')),
+  });
+  const timer = setTimeout(() => child.kill('SIGKILL'), APART_MS);
+  try {
+    const [said, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    if (code !== 0) throw new Error(`the survey ended with ${code}`);
+    return JSON.parse(said) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** `surveyMemory`, by a program of its own: the journal is read and held there, not here. */
+export const memoryApart = (journal: string, now: number): Promise<MemorySurvey> => apart<MemorySurvey>(['memory', journal, String(now)], {});
+/** `surveyOffers`, by a program of its own: git is waited for there, not here. */
+export const offersApart = (root: string, env: Record<string, string | undefined>): Promise<OffersSurvey> => apart<OffersSurvey>(['offers', root], env);
+
+if (import.meta.main) {
+  const [what, where = '', at = ''] = process.argv.slice(2);
+  const found = what === 'memory' ? surveyMemory(where, Number(at)) : what === 'offers' ? surveyOffers(where, process.env) : null;
+  if (found === null) process.exit(2);
+  process.stdout.write(`${JSON.stringify(found)}\n`);
+}
