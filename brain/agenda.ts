@@ -6,7 +6,7 @@ import { requestFrom } from './frame';
 import { DEFAULT_BUDGET } from './memory';
 import type { ChatMessage } from './provider';
 import { EPISODE_KIND } from './remembered';
-import { QUIET_REPLY, ROUND_LIMIT_REPLY } from './quiet';
+import { QUIET_REPLY, ROUND_LIMIT_REPLY, unfinished } from './quiet';
 import type { SleepDeps, Slept } from './sleep';
 
 // A memory that only looks back gives its agent nothing to do. Forming a memory answers "what
@@ -138,8 +138,10 @@ export function initiativeText(m: Initiative): string {
 export { SUBAGENT_KIND };
 
 /**
- * What the turns woken by a clock tick spent in the day ending at `now`, in tokens read and written:
- * the cost of the agent's time of its own, which its owner may cap (TENERAL_OWN_TOKENS_DAY).
+ * What the agent's time of its own spent in the day ending at `now`, in tokens read and written
+ * (`ownStep` in brain/idle.ts says what that time is): the turns a tick or a step of its own woke
+ * it for, the memories it formed and made into one, its looks ahead. Its owner may cap it
+ * (TENERAL_OWN_TOKENS_DAY).
  */
 export function ownSpend(events: JournalEvent[], now: number): number {
   const state = ownStart();
@@ -305,7 +307,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false)
     }
     if (d.signal?.aborted) return 'woken';
     usage = reply.usage;
-    const looked = reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseLook(reply.text);
+    const looked = unfinished(reply) ?? (reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseLook(reply.text));
     if (!('problem' in looked)) {
       // Everything set down is kept; only what it already holds, word for word, is not set down twice.
       const said = new Set(held.intentions.map((i) => i.text));
@@ -352,6 +354,9 @@ const LISTED = 8;
 export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS, held: Known = known(events)): string {
   if (!(everyMs > 0)) return '';
   let last = '';
+  // When a tick last asked for the report and its turn came to an end, whatever the turn did about it.
+  let asked = '';
+  let asking = '';
   let worked = 0;
   let pending = 0;
   let own = false;
@@ -364,6 +369,7 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
       // possibility of initiative: its tools count when they name or close an idea of the agent's own.
       own = e.source === 'work' && ownWake(e.source, e.text, held);
       pending = 0;
+      asking = e.source === 'clock' && REPORT_MARK.test(e.text) ? e.ts : '';
       continue;
     }
     // A done record a later generation undid is reportable work, but not a surviving success.
@@ -389,6 +395,8 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
     if (e.type !== 'assistant') continue;
     const calls = Array.isArray(e.toolCalls) && e.toolCalls.length > 0;
     const words = `${e.text}\n${calls ? JSON.stringify(e.toolCalls) : ''}`;
+    // The turn the report was asked of has answered: the asking is done for this time, with the mark or without.
+    if (asking !== '' && !calls) { asked = asking; asking = ''; }
     if (REPORT_MARK.test(words)) {
       last = e.ts;
       worked = 0;
@@ -403,6 +411,10 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
     }
   }
   if (last !== '' && now - Date.parse(last) < everyMs) return '';
+  // Asked for, and sent without the mark or not sent at all: it is not asked for again with every tick. The mark is
+  // the model's to remember, and a report that went out without it would otherwise go out again and again, a
+  // message to the owner each half hour. What was not told is told with the next one: nothing here is counted as told.
+  if (asked !== '' && now - Date.parse(asked) < everyMs) return '';
   // Never told before: of the last week, not of a whole life. Only the agent's own initiative, never delegated tasks.
   const since = last !== '' ? last : new Date(now - 7 * DAY_MS).toISOString();
   const brief = (text: string): string => (text.length > 120 ? `${text.slice(0, 119)}…` : text).replace(/\s+/g, ' ');
@@ -647,7 +659,14 @@ export async function settle(d: SleepDeps, events: JournalEvent[], now = Date.no
   // With a past to ask, `events` need be only the end of the journal, from the latest thing said on: what is known is asked, and the request is made by the database.
   const held = d.asked !== undefined ? d.asked.known() : known(events);
   const budget = (d.budgetChars ?? DEFAULT_BUDGET) - JSON.stringify(d.specs).length;
-  let messages: ChatMessage[] = requestFrom(d.asked, events, d.system(), budget, undefined, { ask: settleQuestion(cutShort(events)), ...(d.tailChars === undefined ? {} : { tailChars: d.tailChars }) });
+  let shown: number | null | undefined;
+  let messages: ChatMessage[] = requestFrom(d.asked, events, d.system(), budget, undefined, { ask: settleQuestion(cutShort(events)), ...(d.tailChars === undefined ? {} : { tailChars: d.tailChars }), shownFrom: (from) => { shown = from; } });
+  if (shown === null) {
+    // Nothing of the conversation fits beside the question: asked what the turn leaves behind, the model would answer
+    // of a turn it is not shown. Nothing is asked; the record says it was not settled, and what it left is in the journal.
+    put(d, { type: 'note', kind: SETTLE_KIND, data: { next: 0, waiting: 0, closed: 0, failed: true } });
+    return 'reflected';
+  }
   let usage: Usage | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {
     let reply;
@@ -659,7 +678,7 @@ export async function settle(d: SleepDeps, events: JournalEvent[], now = Date.no
     }
     if (d.signal?.aborted) return 'woken';
     usage = reply.usage;
-    const left = reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseSettle(reply.text);
+    const left = unfinished(reply) ?? (reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseSettle(reply.text));
     if (!('problem' in left)) {
       const open = (mark: string | undefined): Intention | undefined => (mark === undefined ? undefined : held.intentions.find((i) => i.mark === mark && !i.waits));
       const said = new Set(held.intentions.map((i) => i.text));

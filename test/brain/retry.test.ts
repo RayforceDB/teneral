@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ProviderError, retryAfterMs } from '../../brain/provider';
-import { describeDelay, failureKind, refusalNote, retryDelayMs, saysNoImages, saysTooLong, verdict } from '../../brain/retry';
+import { RETRY_AFTER_MAX_MS, describeDelay, failureKind, refusalNote, retryDelayMs, saysNoImages, saysTooLong, verdict } from '../../brain/retry';
 
 test('the wait after a failed turn grows: 10 s, 1 min, 5 min, then every 15 min', () => {
   expect([1, 2, 3, 4, 5, 100].map(retryDelayMs)).toEqual([10_000, 60_000, 300_000, 900_000, 900_000, 900_000]);
@@ -119,4 +119,31 @@ test('a call its caller cancelled is not read as too long or as a refusal of ima
   // Should one ever reach the patience loop, it is not counted towards an exit: the loop itself ends an interrupted turn before that (brain/loop.ts).
   expect(failureKind(cancelled)).toBe('passing');
   expect(verdict(failureKind(cancelled), 100)).toBe('retry');
+});
+
+test('what the provider asks to be waited is waited, up to an hour', () => {
+  expect(retryDelayMs(1, 30 * 60_000)).toBe(30 * 60_000);
+  // A day in a header would park the agent until tomorrow with its owner's line unanswered.
+  expect(retryDelayMs(1, 86_400_000)).toBe(RETRY_AFTER_MAX_MS);
+  expect(retryDelayMs(4, 86_400_000)).toBe(RETRY_AFTER_MAX_MS);
+  expect(RETRY_AFTER_MAX_MS).toBe(3_600_000);
+});
+
+test('too long is said by the provider\'s codes and phrases, not by any refusal that mentions tokens or a length', () => {
+  const refused = (status: number, body: string) => new ProviderError('x', status, body);
+  for (const body of [
+    '{"error":{"code":"context_length_exceeded","message":"Your input exceeds the context window of this model."}}',
+    'This model\'s maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens.',
+    'prompt is too long: 210000 tokens > 200000 maximum',
+    'Please reduce the length of the messages.',
+    'exceeded model token limit',
+  ]) expect(saysTooLong(refused(400, body))).toBe(true);
+  for (const body of [
+    '{"error":{"message":"Unsupported parameter: \'max_output_tokens\' is not supported with this model."}}',
+    '{"error":{"message":"Invalid \'tools[3].name\': string too long. Expected a string with maximum length 64","code":"string_above_max_length"}}',
+    '{"error":{"message":"max_tokens is too large: 99999. This model supports at most 4096 completion tokens"}}',
+    'invalid token in request body',
+  ]) expect(saysTooLong(refused(400, body))).toBe(false);
+  // 413 is the size of what was sent, whatever the words.
+  expect(saysTooLong(refused(413, ''))).toBe(true);
 });

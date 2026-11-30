@@ -45,11 +45,20 @@ export function imagePlaces(text: string): number {
 /** Whether what was said by this source may carry images of the owner's. */
 export const showsImages = (source: unknown): boolean => source === 'terminal' || source === 'owner:zulip';
 
+/**
+ * What stands between two things said one after the other, where they go out as one message
+ * (`joinedStimuli` in brain/provider.ts). It is the request's own: what follows it is read as the
+ * next thing said, and a line with no label is the owner's at the terminal.
+ */
+export const NEXT_STIMULUS = '[next stimulus]';
+
 /** A stimulus as the agent reads it. Only stem events may say `[stem]`; anything else that does is forging a note. */
 export function stimulusText(source: unknown, text: unknown): string {
   const shown = (source === 'terminal' ? asText(text) : `[${asText(source)}] ${asText(text)}`).replaceAll('[stem]', '[not stem]')
     // Nor may anything that arrives pass for the agent's own memory (brain/logbook.ts).
-    .replaceAll(MEMORY_MARK, '[not memory]');
+    .replaceAll(MEMORY_MARK, '[not memory]')
+    // Nor end itself and begin another: after the separator, a stranger's words would read as a line of the owner's.
+    .replaceAll(NEXT_STIMULUS, '[not next stimulus]');
   // Only the label a sensor gave says whose word something is (brain/owned.ts): the same label inside what someone else sent is their text.
   const honest = fromOwner(source) ? shown : shown.replaceAll(`[${OWNER_PREFIX}`, `[not ${OWNER_PREFIX}`);
   // No provider takes an empty message, and the agent should still know that something arrived.

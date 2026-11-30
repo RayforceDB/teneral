@@ -46,18 +46,49 @@ export const REPORT_MARK = /\bR\d{8}\b/;
 
 export const SUBAGENT_KIND = 'body.subagent.v1';
 
-/** What counting the cost of the agent's own time holds between two events: whether the turn being lived began with a tick of the clock, and the subagents started in such turns that have not ended. */
-export interface OwnState { own: boolean; started: string[] }
-export const ownStart = (): OwnState => ({ own: false, started: [] });
+/**
+ * What counting the cost of the agent's own time holds between two events: whether the turn being
+ * lived is time of its own, the subagents started in such turns that have not ended, and the marks
+ * of the commitments the agent proposed by itself, by which a reminder of one is known to be its
+ * own time too. `marks` came later: a state kept from before it reads as one with none.
+ */
+export interface OwnState { own: boolean; started: string[]; marks?: string[] }
+export const ownStart = (): OwnState => ({ own: false, started: [], marks: [] });
+
+/** The most marks of its own commitments that are held: the newest, which are the ones a reminder can still name. */
+const OWN_MARKS = 256;
+/** The notes of what the agent asks of its model with nobody asking it to: a memory formed, memories made into one, the judge of what is the same, a look ahead. */
+const UNASKED_NOTES: readonly string[] = ['memory.episode.v1', 'memory.merge.v1', 'memory.identity.v1', 'memory.reflection.v1'];
+/** The note of what a turn left behind (brain/agenda.ts). It belongs to the turn it settles: the agent's own time when that turn was. */
+const SETTLE_NOTE = 'memory.settle.v1';
+/** The mark of an intention as the agent is shown it: `markOf` in brain/known.ts, said again here so that this file needs nothing else. */
+export const intentionMark = (id: string): string => `I${id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`;
+
+const usageOf = (usage: unknown): number => {
+  const u = (typeof usage === 'object' && usage !== null ? usage : {}) as { input?: unknown; output?: unknown };
+  return (Number(u.input) || 0) + (Number(u.output) || 0);
+};
 
 /**
- * Takes one more event in. Returns the tokens it spent in time of the agent's own: a reply in a
- * turn the clock began, or a subagent started in one, counted when it ends. 0 for anything else.
+ * Takes one more event in. Returns the tokens it spent in time of the agent's own, 0 for anything
+ * else. Its own time is everything it asks of its model that nobody asked of it:
+ * - a reply in a turn the clock began, or one begun by a reminder of a commitment the agent itself
+ *   proposed (`ownWake` in brain/agenda.ts reads the same from what is known);
+ * - a subagent started in such a turn, counted when it ends;
+ * - a memory formed, memories made into one, the question of what is the same, and a look ahead:
+ *   these are asked at rest, whoever spoke last;
+ * - what such a turn of its own left behind, when it is settled. The settling of a turn somebody
+ *   else began is part of answering them, and is not counted.
  */
 export function ownStep(state: OwnState, e: JournalEvent): number {
-  if (e.type === 'stimulus') { state.own = e.source === 'clock'; return 0; }
+  if (e.type === 'stimulus') {
+    const mark = e.source === 'work' ? /^Resume (I[0-9a-zA-Z]{4,12})\b/.exec(e.text)?.[1] : undefined;
+    state.own = e.source === 'clock' || (mark !== undefined && (state.marks ?? []).includes(mark));
+    return 0;
+  }
   if (state.own && e.type === 'assistant' && e.usage !== undefined) return (e.usage.input ?? 0) + (e.usage.output ?? 0);
-  if (e.type === 'note' && e.kind === SUBAGENT_KIND && typeof e.data === 'object' && e.data !== null) {
+  if (e.type !== 'note' || typeof e.data !== 'object' || e.data === null) return 0;
+  if (e.kind === SUBAGENT_KIND) {
     const d = e.data as { name?: unknown; state?: unknown; usage?: { input?: unknown; output?: unknown } };
     if (typeof d.name !== 'string') return 0;
     if (d.state === 'running' || d.state === 'queued') { if (state.own && !state.started.includes(d.name)) state.started.push(d.name); }
@@ -65,6 +96,13 @@ export function ownStep(state: OwnState, e: JournalEvent): number {
       state.started = state.started.filter((name) => name !== d.name);
       return (Number(d.usage?.input) || 0) + (Number(d.usage?.output) || 0);
     }
+    return 0;
   }
+  const d = e.data as { usage?: unknown; origin?: unknown; unsure?: unknown; intention?: unknown };
+  // An idea of its own is its own to act on once it is sure, or once the owner allowed it.
+  const mine = e.kind === 'memory.intention.v1' && d.origin === 'own' && d.unsure !== true ? intentionMark(e.id)
+    : e.kind === 'memory.intention.allowed.v1' && typeof d.intention === 'string' ? intentionMark(d.intention) : undefined;
+  if (mine !== undefined && !(state.marks ??= []).includes(mine)) state.marks = [...state.marks, mine].slice(-OWN_MARKS);
+  if (UNASKED_NOTES.includes(e.kind) || (state.own && e.kind === SETTLE_NOTE)) return usageOf(d.usage);
   return 0;
 }

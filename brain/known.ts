@@ -208,7 +208,21 @@ function step(state: KnownState, e: JournalEvent): boolean {
   // What the owner withdrew is gone like what was replaced or forgotten.
   if (e.type === 'note' && e.kind === WITHDRAW_KIND) {
     const ids = (e.data as { ids?: unknown } | null)?.ids;
-    if (Array.isArray(ids)) for (const one of ids) if (typeof one === 'string') gone.add(one);
+    if (Array.isArray(ids)) for (const one of ids) {
+      if (typeof one !== 'string') continue;
+      const stood = !gone.has(one);
+      gone.add(one);
+      // A fact the owner says does not stand never stood: what it replaced was replaced by nothing, and holds again,
+      // unless another fact that stands replaced it too. Otherwise a wrong fact that took the place of a right one,
+      // once withdrawn, would leave neither.
+      const fact = facts.get(one);
+      if (!stood || fact?.replaces === undefined) continue;
+      for (const old of fact.replaces) {
+        if (!facts.has(old)) continue;
+        const replacedStill = [...facts.values()].some((other) => other.id !== one && !gone.has(other.id) && other.replaces?.includes(old) === true);
+        if (!replacedStill) gone.delete(old);
+      }
+    }
     return true;
   }
   if (e.type === 'assistant') {
@@ -238,7 +252,8 @@ function step(state: KnownState, e: JournalEvent): boolean {
   }
   if (e.kind === FACT_KIND) {
     if (!text(d.text) || !SOURCES.includes(d.source as Source) || !text(d.episode)) return false;
-    const replaces = Array.isArray(d.replaces) ? d.replaces.filter((id): id is string => typeof id === 'string') : [];
+    // Only a fact is replaced by a fact: an id that names an intention, or nothing, replaces nothing.
+    const replaces = Array.isArray(d.replaces) ? d.replaces.filter((id): id is string => typeof id === 'string' && facts.has(id)) : [];
     for (const id of replaces) gone.add(id);
     facts.set(e.id, { id: e.id, mark: markOf('F', e.id), at: e.ts, text: d.text, source: d.source as Source, episode: d.episode, ...(replaces.length > 0 ? { replaces } : {}), ...(text(d.about) ? { about: d.about.trim().slice(0, 80) } : {}), ...(typeof d.who === 'string' && WHO.test(d.who) ? { who: d.who } : {}), ...(typeof d.suspect === 'string' && d.suspect !== '' ? { suspect: d.suspect.slice(0, 120) } : {}) });
   } else if (e.kind === INTENTION_KIND) {
@@ -277,7 +292,8 @@ function step(state: KnownState, e: JournalEvent): boolean {
       // `queued` made a late scheduler note resurrect work after the done record.
       delete ended.work;
     }
-    gone.add(d.intention);
+    // Only an intention is closed by this: the same id as a fact's would otherwise take the fact away.
+    if (ended !== undefined) gone.add(d.intention);
   } else if (e.kind === FORGET_KIND) {
     if (Array.isArray(d.ids)) for (const id of d.ids) if (typeof id === 'string') gone.add(id);
   }

@@ -14,6 +14,9 @@ import { documentOf } from './recall';
 import { EPISODE_KIND, MERGE_KIND, OUTCOMES, QUARANTINE_KIND, remembered, voicesOf, type MemoryData, type MergeData, type Outcome, type QuarantineData, type Remembered } from './remembered';
 import type { ChatMessage, Provider, ToolSpec } from './provider';
 import { saysTooLong } from './retry';
+import { unfinished } from './quiet';
+
+export { unfinished };
 import { clip } from '../body/text';
 import { asText } from './stemnote';
 import { put, reflect } from './agenda';
@@ -497,19 +500,23 @@ function fromPast(past: Past): Read {
  * end of it that is shown. Made from `asOf` when there is no past, when the database cuts the
  * conversation otherwise just now, or when asking it fails.
  */
-function asOfRequest(d: SleepDeps, asOf: () => JournalEvent[], episode: Episode, budget: number, ask: string): ChatMessage[] {
+function asOfRequest(d: SleepDeps, asOf: () => JournalEvent[], episode: Episode, budget: number, ask: string, resultsChars = Number.MAX_SAFE_INTEGER): { messages: ChatMessage[]; from: number | null; cut: boolean } {
   const system = d.system();
-  const view = { ask, tailChars: 0, resultsChars: Number.MAX_SAFE_INTEGER };
+  let shown: { from: number | null; cut: boolean } = { from: null, cut: true };
+  const view = { ask, tailChars: 0, resultsChars, shownFrom: (from: number | null, cut: boolean): void => { shown = { from, cut }; } };
   if (d.asked?.by === 'store') {
     try {
       const placed = d.asked.episodes().find((e) => e.first === episode.first && e.last === episode.last && e.from === episode.from);
-      if (placed !== undefined) return assemble(frameAsOf(d.asked, placed, budget - system.toWellFormed().length, view), system, budget, undefined, view);
+      if (placed !== undefined) return { messages: assemble(frameAsOf(d.asked, placed, budget - system.toWellFormed().length, view), system, budget, undefined, view), ...shown };
     } catch (err) {
       console.error(`[memory] the request for a memory was made from the journal, not the database: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return buildMessages(asOf(), system, budget, undefined, view);
+  return { messages: buildMessages(asOf(), system, budget, undefined, view), ...shown };
 }
+
+/** Why a stretch that is not in the request from its beginning gets no memory: said in the record that none could be formed. */
+export const DID_NOT_FIT = 'the stretch did not fit a request from its beginning, and a memory of the rest of it would be a memory of something else';
 
 /**
  * Forms one memory: of the oldest episode that waits for one. Throws what the provider throws; a
@@ -537,7 +544,27 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
   // A lesson is asked for unless lessons are switched off or as many are held as may be.
   const heldLessons = process.env.TENERAL_LESSONS === '0' ? null : read.lessons();
   const ask = question(episode, lived, chars, near, keptSkills, heldLessons !== null && heldLessons.length < LESSON_LIMIT);
-  let messages: ChatMessage[] = asOfRequest(d, () => read.asOf(episode), episode, budget, ask);
+  // Where the stretch begins to be shown: its first message. What lies before that in it is the stem's records and the body's notes.
+  const begins = episode.from + Math.max(0, lived.findIndex((e) => e.type === 'stimulus' || e.type === 'assistant' || e.type === 'turn.interrupted'));
+  // A request too small for the stretch is cut from the front: the model would be asked for a memory of a stretch it is
+  // shown the end of, or nothing of, and whatever it wrote would be kept for good as lived. So the stretch is first
+  // shown whole; where that does not fit, with the long outputs of its tools by their beginning and end, which is what
+  // an episode is measured by when it is cut (brain/episodes.ts); and where even that does not, no memory is asked for.
+  const whole = (request: { from: number | null; cut: boolean }): boolean => !request.cut || (request.from !== null && request.from <= begins);
+  const made = (room: number): ReturnType<typeof asOfRequest> | null => {
+    for (const results of [Number.MAX_SAFE_INTEGER, 0]) {
+      const request = asOfRequest(d, () => read.asOf(episode), episode, room, ask, results);
+      if (whole(request)) return request;
+    }
+    return null;
+  };
+  const unfit = (): Slept => {
+    put(d, { type: 'note', kind: QUARANTINE_KIND, data: { ...span(episode), reason: DID_NOT_FIT } satisfies QuarantineData });
+    return 'quarantined';
+  };
+  let request = made(budget);
+  if (request === null) return unfit();
+  let messages: ChatMessage[] = request.messages;
   let usage: Usage | undefined;
   let problem = '';
   let halved = false;
@@ -551,13 +578,15 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       // Characters are only an estimate of tokens: once more with half, as a turn does.
       halved = true;
       budget = Math.floor(budget / 2);
-      messages = asOfRequest(d, () => read.asOf(episode), episode, budget, ask);
+      request = made(budget);
+      if (request === null) return unfit();
+      messages = request.messages;
       attempt -= 1;
       continue;
     }
     if (d.signal?.aborted) return 'woken';
     usage = reply.usage;
-    const memory = reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseMemory(reply.text, chars);
+    const memory = unfinished(reply) ?? (reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseMemory(reply.text, chars));
     if (!('problem' in memory)) {
       const { facts: noted, intentions, done, questions, outdated, confirmed, about, procedures, lessons: taught, ...kept } = memory;
       // Whether what this stretch gave is something already held is decided apart, by a request that never sees the stretch
@@ -812,7 +841,7 @@ async function merge(d: SleepDeps, read: Read): Promise<Slept> {
       throw err;
     }
     if (d.signal?.aborted) return 'woken';
-    const formed = reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseMemory(reply.text, chars);
+    const formed = unfinished(reply) ?? (reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseMemory(reply.text, chars));
     if (!('problem' in formed)) {
       put(d, {
         type: 'note', kind: MERGE_KIND,

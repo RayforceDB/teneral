@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { openAiProvider, ProviderError, toChatMessages, type ChatMessage } from '../../brain/provider';
+import { cutReason, openAiProvider, ProviderError, toChatMessages, type ChatMessage } from '../../brain/provider';
 
 function fakeFetch(status: number, body: unknown, seen: { url?: string; init?: RequestInit } = {}) {
   return (async (url: string, init?: RequestInit) => {
@@ -51,6 +51,17 @@ test('a length finish is marked and a partial tool call is not returned for exec
   expect(reply.text).toContain('half');
   expect(reply.text).toContain('cut off by the provider: length');
   expect(reply.toolCalls).toEqual([]);
+});
+
+test('a reply a filter stopped, and a refusal, are said as what they are and not continued', async () => {
+  const filtered = await openAiProvider({ ...cfg, fetch: fakeFetch(200, { choices: [{ finish_reason: 'content_filter', message: { content: '' } }] }) })([], []);
+  expect(filtered.text).toBe('[this reply was cut off by the provider: content_filter]');
+  expect(filtered.cutOff).toBeUndefined();
+  expect(cutReason(filtered)).toBe('content_filter');
+  const refused = await openAiProvider({ ...cfg, fetch: fakeFetch(200, { choices: [{ finish_reason: 'stop', message: { content: null, refusal: 'I cannot help with that.' } }] }) })([], []);
+  expect(refused.text).toBe('I cannot help with that.');
+  expect(cutReason(refused)).toBeNull();
+  expect(cutReason({ text: 'half\n[this reply was cut off by the provider: length]', cutOff: true })).toBe('length');
 });
 
 test('stop and tool_calls finishes do not request a continuation', async () => {

@@ -155,9 +155,26 @@ test('a clock tick answered in a line is thin; a word from the owner or a tool i
   expect(thin([said('hi'), replied('Nothing to do.')])).toBe(false);
   expect(thin([said('tick', 0, 'clock'), called('c1'), result('c1')])).toBe(false);
   expect(thin([said('tick', 0, 'clock'), replied('z'.repeat(500))])).toBe(false);
+  // What somebody else told it at length is something that happened, however briefly it answered.
+  expect(thin([said('a line in passing', 0, 'agent:zulip'), replied('Noted.')])).toBe(true);
+  expect(thin([said(`Here is how the release went. ${'It took three tries. '.repeat(80)}`, 0, 'agent:bob'), replied('Noted.')])).toBe(false);
+  // The clock's own words are nobody's, however many.
+  expect(thin([said(`tick ${'agenda line. '.repeat(200)}`, 0, 'clock'), replied('Nothing to do.')])).toBe(true);
 });
 
 test('a time that cannot be read never cuts an episode', () => {
   const events = [said('a'), replied('b'), { ...said('c'), ts: 'not a time' }, replied('d')];
   expect(episodes(events)).toHaveLength(1);
+});
+
+test('silence is measured from the last thing said or done, not from a record the body wrote meanwhile', () => {
+  const HALF = Math.round(GAP_MS * 0.8);
+  const note = (afterMs: number) => ev({ type: 'note', kind: 'github.cursor.v1', data: {} }, afterMs);
+  // Fifty minutes with nothing said, and a record of the body's own in the middle of them.
+  const events = [said('a'), replied('b'), note(HALF), said('c', HALF), replied('d')];
+  expect(episodes(events).map((e) => e.why)).toEqual(['start', 'gap']);
+  expect(episodes(events)[1]).toMatchObject({ first: events[3]!.id, last: events[4]!.id });
+  // Less than the gap in all is still one episode, whatever was recorded.
+  const near = [said('a'), replied('b'), note(1000), said('c', HALF), replied('d')];
+  expect(episodes(near)).toHaveLength(1);
 });

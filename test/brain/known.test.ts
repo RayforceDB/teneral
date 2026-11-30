@@ -8,6 +8,7 @@ import { EXAM_KIND, questionsOf } from '../../brain/exam';
 import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, KNOWN_CHARS, OWN_CHARS, UNCONFIRMED_DAYS, byMark, known, knownText } from '../../brain/known';
 import { buildMessages } from '../../brain/memory';
 import { journalPast } from '../../brain/past';
+import { WITHDRAW_KIND } from '../../brain/owned';
 import type { ChatMessage, Provider, Reply } from '../../brain/provider';
 import { parseMemory, question, sleep } from '../../brain/sleep';
 import { TOOLS, type ToolContext } from '../../body/tools';
@@ -328,4 +329,31 @@ test('a fact long neither set down nor seen to hold again is shown with a word o
   expect(known([old, fresh]).facts).toHaveLength(2);
   expect(known([fresh, { ...seen, data: { fact: 'nothing' } } as JournalEvent]).facts).toHaveLength(1);
   expect(UNCONFIRMED_DAYS).toBe(60);
+});
+
+test('a fact the owner withdraws gives back the place it took: what it replaced holds again', () => {
+  const right = fact('Reports go to the shared drive.');
+  const wrong = fact('Reports go to the wiki.', 'read', [right.id]);
+  const withdrawn = ev({ type: 'note', kind: WITHDRAW_KIND, data: { ids: [wrong.id] } });
+  expect(known([right, wrong]).facts.map((f) => f.text)).toEqual(['Reports go to the wiki.']);
+  expect(known([right, wrong, withdrawn]).facts.map((f) => f.text)).toEqual(['Reports go to the shared drive.']);
+  // Replaced by another fact that stands as well, it stays replaced.
+  const also = fact('Reports go to the archive.', 'owner', [right.id]);
+  expect(known([right, wrong, also, withdrawn]).facts.map((f) => f.text)).toEqual(['Reports go to the archive.']);
+  // A line of replacing: taking back the last gives the one before it, not the first.
+  const second = fact('Reports go to the wiki, in the Friday folder.', 'read', [wrong.id]);
+  expect(known([right, wrong, second, ev({ type: 'note', kind: WITHDRAW_KIND, data: { ids: [second.id] } })]).facts.map((f) => f.text)).toEqual(['Reports go to the wiki.']);
+  // Withdrawn twice, it brings nothing back the second time.
+  expect(known([right, wrong, withdrawn, also, withdrawn]).facts.map((f) => f.text)).toEqual(['Reports go to the archive.']);
+});
+
+test('a fact replaces only facts, and a record of doing closes only intentions', () => {
+  const task = intention('Send the report on Friday.');
+  const held = fact('The report is due on Fridays.');
+  const cross = fact('The report is weekly.', 'owner', [task.id]);
+  const done = ev({ type: 'note', kind: DONE_KIND, data: { intention: held.id, how: 'said so' } });
+  const now = known([task, held, cross, done]);
+  expect(now.intentions.map((i) => i.text)).toEqual(['Send the report on Friday.']);
+  expect(now.facts.map((f) => f.text)).toEqual(['The report is due on Fridays.', 'The report is weekly.']);
+  expect(now.facts[1]!.replaces).toBeUndefined();
 });

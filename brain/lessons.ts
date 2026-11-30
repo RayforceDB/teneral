@@ -152,7 +152,7 @@ export function lessonText(events: JournalEvent[], enabled = process.env.TENERAL
   for (const e of events) lessonStep(state, e);
   if (state.records.length === 0) return null;
   const byEvent = new Map(events.map((e, i) => [e.id, i]));
-  return lessonTextOf(lessonsOf(state.records, (id) => byEvent.get(id), Date.parse(events.at(-1)?.ts ?? '') || Date.now()), state.conversation === '' ? undefined : state.conversation, events.slice(-RECENT), mark);
+  return lessonTextOf(lessonsOf(state.records, (id) => byEvent.get(id), Date.parse(events.at(-1)?.ts ?? '') || Date.now()), state.conversation === '' ? undefined : state.conversation, events, mark);
 }
 
 /** How many of the latest events say what the agent is at now. */
@@ -160,10 +160,29 @@ export const RECENT = 30;
 /** How many proposals that wait are shown at once: the latest. */
 export const WAITING = 3;
 
-/** The same from the lessons themselves, the conversation being lived (the first event of it) and the latest `RECENT` events. */
+/**
+ * How much of `latest` says what the agent was at when it was last spoken to: the `RECENT` events
+ * that end with the latest thing said to it. Not the events after that. The lessons stand before
+ * the conversation in a request, and chosen by the steps of the turn in progress they would change
+ * from one step to the next, as a command happened to name a topic and thirty events later no
+ * longer did; everything after them would then be read by the provider anew each time. Chosen
+ * as of what was said, they stay for the turn. With nothing said among them, the latest `RECENT`.
+ */
+export function lessonWindow(latest: JournalEvent[]): JournalEvent[] {
+  const said = latest.findLastIndex(e => e.type === 'stimulus');
+  return said === -1 ? latest.slice(-RECENT) : latest.slice(Math.max(0, said + 1 - RECENT), said + 1);
+}
+
+/** Whether `latest` reaches back far enough for `lessonWindow` to be the same as from the whole journal. */
+export const windowWhole = (latest: JournalEvent[]): boolean => latest.findLastIndex(e => e.type === 'stimulus') >= RECENT - 1;
+
+/**
+ * The same from the lessons themselves, the conversation being lived (the first event of it) and
+ * the latest events: as many as reach `RECENT` back from the latest thing said (`lessonWindow`).
+ */
 export function lessonTextOf(all: Lesson[], current: string | undefined, latest: JournalEvent[], mark = '[memory]'): string | null {
   if (all.length === 0) return null;
-  const recent = latest.slice(-RECENT).filter(e => e.type === 'stimulus' || e.type === 'tool.intent').map(e => {
+  const recent = lessonWindow(latest).filter(e => e.type === 'stimulus' || e.type === 'tool.intent').map(e => {
     const r = e as { text?: unknown; name?: unknown; args?: unknown };
     return `${typeof r.text === 'string' ? r.text : ''} ${typeof r.name === 'string' ? r.name : ''} ${r.args === undefined ? '' : JSON.stringify(r.args)}`;
   }).join(' ');

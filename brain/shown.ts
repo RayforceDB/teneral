@@ -2,6 +2,7 @@ import { acceptanceNotes } from './acceptance';
 import { stemNote } from './stemnote';
 import type { JournalEvent } from './journal';
 import { standing } from './owned';
+import { CUT_MARK, stoppedAtLimit } from './quiet';
 
 /** Written before a request. The id is the last journal event that request may contain. */
 export const SHOWN_KIND = 'brain.shown.v1';
@@ -32,13 +33,15 @@ export function replyIsCurrent(events: JournalEvent[], reply: JournalEvent, acce
   // A late arrival that precedes a reply was included in its request if its id is at or
   // before the request boundary, even when the request is not the nearest preceding note
   // (a tool result or another reply may intervene).
+  const { toolCalls, text } = reply;
+  const plain = !Array.isArray(toolCalls) || toolCalls.length === 0;
   for (let i = at - 1; i > previousReply; i--) {
     const shown = shownAt(events[i]!);
     if (shown === null) continue;
-    if (shown.through === latest.id) {
-      // A cut-off reply's fragment has been shown, but its completion is still owed.
-      return shown.continued !== true;
-    }
+    // Stopped by the output limit, and not itself the continuation of such a reply: the rest of it is owed, once.
+    // The loop asks for it in the same turn; this is for the process that died between the two requests.
+    if (plain && typeof text === 'string' && stoppedAtLimit(text) && shown.continued !== true) return false;
+    if (shown.through === latest.id) return true;
     const boundary = events.findIndex(e => e.id === shown.through);
     if (boundary < 0) return false; // taken back: no proof this reply saw the current event
     const target = events.findIndex(e => e.id === latest!.id);
@@ -46,8 +49,7 @@ export function replyIsCurrent(events: JournalEvent[], reply: JournalEvent, acce
   }
   // A completed continuation may end in another length-limited fragment. Older journals
   // have no explicit boundary; only a cut-off text without calls can be treated this way.
-  const { toolCalls, text } = reply;
-  if ((!Array.isArray(toolCalls) || toolCalls.length === 0) && typeof text === 'string' && text.includes('[this reply was cut off by the provider:')) return false;
+  if (plain && typeof text === 'string' && text.includes(CUT_MARK)) return false;
   // Before request boundaries existed, an event before the reply is indistinguishable
   // from a late one. Do not make every historical journal permanently owe a turn.
   return true;

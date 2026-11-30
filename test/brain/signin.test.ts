@@ -336,3 +336,30 @@ test('tokens are renewed where they were issued, whatever the environment says',
   await accessToken(dir, { now: () => cred.expires_at, fetch: spy });
   expect(asked).toEqual([`${fake.url}/api/accounts/oauth/token`]);
 });
+
+test('a lock left behind is taken over by one caller, not by every one that saw it', async () => {
+  const { cred } = await signInHere();
+  fake.knobs.refreshDelayMs = 150;
+  const lock = join(dir, 'chatgpt.lock');
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 120_000);
+  utimesSync(lock, old, old);
+  const now = () => cred.expires_at + 1000;
+  const tokens = await Promise.all([accessToken(dir, { now }), accessToken(dir, { now }), accessToken(dir, { now })]);
+  expect(fake.refreshes).toBe(1);
+  expect(new Set(tokens).size).toBe(1);
+  expect(readdirSync(dir).filter((name) => name.includes('.lock'))).toEqual([]);
+});
+
+test('a refresh token that another process had already spent does not end the sign-in: what that one stored is used', async () => {
+  const { cred } = await signInHere();
+  const stored = { ...cred, access_token: 'the-newer-access-token', refresh_token: 'the-newer-refresh-token', expires_at: cred.expires_at + 3_600_000 };
+  // The other process stores its new pair while this one's request is on its way, and the server then refuses the old token.
+  const late = (async () => {
+    saveCredentials(dir, 'chatgpt', stored);
+    return new Response(JSON.stringify({ error: 'refresh_token_reused' }), { status: 400, headers: { 'content-type': 'application/json' } });
+  }) as unknown as typeof fetch;
+  expect(await accessToken(dir, { now: () => cred.expires_at, fetch: late })).toBe('the-newer-access-token');
+  expect(readCredentials(dir, 'chatgpt')).toEqual(stored);
+  expect(signedIn(dir, 'chatgpt')).toBe(true);
+});

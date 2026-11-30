@@ -11,7 +11,7 @@ import { ProviderError, type ChatMessage, type Provider, type Reply } from '../.
 import { OUTDATED_KIND, outdatedStretches } from '../../brain/links';
 import { journalPast, shown } from '../../brain/past';
 import { EPISODE_KIND, QUARANTINE_KIND, remembered } from '../../brain/remembered';
-import { memoryHealth, parseMemory, question, sleep, targetChars, waiting } from '../../brain/sleep';
+import { DID_NOT_FIT, memoryHealth, parseMemory, question, sleep, targetChars, waiting } from '../../brain/sleep';
 
 let n = 0;
 let clock = Date.parse('2026-11-11T00:00:00.000Z');
@@ -149,8 +149,44 @@ test('a failed request writes nothing and the episode waits on', async () => {
 
 test('a request the provider finds too long is made once more with half the room', async () => {
   const s = setup(twoEpisodes().events, [new ProviderError('context length exceeded', 400, 'context_length_exceeded'), answer(MEMORY)]);
-  expect(await sleep({ ...s.deps, budgetChars: 10_000 })).toBe('remembered');
+  expect(await sleep({ ...s.deps, budgetChars: 40_000 })).toBe('remembered');
   expect(s.seen).toHaveLength(2);
+  // At half the room the stretch is still there, from its first word.
+  expect(s.seen[1]!.some((m) => m.content?.includes('please set up the mail'))).toBe(true);
+});
+
+test('a stretch that does not fit a request from its beginning gets no memory, and no model is asked', async () => {
+  // One thing said, and steps after it that are more than the room: the request would show the end of them, or nothing.
+  const asked = said('please go through the whole archive');
+  const steps = (words: string, output: string) => Array.from({ length: 12 }, (_, i) => [
+    ev({ type: 'assistant', text: `${i} ${words}`, toolCalls: [{ id: `c${i}`, name: 'bash', args: { command: `step ${i}` } }] }),
+    ev({ type: 'tool.result', callId: `c${i}`, ok: true, output: `${i} ${output}` }),
+  ]).flat();
+  const rest = [said('thanks, now the calendar', LONG), replied('On it.')];
+  // Long in what its tools printed: shown whole it does not fit, and by the beginning and end of each output it does.
+  const printed = setup([asked, ...steps('next', 'line of a listing\n'.repeat(400)), replied('All of it is gone through.'), ...rest], [answer(MEMORY)]);
+  expect(await sleep({ ...printed.deps, budgetChars: 30_000 })).toBe('remembered');
+  expect(printed.seen[0]!.some((m) => m.content === 'please go through the whole archive')).toBe(true);
+  expect(printed.seen[0]!.filter((m) => m.role === 'tool').every((m) => m.content!.includes('characters of this output are not shown here'))).toBe(true);
+  // Long in what the agent itself said: nothing of that can be left out.
+  const told = [asked, ...steps('I went on reading. '.repeat(400), 'ok'), replied('All of it is gone through.')];
+  const s = setup([...told, ...rest], [answer(MEMORY)]);
+  expect(await sleep({ ...s.deps, budgetChars: 30_000 })).toBe('quarantined');
+  expect(s.seen).toHaveLength(0);
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'note', kind: QUARANTINE_KIND, data: { from: asked.id, reason: DID_NOT_FIT } });
+  // With room for it, the same stretch is remembered.
+  const roomy = setup([...told, ...rest], [answer(MEMORY)]);
+  expect(await sleep(roomy.deps)).toBe('remembered');
+  expect(roomy.seen[0]!.some((m) => m.content === 'please go through the whole archive')).toBe(true);
+});
+
+test('an answer the provider cut off is not a memory, however well it begins', async () => {
+  const cut = `${MEMORY} And then I began on the\n[this reply was cut off by the provider: length]`;
+  const s = setup(twoEpisodes().events, [{ text: cut, toolCalls: [], cutOff: true }, { text: `${MEMORY}\n[this reply was cut off by the provider: content_filter]`, toolCalls: [] }]);
+  expect(await sleep(s.deps)).toBe('quarantined');
+  expect(s.seen[1]!.at(-1)!.content).toContain('the provider cut the reply off before it was whole (length)');
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ kind: QUARANTINE_KIND, data: { reason: 'the provider cut the reply off before it was whole (content_filter)' } });
+  expect(parseMemory(cut, 600)).not.toHaveProperty('problem');
 });
 
 test('something that arrives while the model is asked wakes the agent: nothing is written', async () => {
