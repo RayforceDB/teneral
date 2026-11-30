@@ -461,6 +461,8 @@ const ENDED: Record<Outcome, string> = {
   stopped: 'was stopped by you',
   failed: 'failed',
   cut_off: 'was cut off when your body was restarted, and did not finish',
+  limit: 'was held by a limit of the plan that pays for it, and did not finish',
+  interrupted: 'broke off before it said it had ended; what follows is what it had said by then, and no answer',
 };
 
 /** What the agent is told when one has ended. */

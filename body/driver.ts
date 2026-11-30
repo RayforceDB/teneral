@@ -9,8 +9,12 @@
 //
 // The design: docs/plans/2026-11-30-subagent-drivers-design.md.
 
-/** How a worker's turn ended. All but `returned` and `stopped` mean it did not finish what it was given. */
-export type Outcome = 'returned' | 'step_limit' | 'timed_out' | 'out_of_budget' | 'stopped' | 'failed' | 'cut_off';
+/**
+ * How a worker's turn ended. All but `returned` and `stopped` mean it did not finish what it was given.
+ * `limit`: the plan that pays for the worker would give no more for now. `interrupted`: what it printed
+ * broke off before it said it had ended, so nothing it said is taken for an answer.
+ */
+export type Outcome = 'returned' | 'step_limit' | 'timed_out' | 'out_of_budget' | 'stopped' | 'failed' | 'cut_off' | 'limit' | 'interrupted';
 
 /** What a worker was charged. A driver adds to it as it goes, so that a turn that is cut short has still said what it cost. */
 export interface Spent { input: number; output: number; cached: number; requests: number }
