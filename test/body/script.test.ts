@@ -164,3 +164,31 @@ test('a script does not outlive the body that ran it', { timeout: 30_000 }, asyn
     if (pid > 1) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone, as it should be */ } }
   }
 });
+
+test('a script that hears nothing, in a loop of its own, does not outlive the body either', { timeout: 30_000 }, async () => {
+  const { dir, ctx } = setup();
+  const body = join(dir, 'body.ts');
+  writeFileSync(body, `
+    import { scriptTool } from ${JSON.stringify(join(import.meta.dir, '..', '..', 'body', 'script.ts'))};
+    const ctx = ${JSON.stringify(ctx)};
+    void scriptTool([]).run({ code: 'Bun.spawn(["sleep", "300"]); await Bun.write("loop.pid", String(process.pid)); for (;;) {}' }, ctx);
+  `);
+  const p = Bun.spawn([process.execPath, body], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+  const pidFile = Bun.file(join(dir, 'loop.pid'));
+  let pid = 0;
+  const alive = (): boolean => { try { process.kill(-pid, 0); return true; } catch { return false; } };
+  try {
+    for (let i = 0; i < 400 && !(pid > 1); i++) { await Bun.sleep(25); pid = Number(await pidFile.text().catch(() => '')); }
+    expect(pid).toBeGreaterThan(1);
+    await Bun.sleep(200);
+    expect(alive()).toBe(true);
+    p.kill('SIGKILL');
+    await p.exited;
+    // Only what waits beside it on the body's pipe can end it: the script itself never comes back to hear its channel close.
+    for (let i = 0; i < 200 && alive(); i++) await Bun.sleep(25);
+    expect(alive()).toBe(false);
+  } finally {
+    p.kill('SIGKILL');
+    if (pid > 1) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone, as it should be */ } }
+  }
+});

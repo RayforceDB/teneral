@@ -125,7 +125,8 @@ export function scriptTool(tools: Tool[], o: { limitMs?: number; calls?: number 
       // It must not outlive the body, and a body that is killed stops nothing itself. A script that hears its channel close
       // ends itself (body/script-runner.ts); one that is in a loop hears nothing. So something waits beside it on a pipe only
       // the body holds: when the body is gone, however it went, the pipe closes and the script's whole group is killed.
-      const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 -- "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+      // No `--` before the group: dash, which is `sh` in the image, takes it for a number and kills nothing.
+      const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
       const killGroup = (): void => {
         try { process.kill(-p.pid, 'SIGKILL'); } catch { try { p.kill('SIGKILL'); } catch { /* gone */ } }
       };
