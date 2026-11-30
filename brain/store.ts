@@ -306,7 +306,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
       mount();
       measure();
       const ahead = Number(ray.query(`(count (select {from: ${TABLES.terms.bound} where: (>= doc ${reached}) doc: doc}))`));
-      if (ahead < 0) {
+      if (ahead > 0) {
         const { bound, columns } = TABLES.terms;
         const day = toRayDay(`${found.at(-1)!.replaceAll('.', '-')}T00:00:00Z`);
         ray.run(
