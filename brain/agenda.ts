@@ -138,8 +138,10 @@ export function initiativeText(m: Initiative): string {
 export { SUBAGENT_KIND };
 
 /**
- * What the turns woken by a clock tick spent in the day ending at `now`, in tokens read and written:
- * the cost of the agent's time of its own, which its owner may cap (TENERAL_OWN_TOKENS_DAY).
+ * What the agent's time of its own spent in the day ending at `now`, in tokens read and written
+ * (`ownStep` in brain/idle.ts says what that time is): the turns a tick or a step of its own woke
+ * it for, the memories it formed and made into one, its looks ahead. Its owner may cap it
+ * (TENERAL_OWN_TOKENS_DAY).
  */
 export function ownSpend(events: JournalEvent[], now: number): number {
   const state = ownStart();

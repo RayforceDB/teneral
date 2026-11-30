@@ -249,6 +249,33 @@ test('what time of its own costs is the tokens of the turns a tick woke, over th
   expect(ownSpend(events, NOW)).toBe(2200);
 });
 
+test('what the agent asks of its model unasked is its own time, whoever spoke last', () => {
+  clock = NOW - 12 * 3_600_000;
+  const usage = { input: 1000, output: 100 };
+  const note = (kind: string, data: Record<string, unknown> = {}) => ev({ type: 'note', kind, data: { ...data, usage } });
+  const own = intention('Tidy the old logs away', { origin: 'own' });
+  const taken = intention('Send the report on Friday');
+  const mark = (i: JournalEvent) => `I${i.id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`;
+  expect(known([own]).intentions[0]!.mark).toBe(mark(own));
+  const events = [
+    own, taken,
+    // The owner speaks: the reply and what that turn left behind are the conversation's, not the agent's own.
+    ev({ type: 'stimulus', source: 'terminal', text: 'hi' }), ev({ type: 'assistant', text: 'c', toolCalls: [], usage }), note(SETTLE_KIND),
+    // At rest after it, with the owner still the last to speak: a memory, the judge, a wider memory, a look ahead.
+    note(EPISODE_KIND), note('memory.identity.v1'), note('memory.merge.v1'), note(REFLECTION_KIND),
+    // A step of its own that it queued, and what that turn left behind.
+    ev({ type: 'stimulus', source: 'work', text: `Resume ${mark(own)}, the previously recorded owner-authorized task.` }), ev({ type: 'assistant', text: 'd', toolCalls: [], usage }), note(SETTLE_KIND),
+    // A reminder of what it took on for somebody else is theirs.
+    ev({ type: 'stimulus', source: 'work', text: `Resume ${mark(taken)}, the previously recorded owner-authorized task.` }), ev({ type: 'assistant', text: 'e', toolCalls: [], usage }), note(SETTLE_KIND),
+  ];
+  expect(ownSpend(events, NOW)).toBe(6 * 1100);
+  // An idea it is not sure it may act on is its own time only once the owner allowed it.
+  const unsure = intention('Delete the old backups', { origin: 'own', unsure: true });
+  const woke = [ev({ type: 'stimulus', source: 'work', text: `Resume ${mark(unsure)}, the previously recorded owner-authorized task.` }), ev({ type: 'assistant', text: 'f', toolCalls: [], usage })];
+  expect(ownSpend([unsure, ...woke], NOW)).toBe(0);
+  expect(ownSpend([unsure, ev({ type: 'note', kind: ALLOWED_KIND, data: { intention: unsure.id, words: 'yes, do' } }), ...woke], NOW)).toBe(1100);
+});
+
 test('an idea closed as done in a generation that was then rolled back counts as dropped, and once', () => {
   const idea = intention('Make the deploy retry by itself', { origin: 'own' });
   const kept = intention('Tidy the old logs away', { origin: 'own' });
