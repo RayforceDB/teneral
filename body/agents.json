@@ -1,0 +1,7 @@
+{
+  "codex": {
+    "light": { "effort": "low" },
+    "standard": { "effort": "medium" },
+    "heavy": { "effort": "high" }
+  }
+}

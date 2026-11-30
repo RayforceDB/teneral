@@ -9,7 +9,9 @@ import { githubRemote, gitRemote } from '../species/github';
 import { install as speciesInstall, retireStale, retiredText } from '../species/offer';
 import { repoRoot } from '../immune/gates';
 import { git } from '../immune/gates';
-import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool } from './subagents';
+import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, tiersFrom } from './subagents';
+import { codexDriver } from './driver-codex';
+import { program } from './path';
 import { GLANCE_SAID, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
 import { dueWorkOf, heldByInterrupt, importLegacyWork, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
@@ -190,6 +192,13 @@ const subagents = new Subagents({
   journal, gen, workspace, dir: join(dirname(workspace), 'subagents'), tools: TOOLS, id,
   provider: process.env.TENERAL_SUBAGENT_MODEL?.trim() ? connect({ ...process.env, TENERAL_MODEL: process.env.TENERAL_SUBAGENT_MODEL.trim() }) : provider,
   limits: limitsFrom(process.env), budgetChars: budgetChoice.budgetChars,
+  // The kinds of worker beside its own (body/driver.ts). Each is there when its program is among the body's packages;
+  // whether it is signed in, its driver says when one is started.
+  more: [
+    ...(program('codex') !== null && process.env.TENERAL_AUTH ? [codexDriver({ gen, program: [program('codex')!], home: join(process.env.TENERAL_AUTH, 'agents', 'codex') })] : []),
+  ],
+  tiers: (() => { try { return tiersFrom(JSON.parse(readFileSync(join(import.meta.dir, 'agents.json'), 'utf8'))); } catch { return {}; } })(),
+  ...(Number(process.env.TENERAL_AGENT_MINUTES) > 0 ? { agentMs: Math.floor(Number(process.env.TENERAL_AGENT_MINUTES) * 60_000) } : {}),
   // The heart finds its note at the next beat. End sleep or work at rest as an arrival would.
   onEnded: () => wake?.(),
 });

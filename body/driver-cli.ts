@@ -23,9 +23,10 @@ const LINE_MAX = 4 * 1024 * 1024;
 const ERR_KEEP = 4000;
 
 /** What a turn of this kind is to say: the stimuli in the worker's journal since it last spoke, the task first of all. */
-export function promptOf(journal: string): string {
+export function promptOf(journal: string, fresh = false): string {
   const events = readEvents(journal);
-  const from = events.findLastIndex((e) => e.type === 'assistant') + 1;
+  // A session that begins knows nothing: it is told everything said to the worker, the task first. One gone on with is told what was said since.
+  const from = fresh ? 0 : events.findLastIndex((e) => e.type === 'assistant') + 1;
   return events.slice(from).flatMap((e) => (e.type === 'stimulus' ? [e.text] : [])).join('\n\n');
 }
 

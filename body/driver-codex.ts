@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Driver, TurnEnd } from './driver';
 import { endedFromHere, promptOf, runLines, saysLimit, scribe } from './driver-cli';
@@ -45,7 +45,7 @@ export function codexDriver(o: CodexOptions): Driver {
     },
     async turn(spec): Promise<TurnEnd> {
       if (spec.work === null) return { outcome: 'failed', report: 'A worker of this kind works in a copy of a repository; one with no hands is a subagent of your own.' };
-      const prompt = promptOf(spec.journal);
+      const prompt = promptOf(spec.journal, spec.session === undefined);
       if (prompt.trim() === '') return { outcome: 'failed', report: 'There was nothing to tell it.', ...(spec.session === undefined ? {} : { session: spec.session }) };
       mkdirSync(o.home, { recursive: true });
       const argv = [
@@ -62,7 +62,11 @@ export function codexDriver(o: CodexOptions): Driver {
       let wrong = '';
       const ran = await runLines(argv, spec.work, { ...(o.env ?? process.env), CODEX_HOME: o.home }, spec.signal, (e) => {
         const item = (typeof e.item === 'object' && e.item !== null ? e.item : {}) as Record<string, unknown>;
-        if (e.type === 'thread.started' && typeof e.thread_id === 'string') session = e.thread_id;
+        if (e.type === 'thread.started' && typeof e.thread_id === 'string') {
+          session = e.thread_id;
+          // Set down at once: a turn that the body's end cuts short is gone on with all the same.
+          try { writeFileSync(join(spec.dir, 'session'), `${session}\n`); } catch { /* the turn's end says it too */ }
+        }
         else if (e.type === 'item.completed' && item.type === 'agent_message' && typeof item.text === 'string') { said = item.text; write.said(item.text); }
         else if (e.type === 'item.completed' && item.type === 'command_execution') write.did('bash', { command: String(item.command ?? '') }, item.exit_code === 0, String(item.aggregated_output ?? ''));
         else if (e.type === 'item.completed' && typeof item.type === 'string' && item.type !== 'reasoning' && item.type !== 'error') write.did(item.type, {}, true, '');
