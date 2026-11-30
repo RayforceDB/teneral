@@ -39,6 +39,28 @@ process.on('exit', () => {
   for (const pid of live) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } }
 });
 
+/** The most of one text among a call's arguments that the journal keeps. */
+export const ARG_CHARS = 4000;
+
+/**
+ * A call's arguments as the journal keeps them: every text of them cut to its beginning, with how
+ * long it was and the hash of the whole. What the model asks for is bounded by what a model can
+ * write; what a script passes is not, and two hundred calls that each write a file of megabytes
+ * would put every byte into a journal that is never rewritten. The tool is given the whole; the
+ * file it wrote holds the rest, and the hash says whether it still does.
+ */
+export function journaled(args: unknown, depth = 0): unknown {
+  if (typeof args === 'string') {
+    if (args.length <= ARG_CHARS) return args;
+    const hash = new Bun.CryptoHasher('sha256').update(args).digest('hex');
+    return `${args.slice(0, ARG_CHARS).toWellFormed()}\n[${args.length} characters in all, sha256 ${hash}: the rest is not kept in the journal]`;
+  }
+  if (typeof args !== 'object' || args === null) return args;
+  if (depth >= 8) return '[nested too deeply to keep]';
+  if (Array.isArray(args)) return args.map((value) => journaled(value, depth + 1));
+  return Object.fromEntries(Object.entries(args).map(([key, value]) => [key, journaled(value, depth + 1)]));
+}
+
 type FromScript = { ready?: boolean; call?: number; name?: string; args?: unknown; done?: boolean; ok?: boolean; value?: string };
 
 /** The tool that runs a script over `tools`: those of them that may be scripted are what the script can call. */
@@ -107,7 +129,7 @@ export function scriptTool(tools: Tool[], o: { limitMs?: number; calls?: number 
               ok = false;
             } else {
               const callId = `${within}/${made}`;
-              appendEvent(ctx.journal, ctx.gen, { type: 'tool.intent', callId, name, args: message.args, within });
+              appendEvent(ctx.journal, ctx.gen, { type: 'tool.intent', callId, name, args: journaled(message.args), within });
               try {
                 output = String(await tool.run(mended(tool.spec.parameters, message.args), ctx, stop.signal, call));
               } catch (err) {
@@ -125,7 +147,8 @@ export function scriptTool(tools: Tool[], o: { limitMs?: number; calls?: number 
       // It must not outlive the body, and a body that is killed stops nothing itself. A script that hears its channel close
       // ends itself (body/script-runner.ts); one that is in a loop hears nothing. So something waits beside it on a pipe only
       // the body holds: when the body is gone, however it went, the pipe closes and the script's whole group is killed.
-      const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 -- "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+      // No `--` before the group: dash, which is `sh` in the image, takes it for a number and kills nothing.
+      const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
       const killGroup = (): void => {
         try { process.kill(-p.pid, 'SIGKILL'); } catch { try { p.kill('SIGKILL'); } catch { /* gone */ } }
       };

@@ -2,12 +2,14 @@ import { readsState } from '../brain/states-table';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { SUBAGENT_KIND } from '../brain/agenda';
 import { appendEvent, readEvents, type JournalEvent } from '../brain/journal';
 import { runTurn } from '../brain/loop';
 import { ProviderError, type Provider } from '../brain/provider';
 import { ROUND_LIMIT_REPLY } from '../brain/quiet';
+import { DEFAULT_IMAGES, imageStore } from './images';
 import { stopCurrentJobs } from './jobs';
 import type { Stimulus } from './sensors';
 import type { Tool, ToolContext } from './tools';
@@ -177,7 +179,8 @@ export function copyWorkspace(workspace: string, into: string, branch: string): 
   const cloned = git(dirname(into), 'clone', '--quiet', '--shared', '--no-checkout', workspace, into);
   if (!cloned.ok) throw new Error(`the workspace could not be copied for a subagent: ${cloned.out.slice(0, 300)}`);
   if (!git(into, 'checkout', '--quiet', '-b', branch, head.out).ok) throw new Error('the copy of the workspace could not be checked out');
-  if (dirty !== '') git(into, 'checkout', dirty, '--', '.');
+  // Not laid over what the commit holds: a file the agent deleted or renamed and has not committed is gone from the copy too.
+  if (dirty !== '') git(into, 'checkout', '--no-overlay', dirty, '--', '.');
   for (const path of git(workspace, 'ls-files', '--others', '--exclude-standard', '-z').out.split('\0')) {
     if (path === '') continue;
     try { cpSync(join(workspace, path), join(into, path), { recursive: true }); } catch { /* gone meanwhile */ }
@@ -309,6 +312,15 @@ export class Subagents {
 
   /** Gives one its copy of the workspace and sets it going. One that cannot be given a copy ends at once, as failed. */
   private launch(queued: Subagent): void {
+    // One that was running when the body stopped and found no place at its start has its copy already: it goes on
+    // in it. Given a new one, the copy that is there refused it, and what it had done was lost with nothing handed back.
+    if (!queued.reader && queued.base !== undefined && existsSync(join(queued.dir, 'work', '.git'))) {
+      appendEvent(join(queued.dir, 'journal.jsonl'), this.o.gen, { type: 'stimulus', source: 'terminal', text: RESUMED });
+      const subagent: Subagent = { ...queued, state: 'running' };
+      this.note(subagent);
+      this.go(subagent);
+      return;
+    }
     let base: string | undefined;
     try {
       if (!queued.reader) base = copyWorkspace(this.o.workspace, join(queued.dir, 'work'), branchOf(queued.name));
@@ -376,10 +388,28 @@ export class Subagents {
     const work = join(s.dir, 'work');
     const spent = { input: 0, output: 0, cached: 0, requests: 0 };
     const hands = new Set(HANDS);
-    const ctx: ToolContext = { workspace: work, journal, gen: this.o.gen, mutationCommit: null, id: this.o.id, inbox: join(s.dir, 'inbox'), peers: join(s.dir, 'peers.json'), soul: join(s.dir, 'notes') };
-    const turn = { journal, gen: this.o.gen, ctx, system: () => (s.reader ? READER_SYSTEM : SYSTEM), budgetChars: this.o.budgetChars, stoppedBy: STOPPED };
-    // One that goes on after a restart has the steps it had not taken yet.
-    const taken = readEvents(journal).filter((e) => e.type === 'assistant').length;
+    // What it looks at is kept beside its own journal, and shown to it from there: the journal's path does not lead to the agent's store.
+    const ctx: ToolContext = { workspace: work, journal, gen: this.o.gen, mutationCommit: null, id: this.o.id, inbox: join(s.dir, 'inbox'), peers: join(s.dir, 'peers.json'), soul: join(s.dir, 'notes'), images: s.dir };
+    const turn = { journal, gen: this.o.gen, ctx, system: () => (s.reader ? READER_SYSTEM : SYSTEM), budgetChars: this.o.budgetChars, stoppedBy: STOPPED, ...(s.reader ? {} : { sight: { load: imageStore(s.dir), max: DEFAULT_IMAGES } }) };
+    // One that goes on after a restart has the steps it had not taken yet, and has spent what its journal says it spent.
+    const before = readEvents(journal).filter((e) => e.type === 'assistant');
+    const taken = before.length;
+    for (const e of before) {
+      if (e.type !== 'assistant' || e.usage === undefined) continue;
+      spent.requests += 1;
+      spent.input += e.usage.input ?? 0;
+      spent.output += e.usage.output ?? 0;
+      spent.cached += e.usage.cached ?? 0;
+    }
+    /** The provider for the one request at the end: counted like the others, held to no limit. */
+    const lastAsked: Provider = async (messages, specs, options) => {
+      const reply = await this.o.provider(messages, specs, options);
+      spent.requests += 1;
+      spent.input += reply.usage?.input ?? 0;
+      spent.output += reply.usage?.output ?? 0;
+      spent.cached += reply.usage?.cached ?? 0;
+      return reply;
+    };
     const clock = setTimeout(() => { run.why ??= 'timed_out'; run.stop.abort(); }, Math.min(this.limits.ms, 2 ** 31 - 1));
     let outcome: Outcome = 'failed';
     let report = '';
@@ -391,7 +421,7 @@ export class Subagents {
       if (outcome !== 'returned' && outcome !== 'stopped') {
         // Asked once more, with no tools, for what it has: one that ran out must not come back with nothing.
         appendEvent(journal, this.o.gen, { type: 'stimulus', source: 'terminal', text: LAST_WORD });
-        try { await runTurn({ ...turn, provider: this.o.provider, tools: [], maxRounds: 1, signal: AbortSignal.timeout(120_000) }); } catch { /* its earlier words stand */ }
+        try { await runTurn({ ...turn, provider: lastAsked, tools: [], maxRounds: 1, signal: AbortSignal.timeout(120_000) }); } catch { /* its earlier words stand */ }
       }
       report = lastWords(journal);
     } catch (err) {
@@ -404,11 +434,13 @@ export class Subagents {
     let handed: ReturnType<typeof handBack> = null;
     try { stopCurrentJobs(journal, this.o.gen); } catch { /* nothing it left running is known */ }
     try { if (s.base !== undefined) handed = handBack(this.o.workspace, work, branchOf(s.name), s.name, s.base); } catch { /* told below as having changed nothing */ }
-    try { rmSync(work, { recursive: true, force: true }); } catch { /* the copy stays; nothing reads it */ }
     this.running.delete(s.name);
     try {
       this.note({ ...s, state: 'ended', outcome, report: (report === '' ? '(it said nothing)' : report).slice(0, REPORT_CHARS).toWellFormed(), ...(handed ?? {}), usage: spent });
     } catch { /* the journal could not be written: the next start closes it as cut off */ }
+    // After the note, and not waited for: a copy can be large, and the body listens to its owner meanwhile. Its
+    // directory is no other subagent's, and a body that dies while it goes finds the subagent ended, not half a copy to go on in.
+    void rm(work, { recursive: true, force: true }).catch(() => { /* the copy stays; nothing reads it */ });
     this.pump();
     this.o.onEnded?.();
   }

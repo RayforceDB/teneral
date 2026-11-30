@@ -7,7 +7,7 @@ import { CHAT_TOOLS } from './chat-tools';
 import type { Community } from './community';
 import { rayboardReply } from './rayboard-tools';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { readPeers } from './peers';
 import { dirname, join, resolve } from 'node:path';
 import { ENVELOPE_VERSION, MAX_HOPS, deliver, findSeen, parseEnvelope, type Envelope } from './envelope';
@@ -41,6 +41,8 @@ export interface ToolContext {
   peers: string;
   /** The only directory outside the candidate that read/write/edit may reach. */
   soul: string;
+  /** The directory `look` keeps images under, as `memory/images`, when it is not the one the journal's own path gives: a subagent's journal lies elsewhere. */
+  images?: string;
   /** The agent's past, for the tools that ask it. body/main.ts opens it over the database when there is one; a context without it reads the journal through. */
   past?: Past;
   /** Who said what where, laid out for asking (body/community.ts). A context without it goes through the journal's notes. */
@@ -85,11 +87,25 @@ function params(properties: Record<string, string>): Record<string, unknown> {
   };
 }
 
-/** Resolve existing components without changing the filesystem; a missing suffix may still be created. */
-function realpathMissing(path: string): string {
+/** Where a link that leads nowhere points, as it is written; null for anything else, a path that is not there included. */
+function danglingLink(path: string): string | null {
+  try { return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : null; } catch { return null; }
+}
+
+/**
+ * Resolve existing components without changing the filesystem; a missing suffix may still be created.
+ * A link whose target is not there is followed too, as a write through it would be: it is not a
+ * missing name in its directory, it is wherever it points.
+ */
+function realpathMissing(path: string, links = 0): string {
   const missing: string[] = [];
   let found = path;
   while (!existsSync(found)) {
+    const target = danglingLink(found);
+    if (target !== null) {
+      if (links >= 40) throw new Error('path goes through too many links');
+      return join(realpathMissing(resolve(dirname(found), target), links + 1), ...missing);
+    }
     const parent = dirname(found);
     if (parent === found) throw new Error('path has no existing parent');
     missing.unshift(found.slice(parent.length + 1));
@@ -109,12 +125,48 @@ function toolPath(ctx: ToolContext, given: string): string {
   return real;
 }
 
+/** A file larger than this is not read whole to be shown by its two ends. */
+const READ_WHOLE_BYTES = 1_000_000;
+
+/**
+ * A file as `read` shows it: whole when it is short, else its beginning and its end. Of a large one
+ * only those two ends are read from the disk: a log of gigabytes would otherwise be held in memory,
+ * with the body standing still, to show twenty thousand characters of it.
+ */
+export function readClipped(path: string, whole = READ_WHOLE_BYTES): string {
+  const size = statSync(path).size;
+  if (size <= whole) return cap(readFileSync(path, 'utf8'));
+  // Four bytes is the most one character takes, so each end holds at least the half of the cap it is shown by.
+  const end = OUTPUT_CAP * 2;
+  const fd = openSync(path, 'r');
+  try {
+    const part = (from: number): string => {
+      const bytes = Buffer.alloc(end);
+      const got = readSync(fd, bytes, 0, end, from);
+      // An end that falls inside a character leaves a piece of it: dropped, not shown as a mark of damage.
+      return bytes.subarray(0, got).toString('utf8').replace(/^\uFFFD+|\uFFFD+$/g, '');
+    };
+    const head = part(0), tail = part(size - end);
+    const half = OUTPUT_CAP / 2;
+    return `${clipEnd(head, half, 'head')}\n[about ${size - 2 * half} bytes of ${size} dropped here]\n${clipEnd(tail, half, 'tail')}`;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The first or the last `n` characters of `text`, never half a pair. */
+function clipEnd(text: string, n: number, which: 'head' | 'tail'): string {
+  if (text.length <= n) return text;
+  const cut = which === 'head' ? text.slice(0, n) : text.slice(-n);
+  return cut.toWellFormed().replace(/^\uFFFD|\uFFFD$/g, '');
+}
+
 const read: Tool = {
   scripted: true,
   idempotent: true,
   spec: { name: 'read', description: 'Read a file. Paths are relative to your workspace; absolute paths are allowed only inside your soul directory.', parameters: params({ path: 'File path' }) },
   async run(args, ctx) {
-    return cap(readFileSync(toolPath(ctx, str(args, 'path')), 'utf8'));
+    return readClipped(toolPath(ctx, str(args, 'path')));
   },
 };
 
@@ -168,7 +220,7 @@ const look: Tool = {
     parameters: params({ path: 'Image file path' }),
   },
   async run(args, ctx) {
-    const kept = await keepImage(rootOf(ctx.journal), resolve(ctx.workspace, str(args, 'path')));
+    const kept = await keepImage(ctx.images ?? rootOf(ctx.journal), resolve(ctx.workspace, str(args, 'path')));
     // The last line is what brain/memory.ts shows the image by; it is honoured only in the result of this tool.
     return `${str(args, 'path')}: ${kept.mime}, ${kept.bytes} bytes\n${kept.marker}`;
   },
@@ -179,26 +231,46 @@ const BASH_LIMIT_MS = 120_000;
 /** How long the pipes may stay open after bash itself is gone. */
 const DRAIN_MS = 500;
 
-/** Reads a pipe whatever its size, so the writer never blocks; `into` decides what is kept. `stop` ends the reading early. */
-export function drain(pipe: ReadableStream<Uint8Array>, into: Clipped): { done: Promise<void>; stop: () => void } {
+/**
+ * Reads a pipe whatever its size, so the writer never blocks; `into` decides what is kept. `stop` ends the
+ * reading early, and closes this end: whatever writes to the pipe afterwards is killed by the write. `discard`
+ * goes on reading and keeps nothing more, for a writer that is to live: it never blocks and is never killed.
+ */
+export function drain(pipe: ReadableStream<Uint8Array>, into: Clipped): { done: Promise<void>; stop: () => void; discard: () => void } {
   const reader = pipe.getReader();
   const decoder = new TextDecoder();
+  let keeping = true;
   const done = (async () => {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      into.add(decoder.decode(value, { stream: true }));
+      if (keeping) into.add(decoder.decode(value, { stream: true }));
     }
-    into.add(decoder.decode());
+    if (keeping) into.add(decoder.decode());
   })().catch(() => {});
-  return { done, stop: () => { void reader.cancel().catch(() => {}); } };
+  return { done, stop: () => { void reader.cancel().catch(() => {}); }, discard: () => { keeping = false; } };
 }
 
-/** What a command may see of the agent's environment: all of it but the provider key. */
+/** A name that says what it holds is a credential: `TENERAL_API_KEY`, `AGENTMAIL_API_KEY`, `GH_TOKEN`, `DB_PASSWORD`. One that ends otherwise is not: a `_FILE` is a path, `TOKENS` a count. */
+const SECRET_NAME = /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$/i;
+
+/**
+ * What a command may see of the agent's environment: all of it but what is named as a key, a token,
+ * a secret or a password. Docker hands the container every line of `.env`, so the provider's key is
+ * not the only one there; and what a command prints is journaled and sent to the provider in every
+ * request after. `git` and `gh` lose nothing by it: they read the owner's token from its file (Dockerfile).
+ */
 export function bashEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
-  const { TENERAL_API_KEY: _key, ...rest } = env;
-  return rest;
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !SECRET_NAME.test(name)));
 }
+
+/** The process groups of the commands that run now: a body that ends, or is told to, takes them with it. */
+const liveBash = new Set<number>();
+/** Kills every command that is running, with all it started and did not leave in a group of its own. */
+export function killLiveBash(): void {
+  for (const pid of liveBash) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } }
+}
+process.on('exit', killLiveBash);
 
 /**
  * Runs without blocking the process, so sensors keep working while a command runs.
@@ -219,6 +291,12 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
       p.kill('SIGKILL');
     }
   };
+  liveBash.add(p.pid);
+  // It must not outlive the body: its limit is a timer of the body's, and a body that is killed stops nothing
+  // itself. So something waits beside it on a pipe only the body holds, as beside a script (body/script.ts):
+  // when the body is gone, however it went, the pipe closes and the command's whole group is killed.
+  // No `--` before the group: dash, which is `sh` in the image, takes it for a number and kills nothing.
+  const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -238,6 +316,10 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
+    liveBash.delete(p.pid);
+    // Killed, not let go: bash is gone, what it left running is left to run (it is a job from here on,
+    // below), and the group's number may be another's by the time the body ends.
+    watch.kill('SIGKILL');
   }
   let patience: ReturnType<typeof setTimeout> | undefined;
   const heldOpen = await Promise.race([
@@ -245,7 +327,9 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
     new Promise<boolean>((resolve) => { patience = setTimeout(() => resolve(true), DRAIN_MS); }),
   ]);
   clearTimeout(patience);
-  if (heldOpen) for (const pipe of pipes) pipe.stop();
+  // What was killed and still holds the pipes escaped the kill, and is not waited for. What was left to run is
+  // read on, with nothing kept: closing this end would kill it at the next thing it printed.
+  if (heldOpen) for (const pipe of pipes) if (timedOut || interrupted) pipe.stop(); else pipe.discard();
   const status = interrupted
     ? 'interrupted by your owner and killed, with everything it started'
     : timedOut
@@ -255,7 +339,7 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
     ? trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command)
     : null;
   const note = heldOpen && !timedOut && !interrupted
-    ? '\n[something this command started is still running and holds its output open; it was left running, and what it prints from now on is not read]'
+    ? '\n[something this command started is still running and holds its output open; it was left running, and what it prints from now on is not kept]'
     : '';
   const job = tracked !== null ? `\n[background job ${tracked.name}; you are woken when it ends, so there is no need to wait for it or to set a time to look; jobs action=stop name=${tracked.name} stops it]` : '';
   return `${status}\n${output.text()}${note}${job}`;
@@ -265,7 +349,7 @@ const bash: Tool = {
   scripted: true,
   spec: {
     name: 'bash',
-    description: 'Run a bash command in your workspace. Two-minute limit, then everything it started is killed. Returns the exit code and the output; the middle of long output is dropped. It does not see your API key.',
+    description: 'Run a bash command in your workspace. Two-minute limit, then everything it started is killed. Returns the exit code and the output; the middle of long output is dropped. It does not see your API key, nor any other variable named as a key, a token, a secret or a password.',
     parameters: params({ command: 'The command', name: 'Optional stable job name (a-z, 0-9, dot, underscore, dash); returned and recorded when a process survives bash.' }),
   },
   async run(args, ctx, signal) {
@@ -374,7 +458,9 @@ const send: Tool = {
     }
     if (hops > MAX_HOPS) throw new Error(`this exchange has reached ${MAX_HOPS} replies; ask your owner before going on`);
 
-    const envelope: Envelope = { v: ENVELOPE_VERSION, id: randomUUID(), from: ctx.id, to, replyTo, ts: new Date().toISOString(), hops, text };
+    // The peer's own id when the owner wrote it down, else the name it is known by here: the receiver
+    // takes what lies in its inbox either way, and is shown this as what it was called.
+    const envelope: Envelope = { v: ENVELOPE_VERSION, id: randomUUID(), from: ctx.id, to: peers[to]?.id ?? to, replyTo, ts: new Date().toISOString(), hops, text };
     // Refuse here what the receiver would refuse, so the sender hears about it.
     parseEnvelope(JSON.stringify(envelope));
     deliver(target, envelope);

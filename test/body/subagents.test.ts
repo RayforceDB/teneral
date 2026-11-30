@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HANDS, SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, subagents, type Limits } from '../../body/subagents';
@@ -341,3 +341,81 @@ test('what a subagent cost is in the usage report under its own name, and in the
   endedSubagent(l.journal, 'g1', readEvents(l.journal));
   expect(usageReport(readEvents(l.journal), Date.now() + 1000, 'g1').sources.find((row) => row.name === 'subagents')?.spent.requests).toBe(4);
 }, 30_000);
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+
+test('a subagent that looks at an image is shown it, and the image is kept beside its own journal', async () => {
+  let shown = 0;
+  const l = life(async (messages) => {
+    if (round(messages) === 0) return call('look', { path: 'shot.png' });
+    shown = messages.reduce((n, m) => n + (m.images?.length ?? 0), 0);
+    return say('It is one white pixel.');
+  });
+  writeFileSync(join(l.workspace, 'shot.png'), PNG);
+  l.all.start('eyes', 'Look at shot.png and say what it shows.');
+  await l.until('it ends', () => l.record('eyes')?.state === 'ended');
+  expect(shown).toBe(1);
+  const dir = l.record('eyes')!.dir;
+  expect(readdirSync(join(dir, 'memory', 'images'))).toHaveLength(1);
+  // And nowhere that belongs to nobody.
+  expect(existsSync(join(l.root, 'subagents', 'memory'))).toBe(false);
+  expect(existsSync(join(l.root, 'memory'))).toBe(false);
+});
+
+test('the copy is the workspace as it stands: what the agent deleted or renamed and has not committed is not in it', async () => {
+  let listed = '';
+  const l = life(async (messages) => {
+    if (round(messages) === 0) return call('bash', { command: 'ls' });
+    listed = messages.findLast((m) => m.role === 'tool')?.content ?? '';
+    return say('Listed.');
+  });
+  writeFileSync(join(l.workspace, 'old-name.txt'), 'renamed later\n');
+  writeFileSync(join(l.workspace, 'deleted.txt'), 'deleted later\n');
+  git(l.workspace, 'add', '-A');
+  git(l.workspace, 'commit', '--quiet', '-m', 'second');
+  rmSync(join(l.workspace, 'deleted.txt'));
+  renameSync(join(l.workspace, 'old-name.txt'), join(l.workspace, 'new-name.txt'));
+  writeFileSync(join(l.workspace, 'kept.txt'), 'changed, not committed\n');
+  l.all.start('copyist', 'List the files.');
+  await l.until('it ends', () => l.record('copyist')?.state === 'ended');
+  const names = listed.split('\n');
+  expect(names).toContain('kept.txt');
+  expect(names).toContain('new-name.txt');
+  expect(names).not.toContain('old-name.txt');
+  expect(names).not.toContain('deleted.txt');
+  // It changed nothing, and so hands nothing back: the deletions are the agent's, not its.
+  expect(l.record('copyist')!.branch).toBeUndefined();
+});
+
+test('after a restart with fewer places than were running, each goes on in the copy it had when its place comes, and none loses its work', async () => {
+  const first: Provider = async (messages, _specs, options) => {
+    if (round(messages) === 0) {
+      const name = (messages.find((m) => m.role === 'user')?.content ?? '').includes('one') ? 'one' : 'two';
+      return { ...call('write', { path: `${name}-begun.txt`, content: 'before\n' }), usage: { input: 1000, output: 1 } };
+    }
+    return new Promise<Reply>((_, reject) => options?.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+  };
+  const l = life(first, { max: 2 });
+  l.all.start('one', 'You are one. Write files.');
+  l.all.start('two', 'You are two. Write files.');
+  await l.until('both have begun', () => ['one', 'two'].every((n) => existsSync(join(l.record(n)!.dir, 'work', `${n}-begun.txt`))));
+  l.all.stopAll();
+  await Bun.sleep(50);
+  // The owner lowered the limit before the body came back.
+  const next = new Subagents({ journal: l.journal, gen: 'g1', workspace: l.workspace, dir: join(l.root, 'subagents'), provider: async () => say('Done.'), tools: TOOLS, id: 'me', limits: { max: 1, steps: 30, ms: 60_000, tokens: 1_000_000 } });
+  expect(next.recover()).toEqual({ resumed: ['one', 'two'], closed: [] });
+  await l.until('both end', () => l.record('one')?.state === 'ended' && l.record('two')?.state === 'ended');
+  for (const name of ['one', 'two']) {
+    expect(l.record(name)).toMatchObject({ outcome: 'returned', report: 'Done.', branch: `subagent/${name}` });
+    expect(git(l.workspace, 'diff', '--name-only', `subagent/${name}~1`, `subagent/${name}`)).toBe(`${name}-begun.txt`);
+    // What it had spent before the restart is still counted against it.
+    expect(l.record(name)!.usage!.input).toBe(1010);
+  }
+}, 30_000);
+
+test('the request a subagent is asked at its limit is counted in what it cost', async () => {
+  const l = life(async (messages, specs) => (specs.length === 0 ? { text: 'I had got this far.', toolCalls: [], usage: { input: 70, output: 7 } } : { ...call('bash', { command: `echo ${round(messages)}` }), usage: { input: 100, output: 1 } }), { steps: 2 });
+  l.all.start('runner', 'Keep going.');
+  await l.until('it ends', () => l.record('runner')?.state === 'ended');
+  expect(l.record('runner')).toMatchObject({ outcome: 'step_limit', report: 'I had got this far.', usage: { input: 270, output: 9, requests: 3 } });
+});

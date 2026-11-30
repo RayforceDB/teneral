@@ -21,7 +21,8 @@ const clock = (intervalMs: number, mayTick?: () => boolean) => (emit: (s: Stimul
   return () => clearInterval(timer);
 };
 import { appendEvent, readEvents } from '../../brain/journal';
-import { deliver, ENVELOPE_VERSION } from '../../body/envelope';
+import { deliver, ENVELOPE_VERSION, identity } from '../../body/envelope';
+import { TOOLS } from '../../body/tools';
 import { interrupt, tell, leavePairing } from '../../keeper/owner';
 
 async function* lines(...items: string[]) {
@@ -123,15 +124,38 @@ test('inbox shows owner-maintained peer names and raw ids, and marks unknown sen
   ]);
 });
 
-test('inbox sets aside an envelope addressed to someone else without emitting', async () => {
+test('inbox takes what lies in it whoever it says it is for, and shows the name it was called by', async () => {
   const dir = join(mkdtempSync(join(tmpdir(), 'teneral-inbox-')), 'inbox');
-  const wrong = deliver(dir, { v: ENVELOPE_VERSION, id: 'm0', from: 'alice', to: 'other', replyTo: null, ts: 't', hops: 0, text: 'not for you' });
-  deliver(dir, { v: ENVELOPE_VERSION, id: 'm1', from: 'alice', to: 'me', replyTo: null, ts: 't', hops: 0, text: 'for you' });
+  deliver(dir, { v: ENVELOPE_VERSION, id: 'm0', from: 'alice', to: 'other', replyTo: null, ts: 't', hops: 0, text: 'by a name' });
+  deliver(dir, { v: ENVELOPE_VERSION, id: 'm1', from: 'alice', to: 'me', replyTo: 'm0', ts: 't', hops: 0, text: 'by the id' });
   const got: Stimulus[] = [];
   inbox(dir, 'me', 10)((s) => got.push(s))();
-  expect(got).toEqual([{ source: 'agent:alice', text: '(message m1) for you' }]);
-  expect(existsSync(join(dir, 'rejected', wrong))).toBe(true);
-  expect(readdirSync(join(dir, 'seen'))).toHaveLength(1);
+  expect(got).toEqual([
+    { source: 'agent:alice', text: '(message m0, addressed to other) by a name' },
+    { source: 'agent:alice', text: '(message m1, in reply to m0) by the id' },
+  ]);
+  expect(existsSync(join(dir, 'rejected'))).toBe(false);
+  expect(readdirSync(join(dir, 'seen'))).toHaveLength(2);
+});
+
+test('what one individual sends reaches the other, and so does the envelope the README shows', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'teneral-two-'));
+  const bob = { data: join(root, 'bob', '.teneral'), inbox: join(root, 'bob', 'inbox') };
+  const bobId = identity(bob.data);
+  const aliceId = identity(join(root, 'alice', '.teneral'));
+  const peers = join(root, 'alice-peers.json');
+  writeFileSync(peers, JSON.stringify({ bob: bob.inbox }));
+  const ctx = { workspace: root, journal: join(root, 'journal.jsonl'), gen: 'g', mutationCommit: null, id: aliceId, inbox: join(root, 'alice', 'inbox'), peers, soul: join(root, 'soul') };
+  const out = await TOOLS.find((t) => t.spec.name === 'send')!.run({ to: 'bob', text: 'hello bob' }, ctx);
+  mkdirSync(bob.inbox, { recursive: true });
+  writeFileSync(join(bob.inbox, 'note-1.json'), '{"v": 1, "id": "note-1", "from": "script", "to": "anyone", "replyTo": null, "ts": "2026-11-11T12:00:00Z", "hops": 0, "text": "hello"}');
+  const got: Stimulus[] = [];
+  inbox(bob.inbox, bobId, 10)((s) => got.push(s))();
+  expect(got.map((s) => s.source).sort()).toEqual([`agent:${aliceId}`, 'agent:script']);
+  expect(got.find((s) => s.source === 'agent:script')!.text).toBe('(message note-1, addressed to anyone) hello');
+  expect(got.find((s) => s.source !== 'agent:script')!.text).toMatch(/^\(message [0-9a-f-]+, addressed to bob\) hello bob$/);
+  expect(out).toContain('to bob');
+  expect(existsSync(join(bob.inbox, 'rejected'))).toBe(false);
 });
 
 test('inbox sets a bad file aside without emitting', async () => {

@@ -44,7 +44,7 @@ import { mail, mailKey, MAIL_READS } from './mail';
 import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, type ZulipQueueCursor, ZULIP_READS } from './zulip';
 import { confirmedZulipOwnerId } from '../brain/zulip-owner';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
-import { TOOLS, type ToolContext } from './tools';
+import { TOOLS, killLiveBash, type ToolContext } from './tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
 import { JOB_KIND, endedJob, jobNotesFrom, stopCurrentJobs, stopPreviousJobs } from './jobs';
@@ -211,7 +211,28 @@ try { const again = keepVerified(ctx); if (again > 0) say(`[skills] verified ${a
 // Same-generation restarts keep their registry so `jobs` can list and stop them deliberately.
 const stoppedJobs = stopPreviousJobs(journal, gen);
 if (stoppedJobs.length > 0) say(`[jobs] stopped previous-generation groups: ${stoppedJobs.join(', ')}`);
-process.on('exit', () => stopCurrentJobs(journal, gen));
+// Told to stop by whoever started this body: the stem, for a change of model, the owner's `back` or `down`, or a
+// terminal that closed. A signal that is not handled ends the process where it stands, and nothing registered for
+// its exit runs: a command in the middle of its two minutes went on with nobody to limit it, and what the store had
+// gained was laid out again at the next start. So it is handled, and ends the process the ordinary way.
+/** Set once this body was told to stop. */
+let toldToStop = false;
+for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
+  process.on(signal, () => {
+    if (toldToStop) return;
+    toldToStop = true;
+    // What runs now, with all it started: commands and scripts are killed here and once more as the process exits.
+    killLiveBash();
+    try { subagents.stopAll(); } catch { /* not made yet: nothing runs */ }
+    try { stopBackground(); } catch { /* as above */ }
+    try { past.sync(); past.persist(); } catch { /* laid out again from the journal at the next start */ }
+    // As one that was killed by the signal: never 0, which says the owner ended it in good order (stem/supervisor.ts).
+    process.exit(signal === 'SIGTERM' ? 143 : 129);
+  });
+}
+// A job the agent left running is not stopped for that: the same generation is started again and finds it, and tells
+// the agent when it ends; another generation stops it before it works (above).
+process.on('exit', () => { if (!toldToStop) stopCurrentJobs(journal, gen); });
 // One-time import only: after this the journal is the live agenda, and the JSON file is never rewritten.
 try {
   const imported = importLegacyWork(journal, gen, process.env.TENERAL_LEGACY_WORK_FILE ?? join(workspace, '.teneral', 'work.json'));
@@ -717,10 +738,18 @@ const heart = new Heart({
   emit,
   overheard: () => GLANCE && (past.states('overheard', { state: 'waiting' }).length > 0 || past.states('overheard', { state: 'ignored' }).length > 0),
   glance: async () => {
-    // One that was begun beside the turn that has just ended is let finish: the same talk is not decided twice.
-    if (glancing !== null) await glancing;
-    const decided = await glance(glanceDeps());
-    if (decided !== null) say(`[glance] overheard talk: ${decided}`);
+    // Given up for whatever arrives and calls for a turn, as the settling below is: the owner's line does not wait for a
+    // glance at other people's talk to come back. The talk waits, and is glanced at after that turn.
+    const woken = new AbortController();
+    wake = () => woken.abort();
+    resting = true;
+    try {
+      // One that was begun beside the turn that has just ended is let finish: the same talk is not decided twice.
+      if (glancing !== null) await Promise.race([glancing, new Promise<void>((resolve) => woken.signal.addEventListener('abort', () => resolve(), { once: true }))]);
+      if (woken.signal.aborted) return;
+      const decided = await glance({ ...glanceDeps(), signal: woken.signal });
+      if (decided !== null) say(`[glance] overheard talk: ${decided}`);
+    } finally { wake = null; resting = false; }
   },
   settle: async () => {
     const woken = new AbortController();
@@ -793,6 +822,8 @@ for (;;) {
   settleWords();
   // Also true right after a restart: an unfinished turn or a stem note is picked up here.
   while (!quitting && turnOwed(past, journal)) {
+    // Also while a failed turn waits to be tried again: the owner taking back the very line that is owed must not wait out a provider's limit.
+    if (words.length > 0) { settleWords(); continue; }
     if (retryAt !== null && Date.now() < retryAt) {
       // A failed turn is still owed but its next try is not due. Sleep past it without waking on
       // every stimulus: a clock tick or an inbox message must not hammer a provider already at

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  ENVELOPE_VERSION, MAX_TEXT, archive, collect, deliver, findSeen, identity, parseEnvelope, type Envelope,
+  ENVELOPE_VERSION, MAX_FILE_BYTES, MAX_TEXT, archive, collect, deliver, findSeen, identity, parseEnvelope, type Envelope,
 } from '../../body/envelope';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'teneral-mail-'));
@@ -108,4 +108,18 @@ test('findSeen matches the id inside the file, not the tail of a longer id or th
   archive(inbox, 'note.json', 'seen');
   expect(findSeen(inbox, 'x9')!.hops).toBe(1);
   expect(findSeen(inbox, 'a-b')!.hops).toBe(3);
+});
+
+test('a file too large to be an envelope is refused without being read, and so are an id and a time of any length', () => {
+  const inbox = tmp();
+  writeFileSync(join(inbox, 'huge.json'), 'x'.repeat(MAX_FILE_BYTES + 1));
+  const [arrival] = collect(inbox);
+  expect(arrival!.envelope).toBeNull();
+  expect(arrival!.reason).toContain('more than');
+  // The largest text there may be, every character escaped, is still an envelope.
+  expect(() => parseEnvelope(JSON.stringify(envelope({ text: '\u0001'.repeat(MAX_TEXT) })))).not.toThrow();
+  expect(JSON.stringify(envelope({ text: '\u0001'.repeat(MAX_TEXT) })).length).toBeLessThan(MAX_FILE_BYTES);
+  expect(() => parseEnvelope(JSON.stringify(envelope({ id: 'a'.repeat(129) })))).toThrow(/id is longer/);
+  expect(() => parseEnvelope(JSON.stringify(envelope({ replyTo: 'a'.repeat(129) })))).toThrow(/replyTo/);
+  expect(() => parseEnvelope(JSON.stringify(envelope({ ts: '2'.repeat(65) })))).toThrow(/ts is longer/);
 });

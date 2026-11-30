@@ -2,12 +2,13 @@ import { expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bashEnv, runBash, TOOLS, type ToolContext } from '../../body/tools';
+import { bashEnv, readClipped, runBash, TOOLS, type ToolContext } from '../../body/tools';
 import { SKILL_TOOLS } from '../../body/skill-tools';
 import { MAX_HOPS, archive, collect, deliver } from '../../body/envelope';
 import { git } from '../../immune/gates';
 import { readEvents } from '../../brain/journal';
 import { makeRepo, writeFiles } from '../helpers';
+import { Clipped } from '../../body/text';
 
 function tool(name: string) {
   const found = TOOLS.find((t) => t.spec.name === name);
@@ -520,4 +521,106 @@ test('the bash tool hands its signal on; the tools that are over in a moment tak
   setTimeout(() => controller.abort(), 100);
   expect(await running).toMatch(/^interrupted by your owner and killed/);
   expect(await tool('write').run({ path: 'a.txt', content: 'x' }, ctx, controller.signal)).toBe('wrote 1 characters to a.txt');
+});
+
+test('send addresses a peer by the id its owner wrote down, and by its name when there is none', async () => {
+  const ctx = context('/tmp');
+  const peerInbox = join(mkdtempSync(join(tmpdir(), 'teneral-peer-')), 'inbox');
+  writeFileSync(ctx.peers, JSON.stringify({ bob: { inbox: peerInbox, id: 'bob-7' }, carol: peerInbox }));
+  await tool('send').run({ to: 'bob', text: 'one' }, ctx);
+  await tool('send').run({ to: 'carol', text: 'two' }, ctx);
+  expect(collect(peerInbox).map((a) => a.envelope!.to).sort()).toEqual(['bob-7', 'carol']);
+});
+
+test('a job left running that prints after the call returned is not killed by its own output', async () => {
+  const dir = ws();
+  const out = await runBash('(sleep 1; echo tick; echo tock >&2; sleep 0.3; touch survived) & echo started', dir);
+  expect(out.startsWith('exit 0\nstarted\n')).toBe(true);
+  expect(out).toContain('still running');
+  expect(out).not.toContain('tick');
+  const until = Date.now() + 5000;
+  while (!existsSync(join(dir, 'survived')) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  expect(existsSync(join(dir, 'survived'))).toBe(true);
+});
+
+test('what is kept of a text that came in pieces is in the order it came, also where the beginning stopped short of a pair', () => {
+  const kept = new Clipped(8);
+  // Four characters of beginning: 'abc' and then a pair that would be split, so the beginning stops at three.
+  kept.add('abc😀');
+  kept.add('xy');
+  expect(kept.text()).toBe('abc😀xy');
+  const long = new Clipped(8);
+  long.add('abc😀');
+  long.add('uvwxyz');
+  expect(long.text()).toBe('abc\n[4 characters dropped here]\nwxyz');
+});
+
+test('a command sees nothing named as a key, a token, a secret or a password, and everything else', () => {
+  expect(bashEnv({
+    HOME: '/h', TENERAL_MODEL: 'm', TENERAL_API_KEY: 'a', AGENTMAIL_API_KEY: 'b', GH_TOKEN: 'c', github_token: 'd', DB_PASSWORD: 'e', CLIENT_SECRET: 'f', KEY: 'g',
+    // Paths, counts and settings that only sound like one.
+    TENERAL_RAYBOARD_TOKEN_FILE: '/t', TENERAL_SUBAGENT_TOKENS: '5', TENERAL_OWN_TOKENS_DAY: '9', TENERAL_AUTH: '/auth', KEYBOARD: 'us', SSH_AUTH_SOCK: '/s',
+  })).toEqual({
+    HOME: '/h', TENERAL_MODEL: 'm',
+    TENERAL_RAYBOARD_TOKEN_FILE: '/t', TENERAL_SUBAGENT_TOKENS: '5', TENERAL_OWN_TOKENS_DAY: '9', TENERAL_AUTH: '/auth', KEYBOARD: 'us', SSH_AUTH_SOCK: '/s',
+  });
+});
+
+test('write and edit do not go out of the workspace through a link whose target is not there yet', async () => {
+  const workspace = ws();
+  const outside = mkdtempSync(join(tmpdir(), 'teneral-outside-'));
+  const ctx = context(workspace);
+  symlinkSync(join(outside, 'new.txt'), join(workspace, 'link'));
+  symlinkSync('link', join(workspace, 'link-to-link'));
+  symlinkSync(join(outside, 'no-dir'), join(workspace, 'dirlink'));
+  await expect(tool('write').run({ path: 'link', content: 'x' }, ctx)).rejects.toThrow(/outside/);
+  await expect(tool('write').run({ path: 'link-to-link', content: 'x' }, ctx)).rejects.toThrow(/outside/);
+  await expect(tool('write').run({ path: 'dirlink/deep/file.txt', content: 'x' }, ctx)).rejects.toThrow(/outside/);
+  expect(existsSync(join(outside, 'new.txt'))).toBe(false);
+  expect(existsSync(join(outside, 'no-dir'))).toBe(false);
+  // One that leads to a place inside is a way to write there, as before.
+  symlinkSync('made/later.txt', join(workspace, 'inside'));
+  await tool('write').run({ path: 'inside', content: 'kept' }, ctx);
+  expect(readFileSync(join(workspace, 'made', 'later.txt'), 'utf8')).toBe('kept');
+  // And a link that goes round in a circle is refused, not followed for ever.
+  symlinkSync('b', join(workspace, 'a'));
+  symlinkSync('a', join(workspace, 'b'));
+  await expect(tool('write').run({ path: 'a', content: 'x' }, ctx)).rejects.toThrow();
+});
+
+test('a large file is shown by its two ends, which are all that is read of it', async () => {
+  const dir = ws();
+  const path = join(dir, 'big.log');
+  writeFileSync(path, `first line\n${'é'.repeat(60_000)}\nlast line\n`);
+  const out = readClipped(path, 50_000);
+  expect(out.startsWith('first line\n')).toBe(true);
+  expect(out.endsWith('\nlast line\n')).toBe(true);
+  expect(out).toContain('dropped here');
+  expect(out).not.toContain('�');
+  expect(out.length).toBeLessThan(21_000);
+  // A short file is whole, as ever.
+  writeFileSync(path, 'all of it');
+  expect(readClipped(path, 50_000)).toBe('all of it');
+});
+
+test('a command that is running when the body is killed does not outlive it', { timeout: 30_000 }, async () => {
+  const dir = ws();
+  const marker = `300.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+  const script = join(dir, 'body.ts');
+  writeFileSync(script, `import { runBash } from ${JSON.stringify(join(import.meta.dir, '../../body/tools'))};\nconsole.log('started');\nawait runBash('sleep ${marker}', ${JSON.stringify(dir)}, 250_000);\n`);
+  for (const how of ['SIGKILL', 'SIGTERM'] as const) {
+    const body = Bun.spawn([process.execPath, script], { stdout: 'pipe', stderr: 'ignore' });
+    try {
+      const until = Date.now() + 10_000;
+      while (Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim() === '' && Date.now() < until) await Bun.sleep(50);
+      expect(Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim()).not.toBe('');
+      body.kill(how);
+      await body.exited;
+      const gone = Date.now() + 5000;
+      while (Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim() !== '' && Date.now() < gone) await Bun.sleep(50);
+      expect(Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim()).toBe('');
+    } finally {
+      Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
+    }
+  }
 });
