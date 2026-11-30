@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { STORE_VERSION } from '../../brain/store';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { appendEvent, readEvents } from '../../brain/journal';
@@ -97,6 +97,12 @@ const t = ray.table('(select {from: people where: (> age 35)})');
 out.rows = t.rows; out.names = t.columns.name; out.kinds = t.columns.kind;
 out.transport = ray.transport;
 try { ray.query('(+ 1 no_such_name)'); out.error = 'none'; } catch (err) { out.error = err instanceof RayError ? err.code : String(err); }
+// A symbol with a NUL in it would not arrive as itself, and the table would silently not be bound: it is replaced on the way in,
+// here as in the database inside a process, so what is asked for afterwards is what was just bound and never an older table.
+ray.bind('named', { name: { type: 'sym', data: ['one'] } });
+ray.bind('named', { name: { type: 'sym', data: ['a\\0b', 'plain'] } });
+out.nul = ray.table('(select {from: named})').columns.name;
+out.build = ray.build !== '';
 // The server is ended under the client: what is asked next is an error of kind io, and this process goes on.
 server.stop(); await Bun.sleep(200);
 try { ray.query('(+ 1 2)'); out.gone = 'answered'; } catch (err) { out.gone = err instanceof RayError ? err.code : String(err); }
@@ -106,7 +112,7 @@ console.log(JSON.stringify(out, (_, v) => typeof v === 'bigint' ? Number(v) : v)
   expect(answers.sum).toBe(3);
   expect(Number(answers.text)).toBe('a "quoted" back\\slash\nline'.length);
   expect(answers.kept).toBe(42);
-  expect(answers).toMatchObject({ rows: 2, names: ['bo', 'cy'], kinds: ['b', 'a'], error: 'name', gone: 'io' });
+  expect(answers).toMatchObject({ rows: 2, names: ['bo', 'cy'], kinds: ['b', 'a'], error: 'name', gone: 'io', nul: ['a\uFFFDb', 'plain'], build: true });
   // On one machine the two speak through shared memory.
   expect(answers.transport).toBe('shm');
 }, 60_000);
@@ -141,7 +147,7 @@ past.close();
 await Bun.sleep(100);
 out.ended = !existsSync('/proc/' + pid2);
 out.pidFile = existsSync(${JSON.stringify(pidFile(journal))});
-out.logs = logs.map((line) => line.replace(/\\(\\d+\\), on port \\d+/, '(N), on port P').replace(/, \\d+ s after it started/, ', N s after it started'));
+out.logs = logs.map((line) => line.replace(/\\(\\d+\\), on port \\d+/, '(N), on port P').replace(/, \\d+ s after it started/, ', N s after it started').replace(/build [0-9a-f]+ \\(version [^)]*\\), over shm/, 'BUILD'));
 console.log(JSON.stringify(out));
 `) as [Record<string, unknown>];
   expect(lines[0]).toEqual({
@@ -154,10 +160,12 @@ console.log(JSON.stringify(out));
     pidFile: false,
     logs: [
       '[memory] the database runs in a process of its own (N), on port P',
+      // Which build answers is said at every start: what was unpacked from the pinned archive can be changed by hand.
+      '[memory] the database answers: BUILD',
       "[memory] the database's process failed: it ended by itself, killed by SIGKILL, N s after it started",
       '[memory] the database is gone, the journal is read through from here on: rayforce: io: connection closed',
       '[memory] the database runs in a process of its own (N), on port P',
-      '[memory] the database runs again, and is asked from here on',
+      '[memory] the database runs again, and is asked from here on: BUILD',
     ],
   });
   // What the server kept is beside the journal, to be found by the next body.
@@ -185,4 +193,151 @@ test('without the pinned build there is no server to start: the journal is read 
   const empty = await openServedPast(journal, dir('organs'));
   expect(empty.by).toBe('journal');
   expect(existsSync(pidFile(journal))).toBe(false);
+});
+
+/** What a body's past did, run as a program of its own, with the lines it logged. */
+const served = (journal: string, body: string, organs = library === null ? '' : dirname(dirname(library)), options = '{ againMs: 300 }'): Promise<unknown[]> => alone(`
+import { openServedPast } from ${JSON.stringify(join(BRAIN, 'past.ts'))};
+import { appendEvent } from ${JSON.stringify(join(BRAIN, 'journal.ts'))};
+import { readFileSync, existsSync } from 'node:fs';
+const journal = ${JSON.stringify(journal)};
+const logs: string[] = [];
+const past = await openServedPast(journal, ${JSON.stringify(organs)}, (line) => logs.push(line), ${options});
+const pid = () => Number(readFileSync(${JSON.stringify(pidFile(journal))}, 'utf8'));
+const out: Record<string, unknown> = {};
+${body}
+out.logs = logs.map((line) => line.replace(/\\(\\d+\\), on port \\d+/, '(N), on port P').replace(/, \\d+ s after it started/, ', N s after it started').replace(/build [0-9a-f]+ \\(version [^)]*\\), over shm/, 'BUILD'));
+past.close();
+console.log(JSON.stringify(out));
+process.exit(0);
+`);
+
+test.skipIf(!real)('a database that dies while the store holds rows not yet written is started again all the same', async () => {
+  const journal = join(dir('install'), 'memory', 'journal.jsonl');
+  appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'first words about parted averages' });
+  const [out] = await served(journal, `
+// A turn happens: its events are laid out and not yet written, as a body writes its store every few minutes.
+appendEvent(journal, 'g1', { type: 'assistant', text: 'an answer about parted averages', toolCalls: [] });
+past.sync();
+process.kill(pid(), 'SIGKILL'); await Bun.sleep(200);
+out.after = { found: past.find('parted averages', { limit: 3 }).length, by: past.by };
+for (let i = 0; i < 60 && past.by !== 'store'; i++) { await Bun.sleep(100); past.sync(); }
+out.again = { found: past.find('parted averages', { limit: 3 }).length, by: past.by };
+`) as [{ after: unknown; again: unknown; logs: string[] }];
+  expect(out.after).toEqual({ found: 2, by: 'journal' });
+  // The runtime of the one that failed was closed although its rows could not be written, so another could be opened.
+  expect(out.again).toEqual({ found: 2, by: 'store' });
+  expect(out.logs.filter((line) => line.includes('could not be started again'))).toEqual([]);
+  expect(out.logs.at(-1)).toBe('[memory] the database runs again, and is asked from here on: BUILD');
+}, 60_000);
+
+test.skipIf(!real)('a database that hangs is not waited for: the question comes back from the journal when its time is up', async () => {
+  const journal = join(dir('install'), 'memory', 'journal.jsonl');
+  appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'first words about parted averages' });
+  const [out] = await served(journal, `
+// Stopped, not dead: its port is open and nothing answers.
+const stopped = pid();
+process.kill(stopped, 'SIGSTOP');
+const began = Date.now();
+out.latest = past.latest('stimulus')?.type;
+out.took = Date.now() - began;
+out.by = past.by;
+try { process.kill(stopped, 'SIGKILL'); } catch {}
+`, undefined, '{ againMs: 60_000, timeoutMs: 700 }') as [{ latest: unknown; took: number; by: unknown; logs: string[] }];
+  expect(out.latest).toBe('stimulus');
+  expect(out.by).toBe('journal');
+  expect(out.took).toBeGreaterThanOrEqual(600);
+  expect(out.took).toBeLessThan(10_000);
+  expect(out.logs.some((line) => /^\[memory\] the database failed, the journal is read through from here on: rayforce: io: .*timed out after 700 ms/.test(line))).toBe(true);
+}, 60_000);
+
+test.skipIf(!real)('how the database\'s process ended is said, also when a question finds it gone before anything else does', async () => {
+  const journal = join(dir('install'), 'memory', 'journal.jsonl');
+  appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'first words' });
+  const [out] = await served(journal, `
+process.kill(pid(), 'SIGSEGV');
+// Asked in the same turn of the loop: nothing has told this side yet that the process ended.
+const t = Date.now(); while (Date.now() - t < 300) { /* busy, no await */ }
+out.latest = past.latest('stimulus')?.type;
+await Bun.sleep(300);
+`, undefined, '{ againMs: 60_000 }') as [{ latest: unknown; logs: string[] }];
+  expect(out.latest).toBe('stimulus');
+  expect(out.logs.slice(2)).toEqual([
+    '[memory] the database is gone, the journal is read through from here on: rayforce: io: connection closed',
+    "[memory] the database's process failed: it ended by itself, killed by SIGSEGV, N s after it started",
+  ]);
+}, 60_000);
+
+/** A directory as TENERAL_ORGANS has it, with the real library and, as its program, `script` (a shell script that may start the real one). */
+function organsWith(script: string): string {
+  const at = dir('organs');
+  mkdirSync(join(at, 'rayforce'));
+  symlinkSync(library!, join(at, 'rayforce', 'librayforce.so'));
+  writeFileSync(join(at, 'rayforce', 'rayforce'), script);
+  chmodSync(join(at, 'rayforce', 'rayforce'), 0o755);
+  return at;
+}
+
+test.skipIf(!real)('a database that cannot be started when the body starts is started a while later, as after any failure', async () => {
+  const journal = join(dir('install'), 'memory', 'journal.jsonl');
+  appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'first words about parted averages' });
+  const flag = join(dir('flag'), 'once');
+  // The first time it ends at once; from then on it is the database's own program. It names the commit, as the program does.
+  const commit = (await alone(`import { openRay } from ${JSON.stringify(join(BRAIN, 'ray.ts'))}; const r = openRay({ library: ${JSON.stringify(library)} }); console.log(JSON.stringify([r.commit])); r.close();`) as [[string]])[0][0];
+  const organs = organsWith(`#!/bin/sh\n# ${commit}\nif [ ! -e ${flag} ]; then : > ${flag}; exit 3; fi\nexec ${program} "$@"\n`);
+  const [out] = await served(journal, `
+out.first = past.by;
+out.found = past.find('parted averages', { limit: 3 }).length;
+for (let i = 0; i < 80 && past.by !== 'store'; i++) { await Bun.sleep(100); past.sync(); }
+out.then = { by: past.by, found: past.find('parted averages', { limit: 3 }).length };
+`, organs) as [{ first: unknown; found: unknown; then: unknown; logs: string[] }];
+  expect(out.first).toBe('journal');
+  expect(out.found).toBe(1);
+  expect(out.then).toEqual({ by: 'store', found: 1 });
+  expect(out.logs.some((line) => line.startsWith('[memory] the database could not be used, the journal is read through instead: the database\'s server ended as soon as it was started'))).toBe(true);
+  expect(out.logs.at(-1)).toBe('[memory] the database runs again, and is asked from here on: BUILD');
+}, 60_000);
+
+test.skipIf(!real)('a program that is not of the library\'s build is said so and not used', async () => {
+  const journal = join(dir('install'), 'memory', 'journal.jsonl');
+  appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'first words' });
+  // The database's own program behind a script that does not name the commit: as a program of another build would not.
+  const organs = organsWith(`#!/bin/sh\nexec ${program} "$@"\n`);
+  const [out] = await served(journal, 'out.by = past.by; out.latest = past.latest(\'stimulus\')?.type;', organs, '{ againMs: 60_000 }') as [{ by: unknown; latest: unknown; logs: string[] }];
+  expect(out).toMatchObject({ by: 'journal', latest: 'stimulus' });
+  expect(out.logs.some((line) => /the database could not be used, the journal is read through instead: the database's program at .* was not built from [0-9a-f]+, as the library beside it was/.test(line))).toBe(true);
+  expect(existsSync(pidFile(journal))).toBe(false);
+}, 60_000);
+
+test('a question the database refuses is answered from the journal and the database kept; only one that is gone is given up', async () => {
+  const { guarded, journalPast, ODD_MAX } = await import('../../brain/past');
+  const { RayError } = await import('../../brain/ray');
+  const journal = join(dir('journal'), 'journal.jsonl');
+  appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'hello there' });
+  const logs: string[] = [];
+  let fault: Error | null = null;
+  let closed = 0, stopped = 0;
+  const real = journalPast(journal);
+  // A past that answers like the database's, and fails the way it is told to.
+  const store = { ...real, by: 'store' as const, count() { if (fault !== null) throw fault; return 41; }, close() { closed += 1; } };
+  const serving = { served: store, server: { port: 1, pid: 1, alive: () => true, stop() { stopped += 1; } }, build: 'build test' };
+  const past = guarded(serving, () => Promise.reject(new Error('no second start in this test')), journal, (line) => logs.push(line), 60_000);
+  expect([past.by, past.count()]).toEqual(['store', 41]);
+  // Refused, for a reason of the question's own: the journal says, the database stays, and it is said once.
+  fault = new RayError('type', 'a value of type 77 cannot be read here');
+  expect([past.count(), past.count(), past.by]).toEqual([1, 1, 'store']);
+  expect(logs).toEqual(['[memory] a question could not be asked of the database and was answered from the journal: rayforce: type: a value of type 77 cannot be read here']);
+  fault = null;
+  expect(past.count()).toBe(41);
+  expect([closed, stopped]).toEqual([0, 0]);
+  // Refused again and again with nothing answered in between: it is in a state it cannot be asked in, and is started afresh.
+  fault = new Error('not an answer');
+  for (let i = 0; i < ODD_MAX; i++) expect(past.count()).toBe(1);
+  expect([past.by, closed, stopped]).toEqual(['journal', 1, 1]);
+  expect(logs.at(-1)).toStartWith(`[memory] the database failed, the journal is read through from here on: ${ODD_MAX} questions in a row came back with an error`);
+
+  // Gone: given up at the first question.
+  const second = guarded({ ...serving, served: { ...store, count() { throw new RayError('io', 'connection closed'); } } }, () => Promise.reject(new Error('none')), journal, (line) => logs.push(line), 60_000);
+  expect([second.count(), second.by]).toEqual([1, 'journal']);
+  expect(logs.at(-1)).toBe('[memory] the database failed, the journal is read through from here on: rayforce: io: connection closed');
 });

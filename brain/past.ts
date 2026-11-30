@@ -2,8 +2,8 @@ import { existsSync, statSync } from 'node:fs';
 import { readEvents, type JournalEvent } from './journal';
 import { episodes, type Episode } from './episodes';
 import { BACK_KIND, standing, wasSaid, fromOwner } from './owned';
-import { libraryAt, openRay, type Ray, toRayDay } from './ray';
-import { serverAt, startRayServer, type RayServer } from './rayserver';
+import { RayError, libraryAt, openRay, type Ray, toRayDay } from './ray';
+import { builtFrom, serverAt, startRayServer, type RayServer } from './rayserver';
 import { documentOf, FUSED, keyed, placed, recall, scanIndex, type Hit, type Index, type Kind } from './recall';
 import { openVectors } from './vectors';
 import { LINE_MAX, OUTDATED_KIND, links, tiesOf, type Since } from './links';
@@ -383,7 +383,7 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
     return (t.columns.line as string[] | undefined ?? []).flatMap((line, i) => {
       try { return [{ off: Number(offs[i]), day: Number(days[i]), event: JSON.parse(line) as JournalEvent }]; } catch { return []; }
     });
-  }, log);
+  }, log, undefined, undefined, () => store.mark(), undefined, store.rebuilt?.startsWith('it reaches') === true ? store.rebuilt : null);
   /**
    * The stretches of the journal the owner took back, as bytes from and to: from the line of the
    * message a note names up to the note's own line. The store holds every line; what stands is
@@ -679,9 +679,14 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
       return vectors.covered();
     },
     close() {
-      store.persist();
-      vectors?.persist();
-      if (owned) ray.close();
+      // The runtime is ended whatever becomes of the writing: a database that is gone cannot be written to, and the
+      // library has one runtime for a process, so one left open here could never be followed by another.
+      try {
+        store.persist();
+        vectors?.persist();
+      } finally {
+        if (owned) ray.close();
+      }
     },
   };
 }
@@ -722,17 +727,23 @@ export function openPast(journal: string, library: string | null, log: (line: st
  * growing intervals, and the store is brought up to the journal then. Nothing is lost by any of
  * that; it is only slower in between.
  */
-export async function openServedPast(journal: string, organsDir: string | null, log: (line: string) => void = () => {}, o: { againMs?: number } = {}): Promise<Past> {
+export async function openServedPast(journal: string, organsDir: string | null, log: (line: string) => void = () => {}, o: { againMs?: number; timeoutMs?: number; slowMs?: number } = {}): Promise<Past> {
   if (organsDir === null || !existsSync(libraryAt(organsDir)) || !existsSync(serverAt(organsDir))) return journalPast(journal);
-  const serve = async (): Promise<{ served: Past; server: RayServer }> => {
+  const serve = async (): Promise<Serving> => {
     let server: RayServer | null = null;
     try {
       server = await startRayServer(serverAt(organsDir), journal, { log });
-      const ray = openRay({ library: libraryAt(organsDir), server: { port: server.port } });
+      const ray = openRay({
+        library: libraryAt(organsDir), server: { port: server.port },
+        ...(o.timeoutMs === undefined ? {} : { timeoutMs: o.timeoutMs }), ...(o.slowMs === undefined ? {} : { slowMs: o.slowMs }),
+      });
       try {
+        // The library and the program are the two halves of one archive. Put there by hand, one of them may be of another
+        // build, and then they exchange values each in a form of its own: said, and not used.
+        if (!builtFrom(serverAt(organsDir), ray.commit)) throw new Error(`the database's program at ${serverAt(organsDir)} was not built from ${ray.commit}, as the library beside it was`);
         const store = openStore(ray, journal, undefined, projections());
         if (store.rebuilt !== null) log(`[memory] the store was built again from the journal: ${store.rebuilt}`);
-        return { served: storePast(journal, ray, store, true, log), server };
+        return { served: storePast(journal, ray, store, true, log), server, build: `build ${ray.commit}${ray.build === '' ? '' : ` (${ray.build})`}${ray.transport === undefined ? '' : `, over ${ray.transport}`}` };
       } catch (err) {
         ray.close();
         throw err;
@@ -742,41 +753,69 @@ export async function openServedPast(journal: string, organsDir: string | null, 
       throw err;
     }
   };
+  let first: Serving | null = null;
   try {
-    return guarded(await serve(), serve, journal, log, o.againMs ?? AGAIN_MS);
+    first = await serve();
+    // Which build answers is said at every start: the pin names an archive, and what was unpacked from it can be changed by hand.
+    log(`[memory] the database answers: ${first.build}`);
   } catch (err) {
+    // Not for the body's whole life: it is started again a while later, as after any failure.
     log(`[memory] the database could not be used, the journal is read through instead: ${err instanceof Error ? err.message : String(err)}`);
-    return journalPast(journal);
   }
+  return guarded(first, serve, journal, log, o.againMs ?? AGAIN_MS);
 }
+
+/** A database that answers: the past asked of it, its process, and what build it is, as one line. */
+export interface Serving { served: Past; server: RayServer; build: string }
 
 /** How long after the database failed it is started again, the first time; each later time after twice as long. */
 export const AGAIN_MS = 60_000;
 /** How many times. A database that fails this often in one body's life is left alone until the next body. */
 export const AGAIN_TIMES = 4;
+/** How many questions the database may answer with an error that is not its going away before it is taken to be in a state it cannot be asked in, and started afresh. */
+export const ODD_MAX = 20;
+
+/** Whether an error says the database is not there to be asked: its process gone, its connection closed, a question that timed out, no answer at all. */
+export function gone(err: unknown): boolean {
+  return err instanceof RayError && (err.code === 'io' || err.code === 'null');
+}
 
 /**
  * A served past, with the journal read through in its place from the moment it fails, and the
  * database started again a while later. See `openServedPast`. The new start is asked for by
  * `sync`, which a body calls between turns, so nothing is started in the middle of a question.
+ * `first` is null when the database could not be started at all: the journal is read through from
+ * the beginning then, and the start is tried again in the same way.
+ *
+ * Only a database that is gone is given up (`gone`). Any other error is that one question's: it
+ * is answered from the journal, said once, and the database is asked the next one as before. One
+ * question it cannot answer is no reason to stop a database that answers every other.
  */
-function guarded(first: { served: Past; server: RayServer }, serve: () => Promise<{ served: Past; server: RayServer }>, journal: string, log: (line: string) => void, againMs: number): Past {
-  let { served, server } = first;
-  let now: Past = served;
-  let fell = false;
-  let failures = 0;
-  let notBefore = 0;
+export function guarded(first: Serving | null, serve: () => Promise<Serving>, journal: string, log: (line: string) => void, againMs: number): Past {
+  let served: Past | null = first?.served ?? null;
+  let server: RayServer | null = first?.server ?? null;
+  /** The journal read through: what answers while the database does not, and the one question it could not. Read only when first asked. */
+  let read: Past | null = null;
+  const journalNow = (): Past => (read ??= journalPast(journal));
+  let now: Past = served ?? journalNow();
+  let fell = served === null;
+  let failures = fell ? 1 : 0;
+  let notBefore = fell ? Date.now() + againMs : 0;
   let starting = false;
   let closed = false;
+  let odd = 0;
+  const oddSaid = new Set<string>();
   const fall = (err: unknown): Past => {
     if (!fell) {
       fell = true;
       failures += 1;
+      odd = 0;
       notBefore = Date.now() + againMs * 2 ** (failures - 1);
-      log(`[memory] the database ${server.alive() ? 'failed' : 'is gone'}, the journal is read through from here on: ${err instanceof Error ? err.message : String(err)}`);
-      try { served.close(); } catch { /* it was the one that failed */ }
-      server.stop();
-      now = journalPast(journal);
+      log(`[memory] the database ${server?.alive() === true ? 'failed' : 'is gone'}, the journal is read through from here on: ${err instanceof Error ? err.message : String(err)}`);
+      // The process first: one that hangs would hold the closing of its connection as it held the question.
+      server?.stop();
+      try { served?.close(); } catch { /* it was the one that failed */ }
+      now = journalNow();
     }
     return now;
   };
@@ -789,9 +828,9 @@ function guarded(first: { served: Past; server: RayServer }, serve: () => Promis
         return;
       }
       ({ served, server } = next);
-      now = served;
+      now = next.served;
       fell = false;
-      log('[memory] the database runs again, and is asked from here on');
+      log(`[memory] the database runs again, and is asked from here on: ${next.build}`);
     }, (err) => {
       failures += 1;
       notBefore = Date.now() + againMs * 2 ** (failures - 1);
@@ -800,11 +839,47 @@ function guarded(first: { served: Past; server: RayServer }, serve: () => Promis
   };
   const through = <T>(asked: (past: Past) => T): T => {
     if (fell) return asked(now);
-    try { return asked(now); } catch (err) { return asked(fall(err)); }
+    try {
+      const answer = asked(now);
+      odd = 0;
+      return answer;
+    } catch (err) {
+      if (gone(err)) return asked(fall(err));
+      // The database is there and refused this: one question's fault, answered from the journal. Often enough, it is the database's.
+      odd += 1;
+      const said = err instanceof Error ? err.message : String(err);
+      if (!oddSaid.has(said) && oddSaid.size < 50) {
+        oddSaid.add(said);
+        log(`[memory] a question could not be asked of the database and was answered from the journal: ${said}`);
+      }
+      if (odd >= ODD_MAX) return asked(fall(new Error(`${ODD_MAX} questions in a row came back with an error, the last: ${said}`)));
+      return asked(journalNow());
+    }
+  };
+  /**
+   * The database for whoever keeps tables of their own in it (body/community.ts, brain/frame.ts):
+   * the one that answers now, whichever start of it that is, so that a handle taken once is not one
+   * to a runtime long closed. When it finds the database gone it says so here, and the journal is
+   * read through from then on like after any other question that found it gone.
+   */
+  const direct = <T>(asked: (ray: Ray) => T): T => {
+    const ray = fell ? undefined : served?.ray;
+    if (ray === undefined) throw new RayError('io', 'the database is not running');
+    try { return asked(ray); } catch (err) { if (gone(err)) fall(err); throw err; }
+  };
+  const handle: Ray = {
+    run: (source, asking) => direct((ray) => ray.run(source, asking)),
+    query: (source, asking) => direct((ray) => ray.query(source, asking)),
+    table: (source, asking) => direct((ray) => ray.table(source, asking)),
+    bind: (name, columns) => direct((ray) => ray.bind(name, columns)),
+    get commit() { return served?.ray?.commit ?? ''; },
+    get build() { return served?.ray?.build ?? ''; },
+    get transport() { return served?.ray?.transport; },
+    close() { /* the runtime is the past's own, and is closed with it */ },
   };
   return {
     get by() { return now.by; },
-    get ray() { return fell ? undefined : served.ray; },
+    get ray() { return fell || served?.ray === undefined ? undefined : handle; },
     find: (question, options) => through((past) => past.find(question, options)),
     since: (id) => through((past) => past.since(id)),
     known: () => through((past) => past.known()),
@@ -842,7 +917,7 @@ function guarded(first: { served: Past; server: RayServer }, serve: () => Promis
     sync: () => { again(); through((past) => past.sync()); },
     persist: () => through((past) => past.persist()),
     embed: (ms) => through((past) => past.embed(ms)),
-    close: () => { closed = true; try { now.close(); } finally { server.stop(); } },
+    close: () => { closed = true; try { now.close(); } finally { server?.stop(); } },
   };
 }
 

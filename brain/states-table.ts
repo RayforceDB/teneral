@@ -89,15 +89,42 @@ const rowsOf = (t: Table): StateRow[] => Array.from({ length: t.rows }, (_, i): 
 })).sort((a, b) => a.seq - b.seq);
 
 /**
+ * The rows of one kind that are the first or the last said of their key, whole. Which row that is,
+ * is decided by its number and nothing else: `(last state)` in a grouped select would take the last
+ * state that is not empty, and the last generation that is not, each from a row of its own, and a
+ * key last said with no generation would be given the one of the note before. So the keys and
+ * numbers are read, the row of each key is chosen here, and those rows are then fetched by number.
+ */
+function chosen(ray: Ray, name: string, which: 'first' | 'last', keys?: string[]): StateRow[] {
+  const table = boundAs(STATES, 'states');
+  ray.bind(ASKED, { w: { type: 'sym', data: [name] } });
+  if (keys !== undefined) ray.bind(`${ASKED}_keys`, { k: { type: 'str', data: keys } });
+  const of = keys === undefined ? `(== kind (at (at ${ASKED} 'w) 0))` : `(and (== kind (at (at ${ASKED} 'w) 0)) (in key (at ${ASKED}_keys 'k)))`;
+  const all = ray.table(`(select {from: ${table} where: ${of} seq: seq key: key})`);
+  const seqs = all.columns.seq as BigInt64Array | undefined ?? new BigInt64Array(0);
+  const named = all.columns.key as string[] | undefined ?? [];
+  const at = new Map<string, number>();
+  named.forEach((key, i) => {
+    const seq = Number(seqs[i]), had = at.get(key);
+    // Of two rows of one note about one key, the later written: as a journal read through has it.
+    if (had === undefined || (which === 'last' ? seq >= had : seq < had)) at.set(key, seq);
+  });
+  if (at.size === 0) return [];
+  ray.bind(`${ASKED}_seqs`, { s: { type: 'i64', data: BigInt64Array.from(new Set(at.values()), (seq) => BigInt(seq)) } });
+  const t = ray.table(`(select {from: ${table} where: (and ${of} (in seq (at ${ASKED}_seqs 's))) seq: seq key: key state: state gen: gen data: data})`);
+  // A note may speak of several keys, and its number may be the one chosen for only some of them.
+  const rows = new Map<string, StateRow>();
+  for (const row of rowsOf(t)) if (at.get(row.key) === row.seq && (which === 'last' || !rows.has(row.key))) rows.set(row.key, row);
+  // In the order said; of two said in one note, the key that was spoken of first comes first, as when a journal is read through.
+  return [...at.keys()].flatMap((key) => { const row = rows.get(key); return row === undefined ? [] : [row]; }).sort((a, b) => a.seq - b.seq);
+}
+
+/**
  * How everything of one kind stands: the last said of each key, by the database. With `state`,
  * only the keys that stand so; with `gen`, only those last said by that generation.
  */
 export function lastStates(ray: Ray, name: string, where: { state?: string; gen?: string } = {}): StateRow[] {
-  ray.bind(ASKED, { w: { type: 'sym', data: [name, where.state ?? '', where.gen ?? ''] } });
-  const last = `(select {from: ${boundAs(STATES, 'states')} where: (== kind (at (at ${ASKED} 'w) 0)) by: key state: (last state) gen: (last gen) data: (last data) seq: (last seq)})`;
-  const conditions = [...(where.state === undefined ? [] : [`(== state (at (at ${ASKED} 'w) 1))`]), ...(where.gen === undefined ? [] : [`(== gen (at (at ${ASKED} 'w) 2))`])];
-  const source = conditions.length === 0 ? last : `(select {from: ${last} where: ${conditions.length === 1 ? conditions[0] : `(and ${conditions.join(' ')})`}})`;
-  return rowsOf(ray.table(source));
+  return chosen(ray, name, 'last').filter((r) => (where.state === undefined || r.state === where.state) && (where.gen === undefined || r.gen === where.gen));
 }
 
 /** How the newest note about any of `keys` says it stands; null when none of them was ever said. */
@@ -135,8 +162,7 @@ export function countOf(rows: StateRow[]): { key: string; state: string; n: numb
 /** The first note about each of `keys`, in the order said: what a thing was when it was first set down. */
 export function firstStates(ray: Ray, name: string, keys: string[]): StateRow[] {
   if (keys.length === 0) return [];
-  ray.bind(ASKED, { w: { type: 'sym', data: keys.map(() => name) }, k: { type: 'str', data: keys } });
-  return rowsOf(ray.table(`(select {from: ${boundAs(STATES, 'states')} where: (and (== kind (at (at ${ASKED} 'w) 0)) (in key (at ${ASKED} 'k))) by: key state: (first state) gen: (first gen) data: (first data) seq: (first seq)})`));
+  return chosen(ray, name, 'first', keys);
 }
 export function firstOf(rows: StateRow[], keys: string[]): StateRow[] {
   const first = new Map<string, StateRow>();
