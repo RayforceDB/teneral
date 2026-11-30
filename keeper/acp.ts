@@ -5,6 +5,8 @@ import { quietReply } from '../brain/quiet';
 import { ownerCommand } from '../species/offer';
 import { installRoot, paths } from '../stem/supervisor';
 import { interrupt, tell } from './owner';
+import { commandOf, helpRows } from './commands';
+import { modelCommand } from './model';
 import { pairingLine } from './pairing';
 import { AT_REST, Follower, track, type Turn } from './talk';
 
@@ -79,6 +81,10 @@ export interface AcpOptions {
   name?: string;
   version?: string;
   pollMs?: number;
+  /** `/model` and what followed it, carried out (keeper/model.ts). */
+  model?: (arg: string) => Promise<string[]>;
+  /** How long the journal may stay silent while a prompt's line has not been taken up, before the prompt is given up. Default 5 minutes. */
+  waitMs?: number;
 }
 
 interface Asked {
@@ -87,6 +93,8 @@ interface Asked {
   /** The line as it was said, until it is seen in the journal: only what follows it is this prompt's. */
   line: string | null;
   cancelled: boolean;
+  /** When it was asked. */
+  at: number;
 }
 
 /** One connection of a client. `receive` takes a line it sent; `close` ends the watching of the journal. */
@@ -142,7 +150,22 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
   }
   /** The calls begun and not yet answered, by the id the model gave them: a result names its call by that. */
   const started = new Map<string, string>();
-  const timer = setInterval(() => { for (const e of follower.poll()) { try { pass(e); } catch { /* an event that cannot be read is passed over */ } } }, o.pollMs ?? 200);
+  const waitMs = o.waitMs ?? 300_000;
+  /** When the journal last gained anything. */
+  let heard = Date.now();
+  const timer = setInterval(() => {
+    for (const e of follower.poll()) {
+      heard = Date.now();
+      try { pass(e); } catch { /* an event that cannot be read is passed over */ }
+    }
+    // A line nobody took up: no body is running, or it is one that cannot read. A client that waited for its
+    // answer would wait for ever, so the prompt is answered with why. The line is kept where it was left.
+    const now = Date.now();
+    for (const a of asked.filter((one) => one.line !== null && now - Math.max(one.at, heard) > waitMs)) {
+      asked.splice(asked.indexOf(a), 1);
+      error(a.id, -32603, `the agent did not take that up: nothing was journaled for ${Math.round(waitMs / 1000)} s. It may not be running (./one logs shows what it last printed). What you said is kept, and is read when it runs again`);
+    }
+  }, o.pollMs ?? 200);
 
   function prompt(id: string | number, params: Record<string, unknown>): void {
     const session = asText(params.sessionId);
@@ -152,12 +175,30 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
     // An owner's command is answered here, as the terminal answers it: it is not said to the agent.
     if (text.startsWith('/') && !text.includes('\n')) {
       if (text === '/stop') { try { interrupt(o.owner); } catch { /* nothing to stop */ } say(session, 'Asked the agent to stop the turn it is in.'); return result(id, { stopReason: 'end_turn' }); }
+      // One pulse of the agenda: the body takes it and journals nothing for it, so there is no answer to wait for.
+      if (text === '/heart') {
+        try { tell(o.owner, text); } catch (err) { return error(id, -32603, `the agent could not be told: ${err instanceof Error ? err.message : String(err)}`); }
+        say(session, 'One agenda pulse requested.');
+        return result(id, { stopReason: 'end_turn' });
+      }
+      if (text === '/help') { say(session, ['The commands answered here; everything else is said to the agent as your words:', ...helpRows('plain')].join('\n')); return result(id, { stopReason: 'end_turn' }); }
+      const model = o.model;
+      if (model !== undefined && (text === '/model' || text.startsWith('/model '))) {
+        void model(text.slice('/model'.length).trim()).catch((err) => [err instanceof Error ? err.message : String(err)]).then((said) => {
+          say(session, plain(said.join('\n')));
+          result(id, { stopReason: 'end_turn' });
+        });
+        return;
+      }
       let lines: string[] | null = null;
       try { lines = o.command?.(text) ?? null; } catch (err) { lines = [err instanceof Error ? err.message : String(err)]; }
-      if (lines !== null) { say(session, lines.join('\n')); return result(id, { stopReason: 'end_turn' }); }
+      if (lines !== null) { say(session, plain(lines.join('\n'))); return result(id, { stopReason: 'end_turn' }); }
+      // A command of the terminal that nothing here answers is not the owner's words to the agent either.
+      const named = commandOf(text);
+      if (named !== null) { say(session, `${named.name} is a command of the terminal client (./one talk), and is not answered in this window. It was not sent to the agent.`); return result(id, { stopReason: 'end_turn' }); }
     }
     try { tell(o.owner, text); } catch (err) { return error(id, -32603, `the agent could not be told: ${err instanceof Error ? err.message : String(err)}`); }
-    asked.push({ id, session, line: text, cancelled: false });
+    asked.push({ id, session, line: text, cancelled: false, at: Date.now() });
   }
 
   function receive(line: string): void {
@@ -218,6 +259,7 @@ if (import.meta.main) {
     // Standard output carries the protocol and nothing else.
     send: (line) => { process.stdout.write(`${line}\n`); },
     command: (line) => ownerCommand(p.root, line) ?? pairingLine(p.root, line),
+    model: (arg) => modelCommand(p.root, arg),
   });
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   lines.on('line', (line) => server.receive(line));

@@ -55,6 +55,15 @@ export function commandNamed(name: string): Command | null {
   return COMMANDS.find((c) => c.name === name) ?? null;
 }
 
+/**
+ * The command a line names: one line that is a command's name, alone or with a blank and more after
+ * it (`/memory back 2` names `/memory`). Null for every other line, a name that is no command included.
+ */
+export function commandOf(line: string): Command | null {
+  const named = /^(\/[a-z]+)(?: |$)/.exec(line);
+  return named === null || line.includes('\n') ? null : commandNamed(named[1]!);
+}
+
 /** The command as it is shown: its name, and what may follow it. */
 export const usage = (c: Command): string => (c.hint === '' ? c.name : `${c.name} ${c.hint}`);
 

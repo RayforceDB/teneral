@@ -656,3 +656,90 @@ test('/model is answered by the client and never sent to the agent: what it says
   expect(s.notes.at(-1)).toContain('cannot say or change the model');
   expect(files()).toEqual([]);
 });
+
+// --- /heart, and the commands this client does not have ---
+
+/** A body as the real one is in this: `/heart` is taken and nothing is journaled for it (body/main.ts). Every other line is answered. */
+function heartBody(journal: string, owner: string, pulses: string[]) {
+  const poll = setInterval(() => {
+    if (!existsSync(owner)) return;
+    for (const name of readdirSync(owner).filter((n) => !n.startsWith('.')).sort()) {
+      const path = join(owner, name);
+      if (name.endsWith(INTERRUPT_SUFFIX)) { rmSync(path); pulses.push('interrupt'); continue; }
+      const text = readFileSync(path, 'utf8').trim();
+      rmSync(path);
+      if (text === '/heart') { pulses.push('pulse'); continue; }
+      appendEvent(journal, A, { type: 'stimulus', source: 'terminal', text });
+      appendEvent(journal, A, { type: 'assistant', text: `you said: ${text}`, toolCalls: [] });
+    }
+  }, 5);
+  return () => clearInterval(poll);
+}
+
+test('piped /heart asks for one pulse and is not waited for: the lines after it go on, and the exit is 0', async () => {
+  const s = setup();
+  const pulses: string[] = [];
+  const stop = heartBody(s.journal, s.owner, pulses);
+  const started = Date.now();
+  try {
+    expect(await talk({ ...s.base, lines: from('/heart'), interactive: false, waitMs: 400 })).toBe(0);
+    expect(await talk({ ...s.base, lines: from('/heart', 'and then this', '/heart'), interactive: false, waitMs: 400 })).toBe(0);
+    await Bun.sleep(30);
+  } finally {
+    stop();
+  }
+  // Never the wait for an answer that cannot come.
+  expect(Date.now() - started).toBeLessThan(380);
+  expect(pulses).toEqual(['pulse', 'pulse', 'pulse']);
+  expect(s.out.join('')).toBe('you said: and then this\n\n');
+  expect(s.notes.filter((note) => note.includes('giving up'))).toEqual([]);
+  expect(s.notes.filter((note) => note === '(one agenda pulse requested)')).toHaveLength(3);
+});
+
+test('/heart typed by a person leaves nothing waited for: a /stop after it, with the agent at rest, sends no interrupt', async () => {
+  const s = setup();
+  const pulses: string[] = [];
+  const stop = heartBody(s.journal, s.owner, pulses);
+  async function* typing() {
+    yield '/heart';
+    await Bun.sleep(40);
+    yield '/stop';
+    await Bun.sleep(40);
+  }
+  try {
+    expect(await talk({ ...s.base, lines: typing(), interactive: true })).toBe(0);
+  } finally {
+    stop();
+  }
+  expect(pulses).toEqual(['pulse']);
+  expect(s.notes).toContain('(one agenda pulse requested)');
+  expect(s.notes).toContain('(the agent is not in the middle of a turn: nothing to interrupt)');
+  expect(s.notes).not.toContain('(interrupt sent)');
+});
+
+test('a command only the full client has is not sent to the agent as the owner\'s words by a person at the plain one; any other line is', async () => {
+  const s = setup();
+  const pulses: string[] = [];
+  const stop = heartBody(s.journal, s.owner, pulses);
+  async function* typing() {
+    for (const line of ['/memory back 2', '/usage', '/login github', '/generations', '/memoryless is a word of mine', '/home/me/notes.txt', '/Memory']) yield line;
+    await Bun.sleep(80);
+  }
+  try {
+    expect(await talk({ ...s.base, lines: typing(), interactive: true })).toBe(0);
+  } finally {
+    stop();
+  }
+  const told = readEvents(s.journal).filter((e) => e.type === 'stimulus').map((e) => (e as { text: string }).text);
+  expect(told).toEqual(['/memoryless is a word of mine', '/home/me/notes.txt', '/Memory']);
+  for (const name of ['/memory', '/usage', '/login', '/generations']) expect(s.notes.filter((note) => note.startsWith(`(${name} is a command of the full client`))).toHaveLength(1);
+  // From a pipe every line is a line for the agent, as it always was.
+  const piped = setup();
+  const stopPiped = heartBody(piped.journal, piped.owner, []);
+  try {
+    expect(await talk({ ...piped.base, lines: from('/usage'), interactive: false })).toBe(0);
+  } finally {
+    stopPiped();
+  }
+  expect(piped.out.join('')).toBe('you said: /usage\n\n');
+});
