@@ -1,14 +1,14 @@
 import { afterAll, expect, spyOn, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deliver } from '../../body/envelope';
 import { git, sh, type GateResult } from '../../immune/gates';
-import { TOKEN_FILE, api, githubRemote, saveToken, GitHubError } from '../../species/github';
+import { TOKEN_FILE, api, githubRemote, hasToken, saveToken, GitHubError } from '../../species/github';
 import { readEvents } from '../../brain/journal';
 import {
-  SECTIONS, WAITING, approvePending, check, checkBranch, consent, hubOf, install, main, outletOf, ownSecrets, ownerCommand, pending, publish, publishing, readReport, readWitness,
-  scan, settings, sign, slugOf, speciesHead, speciesRef, speciesUpdate, retireStale, retiredText, withdrawOffer, witness,
+  SECTIONS, WAITING, approvePending, check, checkBranch, cleanReport, consent, formatReport, hubOf, install, main, outletOf, ownSecrets, ownerCommand, pending, publish, publishing, readReport, readWitness,
+  scan, settings, sign, slugOf, speciesHead, speciesRef, speciesUpdate, storeToken, retireStale, retiredText, withdrawOffer, witness,
 } from '../../species/offer';
 import { KEY_FILE, commitSigner, ensureKey, readKey, signCommits } from '../../species/offerkey';
 import * as github from '../../species/github';
@@ -350,6 +350,68 @@ t('a module already adopted in the live generation may be offered without weaken
   const found = scan(w.root, git(w.root, 'rev-parse', 'origin/main'), tip, []);
   expect(found.findings.map(f => f.where)).toEqual(['stranger/secret.ts', 'soul/identity.md']);
   expect(found.findings.map(f => f.where)).not.toContain('heart/coordinator.ts');
+});
+
+t('the scan knows an environment file, a key and a stored sign-in by any of their usual names, and reads the committer as it reads the author', async () => {
+  const w = await world();
+  mkdirSync(join(w.root, '.teneral', 'auth'), { recursive: true });
+  writeFileSync(join(w.root, '.teneral', 'auth', 'chatgpt.json'), JSON.stringify({ email: 'owner@example.invalid' }));
+  git(w.root, 'checkout', '-q', '-B', 'offer/named', 'origin/main');
+  const named = ['body/config/prod.env', 'body/config/.envrc', 'body/config/.env.local', 'body/config/id_ed25519_sk', 'body/config/.npmrc', 'body/config/.netrc', 'body/config/server.key', 'body/.teneral.bak/x'];
+  for (const path of named) {
+    writeFiles(w.root, { [path]: 'x\n' });
+    git(w.root, 'add', '-f', path);
+  }
+  // Names that only look alike are the species' own to carry.
+  writeFiles(w.root, { 'body/environment.ts': 'export const e = 1;\n', 'body/keys.ts': 'export const k = 1;\n', 'body/.env.example': 'A=\n' });
+  git(w.root, 'add', '-A');
+  // Committed by the owner's own address, written by somebody else: the committer goes out with the commit too.
+  git(w.root, '-c', 'user.name=Somebody Else', '-c', 'user.email=else@example.invalid', 'commit', '-q', '-m', 'named');
+  const tree = git(w.root, 'rev-parse', 'HEAD^{tree}');
+  const parent = git(w.root, 'rev-parse', 'origin/main');
+  const r = Bun.spawnSync(['git', 'commit-tree', tree, '-p', parent, '-m', 'named'], {
+    cwd: w.root,
+    env: { ...process.env, GIT_AUTHOR_NAME: 'Somebody Else', GIT_AUTHOR_EMAIL: 'else@example.invalid', GIT_COMMITTER_NAME: 'The Owner', GIT_COMMITTER_EMAIL: 'owner@example.invalid' },
+  });
+  const commit = r.stdout.toString().trim();
+  expect(commit).toMatch(/^[0-9a-f]{40}$/);
+  const found = scan(w.root, parent, commit, ownSecrets(w.root, {}));
+  const said = found.findings.map((f) => `${f.where}: ${f.what}`);
+  for (const path of named) expect(said.filter((line) => line.startsWith(`${path}: `)).length).toBe(1);
+  expect(said.find((line) => line.startsWith('body/config/prod.env: '))).toContain('named prod.env');
+  expect(said.find((line) => line.startsWith('body/config/id_ed25519_sk: '))).toContain('key files');
+  expect(said.find((line) => line.startsWith('body/.teneral.bak/x: '))).toContain('named .teneral.bak');
+  for (const fine of ['body/environment.ts', 'body/keys.ts', 'body/.env.example']) expect(said.some((line) => line.startsWith(`${fine}: `))).toBe(false);
+  expect(said.filter((line) => line.startsWith('the commit message: '))).toEqual(['the commit message: email from .teneral/auth/chatgpt.json, literally']);
+});
+
+t('a report is printed with nothing in it that moves the cursor, clears the screen or turns the letters around, whoever wrote the commit', async () => {
+  const w = await world();
+  const i = install(w.root);
+  const ESC = '\x1b';
+  const message = `fix ${ESC}[2J${ESC}[Ha greeting‮\x07\n\nWhat it changes: ${ESC}]0;owned\x07adds a greeting.\r\nWhy: it greets.\x9b2J\nEvidence: a test.\nNot verified: ⁦anything else.\n`;
+  const commit = offer(w.root, 'greeting', GREETING, message);
+  const out = await checkBranch(i, 'offer/greeting', { gates: async () => ({ ok: false, gate: 'tests-body', output: `1 fail${ESC}[1A${ESC}[2K\r0 fail\n\tat line 3\n` }) });
+  const unseen = /[\x00-\x08\x0b-\x1f\x7f-\x9f‎‏‪-‮⁦-⁩﻿]/;
+  expect(out.text).not.toMatch(unseen);
+  expect(out.text).toContain('  fix [2J[Ha greeting');
+  expect(out.text).toContain('  What it changes: ]0;ownedadds a greeting.\n  Why: it greets.2J\n');
+  // What the gate printed keeps its lines and its tabs, and loses what would have drawn over the line above.
+  expect(out.text).toContain('  | 1 fail[1A[2K\n  | 0 fail\n  | \tat line 3');
+  // The record on disk is what was found; read back, it is clean wherever it is shown: the lists, the approval, the pull request.
+  expect(readFileSync(join(w.root, '.teneral', 'offers', `${commit}.json`), 'utf8')).toContain('\\u001b[2J');
+  const kept = readReport(w.root, commit)!;
+  expect(JSON.stringify(kept)).not.toMatch(/\\u001b|\\u202e|\\u0007|\\u009b/);
+  expect(kept.title).toBe('fix [2J[Ha greeting');
+  expect(formatReport(kept)).not.toMatch(unseen);
+  const lines: string[] = [];
+  expect(await main(['list'], w.root, (l) => lines.push(l), (l) => lines.push(l))).toBe(0);
+  expect(lines.join('\n')).not.toMatch(unseen);
+  // A clean report is not changed by being cleaned, and paths and subjects stand in one row each.
+  const clean = await check(w.root, git(w.root, 'rev-parse', 'origin/main'), offer(w.root, 'plain', GREETING), { what: 'publish', gates: passes });
+  expect(cleanReport(clean)).toEqual(clean);
+  expect(cleanReport({ ...clean, files: [{ path: `body/a\nfiles (0):\n  nothing${ESC}[2J`, change: 'added', bytes: 1 }], commits: [{ commit: clean.commit, subject: 'one\ttwo\nthree', signer: null }] }))
+    .toMatchObject({ files: [{ path: 'body/a files (0):   nothing[2J' }], commits: [{ subject: 'one two three' }] });
 });
 
 t('a clean branch passes the scan, a binary file is named as not looked into, and what the scan cannot see goes through', async () => {
@@ -922,6 +984,55 @@ t('a species that moved on at its home since the check is noticed before anythin
   expect(out.status).toBe(1);
   expect(out.text).toContain('not built on that');
   expect(git(w.bare, 'for-each-ref', 'refs/heads/contrib')).toBe('');
+});
+
+t('a home that is behind the species an offer was checked against is sent nothing: what lies between was never looked at', async () => {
+  const w = await world('auto');
+  const i = install(w.root);
+  // The species as this install knows it runs ahead of its home: a commit that was never pushed there.
+  git(w.root, 'checkout', '-q', '-B', 'ahead', 'origin/main');
+  writeFiles(w.root, { 'body/unpushed.ts': 'export const unpushed = 1;\n' });
+  commitAll(w.root, 'species: not at its home yet');
+  git(w.root, 'update-ref', 'refs/remotes/origin/main', git(w.root, 'rev-parse', 'HEAD'));
+  const commit = offer(w.root, 'greeting', GREETING);
+  const checked = await checkBranch(i, 'offer/greeting', { gates: passes });
+  expect(checked.status).toBe(0);
+  // What the owner was shown is the greeting alone.
+  expect(checked.report.files.map((f) => f.path)).toEqual(['body/greeting.ts', 'test/body/greeting.test.ts']);
+  const out = await publish(i, 'offer/greeting');
+  expect(out.status).toBe(1);
+  expect(out.text).toContain('behind');
+  expect(out.text).toContain('Nothing was published');
+  expect(git(w.bare, 'for-each-ref', 'refs/heads/contrib')).toBe('');
+  expect(readReport(w.root, commit)!.published).toBeUndefined();
+});
+
+test('a typed token is tried from a place of its own: the one in use stays until the new one works, and a run that was cut off leaves no untried token in its place', async () => {
+  const auth = join(mkdtempSync(join(tmpdir(), 'teneral-token-')), 'auth');
+  const stored = (): string => readFileSync(join(auth, TOKEN_FILE), 'utf8');
+  // The first token: tried where it was put for the trial, stored when it passed.
+  let triedFrom = '';
+  await storeToken(auth, 'first-token-0123456789', async (dir) => { triedFrom = dir; expect(readFileSync(join(dir, TOKEN_FILE), 'utf8')).toBe('first-token-0123456789'); expect(hasToken(auth)).toBe(false); });
+  expect(triedFrom).not.toBe(auth);
+  expect(stored()).toBe('first-token-0123456789');
+  expect(statSync(join(auth, TOKEN_FILE)).mode & 0o777).toBe(0o600);
+  // A second that is refused: the first is in use throughout, and afterwards.
+  await expect(storeToken(auth, 'second-token-0123456789', async () => { expect(stored()).toBe('first-token-0123456789'); throw new Error('GitHub did not accept the token'); })).rejects.toThrow('did not accept');
+  expect(stored()).toBe('first-token-0123456789');
+  expect(readdirSync(auth)).toEqual([TOKEN_FILE]);
+  // Cut off in the middle, as by Ctrl-C: the trial never ends. What is in use is still the first.
+  void storeToken(auth, 'third-token-0123456789', () => new Promise(() => {}));
+  await Bun.sleep(20);
+  expect(stored()).toBe('first-token-0123456789');
+  expect(readdirSync(auth).some((name) => name.startsWith('.token-trial-'))).toBe(true);
+  // The next run clears what that one left, and what a run of before trials left: the token in use set aside, an untried one in its place.
+  renameSync(join(auth, TOKEN_FILE), join(auth, `.${TOKEN_FILE}.before`));
+  writeFileSync(join(auth, TOKEN_FILE), 'never-tried-0123456789');
+  await expect(storeToken(auth, 'fourth-token-0123456789', async () => { expect(stored()).toBe('first-token-0123456789'); throw new Error('no'); })).rejects.toThrow('no');
+  expect(stored()).toBe('first-token-0123456789');
+  expect(readdirSync(auth)).toEqual([TOKEN_FILE]);
+  await storeToken(auth, 'fifth-token-0123456789', async () => {});
+  expect(stored()).toBe('fifth-token-0123456789');
 });
 
 t('a token GitHub does not accept, a missing permission, a limit and a dead network are each said so that they can be acted on, and a second run finishes', async () => {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { identity } from '../body/envelope';
 import { DEFAULT_CHECKS, dropLeftoverGateTrees, repoRoot, runGates, type Check, type GateResult } from '../immune/gates';
@@ -162,10 +162,15 @@ export interface Finding {
 
 /** Directories of an individual that are never committed, at the top of the repository. */
 const PRIVATE_TOP = ['soul', 'memory', 'inbox', 'node_modules'];
-/** Names that are private wherever they stand in a path. */
-const PRIVATE_ANYWHERE = ['.teneral', '.env'];
-/** File names keys are usually kept under. */
-const KEY_NAME = /^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|p12|pfx|ppk|keystore))$/;
+/** Names that are private wherever they stand in a path, also as part of a longer name (`.teneral.bak`). */
+const PRIVATE_ANYWHERE = ['.teneral'];
+/**
+ * A name that is an environment file's: `.env`, `.env.local`, `prod.env`, `.envrc`. The species'
+ * own `.env.example` is the one such name that is published.
+ */
+const ENV_NAME = /\.env(\.|$)|^\.envrc$/i;
+/** File names keys and stored sign-ins are usually kept under. */
+const KEY_NAME = /^(id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.npmrc|\.netrc|_netrc|\.pypirc|\.git-credentials|.*\.(pem|p12|pfx|ppk|keystore|key))$/i;
 
 /** Strings that look like a credential whoever issued it. Each is a shape, not a proof. */
 const SHAPES: readonly [string, RegExp][] = [
@@ -228,9 +233,9 @@ function pathProblem(path: string, layout: ReadonlySet<string>): string | null {
   const segments = path.split('/');
   if (/[\\\x00-\x1f\x7f"]/.test(path)) return 'a path with a control character, a quote or a backslash in it';
   if (PRIVATE_TOP.includes(segments[0]!)) return `under ${segments[0]}/, which belongs to one individual and is never committed`;
-  const hit = segments.find((s) => PRIVATE_ANYWHERE.includes(s) || (s.startsWith('.env.') && s !== '.env.example'));
+  const hit = segments.find((s) => PRIVATE_ANYWHERE.some((name) => s.includes(name)) || (ENV_NAME.test(s) && s !== '.env.example'));
   if (hit !== undefined) return `named ${hit}, which is where an install keeps what is its own`;
-  if (KEY_NAME.test(segments.at(-1)!)) return 'named the way key files are';
+  if (KEY_NAME.test(segments.at(-1)!)) return 'named the way key files and stored sign-ins are';
   if (!layout.has(segments[0]!)) return `outside the species' layout: nothing named ${segments[0]} is at the top of the species`;
   return null;
 }
@@ -265,7 +270,8 @@ export function scan(root: string, base: string, tip: string, secrets: readonly 
     }
   } catch { /* no accepted state: the species layout alone decides */ }
   for (const commit of git(root, 'rev-list', '--reverse', `${base}..${tip}`).split('\n').filter(Boolean)) {
-    const message = inText(git(root, 'log', '-1', '--format=%an <%ae>%n%B', commit), secrets);
+    // The message, and both names a commit carries: who wrote it and who committed it are published with it.
+    const message = inText(git(root, 'log', '-1', '--format=%an <%ae>%n%cn <%ce>%n%B', commit), secrets);
     if (message !== null) findings.push({ commit, where: 'the commit message', what: message });
     // Against the first parent: what this commit, and for a merge what its other side, brings in.
     for (const path of git(root, 'diff', '--name-only', '--no-renames', '-z', `${commit}^`, commit).split('\0').filter(Boolean)) {
@@ -455,8 +461,36 @@ export async function check(root: string, species: string, commit: string, o: Ch
 
 const mark = (ok: boolean | null): string => (ok === null ? 'not run' : ok ? 'pass' : 'FAIL');
 
+// A report holds words nobody here wrote: a commit's message, its paths, what its code printed, and
+// for a witness all of it a stranger's. It is read at the terminal where the owner decides whether
+// that code may run or go out, so nothing in it may move the cursor, clear the screen or turn the
+// order of the letters around.
+const UNSEEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+/** Text of several lines, with nothing in it but what is seen. */
+const seen = (text: string): string => text.replace(/\r\n?/g, '\n').replace(UNSEEN, '');
+/** The same for what stands in one row: a line break or a tab in it is a blank. */
+const row = (text: string): string => seen(text).replace(/[\n\t]+/g, ' ');
+
+/** A report with every word in it made safe to print. What it says is unchanged; a clean report comes back as it was. */
+export function cleanReport(r: Report): Report {
+  return {
+    ...r,
+    ...(r.branch === undefined ? {} : { branch: row(r.branch) }),
+    title: row(r.title ?? ''),
+    body: seen(r.body ?? ''),
+    commits: (r.commits ?? []).map((c) => ({ ...c, subject: row(c.subject ?? ''), signer: c.signer === null || c.signer === undefined ? null : row(c.signer) })),
+    files: (r.files ?? []).map((f) => ({ ...f, path: row(f.path ?? ''), change: row(f.change ?? '') })),
+    outside: (r.outside ?? []).map(row),
+    binary: (r.binary ?? []).map(row),
+    steps: r.steps.map((s) => ({ ...s, name: row(String(s.name)), detail: seen(String(s.detail ?? '')) })),
+    ...(r.output === undefined ? {} : { output: seen(r.output) }),
+    ...(r.published === undefined ? {} : { published: { ...r.published, url: row(r.published.url), branch: row(r.published.branch) } }),
+  };
+}
+
 /** The report as the owner and the agent read it. */
-export function formatReport(r: Report): string {
+export function formatReport(raw: Report): string {
+  const r = cleanReport(raw);
   const lines: string[] = [];
   lines.push(`${r.what === 'witness' ? `pull request #${r.pr}` : `offer ${r.branch ?? ''}`.trim()}: commit ${r.commit}`);
   lines.push(`on the species at ${short(r.species)}`);
@@ -490,7 +524,8 @@ function saveReport(root: string, r: Report): void {
 export function readReport(root: string, commit: string): Report | null {
   try {
     const r = JSON.parse(readFileSync(join(offersDir(root), `${commit}.json`), 'utf8')) as Report;
-    return r.commit === commit && Array.isArray(r.steps) ? r : null;
+    // Cleaned as it is read: every list and every line that names an offer is made from here.
+    return r.commit === commit && Array.isArray(r.steps) ? cleanReport(r) : null;
   } catch {
     return null;
   }
@@ -505,6 +540,34 @@ export function reports(root: string): Report[] {
 
 /** Whether a checked commit is waiting for the owner's word. */
 const waiting = (owner: string, r: Report): boolean => (r.what === 'witness' || r.ok) && !r.published && !r.withdrawn && !approved(owner, r.commit);
+
+// --- the token ---
+
+/** A directory beside the stored token where one that was typed is tried before it takes that place. */
+const TRIAL = '.token-trial-';
+
+/**
+ * Stores `token` as this install's GitHub token, once `tryIt` has passed with it. The token is tried
+ * from a directory of its own, so the one in use stays in use until the new one is known to work:
+ * a command that is cut off in the middle leaves the old token where it was, never an untried one
+ * in its place. `tryIt` is given the directory to read the token from, and throws when it is refused.
+ */
+export async function storeToken(auth: string, token: string, tryIt: (auth: string) => Promise<unknown>): Promise<void> {
+  mkdirSync(auth, { recursive: true, mode: 0o700 });
+  // What an earlier run that was cut off left: a trial that never ended, and, from before trials, the
+  // token in use set aside under `.github-token.before` with an untried one standing in its place.
+  for (const name of readdirSync(auth)) if (name.startsWith(TRIAL)) rmSync(join(auth, name), { recursive: true, force: true });
+  const before = join(auth, `.${TOKEN_FILE}.before`);
+  if (existsSync(before)) renameSync(before, join(auth, TOKEN_FILE));
+  const trial = mkdtempSync(join(auth, TRIAL));
+  try {
+    saveToken(trial, token);
+    await tryIt(trial);
+    saveToken(auth, token);
+  } finally {
+    rmSync(trial, { recursive: true, force: true });
+  }
+}
 
 // --- the install, as these commands need it ---
 
@@ -612,6 +675,12 @@ function footer(i: Install, r: Report, key: Key): string {
 export interface NetOptions { send?: typeof fetch; progress?: (line: string) => void }
 
 /**
+ * How long a push or a fetch may take. Asking for a head is a few bytes and has gitRemote's own
+ * short limit; these carry commits, and a first push over a slow line needs more than that.
+ */
+const TRANSFER_MS = 3 * 60_000;
+
+/**
  * `publish <branch>`: push the checked and approved commit to `contrib/<individual>/<name>` on the
  * species' repository and open a pull request against its branch. Every step can be run again: a
  * push of the same commit changes nothing, a pull request that is already there is found and named,
@@ -645,6 +714,12 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   if (!gitOk(i.root, 'merge-base', '--is-ancestor', theirs, commit)) {
     return { status: 1, text: `The species is at ${short(theirs)} at its home, and ${branch} is not built on that. Fetch it, rebase the branch onto it, sign and check again; then your owner approves the new commit.` };
   }
+  // The check looked at what lies between the species it knew and the commit, and showed the owner that. A
+  // home that is behind that species would be sent the commits in between as well, which nobody looked at.
+  if (theirs !== report.species && !gitOk(i.root, 'merge-base', '--is-ancestor', report.species, theirs)) {
+    return { status: 1, text: `The species is at ${short(theirs)} at its home, which is behind the ${short(report.species)} this offer was checked against: the pull request would carry what lies between them too, and none of that was looked at or shown to your owner. `
+      + `Nothing was published. The species ref here is ahead of its home (a local branch named by TENERAL_UPSTREAM that was not pushed, or a home that was taken back). Build the branch on ${short(theirs)}, sign and check it again; then your owner approves the new commit.` };
+  }
 
   let out: Outlet;
   try {
@@ -657,8 +732,8 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   // As GitHub names a branch of another repository: `<owner>:<branch>`.
   const head = out.fork ? `${out.owner}:${target}` : target;
   // Forced: the branch is this individual's own, and a mended offer replaces the one before it.
-  o.progress?.(`Pushing ${target} (up to 15 seconds)`);
-  const pushed = gitRemote(i.root, i.auth, ['push', '--quiet', out.url, `+${commit}:refs/heads/${target}`]);
+  o.progress?.(`Pushing ${target} (up to ${TRANSFER_MS / 60_000} minutes)`);
+  const pushed = gitRemote(i.root, i.auth, ['push', '--quiet', out.url, `+${commit}:refs/heads/${target}`], TRANSFER_MS);
   if (pushed.code !== 0) return { status: 1, text: `${remoteFailure(there, `Pushing ${target}`, pushed)}\nNothing was published. Run this again once that is mended; the approval still stands.` };
 
   let pull: Pull;
@@ -738,7 +813,7 @@ export async function witness(i: Install, pr: number, o: WitnessOptions = {}): P
   let problem = '';
   // Into FETCH_HEAD only: no ref of this repository moves, the species' ref least of all.
   const fetched = (ref: string): string | null => {
-    const r = gitRemote(i.root, i.auth, ['fetch', '--quiet', '--no-tags', hub.url, ref]);
+    const r = gitRemote(i.root, i.auth, ['fetch', '--quiet', '--no-tags', hub.url, ref], TRANSFER_MS);
     if (r.code === 0) return git(i.root, 'rev-parse', 'FETCH_HEAD').trim();
     problem = remoteFailure(hub, `Fetching ${ref}`, r);
     return null;
@@ -1197,19 +1272,12 @@ export async function main(
           err('Nothing was entered, and nothing was stored.');
           return 1;
         }
-        const before = join(i.auth, `.${TOKEN_FILE}.before`);
-        const had = existsSync(join(i.auth, TOKEN_FILE));
-        if (had) renameSync(join(i.auth, TOKEN_FILE), before);
-        const restore = () => { if (had) renameSync(before, join(i.auth, TOKEN_FILE)); else rmSync(join(i.auth, TOKEN_FILE), { force: true }); };
         try {
-          saveToken(i.auth, typed);
-          await api(hub, i.auth, 'GET', `/repos/${hub.slug}`);
+          await storeToken(i.auth, typed, (auth) => api(hub, auth, 'GET', `/repos/${hub.slug}`));
         } catch (e) {
-          restore();
           err(`Not stored: the token was tried on ${hub.slug} first, and ${reasonOf(e)}`);
           return 1;
         }
-        rmSync(before, { force: true });
         out(`Stored. GitHub accepted it for reading ${hub.slug}; whether it may push and open pull requests shows at the first publish.`);
         return 0;
       }

@@ -136,15 +136,22 @@ snap_docker() {
   [ "$(uname -s)" = Linux ] || return 0
   local docker_path
   docker_path="$(command -v docker)" || return 0
-  case "$(readlink -f "$docker_path" 2>/dev/null || printf '%s' "$docker_path")" in
-    /snap/docker/* | /var/lib/snapd/snap/docker/*)
-      cat <<'EOF' >&2
+  # A snap's command is a link to snap's own program, which then finds the snap by the name it was
+  # called under: so the place the command lies in tells, and so does what it leads to.
+  case "$docker_path" in
+    /snap/bin/* | /var/lib/snapd/snap/bin/*) ;;
+    *)
+      case "$(readlink -f "$docker_path" 2>/dev/null || printf '%s' "$docker_path")" in
+        /snap/* | /var/lib/snapd/snap/* | */bin/snap) ;;
+        *) return 0 ;;
+      esac
+      ;;
+  esac
+  cat <<'EOF' >&2
 Snap Docker can be blocked by AppArmor while building or running this container.
 If that happens, use a normally packaged Docker, not a change to this script's security flags.
 Details and workarounds: https://github.com/RayforceDB/teneral/issues/11
 EOF
-      ;;
-  esac
   return 0
 }
 
@@ -190,8 +197,26 @@ terminal_env() {
 # kind of Docker: the client leaves `req-N`, holding an action from a fixed set and, for a file,
 # its path; the helper answers with `rep-N`, and with the bytes in `dat-N`. Every file is written
 # aside and renamed. Nothing a request holds is ever run: a path is only read.
+#
+# That directory is one the agent's container can write, and the helper runs here, outside the
+# container, as you. So the helper trusts nothing it finds there. It works from inside the
+# directory, which it first makes sure is the one of this install and no link to another place;
+# what it writes there it writes into a file it has just made itself, under a name nothing could
+# have been waiting under, and through the handle it made it with; and it renames that file over
+# the answer's name without following a link left there. A link where a request should be is
+# removed and never read. The clipboard's tools write to a directory of this machine's own, which
+# the container cannot see, and never to a path in the shared one.
+#
+# What this does not do: tell a request of the client's from one any other program in the container
+# left there. Whoever can write a `req-N` while you are attached is given what the client would be
+# given: the clipboard's image, and any image file of this machine named by its path (and, for a
+# path that is no image, whether a file is there and how large it is).
 
 clip_limit=10485760
+# How this machine's mv is told not to go through a link to a directory: T (GNU), h (BSD), or nothing.
+clip_mv=""
+# A directory of this machine's own, where a clipboard tool writes before anything is handed over.
+clip_stage=""
 
 # How this machine's clipboard can be read, or why it cannot.
 clip_tool() {
@@ -210,9 +235,46 @@ clip_tool() {
   fi
 }
 
-# clip_reply <dir> <n> <first line>: the answer, whole or not at all.
+# Where the directory <dir> of a client must really be, links resolved: under this install, at the
+# place it is named. Nothing is printed when the install's own directory cannot be found.
+clip_place() {
+  local dir="$1" root
+  root="${dir%/.teneral/owner/.clip/*}"
+  [ "$root" != "$dir" ] || return 1
+  root="$(cd "$root" 2>/dev/null && pwd -P)" || return 1
+  printf '%s\n' "$root/.teneral/owner/.clip/${dir##*/}"
+}
+
+# clip_put <name>: what comes on standard input becomes the file <name> of the directory the helper
+# stands in, whole or not at all. The file is made here and now, under a name of sixteen random
+# digits, and refused if anything is already there; what is written goes through the handle it was
+# made with, so a link put under that name afterwards is written to by nobody.
+clip_put() {
+  local tmp rand
+  rand="$(od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+  [ -n "$rand" ] || rand="$RANDOM$RANDOM$RANDOM$RANDOM"
+  tmp="./.$rand.tmp"
+  if [ -e "$tmp" ] || [ -L "$tmp" ]; then return 1; fi
+  if ! (set -C && cat >"$tmp") 2>/dev/null; then
+    rm -f "$tmp"
+    return 1
+  fi
+  # A link under the answer's name is taken away, never followed; a directory there is left alone.
+  if [ -L "./$1" ]; then rm -f "./$1"; fi
+  if [ -d "./$1" ]; then
+    rm -f "$tmp"
+    return 1
+  fi
+  case "$clip_mv" in
+    T) mv -fT "$tmp" "./$1" ;;
+    h) mv -fh "$tmp" "./$1" ;;
+    *) mv -f "$tmp" "./$1" ;;
+  esac
+}
+
+# clip_reply <n> <first line>: the answer, whole or not at all.
 clip_reply() {
-  printf '%s\n' "$3" >"$1/.rep-$2.tmp" && mv -f "$1/.rep-$2.tmp" "$1/rep-$2"
+  printf '%s\n' "$2" | clip_put "rep-$1"
 }
 
 # Run a clipboard tool, but not for ever: a clipboard whose owner does not answer would hang it.
@@ -232,9 +294,11 @@ clip_pick() {
   return 1
 }
 
-# clip_save <dir> <n> <tool>: the clipboard's image into dat-N, as it is. Nothing is converted.
+# clip_save <n> <tool>: the clipboard's image into dat-N, as it is. Nothing is converted. The tool
+# writes on this machine's own side, and what it wrote is then handed over.
 clip_save() {
-  local dir="$1" n="$2" tool="$3" out="$1/.dat-$2.tmp" types type size
+  local n="$1" tool="$2" out="$clip_stage/image" types type size
+  rm -f "$out"
   : >"$out"
   case "$tool" in
     xclip)
@@ -257,70 +321,88 @@ clip_save() {
       ;;
     *)
       rm -f "$out"
-      clip_reply "$dir" "$n" "error no-tool"
+      clip_reply "$n" "error no-tool"
       return 0
       ;;
   esac
   size=0
   if [ -f "$out" ]; then size="$(wc -c <"$out" | tr -d ' ')"; fi
   if [ "$size" -eq 0 ]; then
-    rm -f "$out"
-    clip_reply "$dir" "$n" "error no-image"
+    clip_reply "$n" "error no-image"
   elif [ "$size" -gt "$clip_limit" ]; then
-    rm -f "$out"
-    clip_reply "$dir" "$n" "error too-large $size"
+    clip_reply "$n" "error too-large $size"
+  elif clip_put "dat-$n" <"$out"; then
+    clip_reply "$n" ok
   else
-    mv -f "$out" "$dir/dat-$n"
-    clip_reply "$dir" "$n" ok
+    clip_reply "$n" "error failed"
   fi
+  rm -f "$out"
 }
 
-# clip_file <dir> <n> <path>: a file of this machine into dat-N, if its first bytes say it is a
+# clip_file <n> <path>: a file of this machine into dat-N, if its first bytes say it is a
 # PNG, JPEG, GIF or WebP image and it is not too large. The file is read, and nothing else.
 clip_file() {
-  local dir="$1" n="$2" path="$3" size magic
+  local n="$1" path="$2" size magic
   case "$path" in
     "~/"*) path="$HOME/${path#"~/"}" ;;
     /*) ;;
     *)
-      clip_reply "$dir" "$n" "error not-found"
+      clip_reply "$n" "error not-found"
       return 0
       ;;
   esac
   if [ ! -e "$path" ]; then
-    clip_reply "$dir" "$n" "error not-found"
+    clip_reply "$n" "error not-found"
   elif [ ! -f "$path" ] || [ ! -r "$path" ]; then
-    clip_reply "$dir" "$n" "error not-file"
+    clip_reply "$n" "error not-file"
   else
     size="$(wc -c <"$path" | tr -d ' ')"
     magic="$(head -c 12 "$path" | od -An -v -tx1 | tr -d ' \n')"
     case "$magic" in
       89504e470d0a1a0a* | ffd8ff* | 474946383761* | 474946383961* | 52494646????????57454250) ;;
       *)
-        clip_reply "$dir" "$n" "error not-image"
+        clip_reply "$n" "error not-image"
         return 0
         ;;
     esac
     if [ "$size" -gt "$clip_limit" ]; then
-      clip_reply "$dir" "$n" "error too-large $size"
-    elif cp "$path" "$dir/.dat-$n.tmp" 2>/dev/null && mv -f "$dir/.dat-$n.tmp" "$dir/dat-$n"; then
-      clip_reply "$dir" "$n" ok
+      clip_reply "$n" "error too-large $size"
+    elif head -c "$clip_limit" "$path" 2>/dev/null | clip_put "dat-$n"; then
+      clip_reply "$n" ok
     else
-      rm -f "$dir/.dat-$n.tmp"
-      clip_reply "$dir" "$n" "error not-file"
+      clip_reply "$n" "error not-file"
     fi
   fi
 }
 
 # The helper itself: says how the clipboard can be read, then answers requests a few times a
-# second until its directory goes, or the script that started it does.
+# second until its directory goes, or the script that started it does. It stands in its directory
+# from the start, so that what it writes lands in that directory whatever is later done to the
+# path that led there; and it starts nothing when that path does not lead where it should.
 clip_helper() {
-  local dir="$1" parent="$2" tool req n action path
+  local dir="$1" parent="$2" tool req n action path place
   set +e
+  place="$(clip_place "$dir")" || return 0
+  cd "$dir" 2>/dev/null || return 0
+  [ "$(pwd -P)" = "$place" ] || return 0
+  clip_stage="$(mktemp -d 2>/dev/null)" || return 0
+  trap 'rm -f "$clip_stage/image" "$clip_stage/a" "$clip_stage/b"; rmdir "$clip_stage" 2>/dev/null' EXIT
+  trap 'exit 0' HUP INT TERM
+  : >"$clip_stage/a"
+  if mv -fT "$clip_stage/a" "$clip_stage/b" 2>/dev/null; then
+    clip_mv=T
+  elif mv -fh "$clip_stage/a" "$clip_stage/b" 2>/dev/null; then
+    clip_mv=h
+  fi
   tool="$(clip_tool)"
-  printf '%s\n' "$tool" >"$dir/.helper.tmp" && mv -f "$dir/.helper.tmp" "$dir/helper"
+  printf '%s\n' "$tool" | clip_put helper
   while [ -d "$dir" ] && kill -0 "$parent" 2>/dev/null; do
-    for req in "$dir"/req-*; do
+    for req in ./req-*; do
+      # A request is a file the client wrote. A link there is nobody's request: it goes, unread.
+      if [ -L "$req" ]; then
+        rm -f "$req"
+        continue
+      fi
       [ -f "$req" ] || continue
       n="${req##*/req-}"
       action=""
@@ -328,12 +410,12 @@ clip_helper() {
       { IFS= read -r action; IFS= read -r path; } <"$req"
       rm -f "$req"
       case "$n" in
-        '' | *[!0-9]*) continue ;;
+        '' | *[!0-9]* | ????????????????*) continue ;;
       esac
       case "$action" in
-        clipboard) clip_save "$dir" "$n" "$tool" ;;
-        file) clip_file "$dir" "$n" "$path" ;;
-        *) clip_reply "$dir" "$n" "error unknown" ;;
+        clipboard) clip_save "$n" "$tool" ;;
+        file) clip_file "$n" "$path" ;;
+        *) clip_reply "$n" "error unknown" ;;
       esac
     done
     sleep 0.2
@@ -341,28 +423,52 @@ clip_helper() {
 }
 
 # Take one client's directory away: the few kinds of file the two ends leave there, by name, and
-# then the directory, which goes only if nothing else is in it. Nothing is removed by walking.
+# then the directory, which goes only if nothing else is in it. Nothing is removed by walking, and
+# nothing through a link: a link where the directory should be is itself what is removed.
 clip_clear() {
-  local dir="$1" file
+  local dir="$1" place
   case "$dir" in
     */.teneral/owner/.clip/[0-9]*) ;;
     *) return 0 ;;
   esac
+  if [ -L "$dir" ]; then
+    rm -f "$dir"
+    return 0
+  fi
   [ -d "$dir" ] || return 0
-  for file in "$dir"/helper "$dir"/req-* "$dir"/rep-* "$dir"/dat-* "$dir"/.*.tmp; do
-    if [ -f "$file" ]; then rm -f "$file"; fi
-  done
+  place="$(clip_place "$dir")" || return 0
+  (
+    cd "$dir" 2>/dev/null || exit 0
+    [ "$(pwd -P)" = "$place" ] || exit 0
+    for file in ./helper ./req-* ./rep-* ./dat-* ./.*.tmp; do
+      if [ -f "$file" ] || [ -L "$file" ]; then rm -f "$file"; fi
+    done
+  )
   rmdir "$dir" 2>/dev/null || true
 }
 
 # Start the helper for one client. The directory is named after this script's process, so one
 # left behind by a script that was killed is known by its process being gone, and is cleared.
+# No helper is started when the place for it is not a directory of this install: a link there
+# would have the helper work somewhere else on this machine.
 clip_env=()
 clip_start() {
-  local base="$PWD/.teneral/owner/.clip" old pid
-  mkdir -p "$base"
+  local base="$PWD/.teneral/owner/.clip" here part step old pid
+  clip_env=(--env "TENERAL_HOST_DIR=$PWD")
+  # Each directory on the way is made if it is not there, one at a time, and must then be where
+  # its name says: nothing is made through a link, not even an empty directory.
+  here="$(pwd -P)"
+  part=""
+  for step in .teneral owner .clip; do
+    part="$part/$step"
+    [ -e "$here$part" ] || [ -L "$here$part" ] || mkdir "$here$part" 2>/dev/null || true
+    if [ "$(cd "$here$part" 2>/dev/null && pwd -P)" != "$here$part" ]; then
+      echo "No helper for images was started: .teneral/owner/.clip here is not a directory of this install. Ctrl+V and files of this machine are off for this talk." >&2
+      return 0
+    fi
+  done
   for old in "$base"/[0-9]*; do
-    [ -d "$old" ] || continue
+    [ -d "$old" ] || [ -L "$old" ] || continue
     pid="${old##*/}"
     pid="${pid%%-*}"
     case "$pid" in
@@ -371,10 +477,14 @@ clip_start() {
     kill -0 "$pid" 2>/dev/null || clip_clear "$old"
   done
   clip_dir="$base/$$-$RANDOM"
-  mkdir "$clip_dir"
+  if ! mkdir "$clip_dir" 2>/dev/null; then
+    clip_dir=""
+    echo "No helper for images was started: its directory under .teneral/owner/.clip could not be made." >&2
+    return 0
+  fi
   clip_helper "$clip_dir" "$$" </dev/null >/dev/null 2>&1 &
   clip_pid=$!
-  clip_env=(--env "TENERAL_CLIP=${clip_dir##*/}" --env "TENERAL_HOST_DIR=$PWD")
+  clip_env+=(--env "TENERAL_CLIP=${clip_dir##*/}")
 }
 
 # Whether talk and setup will draw on the terminal: a terminal at both ends, one that takes
@@ -393,7 +503,10 @@ screens() {
 restore_terminal() { printf '\033[?2004l\033[0m\033[?25h\033[?1049l'; }
 # The talk client never leaves the normal screen. Its cursor always rests on the first row of the
 # few rows it redraws, so erasing from there down takes those rows and leaves the conversation.
-restore_talk() { printf '\r\033[J\033[?2004l\033[0m\033[?25h'; }
+# Every mode the client turns on is turned off here (keeper/tui/screen.ts): bracketed paste, the
+# hidden cursor, a frame it was in the middle of drawing, and the reports of the mouse, which
+# would otherwise type into your shell at every click.
+restore_talk() { printf '\r\033[?2026l\033[J\033[?2004l\033[?1006l\033[?1002l\033[0m\033[?25h'; }
 
 # The owner's setup (keeper/setup.ts), in a container of its own. It asks questions, so it needs a terminal.
 # No port is published for it, unless the provider chosen signs in through the browser: the setup
@@ -609,7 +722,7 @@ case "$command" in
     # `token` ask at the terminal and refuse without one; the rest only read and print.
     prepare
     exec docker run --rm --interactive ${tty[@]+"${tty[@]}"} \
-      "${cage[@]}" ${extra[@]+"${extra[@]}"} teneral bun species/offer.ts "$@"
+      "${cage[@]}" ${extra[@]+"${extra[@]}"} "$image" bun species/offer.ts "$@"
     ;;
 
   reset)
@@ -659,6 +772,14 @@ case "$command" in
       if ! git merge-base --is-ancestor HEAD "$species"; then
         echo "This checkout holds commits that $upstream does not, so it cannot simply move up to it." >&2
         echo "Put it on the species by hand (git status, git log), or pass --keep-code. Nothing was changed." >&2
+        exit 1
+      fi
+      # The move itself, tried without making it: a file here that git does not know, where the
+      # species' newest code has one of its own, would stop it after everything was moved aside.
+      if ! blocked="$(git read-tree --dry-run -u -m HEAD "$species" 2>&1)"; then
+        echo "The code here cannot move up to $upstream. git says:" >&2
+        printf '%s\n' "$blocked" | sed 's/^/  | /' >&2
+        echo "Move what is in the way, or pass --keep-code. Nothing was changed." >&2
         exit 1
       fi
     fi
@@ -718,7 +839,12 @@ case "$command" in
     if git show-ref --verify --quiet refs/heads/lineage/local; then
       git branch -m lineage/local "past/$(basename "$past")"
     fi
-    if [ "$keep_code" -eq 0 ]; then git merge --quiet --ff-only "$species"; fi
+    if [ "$keep_code" -eq 0 ] && ! git merge --quiet --ff-only "$species"; then
+      echo "The past is in $past, and its lineage is the branch past/$(basename "$past"). But the code could not" >&2
+      echo "move up to $upstream (git says why, above) and is still at $(git rev-parse --short HEAD)." >&2
+      echo "Put that right, then: git merge --ff-only $upstream. ./one up before that begins the new life on this code." >&2
+      exit 1
+    fi
     echo "Done. The past is in $past, and its lineage is the branch past/$(basename "$past")."
     echo "The code is at $(git rev-parse --short HEAD). ./one up begins the new life."
     ;;
@@ -743,7 +869,7 @@ case "$command" in
     back="$(owner_tool back)"
     # Looking changes nothing, so the agent can stay up for it.
     case " $* " in
-      *" --list "* | *" --help "* | *" -h "*)
+      *" --list "* | *" --dry-run "* | *" --help "* | *" -h "*)
         once bun "$back" "$@"
         exit
         ;;

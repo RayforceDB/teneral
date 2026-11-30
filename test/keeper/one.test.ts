@@ -1,13 +1,17 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const bash = Bun.which('bash');
 const one = join(import.meta.dir, '..', '..', 'one');
 
-/** Run the real install script with only its host probes and Docker replaced. */
-async function run(docker: string, snap = false): Promise<{ code: number; out: string; calls: string }> {
+/**
+ * Run the real install script with only its host probes and Docker replaced. `snap`: the docker on the
+ * PATH is a link to a program named snap, as a snap's command is. `state`: what the stand-in says the
+ * agent's container is doing; with none there is no container.
+ */
+async function run(docker: string, o: { snap?: boolean; args?: string[]; env?: Record<string, string>; state?: string } = {}): Promise<{ code: number; out: string; calls: string }> {
   const dir = mkdtempSync(join(tmpdir(), 'teneral-one-'));
   const script = join(dir, 'one');
   await Bun.write(script, await Bun.file(one).text());
@@ -16,21 +20,29 @@ async function run(docker: string, snap = false): Promise<{ code: number; out: s
   const calls = join(dir, 'calls');
   await Bun.$`mkdir -p ${bin}`.quiet();
   writeFileSync(join(dir, '.env'), 'TENERAL_MODEL=test\n');
-  writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >>'${calls}'\n${docker}\n`, { mode: 0o755 });
-  writeFileSync(join(bin, 'uname'), `#!/usr/bin/env bash\nprintf '%s\\n' '${snap ? 'Linux' : 'Darwin'}'\n`, { mode: 0o755 });
-  writeFileSync(join(bin, 'readlink'), `#!/usr/bin/env bash\nprintf "%s\\n" "${snap ? '/snap/docker/current/bin/docker' : '/usr/bin/docker'}"\n`, { mode: 0o755 });
+  const inspect = o.state === undefined ? 'exit 1' : `case "$*" in *Status*) echo ${o.state} ;; *) echo 0 ;; esac; exit 0`;
+  const stand = `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >>'${calls}'\ncase "$1 $2" in "container inspect") ${inspect} ;; esac\n${docker}\n`;
+  if (o.snap) {
+    // What a snap really puts on the PATH: a link, to the one program all snaps are started by.
+    await Bun.$`mkdir -p ${join(dir, 'usr', 'bin')}`.quiet();
+    writeFileSync(join(dir, 'usr', 'bin', 'snap'), stand, { mode: 0o755 });
+    symlinkSync(join(dir, 'usr', 'bin', 'snap'), join(bin, 'docker'));
+  } else {
+    writeFileSync(join(bin, 'docker'), stand, { mode: 0o755 });
+  }
+  writeFileSync(join(bin, 'uname'), `#!/usr/bin/env bash\nprintf '%s\\n' '${o.snap ? 'Linux' : 'Darwin'}'\n`, { mode: 0o755 });
   writeFileSync(join(bin, 'mktemp'), `#!/usr/bin/env bash\nprintf '%s\\n' '${dir}/build-output'\n`, { mode: 0o755 });
-  const child = Bun.spawn([bash!, script, 'run', 'true'], {
+  const child = Bun.spawn([bash!, script, ...(o.args ?? ['run', 'true'])], {
     cwd: dir,
-    env: { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: dir },
+    env: { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: dir, ...o.env },
     stdout: 'pipe', stderr: 'pipe', stdin: 'ignore',
   });
   const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, out: stdout + stderr, calls: await Bun.file(calls).text().catch(() => '') };
 }
 
-test.skipIf(bash === null)('one warns before running a snap Docker without weakening the container flags', async () => {
-  const r = await run('exit 0', true);
+test.skipIf(bash === null)('one warns before running a snap Docker, known by the link a snap puts on the PATH, without weakening the container flags', async () => {
+  const r = await run('exit 0', { snap: true });
   expect(r.code).toBe(0);
   expect(r.out).toContain('Snap Docker');
   expect(r.out).toContain('AppArmor');
@@ -43,6 +55,48 @@ test.skipIf(bash === null)('one does not claim that a non-snap Docker is affecte
   expect(r.code).toBe(0);
   expect(r.out).not.toContain('Snap Docker');
   expect(r.calls).toContain('--security-opt no-new-privileges');
+});
+
+test.skipIf(bash === null)('asking what one back would do leaves a running agent running', async () => {
+  for (const looking of [['--dry-run'], ['--dry-run', 'abc1234'], ['--list']]) {
+    const r = await run('exit 0', { args: ['back', ...looking], state: 'running' });
+    expect(r.code).toBe(0);
+    const calls = r.calls.split('\n');
+    expect(calls.some((c) => c.includes('back.ts') && c.includes(looking[0]!))).toBe(true);
+    expect(calls.filter((c) => /^(stop|rm) /.test(c))).toEqual([]);
+    expect(calls.filter((c) => c.startsWith('run --detach'))).toEqual([]);
+  }
+  // Going back for real does stop it, and starts it again.
+  const r = await run('exit 0', { args: ['back'], state: 'running' });
+  const calls = r.calls.split('\n');
+  expect(calls.some((c) => c.startsWith('stop '))).toBe(true);
+  expect(calls.some((c) => c.startsWith('run --detach'))).toBe(true);
+});
+
+test.skipIf(bash === null)('one offer runs in the image this checkout was told to use, not in another install\'s', async () => {
+  const named = await run('exit 0', { args: ['offer', 'list'], env: { ONE_IMAGE: 'dev' } });
+  expect(named.code).toBe(0);
+  const offer = named.calls.split('\n').find((c) => c.includes('species/offer.ts'))!;
+  expect(offer).toContain(' dev bun species/offer.ts list');
+  expect(offer).not.toContain(' teneral bun ');
+  const plain = await run('exit 0', { args: ['offer', 'list'] });
+  expect(plain.calls.split('\n').find((c) => c.includes('species/offer.ts'))).toContain(' teneral bun species/offer.ts list');
+});
+
+test('what one prints after a talk client that was cut off turns off every mode that client turns on', async () => {
+  const script = await Bun.file(one).text();
+  const restore = /^restore_talk\(\) \{ printf '([^']*)'; \}$/m.exec(script)?.[1];
+  expect(restore).toBeDefined();
+  const screen = await Bun.file(join(import.meta.dir, '..', '..', 'keeper', 'tui', 'screen.ts')).text();
+  // The client that draws below the conversation: everything it writes anywhere in its file.
+  const inline = screen.slice(screen.indexOf('export class Inline'));
+  expect(inline.length).toBeGreaterThan(1000);
+  const on = new Set([...inline.matchAll(/\\x1b\[\?(\d+)h/g)].map((m) => m[1]!).filter((mode) => mode !== '25'));
+  expect([...on].sort()).toEqual(['1002', '1006', '2004', '2026']);
+  for (const mode of on) expect(restore).toContain(`\\033[?${mode}l`);
+  // And the cursor, which the client hides, is shown again.
+  expect(inline).toContain('\\x1b[?25l');
+  expect(restore).toContain('\\033[?25h');
 });
 
 // --- ./one reset ---
@@ -156,4 +210,32 @@ test.skipIf(bash === null)('one reset refuses before it moves anything when the 
   expect(sh(l.dir, 'git', 'rev-parse', 'HEAD')).toBe(l.old);
   expect(existsSync(join(l.dir, 'memory'))).toBe(false);
   expect((await reset(l, '--now')).code).toBe(2);
+});
+
+test.skipIf(bash === null)('one reset refuses before it moves anything when a file git does not know stands where the species\' newest code has one', async () => {
+  const l = await lived();
+  const { existsSync, readFileSync } = await import('node:fs');
+  // The species gains a file; here a file of that name lies about, never committed.
+  const species = join(l.dir, '..', 'species');
+  writeFileSync(join(species, 'notes.txt'), 'the species\' own\n');
+  sh(species, 'git', 'add', '-A');
+  sh(species, 'git', 'commit', '-q', '-m', 'species: notes');
+  writeFileSync(join(l.dir, 'notes.txt'), 'mine, and not committed\n');
+  const r = await reset(l, '--yes');
+  expect(r.code).toBe(1);
+  expect(r.out).toContain('cannot move up to origin/main');
+  expect(r.out).toContain('notes.txt');
+  expect(r.out).toContain('Nothing was changed.');
+  // The life is where it was, whole: nothing was moved aside for a reset that could not be finished.
+  expect(existsSync(join(l.dir, 'memory', 'journal.jsonl'))).toBe(true);
+  expect(existsSync(join(l.dir, 'soul', 'SOUL.md'))).toBe(true);
+  expect(existsSync(join(l.dir, '.teneral', 'past'))).toBe(false);
+  expect(existsSync(join(l.dir, '.teneral', 'candidate', 'mine.txt'))).toBe(true);
+  expect(sh(l.dir, 'git', 'rev-parse', 'HEAD')).toBe(l.old);
+  expect(readFileSync(join(l.dir, 'notes.txt'), 'utf8')).toBe('mine, and not committed\n');
+  // With the file out of the way it goes through, to the newest code.
+  await Bun.$`rm ${join(l.dir, 'notes.txt')}`.quiet();
+  const again = await reset(l, '--yes');
+  expect(again.code).toBe(0);
+  expect(readFileSync(join(l.dir, 'notes.txt'), 'utf8')).toBe('the species\' own\n');
 });

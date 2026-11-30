@@ -1,6 +1,6 @@
 import { closeSync, openSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { helpRows } from './commands';
+import { commandOf, helpRows } from './commands';
 import { eventName, journalSize, readEventsFrom, type JournalEvent } from '../brain/journal';
 import { interrupt, tell } from './owner';
 import { ownerCommand } from '../species/offer';
@@ -311,6 +311,8 @@ export interface TalkOptions {
  * - `/quit` as a line ends it at once with status 0, without waiting for anything.
  * - `/stop` as a line takes its place among the others: when it comes up and the agent is in a turn,
  *   that turn is interrupted, and the next line, or the exit, waits until the agent is at rest.
+ * - `/heart` as a line asks for one pulse of the agenda when its place comes, and is not waited for:
+ *   the agent journals nothing for it. What the pulse leads to is not this line's answer.
  * - No history is shown, so the output holds only what happened after the first line. Input with
  *   no lines in it is the exception: then the history is all that is shown, and the exit is at once.
  */
@@ -348,6 +350,21 @@ export async function talk(o: TalkOptions): Promise<number> {
     }
   };
 
+  /**
+   * `/heart`: one pulse of the agenda. The body takes the line and journals nothing for it (body/main.ts), so
+   * it is not kept among the lines waited for: nothing in the journal would ever take it out again.
+   */
+  const pulse = (): boolean => {
+    try {
+      tell(o.owner, '/heart');
+      o.note('(one agenda pulse requested)');
+      return true;
+    } catch (err) {
+      o.note(`could not ask for a pulse: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  };
+
   /** `/stop`: ask the agent to stop the turn it is in. Returns whether there was one to stop and the request went out. */
   const stop = (): boolean => {
     if (!turn.busy && mine.length === 0) {
@@ -371,13 +388,14 @@ export async function talk(o: TalkOptions): Promise<number> {
   const approveCommit = (text: string): void => {
     const lines = o.command?.(text) ?? null;
     if (lines === null) return o.note('(this client was not told where its install is, so it cannot approve anything)');
-    for (const line of lines) o.note(`(${line})`);
+    for (const line of lines) o.note(`(${plain(line)})`);
   };
 
   /** A line that is a command to the stem is answered here and never sent as text. */
   const answered = (text: string): boolean => {
     const lines = o.command?.(text) ?? null;
-    for (const line of lines ?? []) o.note(line);
+    // What a command says may quote a commit somebody else wrote: nothing of it may act on the terminal.
+    for (const line of lines ?? []) o.note(plain(line));
     return lines !== null;
   };
 
@@ -412,10 +430,15 @@ export async function talk(o: TalkOptions): Promise<number> {
             for (const line of await o.model(arg)) o.note(line);
           }
         }
-        else if (text === '/heart') { if (send(text)) o.note('(one agenda pulse requested)'); }
+        else if (text === '/heart') pulse();
         // The commands this client has, from the table both clients read (keeper/commands.ts).
         else if (text === '/help') for (const row of ['The commands here; every other line goes to the agent as your words:', ...helpRows('plain')]) o.note(row);
-        else if (!answered(text)) send(text);
+        else if (!answered(text)) {
+          // A command only the full client has is not the owner's words to the agent: `/memory back 2` said to it would undo nothing.
+          const named = commandOf(text);
+          if (named !== null && !named.plain) o.note(`(${named.name} is a command of the full client, which ./one talk gives at a terminal without --plain. Here it does nothing, and it was not sent to the agent. /help lists the commands there are here)`);
+          else send(text);
+        }
         nudge();
       }
     } catch { /* an input that fails has ended */ } finally {
@@ -459,7 +482,13 @@ export async function talk(o: TalkOptions): Promise<number> {
     } else {
       if (current !== null && journaled && !turn.busy) current = null;
       if (current === null) {
-        if (queue[0] === '/stop') {
+        if (queue[0] === '/heart') {
+          // Not a line to be answered either: the body journals nothing for it, so there is nothing to wait for.
+          queue.shift();
+          if (!pulse()) return 1;
+          sent += 1;
+          activity = Date.now();
+        } else if (queue[0] === '/stop') {
           queue.shift();
           // Not a line to be answered: what is waited for is only that the agent comes to rest.
           if (stop()) {
