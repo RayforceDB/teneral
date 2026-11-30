@@ -136,15 +136,22 @@ snap_docker() {
   [ "$(uname -s)" = Linux ] || return 0
   local docker_path
   docker_path="$(command -v docker)" || return 0
-  case "$(readlink -f "$docker_path" 2>/dev/null || printf '%s' "$docker_path")" in
-    /snap/docker/* | /var/lib/snapd/snap/docker/*)
-      cat <<'EOF' >&2
+  # A snap's command is a link to snap's own program, which then finds the snap by the name it was
+  # called under: so the place the command lies in tells, and so does what it leads to.
+  case "$docker_path" in
+    /snap/bin/* | /var/lib/snapd/snap/bin/*) ;;
+    *)
+      case "$(readlink -f "$docker_path" 2>/dev/null || printf '%s' "$docker_path")" in
+        /snap/* | /var/lib/snapd/snap/* | */bin/snap) ;;
+        *) return 0 ;;
+      esac
+      ;;
+  esac
+  cat <<'EOF' >&2
 Snap Docker can be blocked by AppArmor while building or running this container.
 If that happens, use a normally packaged Docker, not a change to this script's security flags.
 Details and workarounds: https://github.com/RayforceDB/teneral/issues/11
 EOF
-      ;;
-  esac
   return 0
 }
 
@@ -489,7 +496,10 @@ screens() {
 restore_terminal() { printf '\033[?2004l\033[0m\033[?25h\033[?1049l'; }
 # The talk client never leaves the normal screen. Its cursor always rests on the first row of the
 # few rows it redraws, so erasing from there down takes those rows and leaves the conversation.
-restore_talk() { printf '\r\033[J\033[?2004l\033[0m\033[?25h'; }
+# Every mode the client turns on is turned off here (keeper/tui/screen.ts): bracketed paste, the
+# hidden cursor, a frame it was in the middle of drawing, and the reports of the mouse, which
+# would otherwise type into your shell at every click.
+restore_talk() { printf '\r\033[?2026l\033[J\033[?2004l\033[?1006l\033[?1002l\033[0m\033[?25h'; }
 
 # The owner's setup (keeper/setup.ts), in a container of its own. It asks questions, so it needs a terminal.
 # No port is published for it, unless the provider chosen signs in through the browser: the setup
@@ -705,7 +715,7 @@ case "$command" in
     # `token` ask at the terminal and refuse without one; the rest only read and print.
     prepare
     exec docker run --rm --interactive ${tty[@]+"${tty[@]}"} \
-      "${cage[@]}" ${extra[@]+"${extra[@]}"} teneral bun species/offer.ts "$@"
+      "${cage[@]}" ${extra[@]+"${extra[@]}"} "$image" bun species/offer.ts "$@"
     ;;
 
   reset)
@@ -755,6 +765,14 @@ case "$command" in
       if ! git merge-base --is-ancestor HEAD "$species"; then
         echo "This checkout holds commits that $upstream does not, so it cannot simply move up to it." >&2
         echo "Put it on the species by hand (git status, git log), or pass --keep-code. Nothing was changed." >&2
+        exit 1
+      fi
+      # The move itself, tried without making it: a file here that git does not know, where the
+      # species' newest code has one of its own, would stop it after everything was moved aside.
+      if ! blocked="$(git read-tree --dry-run -u -m HEAD "$species" 2>&1)"; then
+        echo "The code here cannot move up to $upstream. git says:" >&2
+        printf '%s\n' "$blocked" | sed 's/^/  | /' >&2
+        echo "Move what is in the way, or pass --keep-code. Nothing was changed." >&2
         exit 1
       fi
     fi
@@ -814,7 +832,12 @@ case "$command" in
     if git show-ref --verify --quiet refs/heads/lineage/local; then
       git branch -m lineage/local "past/$(basename "$past")"
     fi
-    if [ "$keep_code" -eq 0 ]; then git merge --quiet --ff-only "$species"; fi
+    if [ "$keep_code" -eq 0 ] && ! git merge --quiet --ff-only "$species"; then
+      echo "The past is in $past, and its lineage is the branch past/$(basename "$past"). But the code could not" >&2
+      echo "move up to $upstream (git says why, above) and is still at $(git rev-parse --short HEAD)." >&2
+      echo "Put that right, then: git merge --ff-only $upstream. ./one up before that begins the new life on this code." >&2
+      exit 1
+    fi
     echo "Done. The past is in $past, and its lineage is the branch past/$(basename "$past")."
     echo "The code is at $(git rev-parse --short HEAD). ./one up begins the new life."
     ;;
@@ -839,7 +862,7 @@ case "$command" in
     back="$(owner_tool back)"
     # Looking changes nothing, so the agent can stay up for it.
     case " $* " in
-      *" --list "* | *" --help "* | *" -h "*)
+      *" --list "* | *" --dry-run "* | *" --help "* | *" -h "*)
         once bun "$back" "$@"
         exit
         ;;
