@@ -419,3 +419,59 @@ test('the request a subagent is asked at its limit is counted in what it cost', 
   await l.until('it ends', () => l.record('runner')?.state === 'ended');
   expect(l.record('runner')).toMatchObject({ outcome: 'step_limit', report: 'I had got this far.', usage: { input: 270, output: 9, requests: 3 } });
 });
+
+test('what one turn of a worker is belongs to its kind: the keeper gives a driver the copy and the journal, and makes of its answer the note, the branch and the waking', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'teneral-driver-'));
+  const workspace = join(root, 'candidate');
+  spawnSync('git', ['init', '--quiet', '-b', 'main', workspace]);
+  writeFileSync(join(workspace, 'kept.txt'), 'committed\n');
+  git(workspace, 'add', '-A');
+  git(workspace, 'commit', '--quiet', '-m', 'first');
+  const journal = join(root, 'journal.jsonl');
+  appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'go' });
+  const given: { name: string; work: string | null; task: string }[] = [];
+  let woken = 0;
+  const never: Provider = async () => { throw new Error('the provider is the own driver\'s, and no driver here is that'); };
+  const all = new Subagents({
+    journal, gen: 'g1', workspace, dir: join(root, 'subagents'), provider: never, tools: TOOLS, id: 'me', onEnded: () => { woken += 1; },
+    drivers: [{
+      name: 'own',
+      ready: () => ({ ok: true }),
+      async turn(spec) {
+        const [first] = readEvents(spec.journal);
+        given.push({ name: spec.name, work: spec.work, task: first?.type === 'stimulus' ? first.text : '' });
+        if (spec.name === 'thrower') throw new Error('the program is not there');
+        if (spec.work !== null) writeFileSync(join(spec.work, 'made.txt'), 'by another kind of worker\n');
+        spec.spent.input += 7; spec.spent.output += 3; spec.spent.requests += 1;
+        return { outcome: 'returned', report: `done in ${spec.work === null ? 'no copy' : 'a copy'}` };
+      },
+    }],
+  });
+  const until = async (done: () => boolean): Promise<void> => { for (let i = 0; i < 400 && !done(); i++) await Bun.sleep(10); };
+  const record = (name: string) => subagents(readEvents(journal)).get(name);
+
+  all.start('maker', 'Make made.txt.');
+  await until(() => record('maker')?.state === 'ended');
+  // The driver worked in a copy, not in the workspace, and knew the task from the worker's own journal.
+  expect(given[0]!.task).toBe('Make made.txt.');
+  expect(given[0]!.work).not.toBe(workspace);
+  expect(existsSync(join(workspace, 'made.txt'))).toBe(false);
+  // What it answered is the note; what it changed is the branch; what it was charged is kept.
+  expect(record('maker')).toMatchObject({ state: 'ended', outcome: 'returned', report: 'done in a copy', branch: 'subagent/maker', usage: { input: 7, output: 3, cached: 0, requests: 1 } });
+  expect(git(workspace, 'show', 'subagent/maker:made.txt')).toBe('by another kind of worker');
+  expect(woken).toBe(1);
+
+  // A reader has no copy under any driver.
+  all.start('reader', 'Read this.', 'none', 'some text');
+  await until(() => record('reader')?.state === 'ended');
+  expect(given[1]).toMatchObject({ name: 'reader', work: null });
+  expect(given[1]!.task).toContain('some text');
+  expect(record('reader')!.report).toBe('done in no copy');
+
+  // A driver that throws is a worker that failed, told as one; it never leaves the keeper with a worker that runs for ever.
+  all.start('thrower', 'Anything.');
+  await until(() => record('thrower')?.state === 'ended');
+  expect(record('thrower')).toMatchObject({ outcome: 'failed', report: 'It could not go on: the program is not there' });
+  expect(all.list()).toContain('thrower: failed');
+  expect(woken).toBe(3);
+});
