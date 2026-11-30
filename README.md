@@ -254,6 +254,7 @@ Requires Docker and git. On Linux, `one` warns when Docker is installed through 
     ./one back              # send it back to the generation before
     ./one approve           # approve the mutation it asked for that changes something outside its body
     ./one setup             # choose another model provider, or sign in again
+    ./one setup agents      # sign in the coding agents your agent may set to work (Codex); see "Subagents"
     ./one offer list        # what the agent wants to offer to the species; see "Offering a change to the species"
     ./one reset             # begin again here as a newborn, on the species' newest code, with the same tokens
 
@@ -452,7 +453,7 @@ A worker of another kind is started with `who` and a tier, `light`, `standard` o
 
 Unlike a subagent it does not end when it has answered. It *rests*, with its copy and the session of its program: a `message` is its next turn (at another tier when one is named), a worker started `from` it begins where its branch stands and is told what it reported, and `close` ends it, with whether the agent took what it did. At most eight rest at a time. A body restarted in the middle of a turn leaves the worker resting, marked as cut off, and a message goes on with its session. A limit of the worker's plan is told apart from a failure, and the kind is not started again until it has passed. One turn may last an hour (`TENERAL_AGENT_MINUTES`).
 
-The programs are packages of the body (`@openai/codex` in `body/package.json`) and their sign-ins lie in `.teneral/auth/agents/`. Until the step of the setup that signs them in is there, a kind that is not signed in says so when the agent tries to start it.
+The programs are packages of the body (`@openai/codex` in `body/package.json`), so an agent has them with its code and no step of yours. What you give is the sign-in, once: **`./one setup agents`** runs each program's own sign-in, which shows an address and a one-time code that you type in a browser where you are logged in to the account it is to use. No key goes into `.env`; the sign-in lies in `.teneral/auth/agents/<kind>/`, as private as the others there, and a running agent has the worker from then on with no restart. Which plan stands behind a worker is yours to decide when you sign it in: sign it in to the account your agent thinks on and they share that plan's limits; to another and they do not. A kind that is not signed in says so when the agent tries to start one.
 
 In `./one talk` each running subagent has a row over the input box, with its name and its task, and the `jobs` action under the footer counts them with the commands the agent left running. The limits are settings: `TENERAL_SUBAGENTS`, `TENERAL_SUBAGENT_STEPS`, `TENERAL_SUBAGENT_MINUTES`, `TENERAL_SUBAGENT_TOKENS`, and `TENERAL_SUBAGENT_MODEL` for a cheaper model.
 

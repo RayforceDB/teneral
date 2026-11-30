@@ -655,6 +655,12 @@ if (import.meta.main) {
     console.error('The setup asks questions and needs a terminal. Run ./one setup from one.');
     process.exit(1);
   }
+  // The sign-ins of the agent's workers of other kinds are a step of their own, as lines of text: each is the
+  // program's own sign-in, which writes to this terminal itself.
+  if (args.includes('agents')) {
+    const { signInAgents } = await import('./agents');
+    process.exit(await signInAgents({ root: join(import.meta.dir, '..'), io: terminalIo() }));
+  }
   const { realGithub } = await import('./github');
   const options = {
     root: join(import.meta.dir, '..'), env: process.env, callback: !args.includes('--no-callback'), resume: args.includes('--resume'),
