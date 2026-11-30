@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 // The launcher: the one program the container starts, and the one part of the stem that is the
@@ -53,6 +53,19 @@ export interface LaunchOptions {
 
 const COMMIT = /^[0-9a-f]{40}$/;
 const UPDATE = 'the owner must update the install (git pull, then ./one down and ./one up)';
+
+/** Writes `text` to `path` (`w`: in place of what is there; `a`: after it) and has it on the disk before returning. */
+function flushed(path: string, flag: 'w' | 'a', text: string): void {
+  const bytes = Buffer.from(text, 'utf8');
+  const fd = openSync(path, flag);
+  try {
+    let offset = 0;
+    while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** Null for what is not JSON: a file that is not there, a line that was torn. */
 function parsed(text: string): unknown {
@@ -115,7 +128,8 @@ export async function launch(o: LaunchOptions): Promise<number> {
   };
   /** Make the live checkout exactly `commit`, as the supervisor does. Returns why it could not. */
   const checkout = (commit: string): string | null => {
-    for (const args of [['checkout', '-q', '-f', '--detach', commit], ['clean', '-q', '-fdx', '-e', 'node_modules']]) {
+    // As the supervisor does it (syncLive in stem/supervisor.ts): forced twice, so that a repository of its own inside goes too.
+    for (const args of [['checkout', '-q', '-f', '--detach', commit], ['clean', '-q', '-ffdx', '-e', '/node_modules', '-e', '/body/node_modules']]) {
       const r = spawnSync('git', args, { cwd: live, encoding: 'utf8' });
       if (r.status !== 0) return `git ${args[0]} in ${live} failed: ${(r.stderr ?? '').trim() || (r.error?.message ?? `status ${r.status}`)}`;
     }
@@ -239,12 +253,13 @@ export async function launch(o: LaunchOptions): Promise<number> {
       // the state first, then the journal, as the supervisor does it, so that a kill in between is mended at the next start.
       const reason = `came with a new stem, and ${problem}, so the launcher went back to the generation before it`
         + (said === '' ? '' : `. That stem's stderr ended with:\n${said}`);
+      // Both flushed, as the supervisor's own are: a state file left empty by a power loss is one nothing can start from.
       const tmp = `${statePath}.tmp`;
-      writeFileSync(tmp, `${JSON.stringify({ current: previous, previous: null }, null, 2)}\n`);
+      flushed(tmp, 'w', `${JSON.stringify({ current: previous, previous: null }, null, 2)}\n`);
       renameSync(tmp, statePath);
       mkdirSync(dirname(journal), { recursive: true });
       // The line break first: a line a killed writer left unfinished must not swallow this one.
-      appendFileSync(journal, `\n${JSON.stringify({
+      flushed(journal, 'a', `\n${JSON.stringify({
         type: 'generation.rolledback', commit: current, to: previous, reason, v: 1, id: randomUUID(), ts: new Date().toISOString(), gen: previous,
       })}\n`);
       rmSync(trialPath, { force: true });

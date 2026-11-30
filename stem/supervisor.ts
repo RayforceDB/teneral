@@ -4,7 +4,7 @@ import {
 import { dirname, join } from 'node:path';
 import { identity } from '../body/envelope';
 import {
-  BODY_CMD, DEFAULT_CHECKS, bodyEnv, dropLeftoverGateTrees, git, linkModules, packagesAt, pinsAt, protectedDiff, runGates, sh, type GateResult,
+  BODY_CMD, DEFAULT_CHECKS, bodyEnv, dropLeftoverGateTrees, git, linkModules, packagesAt, pinsAt, protectedDiff, runGates, sh, stemDiff, strayModules, type GateResult,
 } from '../immune/gates';
 import {
   appendEvent, isMutationRejection, isMutationRequest, journalSize, readEvents, readEventsFrom, rejectionFor, type JournalEvent,
@@ -24,6 +24,8 @@ export const MOLT_EXIT = MUTATION_EXIT;
 export const CRASH_LIMIT = 3;
 /** Rejections in a row of one and the same commit before the supervisor stops and leaves it to the owner. */
 export const REJECTION_LIMIT = 3;
+/** How often one and the same commit may be promoted and rolled back before it is refused unchanged. */
+export const ROLLBACK_LIMIT = 2;
 
 export interface Exit {
   code: number;
@@ -35,7 +37,9 @@ export type Decision = 'stop' | 'gate' | 'restart' | 'rollback' | 'halt';
 
 /** `crashes` counts earlier crashes of this generation since its last reply. */
 export function decide(exit: Exit, s: { hasPrevious: boolean; crashes: number }): Decision {
-  if (exit.code === 0) return 'stop';
+  // A clean exit is the owner stopping an agent that ran. A generation promoted over another that never got
+  // as far as ready did not run, whatever it exited with: it is given up like one that fell over.
+  if (exit.code === 0 && (exit.ready || !s.hasPrevious)) return 'stop';
   // Only a generation that proved it can start may ask for a mutation, so `previous` is always one that did.
   if (exit.code === MUTATION_EXIT && exit.ready) return 'gate';
   const givenUp = !exit.ready || s.crashes + 1 >= CRASH_LIMIT;
@@ -130,11 +134,16 @@ export function readState(p: Paths): State {
   return { current: s.current, previous: s.previous };
 }
 
-/** The state reaches the disk before anything is done about it, so a kill at any point can be repaired from it. */
-export function saveState(p: Paths, state: State): void {
-  mkdirSync(dirname(p.state), { recursive: true });
-  const tmp = `${p.state}.tmp`;
-  const bytes = Buffer.from(`${JSON.stringify(state, null, 2)}\n`, 'utf8');
+/**
+ * Writes `text` to `path` so that the file is either what it was or all of `text`, also after the
+ * machine lost power: written aside and flushed, renamed into place, and the directory flushed so
+ * that the new name is on the disk too. A directory that cannot be flushed (some filesystems
+ * refuse) leaves the file whole all the same.
+ */
+export function writeDurably(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp`;
+  const bytes = Buffer.from(text, 'utf8');
   const fd = openSync(tmp, 'w');
   try {
     let offset = 0;
@@ -143,7 +152,16 @@ export function saveState(p: Paths, state: State): void {
   } finally {
     closeSync(fd);
   }
-  renameSync(tmp, p.state);
+  renameSync(tmp, path);
+  try {
+    const dir = openSync(dirname(path), 'r');
+    try { fsyncSync(dir); } finally { closeSync(dir); }
+  } catch { /* the rename stands; only its lasting through a power loss is not known */ }
+}
+
+/** The state reaches the disk before anything is done about it, so a kill at any point can be repaired from it. */
+export function saveState(p: Paths, state: State): void {
+  writeDurably(p.state, `${JSON.stringify(state, null, 2)}\n`);
 }
 
 const isWorktree = (dir: string): boolean => existsSync(join(dir, '.git'));
@@ -224,7 +242,24 @@ function restoreKept(root: string, candidate: string): void {
 /** Make the live worktree exactly `commit`: no other checkout, no local edits, no stray files. */
 function syncLive(p: Paths, commit: string): void {
   git(p.live, 'checkout', '-q', '-f', '--detach', commit);
-  git(p.live, 'clean', '-q', '-fdx', '-e', 'node_modules');
+  // Twice forced: once leaves a directory that is a repository of its own, such as something cloned
+  // there, and live would hold what no commit does. Only the two links the stem makes are spared;
+  // by the bare name, a real `node_modules` anywhere in the checkout was.
+  git(p.live, 'clean', '-q', '-ffdx', '-e', '/node_modules', '-e', '/body/node_modules');
+}
+
+/**
+ * Makes the packages of the running generation what its checkout finds. A real directory at
+ * `body/node_modules` there is in no commit (the gates refuse one that tracks it) and was not made by
+ * the stem: it would stand in for the tree the generation was gated with, so it is removed.
+ */
+function linkLive(p: Paths, dir: string | null, log: (line: string) => void): void {
+  if (linkPackages(p.live, dir)) return;
+  const stray = join(p.live, 'body', 'node_modules');
+  log(`${stray} is a directory nobody pinned, where the stem links this generation's packages; removed it`);
+  sh(['chmod', '-R', 'u+rwX', stray], p.root);
+  rmSync(stray, { recursive: true, force: true });
+  if (!linkPackages(p.live, dir)) throw new Error(`${stray} could not be replaced by the link to the generation's packages`);
 }
 
 /**
@@ -304,6 +339,37 @@ export function excused(gen: string, all: JournalEvent[], lately: JournalEvent[]
   if (stopped === -1) return false;
   const owed = all.slice(stopped + 1).find((e) => isMutationRejection(e) || ['stimulus', 'generation.promoted', 'generation.rolledback'].includes(e.type));
   return owed === undefined || lately.some((e) => e.id === owed.id);
+}
+
+/**
+ * Whether a generation that has not replied was kept from it by its provider: the last thing its
+ * body journaled about a turn is that the request may be accepted later (a limit of the plan, a
+ * rate, a server fault, no answer: `passing` in brain/retry.ts) and that it will ask again. That is
+ * not silence, and going back a generation would mend nothing: the one before asks the same
+ * provider. It holds for `withinMs` from the time of that note, or from when the body said it
+ * would ask again if that is later, so that a body which then neither answers nor says why is
+ * still found silent.
+ */
+export function unanswered(gen: string, all: JournalEvent[], now: number, withinMs: number): boolean {
+  const last = all.findLast((e) => e.gen === gen && (e.type === 'assistant' || (e.type === 'note' && e.kind === 'turn.failed')));
+  if (last === undefined || last.type !== 'note') return false;
+  const data = (typeof last.data === 'object' && last.data !== null ? last.data : {}) as { kind?: unknown; retryAt?: unknown };
+  if (data.kind !== 'passing') return false;
+  const again = typeof data.retryAt === 'string' ? Date.parse(data.retryAt) : NaN;
+  const from = Math.max(Date.parse(last.ts) || 0, Number.isFinite(again) ? again : 0);
+  return now - from < withinMs;
+}
+
+/** The reason `./one back` gives (keeper/back.ts, which loads this file; a test keeps the two the same). */
+export const SET_ASIDE = 'was set aside by your owner';
+
+/**
+ * How often `commit` was promoted and then rolled back by a stem: by the supervisor, or by the
+ * launcher for a stem that failed its trial. Being sent back by the owner (`./one back`) is the
+ * owner's choice and says nothing against the commit.
+ */
+export function rolledBack(commit: string, events: JournalEvent[]): number {
+  return events.filter((e) => e.type === 'generation.rolledback' && e.commit === commit && e.reason !== SET_ASIDE).length;
 }
 
 /**
@@ -604,6 +670,11 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
     // The cage is the owner's and stays as it is, whatever the generation's commit holds; the owner is only told.
     const cage = cageNotice(p.root, dirname(import.meta.dir));
     if (cage !== null) log(cage);
+    const strays = strayModules(p.root);
+    if (strays.names.length > 0) {
+      log(`${join(p.root, 'node_modules')} holds packages the install's lock does not name: ${strays.names.join(', ')}${strays.more > 0 ? ` and ${strays.more} more` : ''}. `
+        + 'Code that imports one passes the gates here and is broken in every other install: what the body takes belongs in body/package.json');
+    }
     /** What the owner approved from a talk client since this was last looked at; never throws. */
     const approvals = (gen: string): void => {
       try {
@@ -619,6 +690,8 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
     let restarts = 0;
     /** The commit last rejected, and how many times in a row it has been. */
     let rejected: { commit: string; times: number } | null = null;
+    /** Gate runs in a row that could not be made, whatever the commit: they slow the next try and stop nothing. */
+    let faults = 0;
     const delayAfter = (count: number) => Math.min(restartDelayMs * count, RESTART_DELAY_CAP_MS);
     // The owner may change the model, or where it comes from, while the agent runs: `.env` is looked at, and what
     // it newly says is put in this process's environment, which every body and every run of the gates is given.
@@ -638,7 +711,12 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
      */
     const otherStem = (gen: string, next: string): boolean => {
       try {
-        return protectedDiff(p.root, gen, next).some((path) => !isInert(path));
+        if (protectedDiff(p.root, gen, next).some((path) => !isInert(path))) return true;
+        // The stem loads some of the agent's own files, which it changes on its own word and without
+        // the owner's. A commit that changes one of those brings another stem all the same: this one
+        // goes on with the modules it has loaded, and the next start would be the first time anything
+        // ran the new ones. So it is handed over now, and the launcher holds it on trial.
+        return stemDiff(p.root, gen, next).length > 0;
       } catch {
         // Not known: the launcher looks again, which costs a moment and can do no harm.
         return true;
@@ -681,8 +759,12 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       // that is gone too, nothing is started: a body without the organ it was gated with would only
       // crash, and going back a generation would give up a sound one for a file the owner can put back.
       let organs: string | null;
+      // Unpacking an organ again takes seconds, and a stop is heard meanwhile.
+      const preparing = new AbortController();
+      terminate = () => preparing.abort();
       try {
-        const provided = await provideOrgans(p.root, parsePins(pinsAt(p.root, gen)), { verify: false });
+        const provided = await provideOrgans(p.root, parsePins(pinsAt(p.root, gen)), { verify: false, signal: preparing.signal });
+        if (provided.problem !== undefined && provided.interrupted) return 'stopped';
         if (provided.problem !== undefined) throw new Error(provided.problem);
         organs = provided.dir;
         // Its packages likewise: the tree it was gated with is in the cache, and one that is gone is
@@ -690,12 +772,14 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         // unless the agent has an install of its own there.
         const packages = await providePackages(p.root, packagesAt(p.root, gen));
         if (packages.problem !== undefined) throw new Error(packages.problem);
-        linkPackages(p.live, packages.dir);
+        linkLive(p, packages.dir, log);
         linkPackages(p.candidate, packages.dir);
       } catch (err) {
         log(`cannot start generation ${gen}: ${reasonOf(err)}`);
         log('nothing was changed, and no generation was given up: it starts once that is mended');
         return 'halted';
+      } finally {
+        terminate = null;
       }
       if (stopping) return 'stopped';
       const mark = journalSize(p.journal);
@@ -725,7 +809,17 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       const startedAt = Date.now();
       const said = forwardStderr(running.stderr, showStderr);
       const record: ChildRecord = { pid: running.pid, gen, cmd };
-      writeFileSync(p.child, JSON.stringify(record));
+      try {
+        // Aside and renamed: a record cut short names nobody, and a later supervisor would start a second body beside this one.
+        writeFileSync(`${p.child}.tmp`, JSON.stringify(record));
+        renameSync(`${p.child}.tmp`, p.child);
+      } catch (err) {
+        // Nothing would name this body to a supervisor that comes after this one: it does not run unrecorded.
+        running.kill('SIGKILL');
+        await running.exited;
+        log(`cannot record the body of generation ${gen} in ${p.child}: ${reasonOf(err)}; it was stopped`);
+        return 'halted';
+      }
       const timers: { ready?: ReturnType<typeof setTimeout>; kill?: ReturnType<typeof setTimeout>; probation?: ReturnType<typeof setTimeout>; config?: ReturnType<typeof setInterval> } = {};
       // Ask first; a generation that does not go within the grace period is killed outright.
       const stop = () => {
@@ -734,11 +828,15 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         timers.kill = setTimeout(() => running.kill('SIGKILL'), killGraceMs);
       };
       terminate = stop;
+      /** This run was ended by the stem because the generation was not ready in time. */
+      let late = false;
       timers.ready = setTimeout(() => {
         // Nothing may throw out of a timer: a journal that cannot be read counts as not ready.
         let ready = false;
         try { ready = isReady(); } catch { /* not ready */ }
-        if (!ready) stop();
+        if (ready) return;
+        late = true;
+        stop();
       }, readyTimeoutMs);
       /** This run was ended because the owner changed the model: the body is started again with it, and nothing is counted. */
       let reconfigured = false;
@@ -764,10 +862,11 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
             try {
               next = journalSize(p.journal);
               replied = since().some((e) => e.type === 'assistant' && e.gen === gen);
-              waived = !replied && excused(gen, readEvents(p.journal), readEventsFrom(p.journal, from));
+              const all = replied ? [] : readEvents(p.journal);
+              waived = !replied && (excused(gen, all, readEventsFrom(p.journal, from)) || unanswered(gen, all, Date.now(), probationMs));
             } catch { /* not replied */ }
             if (replied) return;
-            // The owner stopped its turn: that is neither a reply nor silence. The time starts again.
+            // The owner stopped its turn, or its provider would not answer: that is neither a reply nor silence. The time starts again.
             if (waived) return measure(next);
             silent = true;
             stop();
@@ -775,7 +874,10 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         };
         measure(mark);
       }
-      const code = await running.exited;
+      const exited = await running.exited;
+      // Ended by this stem for not being ready: what the body answered the signal with says nothing, and a
+      // body that answers it with 0 was not stopped by its owner.
+      const code = late && exited === 0 ? 1 : exited;
       const ranMs = Date.now() - startedAt;
       clearTimeout(timers.ready);
       clearTimeout(timers.kill);
@@ -811,12 +913,13 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         log(`generation ${gen} asked for a mutation and did not exit to have it judged; told it to ask again`);
       }
 
-      if (decision === 'stop') return 'stopped';
       // Ended by this stem for the owner's change, not by a fault of its own: started again at once, and not held
-      // against the generation. One that asked for a mutation in the same moment is judged as it asked.
+      // against the generation, whatever it exited with: a body that answers the stem's signal with 0 was not
+      // stopped by its owner. One that asked for a mutation in the same moment is judged as it asked.
       if (reconfigured && !silent && decision !== 'gate') continue;
+      if (decision === 'stop') return 'stopped';
       if (decision === 'halt') {
-        const why = spent ? `kept crashing after ${restartBudget} restarts` : `exited with ${code}`;
+        const why = spent ? `kept crashing after ${restartBudget} restarts` : late ? `was not ready within ${readyTimeoutMs / 1000} s` : `exited with ${code}`;
         log(`generation ${gen} ${why} and there is nothing to roll back to`);
         return 'halted';
       }
@@ -830,7 +933,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       }
       if (decision === 'rollback') {
         const to = state.previous!;
-        let reason = `exited with ${code} before it was ready`;
+        let reason = late ? `was not ready within ${readyTimeoutMs / 1000} s and was stopped` : `exited with ${code} before it was ready`;
         if (silent) reason = `started but did not reply within ${probationMs / 1000} s of being promoted, so it was stopped`;
         else if (spent) reason = `kept crashing after ${restartBudget} restarts`;
         else if (ready) reason = `crashed ${CRASH_LIMIT} times without a reply`;
@@ -849,9 +952,18 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       // decision === 'gate', and the request exists or the decision would have been replaced above.
       if (!request) throw new Error('unreachable: gate without a mutation request');
       let result: GateResult;
+      let undone = 0;
+      try { undone = rolledBack(request.commit, readEvents(p.journal)); } catch { /* not known: the gates judge it */ }
       if (request.commit === gen) {
         // Nothing to test and nothing to switch to; promoting it would only erase `previous`.
         result = { ok: false, gate: 'same', output: `${gen} is the generation already running; commit a change in the workspace before asking to mutate` };
+      } else if (undone >= ROLLBACK_LIMIT) {
+        // The gates passed it each time and it did not run each time: they would pass it again, and nothing counts that.
+        result = {
+          ok: false, gate: 'rolledback',
+          output: `${request.commit} was promoted and rolled back ${undone} times: it passes the gates and then does not run. It is not tried again as it is. `
+            + 'The reason of each rollback is in your journal (generation.rolledback); mend what it names, commit, and ask for the new commit',
+        };
       } else {
         // The gates take minutes. A stop signal aborts them; the request then stays unanswered in the
         // journal, and the next start answers it as interrupted.
@@ -873,14 +985,16 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         // each time and, at the limit, left to the owner. A run that was only interrupted judged nothing.
         const last = rejected as { commit: string; times: number } | null;
         // Neither did one that waits for the owner's approval.
-        const times: number = result.gate === 'interrupted' || result.undecided ? 0 : (last?.commit === request.commit ? last.times : 0) + 1;
+        // Nor one that could not be made at all: git failed, the registry was away, the run itself threw.
+        const times: number = result.gate === 'interrupted' || result.undecided || result.fault ? 0 : (last?.commit === request.commit ? last.times : 0) + 1;
         if (times > 0) rejected = { commit: request.commit, times };
+        faults = result.fault ? faults + 1 : 0;
         if (times >= REJECTION_LIMIT) {
           log(`mutation to ${request.commit} rejected at gate ${result.gate}`);
           log(`the same commit keeps being requested and rejected (${request.commit}, ${times} times in a row); stopping`);
           return 'halted';
         }
-        const delay = delayAfter(Math.max(times, 1));
+        const delay = delayAfter(Math.max(times, faults, 1));
         log(`mutation to ${request.commit} rejected at gate ${result.gate}; restarting in ${delay} ms`);
         await pause(delay);
         continue;
@@ -892,8 +1006,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         // it does not bring the generation to ready. Written before the state, so a state that names the new
         // generation is never without it; one left by a kill before the state was saved names nothing current.
         try {
-          writeFileSync(`${p.trial}.tmp`, `${JSON.stringify({ generation: request.commit, previous: gen })}\n`);
-          renameSync(`${p.trial}.tmp`, p.trial);
+          writeDurably(p.trial, `${JSON.stringify({ generation: request.commit, previous: gen })}\n`);
         } catch (err) {
           log(`cannot record that the stem of ${request.commit} is on trial: ${reasonOf(err)}`);
           return 'halted';

@@ -131,6 +131,27 @@ test('the launcher checks the generation out afresh and starts its own stem from
   expect(r.logs).toEqual([]);
 });
 
+test('the checkout is made the commit also where a repository of its own, or a real node_modules, was left in it', async () => {
+  const { root, p } = install(stem('A', HEALTHY));
+  writeFiles(join(p.live, 'cloned'), { 'README.md': 'x\n' });
+  git(join(p.live, 'cloned'), 'init', '-q');
+  writeFiles(p.live, { 'tools/node_modules/stray/index.js': 'x\n' });
+  expect((await run(root)).code).toBe(0);
+  expect(existsSync(join(p.live, 'cloned'))).toBe(false);
+  expect(existsSync(join(p.live, 'tools'))).toBe(false);
+});
+
+test('the launcher\'s own rollback leaves a whole state file and nothing beside it', async () => {
+  const { root, p, seed } = install(stem('A', HEALTHY));
+  const next = generation(root, stem('B', 'process.exit(3);'));
+  writeFileSync(join(root, '.teneral', 'next'), next);
+  const r = await run(root);
+  expect(r.state).toEqual({ current: seed, previous: null });
+  expect(readFileSync(p.state, 'utf8')).toBe(`${JSON.stringify({ current: seed, previous: null }, null, 2)}\n`);
+  expect(existsSync(`${p.state}.tmp`)).toBe(false);
+  expect(r.events.find((e) => e.type === 'generation.rolledback')).toMatchObject({ commit: next, to: seed });
+});
+
 test('an install that was never started is prepared by the install\'s own stem, and then run by the generation\'s', async () => {
   const { dir: root, seed } = makeRepo(tree(stem('A', HEALTHY)));
   const r = await run(root);

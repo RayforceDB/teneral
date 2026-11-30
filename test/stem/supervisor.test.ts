@@ -241,14 +241,15 @@ test('a promotion saved in the state but missing from the journal is journaled o
   const { dir, seed } = makeRepo({ 'body/main.ts': 'process.exit(0);\n' });
   init(dir);
   const p = paths(dir);
-  writeFiles(p.candidate, { 'body/main.ts': 'process.exit(0);\n// v2\n' });
+  // Ready before it goes: a generation promoted over another that ends before that is given up, however it ends.
+  writeFiles(p.candidate, { 'body/main.ts': `${readyThenExit(0)}// v2\n` });
   const next = commitAll(p.candidate, 'v2');
   // What a supervisor killed right after saving the state leaves behind.
   writeFileSync(p.state, JSON.stringify({ current: next, previous: seed }));
 
   expect(await supervise({ root: dir, ...QUIET })).toBe('stopped');
   expect(await supervise({ root: dir, ...QUIET })).toBe('stopped');
-  const events = readEvents(p.journal);
+  const events = readEvents(p.journal).filter((e) => e.type !== 'generation.ready');
   expect(events.map((e) => e.type)).toEqual(['generation.promoted', 'generation.started', 'generation.started']);
   expect(events[0]).toMatchObject({ commit: next, previous: seed, gen: next });
   expect(git(p.live, 'rev-parse', 'HEAD')).toBe(next);
@@ -1520,4 +1521,264 @@ test('a generation whose packages cannot be had is not started, and none is give
   expect(outcome).toBe('halted');
   expect(logs.join('\n')).toContain('body/bun.lock is missing');
   expect(readEvents(paths(dir).journal).map((e) => e.type)).not.toContain('generation.started');
+});
+
+// --- a generation its provider would not answer; a body that answers the stem's signal with 0; a commit that keeps being rolled back ---
+
+/** A note as the body writes one when a turn failed in a way that may pass (body/main.ts, brain/retry.ts). */
+const FAILED = (kind: string, retryAt: string) => `appendEvent(journal, gen, { type: 'note', kind: 'turn.failed', data: { kind: '${kind}', failures: 1, message: 'provider answered 429: the limit of the plan is reached', retryAt: ${retryAt} } });`;
+
+test('a promoted generation whose provider would not answer is not rolled back as silent: it is measured again while its body says it will ask again', async () => {
+  const { dir, seed } = makeRepo({ 'body/main.ts': V1 });
+  init(dir);
+  const p = paths(dir);
+  // Ready, refused by its provider at once, and waiting to ask again for several times the probation.
+  writeFiles(p.candidate, { 'body/main.ts': READY_THEN(`${FAILED('passing', 'new Date(Date.now() + 60_000).toISOString()')}
+setTimeout(() => process.exit(0), 1500);`) });
+  const next = commitAll(p.candidate, 'v2');
+  process.env.TEST_NEXT = next;
+
+  expect(await supervise({ root: dir, ...QUIET, probationMs: 300, killGraceMs: 200 })).toBe('stopped');
+  const events = readEvents(p.journal);
+  expect(events.map((e) => e.type)).not.toContain('generation.rolledback');
+  expect(events.filter((e) => e.type === 'generation.started' && e.gen === next)).toHaveLength(1);
+  expect(JSON.parse(readFileSync(p.state, 'utf8'))).toEqual({ current: next, previous: seed });
+});
+
+test('a promoted generation whose turn failed in a way no waiting mends, or that said it would ask again and then did nothing, is still found silent', async () => {
+  for (const said of [FAILED('refused', 'null'), FAILED('passing', 'new Date(Date.now() + 100).toISOString()')]) {
+    const { dir, seed } = makeRepo({ 'body/main.ts': V1 });
+    init(dir);
+    const p = paths(dir);
+    writeFiles(p.candidate, { 'body/main.ts': READY_THEN(`${said}\nsetInterval(() => {}, 1000);`) });
+    const next = commitAll(p.candidate, 'v2');
+    process.env.TEST_NEXT = next;
+
+    expect(await supervise({ root: dir, ...QUIET, probationMs: 400, killGraceMs: 200 })).toBe('stopped');
+    const rollbacks = readEvents(p.journal).flatMap((e) => (e.type === 'generation.rolledback' ? [e] : []));
+    expect(rollbacks).toHaveLength(1);
+    expect(rollbacks[0]).toMatchObject({ commit: next, to: seed });
+    expect(rollbacks[0]!.reason).toContain('started but did not reply');
+  }
+});
+
+test('unanswered: the last word of this generation about a turn is that its provider may answer later, and that is not long ago', async () => {
+  const { unanswered } = await import('../../stem/supervisor');
+  let n = 0;
+  const at = (ms: number): string => new Date(Date.parse('2027-01-01T00:00:00.000Z') + ms).toISOString();
+  const ev = (type: string, ms: number, more: object = {}, gen = 'new') => ({ type, gen, v: 1, id: `u${n += 1}`, ts: at(ms), ...more }) as ReturnType<typeof readEvents>[number];
+  const failed = (ms: number, kind: string, retryAt: string | null, gen = 'new') => ev('note', ms, { kind: 'turn.failed', data: { kind, failures: 1, message: 'm', retryAt } }, gen);
+  const now = (ms: number): number => Date.parse(at(ms));
+  expect(unanswered('new', [], now(0), 600)).toBe(false);
+  // Within the time from the note, and from when it said it would ask again if that is later.
+  expect(unanswered('new', [failed(0, 'passing', null)], now(500), 600)).toBe(true);
+  expect(unanswered('new', [failed(0, 'passing', null)], now(700), 600)).toBe(false);
+  expect(unanswered('new', [failed(0, 'passing', at(900))], now(1400), 600)).toBe(true);
+  expect(unanswered('new', [failed(0, 'passing', at(900))], now(1600), 600)).toBe(false);
+  // Only what may pass: a request the provider will never take, or a fault of the body's own, is the generation's.
+  for (const kind of ['refused', 'long', 'own']) expect(unanswered('new', [failed(0, kind, null)], now(100), 600)).toBe(false);
+  // A reply after it is a reply; another generation's trouble says nothing of this one; other notes are passed over.
+  expect(unanswered('new', [failed(0, 'passing', null), ev('assistant', 50, { text: 'here', toolCalls: [] })], now(100), 600)).toBe(false);
+  expect(unanswered('new', [failed(0, 'passing', null, 'old')], now(100), 600)).toBe(false);
+  expect(unanswered('new', [failed(0, 'passing', null), ev('note', 50, { kind: 'memory.fact.v1', data: {} })], now(100), 600)).toBe(true);
+  expect(unanswered('new', [ev('note', 0, { kind: 'turn.failed', data: 'not an object' })], now(100), 600)).toBe(false);
+});
+
+/** A body that answers the stem's own signal to stop by leaving with 0, as one with a handler of its own for it does. */
+const LEAVES_WITH_0 = "process.on('SIGTERM', () => process.exit(0));";
+
+test('a promoted generation that is not ready in time and answers the stem\'s signal with 0 is rolled back, not taken for one its owner stopped', async () => {
+  const { dir, seed } = makeRepo({ 'body/main.ts': V1 });
+  init(dir);
+  const p = paths(dir);
+  writeFiles(p.candidate, { 'body/main.ts': `${LEAVES_WITH_0}\nsetInterval(() => {}, 1000);\n` });
+  const next = commitAll(p.candidate, 'never ready');
+  process.env.TEST_NEXT = next;
+  expect(await supervise({ root: dir, gates: () => PASS, readyTimeoutMs: 300, restartDelayMs: 0, log: () => {} })).toBe('stopped');
+  const rollback = readEvents(p.journal).find((e) => e.type === 'generation.rolledback');
+  expect(rollback).toMatchObject({ commit: next, to: seed });
+  expect((rollback as { reason: string }).reason).toContain('was not ready within 0.3 s and was stopped');
+  expect(JSON.parse(readFileSync(p.state, 'utf8'))).toEqual({ current: seed, previous: null });
+});
+
+test('a promoted generation that leaves with 0 by itself before it is ready is given up like one that fell over', async () => {
+  const r = await scenario('process.exit(0);\n', PASS);
+  expect(r.state).toEqual({ current: r.seed, previous: null });
+  expect(r.types).toContain('generation.rolledback');
+});
+
+test('with nothing to go back to, a generation that is not ready in time and leaves with 0 halts the supervisor, and it says why', async () => {
+  const r = await seedOnly(`${LEAVES_WITH_0}\nsetInterval(() => {}, 1000);\n`, { readyTimeoutMs: 300 });
+  expect(r.outcome).toBe('halted');
+  expect(r.logs.join('\n')).toContain('was not ready within 0.3 s and there is nothing to roll back to');
+});
+
+test('a model changed in .env starts the body again also when the body answers the stem\'s signal with 0', async () => {
+  const { dir } = makeRepo({ 'body/main.ts': `${HEAD}
+${LEAVES_WITH_0}
+appendEvent(journal, gen, { type: 'generation.ready', commit: gen });
+appendEvent(journal, gen, { type: 'stimulus', source: 'test', text: String(process.env.TENERAL_MODEL) });
+if (process.env.TENERAL_MODEL === 'second') setTimeout(() => process.exit(0), 50);
+else setInterval(() => {}, 1000);
+` });
+  const p = paths(dir);
+  const env = (model: string): string => `TENERAL_PROVIDER=openai\nTENERAL_BASE_URL=https://api.test/v1\nTENERAL_API_KEY=k\nTENERAL_MODEL=${model}\n`;
+  writeFileSync(join(dir, '.env'), env('first'));
+  const names = ['TENERAL_PROVIDER', 'TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL'] as const;
+  const before = names.map((name) => process.env[name]);
+  Object.assign(process.env, { TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'https://api.test/v1', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'first' });
+  const told = (): string[] => (existsSync(p.journal) ? readEvents(p.journal) : []).flatMap((e) => (e.type === 'stimulus' ? [e.text] : []));
+  const owner = setInterval(() => {
+    if (told().length === 0) return;
+    clearInterval(owner);
+    writeFileSync(join(dir, '.env'), env('second'));
+  }, 20);
+  try {
+    expect(await supervise({ root: dir, ...QUIET, configPollMs: 20 })).toBe('stopped');
+  } finally {
+    clearInterval(owner);
+    names.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
+  }
+  expect(told()).toEqual(['first', 'second']);
+});
+
+test('a commit that was promoted and rolled back twice is not tried a third time as it is; one the owner set aside is', async () => {
+  const { ROLLBACK_LIMIT, SET_ASIDE, rolledBack } = await import('../../stem/supervisor');
+  const { OWNER_REASON } = await import('../../keeper/back');
+  expect(SET_ASIDE).toBe(OWNER_REASON);
+  expect(ROLLBACK_LIMIT).toBe(2);
+  const { dir, seed } = makeRepo({ 'body/main.ts': `${HEAD}
+const before = readEvents(journal);
+appendEvent(journal, gen, { type: 'generation.ready', commit: gen });
+if (before.some((e) => e.type === 'mutation.rejected')) process.exit(0);
+appendEvent(journal, gen, { type: 'mutation.requested', commit: process.env.TEST_NEXT, motive: 'again' });
+process.exit(75);
+` });
+  init(dir);
+  const p = paths(dir);
+  // Passes whatever judges it, and never runs.
+  writeFiles(p.candidate, { 'body/main.ts': 'process.exit(1);\n' });
+  const next = commitAll(p.candidate, 'does not start');
+  process.env.TEST_NEXT = next;
+  let judged = 0;
+  const logs: string[] = [];
+  expect(await supervise({ root: dir, ...QUIET, gates: () => { judged += 1; return PASS; }, log: (line) => { logs.push(line); } })).toBe('stopped');
+  const events = readEvents(p.journal);
+  expect(rolledBack(next, events)).toBe(2);
+  expect(judged).toBe(2);
+  const refusal = events.find((e) => e.type === 'mutation.rejected');
+  expect(refusal).toMatchObject({ commit: next, gate: 'rolledback' });
+  expect((refusal as { output: string }).output).toContain('was promoted and rolled back 2 times');
+  expect(JSON.parse(readFileSync(p.state, 'utf8'))).toEqual({ current: seed, previous: null });
+  // The owner's own sending back is no fault of the commit's.
+  const ev = (reason: string) => ({ type: 'generation.rolledback', commit: 'c', to: 'b', reason, gen: 'b', v: 1, id: reason, ts: '2027-01-01T00:00:00.000Z' }) as ReturnType<typeof readEvents>[number];
+  expect(rolledBack('c', [ev(OWNER_REASON), ev(OWNER_REASON), ev('exited with 1 before it was ready')])).toBe(1);
+});
+
+// --- a gate run that could not be made ---
+
+test('a gate run that could not be made is not held against the commit: asked again any number of times, slower each time, and never the reason to stop', async () => {
+  const rounds = REJECTION_LIMIT + 2;
+  const r = await seedOnly(asksFor("'c'.repeat(40)", rounds), {
+    gates: () => ({ ok: false, gate: 'packages', output: 'the registry could not be reached', fault: true }), restartDelayMs: 10,
+  });
+  expect(r.outcome).toBe('stopped');
+  expect(r.events.filter((e) => e.type === 'mutation.rejected')).toHaveLength(rounds);
+  const waits = r.logs.filter((l) => l.includes('rejected at gate')).map((l) => Number(/restarting in (\d+) ms/.exec(l)![1]));
+  expect(waits).toEqual([10, 20, 30, 40, 50]);
+});
+
+// --- what the stem itself loads of the agent's own code ---
+
+test('a mutation of the agent\'s own code that the stem loads is handed over like another stem and put on trial, with no word of the owner needed; one the stem does not load is not', async () => {
+  const stem = {
+    'stem/main.ts': "import { provider } from '../brain/providers';\nimport type { Past } from '../brain/past';\nexport const stem = provider;\n",
+    'brain/providers.ts': "import { text } from '../body/text';\nexport const provider = text;\n",
+    'body/text.ts': 'export const text = 1;\n',
+    'brain/past.ts': 'export interface Past { at: number }\n',
+  };
+  const install = (change: Record<string, string>) => {
+    const { dir, seed } = makeRepo({ 'body/main.ts': V1, ...stem });
+    init(dir);
+    const p = paths(dir);
+    writeFiles(p.candidate, { 'body/main.ts': `${V1}\n// v2`, ...change });
+    const next = commitAll(p.candidate, 'v2');
+    process.env.TEST_NEXT = next;
+    return { dir, p, seed, next };
+  };
+  // Two steps away from where the stem starts, and a file the agent changes on its own word.
+  const loaded = install({ 'body/text.ts': 'export const text = 2;\n' });
+  const { protectedDiff, stemDiff } = await import('../../immune/gates');
+  expect(protectedDiff(loaded.dir, loaded.seed, loaded.next)).toEqual([]);
+  expect(stemDiff(loaded.dir, loaded.seed, loaded.next)).toEqual(['body/text.ts']);
+  expect(await supervise({ root: loaded.dir, ...QUIET })).toBe('relaunch');
+  expect(JSON.parse(readFileSync(loaded.p.trial, 'utf8'))).toEqual({ generation: loaded.next, previous: loaded.seed });
+  expect(JSON.parse(readFileSync(loaded.p.state, 'utf8'))).toEqual({ current: loaded.next, previous: loaded.seed });
+  // Named only as a type, which loads nothing when the stem runs; and the body's own start, which the stem never loads.
+  const apart = install({ 'brain/past.ts': 'export interface Past { at: string }\n' });
+  expect(stemDiff(apart.dir, apart.seed, apart.next)).toEqual([]);
+  expect(await supervise({ root: apart.dir, ...QUIET })).toBe('stopped');
+  expect(existsSync(apart.p.trial)).toBe(false);
+});
+
+// --- what is not in a commit does not stay in live ---
+
+test('each start removes from live a repository of its own left there, a real node_modules anywhere, and a directory where the packages are linked', async () => {
+  const { dir } = makeRepo({ 'body/main.ts': readyThenExit(0) });
+  init(dir);
+  const p = paths(dir);
+  writeFiles(join(p.live, 'cloned'), { 'README.md': 'something cloned here\n' });
+  git(join(p.live, 'cloned'), 'init', '-q');
+  writeFiles(p.live, { 'tools/node_modules/stray/index.js': 'x\n', 'body/node_modules/unpinned/index.js': 'x\n' });
+  const logs: string[] = [];
+  expect(await supervise({ root: dir, ...QUIET, log: (line) => { logs.push(line); } })).toBe('stopped');
+  expect(existsSync(join(p.live, 'cloned'))).toBe(false);
+  expect(existsSync(join(p.live, 'tools'))).toBe(false);
+  expect(existsSync(join(p.live, 'body', 'node_modules'))).toBe(false);
+  expect(logs.join('\n')).toContain('is a directory nobody pinned');
+});
+
+test('the install is told of packages in its node_modules that its lock does not name', async () => {
+  const { strayModules } = await import('../../immune/gates');
+  const { dir } = makeRepo({ 'body/main.ts': readyThenExit(0) });
+  writeFiles(dir, {
+    'bun.lock': '{\n  "lockfileVersion": 1,\n  "packages": {\n    "typescript": ["typescript@7.0.2", "", {}, "sha512-a=="],\n    "@types/bun": ["@types/bun@1.4.4", "", {}, "sha512-b=="],\n    "typescript/inner": ["inner@1.0.0", "", {}, "sha512-c=="],\n  }\n}\n',
+    'node_modules/typescript/package.json': '{}', 'node_modules/@types/bun/package.json': '{}', 'node_modules/.bin/tsc': '',
+  });
+  expect(strayModules(dir)).toEqual({ names: [], more: 0 });
+  writeFiles(dir, { 'node_modules/left-pad/package.json': '{}', 'node_modules/@types/react/package.json': '{}', 'node_modules/inner/package.json': '{}' });
+  expect(strayModules(dir)).toEqual({ names: ['@types/react', 'inner', 'left-pad'], more: 0 });
+  expect(strayModules(dir, 2)).toEqual({ names: ['@types/react', 'inner'], more: 1 });
+  const logs: string[] = [];
+  expect(await supervise({ root: dir, ...QUIET, log: (line) => { logs.push(line); } })).toBe('stopped');
+  expect(logs.join('\n')).toContain('holds packages the install\'s lock does not name: @types/react, inner, left-pad');
+  // Without a lock nothing can be said, and nothing is.
+  expect(strayModules(makeRepo({ 'body/main.ts': 'x' }).dir)).toEqual({ names: [], more: 0 });
+});
+
+// --- what must be on the disk ---
+
+test('the state and the trial are written whole or not at all, and nothing is left beside them', async () => {
+  const { writeDurably } = await import('../../stem/supervisor');
+  const { dir } = makeRepo({ 'body/main.ts': 'x' });
+  const file = join(dir, '.teneral', 'deep', 'state.json');
+  writeDurably(file, 'one\n');
+  writeDurably(file, 'two\n');
+  expect(readFileSync(file, 'utf8')).toBe('two\n');
+  expect(readdirSync(join(dir, '.teneral', 'deep'))).toEqual(['state.json']);
+});
+
+test('a body that cannot be recorded for a later supervisor is not left running', async () => {
+  const pidFile = join(realpathSync(require('node:os').tmpdir()), `teneral-unrecorded-${process.pid}-${Date.now()}`);
+  const { dir } = makeRepo({ 'body/main.ts': `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => {}, 1000);\n` });
+  init(dir);
+  const p = paths(dir);
+  // Where the record is written aside there is a directory: the write fails.
+  mkdirSync(`${p.child}.tmp`);
+  const logs: string[] = [];
+  expect(await supervise({ root: dir, ...QUIET, log: (line) => { logs.push(line); } })).toBe('halted');
+  expect(logs.join('\n')).toContain('cannot record the body of generation');
+  // It may not have got as far as saying who it was; when it did, it is gone.
+  if (existsSync(pidFile)) expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).toThrow();
+  expect(existsSync(p.child)).toBe(false);
 });
