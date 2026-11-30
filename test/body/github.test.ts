@@ -292,3 +292,73 @@ test('ordinary watched repositories cannot become an upstream update by naming o
   expect(notices[0]?.text).not.toContain('"upstream"');
   expect(notices[0]?.text).not.toContain('Review it, prepare and test');
 });
+
+test('an edited or deleted newest comment, a deleted newest issue and a rewritten branch replay nothing old', async () => {
+  const at = (n: number): string => `2026-01-01T${String(Math.floor(n / 3600)).padStart(2, '0')}:${String(Math.floor(n / 60) % 60).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}Z`;
+  const note = (id: number, updated: string) => ({ id, body: `c${id}`, user: { login: 'u' }, created_at: at(id), updated_at: updated, html_url: `https://github.com/RayforceDB/rayforce/issues/1#issuecomment-${id}` });
+  let comments = Array.from({ length: 300 }, (_, i) => note(i + 1, at(i + 1)));
+  let items = Array.from({ length: 120 }, (_, i) => issue(1000 + i, i + 1));
+  let commits = Array.from({ length: 260 }, (_, i) => commit(i + 1));
+  const send = (async (url: string | URL | Request) => {
+    const u = new URL(url as string);
+    const page = Number(u.searchParams.get('page')), per = Number(u.searchParams.get('per_page'));
+    const cut = (rows: unknown[]): Response => json(rows.slice((page - 1) * per, page * per));
+    if (u.pathname.endsWith('/issues/comments')) return cut([...comments].sort((a, b) => b.updated_at.localeCompare(a.updated_at)));
+    if (u.pathname.endsWith('/pulls/comments')) return json([]);
+    if (u.pathname.endsWith('/issues')) return cut([...items].sort((a, b) => b.id - a.id));
+    return cut([...commits].reverse());
+  }) as unknown as typeof fetch;
+  const journal: JournalEvent[] = []; const notices: Stimulus[] = [];
+  const start = () => githubPoller({ repository: 'RayforceDB/rayforce', events: () => journal, send, checkpoint: (c) => { journal.push({ type: 'note', kind: GITHUB_CURSOR_KIND, data: c } as JournalEvent); } }, (s) => { notices.push(s); journal.push(stimulus(s)); });
+  await start().poll();
+  expect(notices).toHaveLength(0);
+  // After a restart, the author of the newest comment edits it: one comment is told of, in its new form.
+  comments = comments.map((c) => (c.id === 300 ? note(300, '2026-01-02T00:00:00Z') : c));
+  await start().poll();
+  expect(notices.map((n) => n.text.split('\n')[0])).toEqual(['GitHub issue comment 300']);
+  // The newest comment and the newest issue are deleted, and the branch is rewritten: nothing is behind the place the sensor stood at.
+  comments = comments.filter((c) => c.id !== 300);
+  items = items.filter((i) => i.id !== 1119);
+  commits = Array.from({ length: 260 }, (_, i) => commit(5000 + i));
+  await start().poll();
+  expect(notices.slice(1).map((n) => n.text.split('\n')[0].replace(/\d+$/, ''))).toEqual(['GitHub collection limit ']);
+  expect(notices[1]!.text).toContain('"commits_shown":0');
+  const last = journal.findLast((e) => e.type === 'note')!;
+  expect((last as { data: GithubCursor }).data.commit).toBe(sha(5259));
+  // And from there a new commit is one commit again.
+  commits.push(commit(6000));
+  await start().poll();
+  expect(notices.at(-1)!.text.split('\n')[0]).toBe('GitHub commit ' + sha(6000));
+  expect(notices).toHaveLength(3);
+});
+
+test('a feed that did not change is asked for by its tag and answered with nothing', async () => {
+  const sent: (string | undefined)[] = [];
+  let commits = [commit(1)];
+  const send = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = new URL(url as string);
+    const asked = (init?.headers as Record<string, string>)['If-None-Match'];
+    if (!u.pathname.endsWith('/commits')) return json([]);
+    sent.push(asked);
+    const tag = `"commits-${commits.length}"`;
+    if (asked === tag) return new Response(null, { status: 304 });
+    return new Response(JSON.stringify([...commits].reverse()), { headers: { etag: tag } });
+  }) as unknown as typeof fetch;
+  const notices: Stimulus[] = []; const checkpoints: GithubCursor[] = [];
+  const p = githubPoller(opts(send, [], checkpoints), (s) => notices.push(s));
+  await p.poll(); await p.poll();
+  expect(sent).toEqual([undefined, '"commits-1"']);
+  expect(notices).toHaveLength(0);
+  commits = [commit(1), commit(2)];
+  await p.poll();
+  expect(notices.map((n) => n.text.split('\n')[0])).toEqual(['GitHub commit ' + sha(2)]);
+});
+
+test('an empty setting watches no repository; an unset one watches the default two', async () => {
+  const { watchedRepositories } = await import('../../body/github');
+  expect(watchedRepositories({})).toEqual(['RayforceDB/rayforce', 'RayforceDB/teneral']);
+  expect(watchedRepositories({ TENERAL_GITHUB_REPOSITORIES: '' })).toEqual([]);
+  expect(watchedRepositories({ TENERAL_GITHUB_REPOSITORIES: ' ' })).toEqual([]);
+  expect(watchedRepositories({ TENERAL_GITHUB_REPOSITORIES: 'a/b, c/d' })).toEqual(['a/b', 'c/d']);
+  expect(watchedRepositories({ TENERAL_GITHUB_REPOSITORY: 'a/b' })).toEqual(['a/b']);
+});

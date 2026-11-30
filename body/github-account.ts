@@ -31,7 +31,7 @@ export const accountText = (login: string): string =>
 /** The login a token belongs to, or null when GitHub does not say (refused, unreachable). */
 export async function loginOf(token: string, send: typeof fetch = fetch): Promise<string | null> {
   try {
-    const res = await send('https://api.github.com/user', { headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'user-agent': 'teneral' }, signal: AbortSignal.timeout(20_000) });
+    const res = await send('https://api.github.com/user', { headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'user-agent': 'teneral' }, redirect: 'error', signal: AbortSignal.timeout(20_000) });
     if (!res.ok) return null;
     const body = await res.json() as { login?: unknown };
     return typeof body.login === 'string' && body.login !== '' ? body.login : null;
