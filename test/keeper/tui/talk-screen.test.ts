@@ -881,6 +881,28 @@ test('a survey made by a program of its own says what one made here says', async
   expect(await memoryApart(join(s.p.root, 'nowhere', 'journal.jsonl'), now).then(() => 'answered', () => 'failed')).toBe(await Promise.resolve().then(() => surveyMemory(join(s.p.root, 'nowhere', 'journal.jsonl'), now)).then(() => 'answered', () => 'failed'));
 }, 30_000);
 
+test('the agent starts working while the owner reads an older page: paged back down and left, the terminal holds every line of the reply once', () => {
+  const s = stage(80, 24);
+  s.journal({ type: 'generation.started', commit: A }, -60_000);
+  s.journal({ type: 'generation.ready', commit: A }, -59_000);
+  s.journal({ type: 'stimulus', source: 'terminal', text: 'count' }, -58_000);
+  const lines = Array.from({ length: 60 }, (_, i) => `line-${String(i + 1).padStart(3, '0')}`);
+  s.journal({ type: 'assistant', text: lines.join('\n'), toolCalls: [] }, -50_000);
+  s.clock.at = 1000;
+  s.frame();
+  s.type('\x1b[5~');
+  s.frame();
+  // From another terminal the agent is given work: an activity line and three running calls now stand over the box.
+  s.journal({ type: 'stimulus', source: 'terminal', text: 'go on' }, 2000);
+  s.journal(more({ type: 'assistant', text: '', toolCalls: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] }), 2100);
+  for (const id of ['a', 'b', 'c']) s.journal({ type: 'tool.intent', callId: id, name: 'bash', args: { command: `sleep ${id}` } }, 2200);
+  s.clock.at = 3000;
+  s.frame();
+  for (let i = 0; i < 6; i++) { s.type('\x1b[6~'); s.frame(); }
+  s.type('\x03');
+  expect(s.term.vt.all().match(/line-\d{3}/g)).toEqual(lines);
+});
+
 // --- what is not to be trusted ---
 
 test('hostile text from the model, a tool and another agent cannot move the cursor, set the title, draw over the client or pass for its marks', () => {

@@ -668,6 +668,8 @@ export class TalkScreen {
     if (this.queue.length > 0 && !this.holding()) this.sendQueued();
     this.interrupted();
     this.answers();
+    // Something written did not reach the terminal while it took nothing: the live region is drawn whole, onto whatever is there now.
+    if (this.o.term.lost?.()) { this.inline.invalidate(); this.dirty = true; }
     if (this.ticks % 8 === 1) this.readName();
     if (this.ticks % 8 === 1) this.readModel();
     if (this.ticks % 8 === 1) this.readJobs();
