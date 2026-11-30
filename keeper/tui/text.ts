@@ -23,7 +23,7 @@ const WIDE: readonly (readonly [number, number])[] = [
 ];
 
 /**
- * The columns one code point takes: 0 for combining marks, joiners and variation selectors, 2 for
+ * The columns one code point takes by itself: 0 for combining marks, joiners and variation selectors, 2 for
  * East Asian wide characters and emoji, 1 for the rest. This is the rule of wcwidth, which is
  * what most terminals follow; a terminal that draws a joined emoji sequence as one glyph will
  * disagree about that sequence, and only there.
@@ -45,14 +45,40 @@ export function charWidth(cp: number): 0 | 1 | 2 {
   return EMOJI.test(ch) ? 2 : 1;
 }
 
+const PICTOGRAPH = /^\p{Extended_Pictographic}$/u;
+/** The variation selector that asks for the emoji form of the character before it. */
+const EMOJI_FORM = 0xfe0f;
+
+/**
+ * The columns a code point takes where it stands, `next` being the code point after it. A
+ * character that is one column by itself and is asked for in its emoji form (a heart, a warning
+ * sign, a digit of a keycap, each followed by U+FE0F) is drawn two wide by the terminals of today
+ * and one wide by older ones. It is counted as two: a row taken for wider than it is ends a
+ * column early, and one taken for narrower wraps in the terminal and leaves debris.
+ */
+export function glyphWidth(cp: number, next: number | undefined): 0 | 1 | 2 {
+  const w = charWidth(cp);
+  if (w !== 1 || next !== EMOJI_FORM) return w;
+  return cp === 0x23 || cp === 0x2a || (cp >= 0x30 && cp <= 0x39) || PICTOGRAPH.test(String.fromCodePoint(cp)) ? 2 : 1;
+}
+
+/** Each character of `text` with the columns it takes where it stands. */
+export function cells(text: string): { ch: string; w: 0 | 1 | 2 }[] {
+  const chars = [...text];
+  return chars.map((ch, i) => ({ ch, w: glyphWidth(ch.codePointAt(0)!, chars[i + 1]?.codePointAt(0)) }));
+}
+
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
 /** The columns `text` takes. It must hold no line break and no tab. */
 export function width(text: string): number {
   if (PRINTABLE_ASCII.test(text)) return text.length;
-  let w = 0;
-  for (const ch of text) w += charWidth(ch.codePointAt(0)!);
-  return w;
+  if (!text.includes('\u{fe0f}')) {
+    let w = 0;
+    for (const ch of text) w += charWidth(ch.codePointAt(0)!);
+    return w;
+  }
+  return cells(text).reduce((w, glyph) => w + glyph.w, 0);
 }
 
 export const lineWidth = (line: Line): number => line.reduce((w, span) => w + width(span.text), 0);
@@ -100,8 +126,7 @@ function pieces(text: string, max: number): string[] {
   const out: string[] = [];
   let piece = '';
   let w = 0;
-  for (const ch of text) {
-    const cw = charWidth(ch.codePointAt(0)!);
+  for (const { ch, w: cw } of cells(text)) {
     if (w + cw > max && piece !== '' && cw > 0) {
       out.push(piece);
       piece = '';
@@ -166,8 +191,7 @@ function atoms(spans: Span[]): Atom[] {
         if (run !== '') out.push({ text: run, style: span.style, w: width(run), space: false, loose: false });
         run = '';
       };
-      for (const ch of part) {
-        const cw = charWidth(ch.codePointAt(0)!);
+      for (const { ch, w: cw } of cells(part)) {
         if (cw === 2) {
           flush();
           out.push({ text: ch, style: span.style, w: 2, space: false, loose: true });

@@ -33,7 +33,7 @@ test('the width of a text is the sum over its characters', () => {
   expect(width('й')).toBe(1);
   expect(width('и\u{306}')).toBe(1); // the same letter, written as и and a breve
   expect(width('ok 🙂!')).toBe(6);
-  expect(width('❤\u{fe0f}')).toBe(1);
+  expect(width('❤\u{fe0f}')).toBe(2); // asked for in its emoji form: two columns, as it is drawn today
   expect(width('🇫🇷')).toBe(2);
 });
 
@@ -231,4 +231,24 @@ test('every glyph has an ASCII stand-in for a locale that is not UTF-8', () => {
     for (const glyph of typeof value === 'string' ? [value] : Object.values(value)) expect(`${name}:${/^[\x20-\x7e]*$/.test(glyph)}`).toBe(`${name}:true`);
   }
   expect(Object.keys(ascii).sort()).toEqual(Object.keys(G).sort());
+});
+
+test('a character asked for in its emoji form is two columns wide, so a row with it never wraps in the terminal', () => {
+  // By itself each is one column; with the selector after it, today's terminals draw it two wide.
+  expect(width('❤')).toBe(1);
+  expect(width('❤️')).toBe(2);
+  expect(width('⚠️ ✔️')).toBe(5);
+  expect(width('1️⃣')).toBe(2);
+  expect(width('#️⃣ *️⃣')).toBe(5);
+  // The selector after what is no pictograph, or after what is wide already, adds nothing.
+  expect(width('a\u{fe0f}')).toBe(1);
+  expect(width('🙂\u{fe0f}')).toBe(2);
+  expect(width('日\u{fe0f}')).toBe(2);
+  // Wrapped and clipped by that width: no row wider than asked, and the selector stays with its character.
+  const rows = wrap([{ text: '⚠️⚠️⚠️⚠️⚠️' }], 4);
+  expect(rows.map(plain)).toEqual(['⚠️⚠️', '⚠️⚠️', '⚠️']);
+  expect(rows.every((row) => lineWidth(row) <= 4)).toBe(true);
+  expect(plain(clip([{ text: 'ab❤️cd' }], 3))).toBe('ab');
+  expect(plain(clip([{ text: 'ab❤️cd' }], 4))).toBe('ab❤️');
+  expect(plain(fit([{ text: '❤️' }], 4))).toBe('❤️  ');
 });
