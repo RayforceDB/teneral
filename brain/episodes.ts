@@ -20,8 +20,10 @@ export const GAP_MS = 30 * 60_000;
 export const EPISODE_CHARS = 60_000;
 /** Past this many it ends at the next round of the turn in progress, quiet or not. */
 export const EPISODE_HARD_CHARS = 2 * EPISODE_CHARS;
-/** Below this many characters said by anyone, with no tool used and no word from the owner, nothing happened worth remembering. */
+/** Below this many characters said by the agent, with no tool used and no word from the owner, nothing happened worth remembering. */
 export const THIN_CHARS = 200;
+/** And this many characters said to it by others, before the stretch is something it was told: a paragraph, not a line with its label. */
+export const HEARD_CHARS = 1000;
 
 /** Why an episode began where it did. `start`: nothing unremembered came before it. `kept`: a span that was remembered before and is not cut again. */
 export type Boundary = 'start' | 'gap' | 'generation' | 'size' | 'kept';
@@ -138,7 +140,13 @@ export interface RuleState {
   pending: number;
   /** Whether the episode being read has anything in it that the agent was shown. */
   begun: boolean;
-  /** The time of the event before. */
+  /**
+   * The time of the last event that was part of the conversation: something said to the agent, a
+   * reply, a tool's call or result, the owner stopping a turn. Silence is measured from here.
+   * Not from the last line of the journal: the body's own records (a memory formed at rest, a
+   * sensor's cursor every few minutes) are written all through a silence, and measured from them
+   * no silence would ever be long enough to end an episode.
+   */
   before: string;
 }
 
@@ -164,7 +172,7 @@ export function ruleStep(state: RuleState, e: Slim): Boundary | null {
     }
   }
   state.size += 1;
-  state.before = e.ts;
+  if (e.asks || e.type === 'assistant' || e.type.startsWith('tool.') || e.type === 'turn.interrupted') state.before = e.ts;
   if (e.asks || e.type === 'assistant') state.begun = true;
   state.chars += e.chars;
   if (e.type === 'assistant') {
@@ -231,14 +239,22 @@ export function episodes(events: JournalEvent[], kept: Span[] = []): Episode[] {
 
 /**
  * Whether nothing happened in these events that is worth a memory: the owner said nothing, no
- * tool was used, and all that was said fits in a line or two. A clock tick answered with "nothing
- * to do" is the usual case. Such an episode is recorded as quiet without asking a model, which
- * would otherwise be asked to remember nothing and might invent something.
+ * tool was used, all the agent said fits in a line or two, and nobody else said much to it
+ * either. A clock tick answered with "nothing to do" is the usual case. Such an episode is
+ * recorded as quiet without asking a model, which would otherwise be asked to remember nothing
+ * and might invent something.
+ *
+ * What others said counts by a measure of its own. A line overheard in a chat and passed over is
+ * still nothing; a letter from a peer, answered "Noted.", is something the agent was told, and
+ * recorded as quiet it would be shown as nothing for good. What the clock and the body's own
+ * senses say (a tick, a job that ended) is not anyone's word and counts for nothing here.
  */
 export function thin(events: JournalEvent[]): boolean {
   let said = 0;
+  let heard = 0;
   for (const e of events) {
     if (e.type === 'stimulus' && fromOwner(e.source)) return false;
+    if (e.type === 'stimulus' && typeof e.source === 'string' && e.source.startsWith('agent:')) heard += asText(e.text).trim().length;
     if (e.type === 'tool.intent' || e.type === 'tool.result') return false;
     if (e.type === 'assistant') {
       const r = e as { text?: unknown; toolCalls?: unknown };
@@ -246,5 +262,5 @@ export function thin(events: JournalEvent[]): boolean {
       said += asText(r.text).trim().length;
     }
   }
-  return said < THIN_CHARS;
+  return said < THIN_CHARS && heard < HEARD_CHARS;
 }
