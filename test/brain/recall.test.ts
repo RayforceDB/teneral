@@ -88,7 +88,10 @@ function openPastShared(journal: string): Past {
   const { ray } = require('./rayforce') as typeof import('./rayforce');
   const { openStore } = require('../../brain/store') as typeof import('../../brain/store');
   const { storePast } = require('../../brain/past') as typeof import('../../brain/past');
-  return storePast(journal, ray(), openStore(ray(), journal), false);
+  const { usesProjection } = require('../../brain/uses-table') as typeof import('../../brain/uses-table');
+  // With the one table made from the events that a find reads, what was opened before: without it this file would pass
+  // only after another had left that table bound in the runtime they share.
+  return storePast(journal, ray(), openStore(ray(), journal, undefined, [usesProjection()]), false);
 }
 
 for (const [name, open] of ways) {
