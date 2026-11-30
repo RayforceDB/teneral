@@ -27,7 +27,7 @@ import {
   Clip, IMAGES_PER_MESSAGE, IMAGE_MAX_BYTES, NotKept, keepFitted, look, namedLikeImage, pathsIn, sizeText, whyNoClipboard, withMarkers,
   type Attachment,
 } from './images';
-import { KeyParser, type Key } from './keys';
+import { KeyParser, PASTE_LIMIT, type Key } from './keys';
 import { Transcript, UNBORN, isMutationTool, shortSha, stand, stateWord, inQueue, unfinished, type Alive, type Entry, type Standing } from './model';
 import { Inline, Lifeline, terminal, type Term } from './screen';
 import { complete, entered, offer, type Typed } from './slash';
@@ -52,8 +52,6 @@ const HISTORY_BYTES = 256_000;
 const SHOWN_EXCHANGES = 3;
 const SHOWN_ENTRIES = 40;
 const TICK_MS = 125;
-/** A lone ESC is the Escape key once this long has passed with nothing after it. */
-const ESCAPE_MS = 40;
 /** How long an interrupt sent from here may go unanswered before the client says so and lets it be sent again. */
 const INTERRUPT_MS = 5000;
 /** How long each tip stays in the footer. */
@@ -240,7 +238,7 @@ interface Ask {
 
 export class TalkScreen {
   private readonly inline: Inline;
-  private readonly keys = new KeyParser();
+  private keys = new KeyParser();
   private readonly transcript = new Transcript();
   private readonly clip: Clip;
   private readonly now: () => number;
@@ -310,6 +308,7 @@ export class TalkScreen {
     // A terminal that went away without a word: the client ends, as if the owner had left.
     this.lifeline = new Lifeline(o.term, () => this.close(0), o.lifelineMs);
     this.now = o.now ?? Date.now;
+    this.keys = new KeyParser(this.now);
     const p = o.paths;
     this.root = dirname(dirname(p.journal));
     const id = o.env.TENERAL_CLIP ?? '';
@@ -708,11 +707,12 @@ export class TalkScreen {
   private input(text: string): void {
     clearTimeout(this.escape);
     for (const key of this.keys.feed(text)) this.key(key);
+    // A lone ESC is the Escape key once nothing followed it for a moment; half a sequence is waited on longer, since nothing is lost by waiting.
     if (this.keys.pending) {
       this.escape = setTimeout(() => {
         for (const key of this.keys.flush()) this.key(key);
         this.paint();
-      }, ESCAPE_MS);
+      }, this.keys.patience);
     }
     this.paint();
   }
@@ -868,6 +868,8 @@ export class TalkScreen {
     }
     if (ctrl('c')) return this.close(0);
     if (key.kind === 'text' || key.kind === 'paste') this.inline.follow();
+    // Half a paste must not pass for the whole of it: a log sent short would be read as all there was.
+    if (key.kind === 'paste' && key.cut !== undefined) this.say(`That paste was longer than ${PASTE_LIMIT.toLocaleString('en-US')} characters: the first ${PASTE_LIMIT.toLocaleString('en-US')} were taken and the last ${key.cut.toLocaleString('en-US')} dropped. For more than that, put it in a file and name the file.`);
     const plain = key.kind === 'key' && !key.ctrl && !key.alt && !key.shift;
     if (this.menu !== null && key.kind === 'key') {
       // An open menu has the keys: up and down move, Enter does what is chosen, Esc or Left goes back to the row.

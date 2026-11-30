@@ -923,6 +923,18 @@ test('hostile text typed or pasted by the owner is kept out of the input box as 
   expect(sequences(s.term.written).some((sequence) => sequence.startsWith('\x1b]'))).toBe(false);
 });
 
+test('a paste longer than is taken is said to be cut, and an arrow whose ESC came alone is no letters in the box', () => {
+  const s = stage(80, 24);
+  settled(s);
+  s.type(PASTE(`${'log line\n'.repeat(22_300)}`));
+  expect(s.all().replace(/\n {2}/g, ' ')).toContain('That paste was longer than 200,000 characters: the first 200,000 were taken and the last 700 dropped.');
+  s.type('\x15');
+  // Over a slow line the ESC of an arrow can come alone and be taken for the Escape key; its rest is still the arrow.
+  s.type('\x1b');
+  s.type('[A');
+  expect(typed(s).join('')).not.toContain('[A');
+});
+
 // --- leaving ---
 
 test('/quit, Ctrl-D on an empty line and Ctrl-C each leave the client only: the live region is gone, the conversation stays as a clean transcript, and nothing is sent to the agent', async () => {

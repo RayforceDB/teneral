@@ -1,6 +1,10 @@
 // What the terminal sends when the owner presses or pastes, read from the bytes as they
 // arrive. An escape sequence may come in two reads; a lone ESC may be the Escape key or the start
-// of a sequence, and only time tells: the caller calls `flush` when nothing followed.
+// of a sequence, and only time tells: the caller calls `flush` when nothing followed, after
+// `patience` milliseconds. Over a slow line the rest may come later still. Then it is joined to
+// what was given up on, when it comes soon and has the shape of a rest: an arrow whose ESC was
+// already taken for the Escape key is still the arrow, and a wheel report cut in two is still one
+// report, not letters typed into the input.
 
 export type KeyName =
   | 'enter' | 'tab' | 'backspace' | 'delete' | 'escape'
@@ -9,8 +13,8 @@ export type KeyName =
 export type Key =
   /** Printable characters, as typed. */
   | { kind: 'text'; text: string }
-  /** A bracketed paste, whole. Line breaks are `\n`. */
-  | { kind: 'paste'; text: string }
+  /** A bracketed paste, whole. Line breaks are `\n`. `cut`: how many characters past the longest paste taken were dropped. */
+  | { kind: 'paste'; text: string; cut?: number }
   /** A named key, or a letter held with Ctrl or Alt (`name` is then that letter). */
   | { kind: 'key'; name: KeyName | string; ctrl?: boolean; alt?: boolean; shift?: boolean }
   /** A wheel turn: up is -1, down is 1. Other mouse events are not reported. */
@@ -20,7 +24,22 @@ export type Key =
 
 const PASTE_END = '\x1b[201~';
 /** The longest paste taken; the rest of a longer one is dropped. */
-const PASTE_LIMIT = 200_000;
+export const PASTE_LIMIT = 200_000;
+/** A paste whose end has not come, and nothing more of it for this long, is over: its end was lost, and the keys are the owner's again. */
+export const PASTE_IDLE_MS = 2000;
+/** How long a lone ESC is waited on before it is the Escape key, and half a sequence before it is given up. */
+export const ESCAPE_MS = 100;
+export const SEQUENCE_MS = 500;
+/** How long after that the rest of the sequence is still taken for its rest. */
+const LATE_ESCAPE_MS = 150;
+const LATE_SEQUENCE_MS = 1000;
+// A rest is taken for one only when the read holds nothing else, or goes on with another sequence:
+// that is how a terminal sends it. Words typed after half a sequence that was noise are words.
+/** What may follow an ESC that was taken for the Escape key and was the start of a sequence after all. */
+const REST_OF_ESCAPE = /^(?:\[M[\s\S]{3}|\[[0-?]*[ -/]*[@-~]|O[A-Za-z])(?=\x1b|$)/;
+/** What may follow half a sequence that was given up on: `ESC [` with some of its parameters, or `ESC O`. */
+const REST_OF_CSI = /^[0-?]*[ -/]*[@-~](?=\x1b|$)/;
+const REST_OF_SS3 = /^[A-Za-z](?=\x1b|$)/;
 
 const FINALS: Record<string, KeyName> = { A: 'up', B: 'down', C: 'right', D: 'left', H: 'home', F: 'end' };
 const TILDES: Record<string, KeyName> = { 1: 'home', 7: 'home', 4: 'end', 8: 'end', 3: 'delete', 5: 'pageup', 6: 'pagedown' };
@@ -38,15 +57,41 @@ function named(name: KeyName, modifier: string | undefined): Key {
 export class KeyParser {
   private buf = '';
   private paste: string | null = null;
+  /** Characters of the paste under way that were dropped as past the limit, and when anything of it last came. */
+  private pasteCut = 0;
+  private pasteAt = 0;
+  /** What `flush` last gave up on, and when: a lone ESC that became the Escape key, or half a sequence. */
+  private late: { held: string; at: number } | null = null;
+
+  constructor(private readonly now: () => number = Date.now) {}
 
   /** Whether something is held back until more arrives or `flush` is called. */
   get pending(): boolean {
     return this.buf !== '' && this.paste === null;
   }
 
+  /** How long to wait for more before calling `flush`. */
+  get patience(): number {
+    return this.buf === '\x1b' ? ESCAPE_MS : SEQUENCE_MS;
+  }
+
   feed(chunk: string): Key[] {
-    this.buf += chunk;
     const keys: Key[] = [];
+    const late = this.late;
+    this.late = null;
+    if (late !== null && this.buf === '' && this.paste === null) {
+      const lone = late.held === '\x1b';
+      const soon = this.now() - late.at <= (lone ? LATE_ESCAPE_MS : LATE_SEQUENCE_MS);
+      const rest = lone ? REST_OF_ESCAPE : late.held === '\x1bO' ? REST_OF_SS3 : /^\x1b\[[0-?]*[ -/]*$/.test(late.held) ? REST_OF_CSI : null;
+      if (soon && rest !== null && rest.test(chunk)) chunk = late.held + chunk;
+    }
+    // The end of a paste never came: what there is of it is the paste, and what arrives now is keys again.
+    if (this.paste !== null && this.now() - this.pasteAt > PASTE_IDLE_MS) {
+      this.paste += this.buf.slice(0, Math.max(0, PASTE_LIMIT - this.paste.length));
+      this.buf = '';
+      this.endPaste(keys);
+    }
+    this.buf += chunk;
     while (this.buf !== '') {
       if (this.paste !== null) {
         if (!this.pasting(keys)) break;
@@ -79,13 +124,25 @@ export class KeyParser {
     if (this.paste !== null) return [];
     const held = this.buf;
     this.buf = '';
+    if (held !== '') this.late = { held, at: this.now() };
     return held === '\x1b' ? [{ kind: 'key', name: 'escape' }] : [];
+  }
+
+  private endPaste(keys: Key[]): void {
+    keys.push({ kind: 'paste', text: this.paste!.replace(/\r\n?/g, '\n'), ...(this.pasteCut > 0 ? { cut: this.pasteCut } : {}) });
+    this.paste = null;
+    this.pasteCut = 0;
   }
 
   /** Inside a paste. Returns false when the end of it has not arrived yet. */
   private pasting(keys: Key[]): boolean {
     const end = this.buf.indexOf(PASTE_END);
-    const take = (text: string) => { if (this.paste!.length < PASTE_LIMIT) this.paste += text.slice(0, PASTE_LIMIT - this.paste!.length); };
+    const take = (text: string) => {
+      const room = Math.max(0, PASTE_LIMIT - this.paste!.length);
+      this.paste += text.slice(0, room);
+      this.pasteCut += Math.max(0, text.length - room);
+    };
+    this.pasteAt = this.now();
     if (end === -1) {
       // Keep back what could be the start of the end marker.
       let keep = 0;
@@ -97,9 +154,8 @@ export class KeyParser {
       return false;
     }
     take(this.buf.slice(0, end));
-    keys.push({ kind: 'paste', text: this.paste!.replace(/\r\n?/g, '\n') });
-    this.paste = null;
     this.buf = this.buf.slice(end + PASTE_END.length);
+    this.endPaste(keys);
     return true;
   }
 
@@ -109,7 +165,7 @@ export class KeyParser {
     if (b.length === 1) return false;
     const next = b[1]!;
     if (next === '[') {
-      // An old-style mouse report, from a terminal left in that mode by something else: three bytes follow the M. Nothing here asks for the mouse.
+      // An old-style mouse report: three bytes follow the M. The talk client asks for the wheel in the SGR form (`csi`, below); this one comes from a terminal that does not know that form, or was left in the old mode by something else. It is passed over.
       if (b[2] === 'M') {
         if (b.length < 6) return false;
         this.buf = b.slice(6);
@@ -157,7 +213,7 @@ export class KeyParser {
     }
     const p = params.split(';');
     if (final === '~') {
-      if (p[0] === '200') this.paste = '';
+      if (p[0] === '200') { this.paste = ''; this.pasteCut = 0; this.pasteAt = this.now(); }
       // A key the terminal reports by its code, with what was held: Shift+Enter, where it is told apart at all.
       else if (p[0] === '27' && CODES[p[2] ?? '']) keys.push(named(CODES[p[2]!]!, p[1]));
       else if (TILDES[p[0]!]) keys.push(named(TILDES[p[0]!]!, p[1]));
