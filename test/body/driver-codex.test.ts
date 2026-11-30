@@ -129,7 +129,7 @@ test('Codex is ready only when its program is there and the owner signed it in; 
   const out = stage('ok', { signedIn: false });
   expect(out.driver.ready()).toEqual({ ok: false, why: 'Codex is not signed in: your owner signs it in with ./one setup agents' });
   const none = codexDriver({ gen: 'g1', program: ['/nowhere/codex'], home: out.home });
-  expect(none.ready()).toEqual({ ok: false, why: 'Codex is not installed: its program is not among your organs' });
+  expect(none.ready()).toEqual({ ok: false, why: 'Codex is not installed: its program is not among the packages of your body (@openai/codex in body/package.json)' });
   const s = stage('ok');
   expect(await s.driver.turn({ ...s.spec(), work: null })).toMatchObject({ outcome: 'failed' });
 });

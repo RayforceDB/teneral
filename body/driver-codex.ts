@@ -38,7 +38,7 @@ export function codexDriver(o: CodexOptions): Driver {
   return {
     name: 'codex',
     ready() {
-      if (!existsSync(o.program[0]!)) return { ok: false, why: 'Codex is not installed: its program is not among your organs' };
+      if (!existsSync(o.program[0]!)) return { ok: false, why: 'Codex is not installed: its program is not among the packages of your body (@openai/codex in body/package.json)' };
       if (!existsSync(join(o.home, 'auth.json'))) return { ok: false, why: 'Codex is not signed in: your owner signs it in with ./one setup agents' };
       if (now() < heldUntil) return { ok: false, why: `Codex was held by a limit of its plan; try again after ${new Date(heldUntil).toISOString().slice(11, 16)} UTC` };
       return { ok: true };
