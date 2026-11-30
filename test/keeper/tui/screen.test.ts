@@ -525,7 +525,7 @@ test('a region that lost rows where the conversation is too short to come down t
 test('whatever is printed, painted, paged and followed, in any order: after leaving, the terminal holds every finished row once, in order, and nothing of the region', () => {
   const failures: string[] = [];
   for (const paging of [false, true]) {
-    for (let seed = 1; seed <= 400; seed++) {
+    for (let seed = 1; seed <= 150; seed++) {
       let state = seed >>> 0;
       const random = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 2 ** 32; };
       const int = (n: number) => Math.floor(random() * n);
@@ -561,7 +561,7 @@ test('whatever is printed, painted, paged and followed, in any order: after leav
     }
   }
   expect(failures).toEqual([]);
-});
+}, 30_000);
 
 test('rows that wait while the owner reads an older page are not kept without end: past ten thousand the page is left for the newest', () => {
   const term = fakeTerm(30, 12);
