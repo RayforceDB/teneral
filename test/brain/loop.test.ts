@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runTurn, journalSuffixReads, noOpCall, NO_OP_RESULT } from '../../brain/loop';
-import { NO_OP_REPLY, QUIET_REPLY, SAME_REQUEST_REPLY } from '../../brain/quiet';
+import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, SAME_REQUEST_REPLY } from '../../brain/quiet';
 import { HANDED_OVER } from '../../brain/loop';
 import { ProviderError, type ChatMessage, type Provider, type Reply } from '../../brain/provider';
 import type { Tool, ToolContext } from '../../body/tools';
@@ -894,4 +894,75 @@ test('in the turn after a mutation was requested no tool runs, the model is told
   expect(await runTurn(b.deps)).toBe('mutation');
   expect(readEvents(b.journal).filter((e) => e.type === 'tool.result').length).toBe(2);
   expect(ran).toEqual([]);
+});
+
+test('a reply cut off twice inside a tool call is closed with a word, and no turn is owed for it for ever', async () => {
+  const half = (id: string): Reply => ({ text: '[this reply was cut off by the provider: length]', toolCalls: [], cutOff: true, partialCalls: [{ id, name: 'echo', args: '{"content":"aaaa' }] });
+  const s = setup([half('p1'), half('p2')], [echo]);
+  const shown: string[] = [];
+  expect(await runTurn({ ...s.deps, onText: (t) => shown.push(t) })).toBe('done');
+  expect(s.seen).toHaveLength(2);
+  const events = readEvents(s.journal);
+  expect(events.at(-1)).toMatchObject({ type: 'assistant', text: CUT_CALL_REPLY, toolCalls: [] });
+  expect(shown.at(-1)).toBe(CUT_CALL_REPLY);
+  expect(events.some((e) => e.type === 'tool.intent')).toBe(false);
+  expect(needsTurn(events)).toBe(false);
+  // What is shown of it afterwards: the words, and no call that never ran, made up or otherwise.
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'and then?' });
+  const later = buildMessages(readEvents(s.journal), 'SYS');
+  expect(later.some((m) => m.tool_calls !== undefined || m.role === 'tool')).toBe(false);
+  expect(later.at(-1)).toEqual({ role: 'user', content: 'and then?' });
+  expect(later.at(-2)!.content).toContain(CUT_CALL_REPLY);
+});
+
+test('an empty reply to the owner is asked for once more, and what the first one cost is counted', async () => {
+  const s = setup([{ text: '', toolCalls: [], usage: { input: 100, output: 0 } }, { text: 'here I am', toolCalls: [], usage: { input: 110, output: 5, cached: 90 } }]);
+  const shown: string[] = [];
+  expect(await runTurn({ ...s.deps, onText: (t) => shown.push(t) })).toBe('done');
+  expect(s.seen).toHaveLength(2);
+  expect(shown).toEqual(['here I am']);
+  const replies = readEvents(s.journal).filter((e) => e.type === 'assistant');
+  expect(replies).toHaveLength(1);
+  expect(replies[0]).toMatchObject({ text: 'here I am', usage: { input: 210, output: 5, cached: 90 } });
+});
+
+test('a second empty reply is said in the model\'s place, so the owner\'s line is not answered by silence', async () => {
+  const s = setup([{ text: '', toolCalls: [] }, { text: '  ', toolCalls: [] }]);
+  const shown: string[] = [];
+  expect(await runTurn({ ...s.deps, onText: (t) => shown.push(t) })).toBe('done');
+  expect(s.seen).toHaveLength(2);
+  expect(shown).toEqual([EMPTY_REPLY]);
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: EMPTY_REPLY, toolCalls: [] });
+  expect(needsTurn(readEvents(s.journal))).toBe(false);
+});
+
+test('an empty reply to a clock tick is no fault: nobody is owed words there', async () => {
+  const s = setup([{ text: '', toolCalls: [] }]);
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'clock', text: 'tick' });
+  expect(await runTurn(s.deps)).toBe('done');
+  expect(s.seen).toHaveLength(1);
+});
+
+test('a refusal for length is a measurement only once the half was taken', async () => {
+  const refusals = (journal: string) => readEvents(journal).filter((e) => e.type === 'note' && e.kind === 'budget.refused.v1');
+  const tooLong = new ProviderError('refused', 400, '{"error":{"code":"context_length_exceeded","message":"too long"}}');
+  // Refused, then taken at half: the size was the matter.
+  const taken = setup([]);
+  let asked = 0;
+  const once: Provider = async () => { if (++asked === 1) throw tooLong; return { text: 'done', toolCalls: [] }; };
+  expect(await runTurn({ ...taken.deps, provider: once, budget: decideBudget([], null, undefined, 10_000) })).toBe('done');
+  expect(refusals(taken.journal)).toHaveLength(1);
+  // Refused at both sizes: it was not the size, and the next start's budget is not made smaller for it.
+  const both = setup([]);
+  await expect(runTurn({ ...both.deps, provider: async () => { throw tooLong; }, budget: decideBudget([], null, undefined, 10_000) })).rejects.toBe(tooLong);
+  expect(refusals(both.journal)).toHaveLength(0);
+  // A 400 about something else that happens to say "tokens" or "length" is not tried again at half at all.
+  for (const body of ['{"error":{"message":"Unsupported parameter: \'max_output_tokens\'"}}', '{"error":{"message":"Invalid \'tools[3].name\': string too long. Expected a string with maximum length 64"}}']) {
+    const other = setup([]);
+    let calls = 0;
+    const err = new ProviderError('refused', 400, body);
+    await expect(runTurn({ ...other.deps, provider: async () => { calls += 1; throw err; }, budget: decideBudget([], null, undefined, 10_000) })).rejects.toBe(err);
+    expect(calls).toBe(1);
+    expect(refusals(other.journal)).toHaveLength(0);
+  }
 });

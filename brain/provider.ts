@@ -5,6 +5,10 @@ import { CHATGPT_USAGE_URL, providerFor, userAgent } from './providers';
 import { accessToken, apiBase } from './signin';
 import type { Image } from '../body/images';
 import { clip } from '../body/text';
+import { CUT_MARK } from './quiet';
+import { NEXT_STIMULUS } from './wire';
+
+export { CUT_MARK, cutReason, stoppedAtLimit } from './quiet';
 
 export interface WireToolCall {
   id: string;
@@ -84,7 +88,7 @@ function joinedStimuli(messages: ChatMessage[]): ChatMessage[] {
   for (const message of messages) {
     const previous = out.at(-1);
     if (previous?.role !== 'user' || message.role !== 'user') { out.push(message); continue; }
-    const text = [previous.content, message.content].filter((part): part is string => typeof part === 'string' && part !== '').join('\n\n[next stimulus]\n\n');
+    const text = [previous.content, message.content].filter((part): part is string => typeof part === 'string' && part !== '').join(`\n\n${NEXT_STIMULUS}\n\n`);
     out[out.length - 1] = { ...previous, content: text || null, images: [...(previous.images ?? []), ...(message.images ?? [])] };
   }
   return out;
@@ -166,6 +170,8 @@ export interface ProviderConfig {
 }
 
 const DEFAULT_TIMEOUT_MS = 600_000;
+/** How long a streamed request may take in all, however steadily it arrives. Six times the silence it is allowed. */
+const DEFAULT_TOTAL_MS = 3_600_000;
 
 /**
  * A request that failed on the provider's side or on the way there. Anything else thrown during a
@@ -274,7 +280,7 @@ export function openAiProvider(cfg: ProviderConfig): Provider {
       throw new ProviderError(`provider could not be reached: ${err instanceof Error ? err.message : String(err)}`, null);
     }
     if (!res.ok) throw new ProviderError(`provider answered ${res.status}: ${text.slice(0, 2000)}`, res.status, text, retryAfterMs(res));
-    let parsed: { choices?: { finish_reason?: unknown; message?: { content?: WireContent; tool_calls?: unknown; reasoning_content?: unknown; reasoning?: unknown } }[]; usage?: unknown } | null;
+    let parsed: { choices?: { finish_reason?: unknown; message?: { content?: WireContent; tool_calls?: unknown; reasoning_content?: unknown; reasoning?: unknown; refusal?: unknown } }[]; usage?: unknown } | null;
     try {
       parsed = JSON.parse(text);
     } catch {
@@ -286,9 +292,12 @@ export function openAiProvider(cfg: ProviderConfig): Provider {
     // Endpoints that show a model's reasoning do it under one of two names; neither is in the protocol itself.
     const reasoning = tidyReasoning(message.reasoning_content) ?? tidyReasoning(message.reasoning);
     const cutOff = choice?.finish_reason === 'length';
-    const content = contentText(message.content);
+    // A filter that stopped the reply is said as the Responses route says it: marked, and not continued.
+    const stopped = cutOff ? 'length' : choice?.finish_reason === 'content_filter' ? 'content_filter' : null;
+    // A refusal comes in a field of its own, with no content beside it: it is what the model said.
+    const content = contentText(message.content) || (typeof message.refusal === 'string' ? message.refusal : '');
     return withExtras({
-      text: cutOff ? `${content}${content === '' ? '' : '\n'}[this reply was cut off by the provider: length]` : content,
+      text: stopped !== null ? `${content}${content === '' ? '' : '\n'}${CUT_MARK} ${stopped}]` : content,
       toolCalls: cutOff ? [] : readCalls(message.tool_calls), ...(cutOff ? { cutOff, partialCalls: readCalls(message.tool_calls) } : {}),
     }, readUsage(parsed?.usage), reasoning);
   };
@@ -317,7 +326,14 @@ export interface ResponsesConfig {
   /** False where a summary of the reasoning must not be asked for. Default: asked for, and no longer once the provider refuses the field. */
   summaries?: boolean;
   fetch?: typeof fetch;
+  /**
+   * How long nothing may arrive: before the first byte, and between one piece of the stream and the
+   * next. Default: ten minutes. An answer that keeps arriving is not cut for being long: a model that
+   * reasons for a quarter of an hour and says so as it goes is at work, and asked again it would only begin again.
+   */
   timeoutMs?: number;
+  /** How long one request may take in all. Default: an hour. */
+  totalMs?: number;
   /** Told where each request stands as its answer arrives (brain/pulse.ts). Default: the pulse file the stem named. */
   pulse?: (pulse: Omit<Pulse, 'at'> | null) => void;
 }
@@ -413,7 +429,7 @@ export function readResponsesStream(stream: string, onTextDelta?: (delta: string
   let cutOff = false;
   if (last.type === 'response.incomplete') {
     const reason = (last.response?.incomplete_details as { reason?: unknown } | undefined)?.reason;
-    text += `${text === '' ? '' : '\n'}[this reply was cut off by the provider: ${String(reason ?? 'no reason given')}]`;
+    text += `${text === '' ? '' : '\n'}${CUT_MARK} ${String(reason ?? 'no reason given')}]`;
     cutOff = reason === 'max_output_tokens';
   }
   const calls = output.filter((item) => item.type === 'function_call');
@@ -437,6 +453,7 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
   const probe = cacheProbe();
   const send = cfg.fetch ?? fetch;
   const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const totalMs = cfg.totalMs ?? Math.max(DEFAULT_TOTAL_MS, timeoutMs);
   const token = async (rejected?: string): Promise<string> => {
     try {
       return await cfg.token(rejected);
@@ -460,10 +477,15 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
     if (tools.length > 0) body.tools = toResponsesTools(tools, cfg.namespace);
     // Without this the reasoning comes back with no summary at all. `auto` is the most detailed one the model has.
     if (summaries) body.reasoning = { summary: 'auto' };
-    const timeout = AbortSignal.timeout(timeoutMs);
-    const signal = options?.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
     const post = async (bearer: string): Promise<{ res: Response; text: string }> => {
       const asked = new Date().toISOString();
+      // The silence is measured anew from every piece that arrives; the whole has a limit of its own.
+      const quiet = new AbortController();
+      let silence: ReturnType<typeof setTimeout> | undefined;
+      const heard = (): void => { clearTimeout(silence); silence = setTimeout(() => quiet.abort(), timeoutMs); };
+      const whole = AbortSignal.timeout(totalMs);
+      const signal = AbortSignal.any([quiet.signal, whole, ...(options?.signal ? [options.signal] : [])]);
+      heard();
       try {
         // Cancelled while the token was fetched or renewed: the request is not made.
         if (options?.signal?.aborted) throw cancelled();
@@ -477,11 +499,15 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
           signal,
         });
         // The stream is read to its end; the reply is put together afterwards. On the way, the owner's terminal is told where it stands.
+        heard();
         if (!res.ok || res.body === null) return { res, text: await res.text() };
         const feed = follower(asked, tell);
         const decoder = new TextDecoder();
         let text = '';
         for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+          // A body that goes on arriving after the request was given up is not read to its end.
+          if (signal.aborted) throw new Error('the request was given up');
+          heard();
           options?.onFirstByte?.();
           const piece = decoder.decode(chunk, { stream: true });
           text += piece;
@@ -491,9 +517,11 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
       } catch (err) {
         if (err instanceof ProviderError) throw err;
         if (options?.signal?.aborted) throw cancelled();
-        if (signal.aborted) throw new ProviderError(`provider timed out after ${timeoutMs / 1000}s`, null);
+        if (quiet.signal.aborted) throw new ProviderError(`provider timed out after ${timeoutMs / 1000}s with nothing arriving`, null);
+        if (whole.aborted) throw new ProviderError(`provider timed out after ${totalMs / 1000}s, with its answer still arriving`, null);
         throw new ProviderError(`provider could not be reached: ${err instanceof Error ? err.message : String(err)}`, null);
       } finally {
+        clearTimeout(silence);
         tell(null);
       }
     };

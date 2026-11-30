@@ -533,3 +533,50 @@ test('while the answer arrives the pulse says where the request stands, and that
   await expect(responsesProvider({ baseUrl: () => 'https://api.test/v1', token: async () => 't', model: 'm', fetch: recorder([refused], []), pulse })([{ role: 'user', content: 'x' }], [])).rejects.toThrow();
   expect(said).toEqual(['asked', null]);
 });
+
+// --- how long a streamed request may take ---
+
+/** A stream that sends `pieces`, one every `everyMs`, and then either ends or goes silent for good. */
+function slowStream(pieces: string[], everyMs: number, then: 'end' | 'silence'): typeof fetch {
+  return (async (_url: unknown, init?: { signal?: AbortSignal }) => {
+    const encoder = new TextEncoder();
+    let at = 0;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (at === pieces.length) {
+          if (then === 'end') return controller.close();
+          // Nothing more, and no end either, until the request is given up.
+          await new Promise<void>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, everyMs));
+        controller.enqueue(encoder.encode(pieces[at++]!));
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  }) as unknown as typeof fetch;
+}
+
+const line = (event: unknown): string => `data: ${JSON.stringify(event)}\n\n`;
+const LONG_ANSWER = [
+  ...Array.from({ length: 8 }, (_, i) => line({ type: 'response.reasoning_summary_text.delta', delta: `thinking ${i}` })),
+  line({ type: 'response.completed', response: { output: [{ type: 'message', content: [{ type: 'output_text', text: 'at last' }] }] } }),
+];
+const quiet = { baseUrl: () => 'https://api.test/v1', token: async () => 't', model: 'm', pulse: () => {} };
+
+test('an answer that keeps arriving is not cut for taking longer than the silence it is allowed', async () => {
+  // Nine pieces 25 ms apart take over 200 ms; no gap between two of them is near the 120 ms allowed.
+  const reply = await responsesProvider({ ...quiet, fetch: slowStream(LONG_ANSWER, 25, 'end'), timeoutMs: 120 })([{ role: 'user', content: 'x' }], []);
+  expect(reply.text).toBe('at last');
+});
+
+test('a stream that goes silent is given up after that silence, and one that never ends after the limit on the whole', async () => {
+  const silent = responsesProvider({ ...quiet, fetch: slowStream(LONG_ANSWER.slice(0, 2), 5, 'silence'), timeoutMs: 60 })([{ role: 'user', content: 'x' }], []);
+  await expect(silent).rejects.toThrow(/timed out after 0\.06s with nothing arriving/);
+  const endless = responsesProvider({ ...quiet, fetch: slowStream(Array.from({ length: 200 }, () => line({ type: 'response.output_text.delta', delta: '.' })), 10, 'end'), timeoutMs: 100, totalMs: 150 })([{ role: 'user', content: 'x' }], []);
+  const err = await endless.catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(ProviderError);
+  expect((err as ProviderError).message).toMatch(/timed out after 0\.15s, with its answer still arriving/);
+  // Both pass by themselves: the retry rules treat them as any request that got no answer.
+  expect(failureKind(err)).toBe('passing');
+});

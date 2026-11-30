@@ -6,7 +6,7 @@ import { requestFrom } from './frame';
 import { DEFAULT_BUDGET } from './memory';
 import type { ChatMessage } from './provider';
 import { EPISODE_KIND } from './remembered';
-import { QUIET_REPLY, ROUND_LIMIT_REPLY } from './quiet';
+import { QUIET_REPLY, ROUND_LIMIT_REPLY, unfinished } from './quiet';
 import type { SleepDeps, Slept } from './sleep';
 
 // A memory that only looks back gives its agent nothing to do. Forming a memory answers "what
@@ -305,7 +305,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false)
     }
     if (d.signal?.aborted) return 'woken';
     usage = reply.usage;
-    const looked = reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseLook(reply.text);
+    const looked = unfinished(reply) ?? (reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseLook(reply.text));
     if (!('problem' in looked)) {
       // Everything set down is kept; only what it already holds, word for word, is not set down twice.
       const said = new Set(held.intentions.map((i) => i.text));
@@ -647,7 +647,14 @@ export async function settle(d: SleepDeps, events: JournalEvent[], now = Date.no
   // With a past to ask, `events` need be only the end of the journal, from the latest thing said on: what is known is asked, and the request is made by the database.
   const held = d.asked !== undefined ? d.asked.known() : known(events);
   const budget = (d.budgetChars ?? DEFAULT_BUDGET) - JSON.stringify(d.specs).length;
-  let messages: ChatMessage[] = requestFrom(d.asked, events, d.system(), budget, undefined, { ask: settleQuestion(cutShort(events)), ...(d.tailChars === undefined ? {} : { tailChars: d.tailChars }) });
+  let shown: number | null | undefined;
+  let messages: ChatMessage[] = requestFrom(d.asked, events, d.system(), budget, undefined, { ask: settleQuestion(cutShort(events)), ...(d.tailChars === undefined ? {} : { tailChars: d.tailChars }), shownFrom: (from) => { shown = from; } });
+  if (shown === null) {
+    // Nothing of the conversation fits beside the question: asked what the turn leaves behind, the model would answer
+    // of a turn it is not shown. Nothing is asked; the record says it was not settled, and what it left is in the journal.
+    put(d, { type: 'note', kind: SETTLE_KIND, data: { next: 0, waiting: 0, closed: 0, failed: true } });
+    return 'reflected';
+  }
   let usage: Usage | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {
     let reply;
@@ -659,7 +666,7 @@ export async function settle(d: SleepDeps, events: JournalEvent[], now = Date.no
     }
     if (d.signal?.aborted) return 'woken';
     usage = reply.usage;
-    const left = reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseSettle(reply.text);
+    const left = unfinished(reply) ?? (reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseSettle(reply.text));
     if (!('problem' in left)) {
       const open = (mark: string | undefined): Intention | undefined => (mark === undefined ? undefined : held.intentions.find((i) => i.mark === mark && !i.waits));
       const said = new Set(held.intentions.map((i) => i.text));

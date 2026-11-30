@@ -1,4 +1,5 @@
 import type { ChatMessage, Provider, Reply } from './provider';
+import { cutReason } from './quiet';
 type Usage = NonNullable<Reply['usage']>;
 import { words } from './recall';
 
@@ -105,7 +106,8 @@ export async function judge(provider: Provider, what: string, items: Asked[], si
   if (doubtful.length === 0) return { verdicts: all, asked: 0 };
   try {
     const reply = await provider(judgeRequest(what, doubtful.map(({ item }) => item)), [], signal && { signal });
-    if (reply.toolCalls.length > 0) return { verdicts: all, asked: doubtful.length };
+    // Half an answer decides nothing: a list of verdicts cut off would judge the first items and leave the rest new by default, as if it had looked.
+    if (reply.toolCalls.length > 0 || cutReason(reply) !== null) return { verdicts: all, asked: doubtful.length, ...(reply.usage ? { usage: reply.usage } : {}) };
     verdicts(reply.text, doubtful.map(({ item }) => item)).forEach((verdict, i) => { all[doubtful[i]!.at] = verdict; });
     return { verdicts: all, asked: doubtful.length, ...(reply.usage ? { usage: reply.usage } : {}) };
   } catch {

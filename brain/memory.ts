@@ -10,6 +10,7 @@ import { DEFAULT_IMAGES, IMAGES_PER_MESSAGE, imageChars, splitMarkers, type Imag
 import type { ChatMessage, WireToolCall } from './provider';
 import { clip } from '../body/text';
 import { arrivals, replyIsCurrent } from './shown';
+import { CUT_MARK } from './quiet';
 import { remindedNote } from './reminded';
 
 // How the stem's events read is in brain/stemnote.ts; it is given out from here as well, where it always was.
@@ -146,14 +147,27 @@ const STEP = 0.2;
  * only while the start is the same. So the amount dropped, measured from the start of the whole
  * conversation, is always a multiple of one step: the cut stays where it is while the journal
  * grows by up to a step, then jumps.
+ *
+ * With `asked`, the last message is a question put after everything in the journal (`View.ask`):
+ * it is no part of the conversation, and is kept whole whatever is cut. What it asks about is the
+ * conversation before it, so the newest thing said there is what is kept from the cut, not the
+ * question: a question left standing alone would be answered about nothing.
+ *
+ * `from` is where what is returned begins among `messages`, as far as it is shown without a gap
+ * to its end, or null when nothing of them is shown; `cut` whether anything that could have been
+ * sent was left out to make it fit.
  */
-function fit(messages: ChatMessage[], budgetChars: number): ChatMessage[] {
-  if (messages.length === 0) return [{ role: 'user', content: NOTHING }];
+function fit(messages: ChatMessage[], budgetChars: number, asked = false): { messages: ChatMessage[]; from: number | null; cut: boolean } {
+  if (messages.length === 0) return { messages: [{ role: 'user', content: NOTHING }], from: null, cut: false };
+  const question = asked ? [messages.at(-1)!] : [];
+  if (asked) messages = messages.slice(0, -1);
+  const closing = question.reduce((sum, m) => sum + size(m), 0);
+  if (messages.length === 0) return { messages: question, from: null, cut: false };
   // The newest thing said to the agent is what the request is for. When it alone is too large for
   // what is left beside the exchange after it, its middle goes, not all of it.
   const newest = messages.findLastIndex((m) => m.role === 'user');
   if (newest !== -1) {
-    const room = budgetChars - messages.slice(newest + 1).reduce((sum, m) => sum + size(m), 0);
+    const room = budgetChars - closing - messages.slice(newest + 1).reduce((sum, m) => sum + size(m), 0);
     const m = messages[newest]!;
     // Only its text can be cut; its images count in full.
     const text = room - (m.images ?? []).reduce((sum, image) => sum + imageChars(image), 0);
@@ -161,7 +175,8 @@ function fit(messages: ChatMessage[], budgetChars: number): ChatMessage[] {
   }
   // What stands before the first user message can never be sent, so it is not counted as something to make room for.
   let start = Math.max(0, messages.findIndex((m) => m.role === 'user'));
-  const total = messages.slice(start).reduce((sum, m) => sum + size(m), 0);
+  const begins = start;
+  const total = closing + messages.slice(start).reduce((sum, m) => sum + size(m), 0);
   const step = Math.max(1, Math.floor(budgetChars * STEP));
   const toDrop = total > budgetChars ? Math.ceil((total - budgetChars) / step) * step : 0;
   let dropped = 0;
@@ -172,8 +187,11 @@ function fit(messages: ChatMessage[], budgetChars: number): ChatMessage[] {
   // A whole step may reach past the newest stimulus when that one is most of the request; the cut stops at it.
   while (start < messages.length && dropped < toDrop && start !== newest) drop();
   while (start < messages.length && messages[start]!.role !== 'user') drop();
-  if (start < messages.length && total - dropped <= budgetChars) return messages.slice(start);
-  return newest === -1 ? [{ role: 'user', content: TOO_LARGE }] : latestSteps(messages[newest]!, messages.slice(newest + 1), budgetChars);
+  if (start < messages.length && total - dropped <= budgetChars) return { messages: [...messages.slice(start), ...question], from: start, cut: start > begins };
+  if (newest === -1) return { messages: [{ role: 'user', content: TOO_LARGE }, ...question], from: null, cut: true };
+  const latest = latestSteps(messages[newest]!, messages.slice(newest + 1), budgetChars - closing);
+  // The thing said stands first, but steps after it are missing: what is shown without a gap begins at the first step kept.
+  return { messages: [...latest.messages, ...question], from: latest.from === null ? null : newest + 1 + latest.from, cut: true };
 }
 
 /**
@@ -184,8 +202,8 @@ function fit(messages: ChatMessage[], budgetChars: number): ChatMessage[] {
  * A step is a reply with the results of its calls, and is kept or dropped whole. The steps leave
  * from the first in whole steps of the room, as the front of a request does in `fit`.
  */
-function latestSteps(asked: ChatMessage, after: ChatMessage[], budgetChars: number): ChatMessage[] {
-  const tooLarge: ChatMessage[] = [{ role: 'user', content: TOO_LARGE }];
+function latestSteps(asked: ChatMessage, after: ChatMessage[], budgetChars: number): { messages: ChatMessage[]; from: number | null } {
+  const tooLarge = { messages: [{ role: 'user', content: TOO_LARGE }] as ChatMessage[], from: null };
   // The stimulus may be large too: it gets half the room at most, and the steps the rest.
   const half = Math.floor(budgetChars / 2);
   const images = (asked.images ?? []).reduce((sum, image) => sum + imageChars(image), 0);
@@ -204,7 +222,7 @@ function latestSteps(asked: ChatMessage, after: ChatMessage[], budgetChars: numb
     at += 1;
   }
   if (at >= after.length || whole - gone > room) return tooLarge;
-  return [said, { role: 'user', content: EARLIER_STEPS(steps) }, ...after.slice(at)];
+  return { messages: [said, { role: 'user', content: EARLIER_STEPS(steps) }, ...after.slice(at)], from: at };
 }
 
 /**
@@ -243,6 +261,15 @@ export interface View extends Sizes {
    * (brain/sleep.ts).
    */
   ask?: string;
+  /**
+   * Told where the part of the request shown as it happened begins, as far as it runs without a
+   * gap to its end: the place, in the whole conversation as it stands, of the event its first
+   * message was made from, or null when nothing is shown so (it did not fit at all); and whether
+   * anything was left out to make it fit.
+   * Whoever asks about a stretch learns by it whether the stretch is in front of the model from
+   * its first event, before anything is made of the answer.
+   */
+  shownFrom?: (place: number | null, cut: boolean) => void;
 }
 
 /** Characters of the newest conversation in which a tool's output is shown whole. About 12 thousand tokens. */
@@ -357,7 +384,7 @@ export function assemble(frame: Frame, system: string, budgetChars = DEFAULT_BUD
   const { ask } = view;
   const { events, accepted } = frame;
   const last = events.at(-1);
-  const continuation = last?.type === 'assistant' && reply(last).text.includes('[this reply was cut off by the provider:');
+  const continuation = last?.type === 'assistant' && reply(last).text.includes(CUT_MARK);
   const out: ChatMessage[] = [];
   // For each message, the position in `events` of the event it was made from: what brain/logbook.ts cuts by.
   const origin: number[] = [];
@@ -420,8 +447,21 @@ export function assemble(frame: Frame, system: string, budgetChars = DEFAULT_BUD
       if (continuation && i === events.length - 1) {
         // A truncated call cannot be executed. Omit it entirely: neither protocol can replay
         // it without a fabricated result. The visible fragment is enough to continue.
-        if (content !== null) out.push({ role: 'assistant', content });
-        origin.push(i);
+        if (content !== null) {
+          out.push({ role: 'assistant', content });
+          origin.push(at);
+        }
+        continue;
+      }
+      if (text.includes(CUT_MARK) && results.size === 0 && started.size === 0) {
+        // The same half call further back: the reply was cut inside it and nothing of it ever ran. Shown as a
+        // call, it would stand with made-up arguments and a line saying it is safe to call again. Only the words
+        // are shown. Each still takes its number, so that the calls after it go out under the names they always had.
+        for (const call of calls) wireId((typeof call === 'object' && call !== null ? call as { id?: unknown } : {}).id);
+        if (content !== null) {
+          out.push({ role: 'assistant', content });
+          origin.push(at);
+        }
         continue;
       }
       const answered: ChatMessage[] = [];
@@ -477,8 +517,15 @@ export function assemble(frame: Frame, system: string, budgetChars = DEFAULT_BUD
   // The logbook reads places in the whole conversation; here they were counted from the first event at hand.
   const { head, seam, start } = logbook(frame.head, out, origin.map((at) => at + frame.first), room, view);
   const taken = head.reduce((sum, m) => sum + size(m), 0);
-  const fitted = fit(seam === null ? out : [seam, ...out.slice(start)], room - taken);
-  return [{ role: 'system', content: prompt }, ...head, ...fitted];
+  const fitted = fit(seam === null ? out : [seam, ...out.slice(start)], room - taken, ask !== undefined);
+  if (view.shownFrom !== undefined) {
+    // Among `out`: the seam stands for no event, and what follows it is the first that is shown.
+    const first = fitted.from === null ? null : seam === null ? fitted.from : start + Math.max(0, fitted.from - 1);
+    const at = first === null ? undefined : origin[first];
+    // The question itself is made from no event: a request that shows nothing else shows nothing of the conversation.
+    view.shownFrom(at === undefined || at >= events.length ? null : at + frame.first, fitted.cut);
+  }
+  return [{ role: 'system', content: prompt }, ...head, ...fitted.messages];
 }
 
 /** True when the last thing in the conversation is not the agent's own finished reply, nor its owner stopping the turn. */
