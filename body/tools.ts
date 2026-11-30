@@ -374,7 +374,9 @@ const send: Tool = {
     }
     if (hops > MAX_HOPS) throw new Error(`this exchange has reached ${MAX_HOPS} replies; ask your owner before going on`);
 
-    const envelope: Envelope = { v: ENVELOPE_VERSION, id: randomUUID(), from: ctx.id, to, replyTo, ts: new Date().toISOString(), hops, text };
+    // The peer's own id when the owner wrote it down, else the name it is known by here: the receiver
+    // takes what lies in its inbox either way, and is shown this as what it was called.
+    const envelope: Envelope = { v: ENVELOPE_VERSION, id: randomUUID(), from: ctx.id, to: peers[to]?.id ?? to, replyTo, ts: new Date().toISOString(), hops, text };
     // Refuse here what the receiver would refuse, so the sender hears about it.
     parseEnvelope(JSON.stringify(envelope));
     deliver(target, envelope);

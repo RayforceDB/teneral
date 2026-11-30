@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** Bump only with a parser that still accepts every older version. */
@@ -7,6 +7,11 @@ export const ENVELOPE_VERSION = 1;
 /** Replies in one exchange before a sender must stop and ask its owner. */
 export const MAX_HOPS = 4;
 export const MAX_TEXT = 20_000;
+/** The most bytes a file in an inbox may be and still be read: the text at four bytes a character, each perhaps escaped, and room for the rest. */
+export const MAX_FILE_BYTES = MAX_TEXT * 12 + 4096;
+/** An id becomes part of a file name, and a time is a few dozen characters: neither is a place for a megabyte. */
+const MAX_ID = 128;
+const MAX_TS = 64;
 
 export interface Envelope {
   v: number;
@@ -38,6 +43,7 @@ export function parseEnvelope(raw: string): Envelope {
   const e = data as Record<string, unknown>;
   if (e.v !== ENVELOPE_VERSION) throw new Error(`unsupported version: ${String(e.v)}`);
   if (typeof e.id !== 'string' || !ID.test(e.id)) throw new Error('id must be letters, digits and dashes');
+  if (e.id.length > MAX_ID) throw new Error(`id is longer than ${MAX_ID} characters`);
   for (const key of ['from', 'to']) {
     const name = e[key];
     if (typeof name !== 'string' || !NAME.test(name)) {
@@ -45,9 +51,10 @@ export function parseEnvelope(raw: string): Envelope {
     }
   }
   if (typeof e.ts !== 'string' || e.ts === '') throw new Error('missing ts');
+  if (e.ts.length > MAX_TS) throw new Error(`ts is longer than ${MAX_TS} characters`);
   if (typeof e.text !== 'string') throw new Error('missing text');
   if (e.text.length > MAX_TEXT) throw new Error(`text is longer than ${MAX_TEXT} characters`);
-  if (e.replyTo !== null && (typeof e.replyTo !== 'string' || !ID.test(e.replyTo))) throw new Error('replyTo must be an id or null');
+  if (e.replyTo !== null && (typeof e.replyTo !== 'string' || !ID.test(e.replyTo) || e.replyTo.length > MAX_ID)) throw new Error('replyTo must be an id or null');
   if (typeof e.hops !== 'number' || !Number.isInteger(e.hops) || e.hops < 0) throw new Error('hops must be a non-negative integer');
   return {
     v: ENVELOPE_VERSION, id: e.id, from: e.from as string, to: e.to as string,
@@ -80,6 +87,9 @@ export function collect(inbox: string): Arrival[] {
     .sort()
     .map((file) => {
       try {
+        // Asked before the file is read: anyone may leave a file here, and one of a gigabyte is not to be held in memory to be refused.
+        const size = statSync(join(inbox, file)).size;
+        if (size > MAX_FILE_BYTES) throw new Error(`the file is ${size} bytes, more than the ${MAX_FILE_BYTES} an envelope can be`);
         return { file, envelope: parseEnvelope(readFileSync(join(inbox, file), 'utf8')), reason: null };
       } catch (err) {
         return { file, envelope: null, reason: err instanceof Error ? err.message : String(err) };

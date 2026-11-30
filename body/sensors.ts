@@ -125,12 +125,11 @@ export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: st
         archive(dir, arrival.file, 'rejected');
         return;
       }
-      if (e.to !== id) {
-        console.error(`[inbox] set aside ${arrival.file}: addressed to ${e.to}, not ${id}`);
-        archive(dir, arrival.file, 'rejected');
-        return;
-      }
-      const reply = e.replyTo === null ? '' : `, in reply to ${e.replyTo}`;
+      // What lies in this directory was put there for this individual: `to` is what the sender called it,
+      // a peer's name for it or anything a script wrote, never its id, which no sender is told. So it
+      // decides nothing, and is shown when it is not the id, as the sender's word like `from`.
+      const addressed = e.to === id ? '' : `, addressed to ${e.to}`;
+      const reply = `${addressed}${e.replyTo === null ? '' : `, in reply to ${e.replyTo}`}`;
       // The name is display metadata, never sender authentication. A legacy peer named exactly
       // like the id remains supported; an unmapped sender is visibly unknown. Preserve the raw id
       // because replyTo is checked against the archived envelope, not against this label.

@@ -521,3 +521,12 @@ test('the bash tool hands its signal on; the tools that are over in a moment tak
   expect(await running).toMatch(/^interrupted by your owner and killed/);
   expect(await tool('write').run({ path: 'a.txt', content: 'x' }, ctx, controller.signal)).toBe('wrote 1 characters to a.txt');
 });
+
+test('send addresses a peer by the id its owner wrote down, and by its name when there is none', async () => {
+  const ctx = context('/tmp');
+  const peerInbox = join(mkdtempSync(join(tmpdir(), 'teneral-peer-')), 'inbox');
+  writeFileSync(ctx.peers, JSON.stringify({ bob: { inbox: peerInbox, id: 'bob-7' }, carol: peerInbox }));
+  await tool('send').run({ to: 'bob', text: 'one' }, ctx);
+  await tool('send').run({ to: 'carol', text: 'two' }, ctx);
+  expect(collect(peerInbox).map((a) => a.envelope!.to).sort()).toEqual(['bob-7', 'carol']);
+});
