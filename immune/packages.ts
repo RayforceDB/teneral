@@ -61,6 +61,10 @@ export function packagesProblem(packages: Packages): { problem: string | null; c
       return bad(`${PACKAGES_LOCK}: package ${name} has no hash of its archive. Only packages from the registry can be taken, not one from a path, a git repository or an address`);
     }
   }
+  // A lock that names nothing installs nothing, and the manifest's packages would be missing when the body asks for them.
+  if (names.length === 0 && declared.length > 0) {
+    return bad(`${PACKAGES_FILE} declares ${declared.join(', ')} and ${PACKAGES_LOCK} holds no package: the lock does not match the manifest. Run \`bun install\` in body/ and commit the lock it writes`);
+  }
   return { problem: null, count: names.length };
 }
 
@@ -105,7 +109,11 @@ export const install: Installer = async (dir, o) => {
   }
 };
 
-export type ProvidedPackages = { dir: string | null; problem?: undefined } | { problem: string; interrupted?: boolean };
+/** `unreachable`: the install failed for want of the registry, which says nothing of the two files. */
+export type ProvidedPackages = { dir: string | null; problem?: undefined } | { problem: string; interrupted?: boolean; unreachable?: boolean };
+
+/** What bun says when an install failed because the registry did not answer, as distinct from a lock it will not take. */
+const UNREACHABLE = /ConnectionRefused|ConnectionClosed|ConnectionReset|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|FailedToOpenSocket|DNS|getaddrinfo|Timeout|timed out|socket hang up|\b(?:GET|fetch(?:ing)?)\b[^\n]* (?:failed|5\d\d)\b|\b50[234]\b/i;
 
 /**
  * Makes the packages of one commit available and returns the directory that holds them, null when
@@ -131,8 +139,13 @@ export async function providePackages(
     if (o.signal?.aborted) return { problem: 'the install was stopped before it finished', interrupted: true };
     if (ran.code !== 0) {
       // The reason goes last: a gate's output is kept from its end.
-      return { problem: `${ran.output.trimEnd()}\nthe packages of ${PACKAGES_FILE} could not be installed from ${PACKAGES_LOCK} (bun install --frozen-lockfile, ${ran.code === null ? 'killed' : `exit ${ran.code}`}). `
-        + 'The lock must match the manifest, and the registry must be reachable' };
+      // Killed is the time limit: a registry that answers too slowly, as far as anyone can tell from here.
+      const unreachable = ran.code === null || UNREACHABLE.test(ran.output);
+      return {
+        problem: `${ran.output.trimEnd()}\nthe packages of ${PACKAGES_FILE} could not be installed from ${PACKAGES_LOCK} (bun install --frozen-lockfile, ${ran.code === null ? 'killed' : `exit ${ran.code}`}). `
+          + 'The lock must match the manifest, and the registry must be reachable',
+        ...(unreachable ? { unreachable: true } : {}),
+      };
     }
     if (!existsSync(join(tmp, 'node_modules'))) mkdirSync(join(tmp, 'node_modules'));
     rmSync(join(tmp, '.cache'), { recursive: true, force: true });

@@ -67,6 +67,17 @@ async function declared(version: string): Promise<Packages & { lock: string }> {
 
 const EMPTY = JSON.stringify({ name: 'body', private: true, type: 'module', dependencies: {} });
 
+test('a manifest that declares packages with a lock that holds none is refused: nothing would be installed, and the body would ask for them', async () => {
+  const empty = { manifest: JSON.stringify({ dependencies: { 'left-pad': '1.3.0' }, devDependencies: { other: '1.0.0' } }), lock: '{\n  "lockfileVersion": 1,\n  "packages": {}\n}\n' };
+  expect(packagesProblem(empty).problem).toContain(`${PACKAGES_FILE} declares left-pad, other and ${PACKAGES_LOCK} holds no package`);
+  let installs = 0;
+  const provided = await providePackages(dir('none'), empty, { install: async () => { installs += 1; return { code: 0, output: '' }; } });
+  expect(provided.problem).toContain('the lock does not match the manifest');
+  expect(installs).toBe(0);
+  // With nothing declared, a lock that holds nothing is whole.
+  expect(await providePackages(dir('none'), { manifest: EMPTY, lock: '{\n  "lockfileVersion": 1,\n  "packages": {}\n}\n' })).toEqual({ dir: null });
+});
+
 test('a manifest that takes nothing needs no lock and no install; one that cannot be read, or has no lock, is said so', () => {
   expect(packagesProblem({ manifest: EMPTY, lock: null })).toEqual({ problem: null, count: 0 });
   expect(packagesProblem({ manifest: '{ nope', lock: null }).problem).toContain(`${PACKAGES_FILE} is not JSON`);
@@ -137,7 +148,11 @@ test('a lock that does not match its manifest, an archive that is not what the l
   process.env.BUN_CONFIG_REGISTRY = 'http://127.0.0.1:9';
   try {
     const away = { manifest: packages.manifest, lock: packages.lock.replaceAll(url, 'http://127.0.0.1:9') };
-    expect((await providePackages(root, away, { timeoutMs: 20_000 })).problem).toContain('the registry must be reachable');
+    const gone = await providePackages(root, away, { timeoutMs: 20_000 });
+    expect(gone.problem).toContain('the registry must be reachable');
+    // Said apart from a lock that is wrong: this says nothing of the two files, and is not held against the commit.
+    expect(gone).toMatchObject({ unreachable: true });
+    expect(stale).not.toHaveProperty('unreachable');
   } finally { process.env.BUN_CONFIG_REGISTRY = before; }
   // Nothing half made is left for a later run to take as whole.
   expect(existsSync(packagesCache(root)) ? readdirSync(packagesCache(root)) : []).toEqual([]);
