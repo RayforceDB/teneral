@@ -1,6 +1,6 @@
 import { appendEvent, type JournalEvent } from '../brain/journal';
 import { INTENTION_KIND, known, type Fact, type IntentionData } from '../brain/known';
-import { fromOwner, standing } from '../brain/owned';
+import { WHO_SPEAKS, ownWords, standing, standsIn } from '../brain/owned';
 import { tieWord, type Community } from './community';
 
 // Who the agent shares its chats with. A member of a chat knows who the others are: their names,
@@ -278,11 +278,16 @@ export function contacts(events: JournalEvent[]): Map<string, Contact> {
 
 /** The owner's message that holds `words`, spaces and case aside; null when none does. A circle is the owner's to give, and is recorded only in the words it was given with. */
 export function ownerSays(events: JournalEvent[], words: string): JournalEvent | null {
-  const flat = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
-  const wanted = flat(words);
-  if (wanted.length < 2) return null;
-  return events.findLast((e) => e.type === 'stimulus' && fromOwner(e.source) && flat(e.text).includes(wanted)) ?? null;
+  // Only what the owner wrote themselves, as words of their own: what others said beside it in a chat is not theirs (brain/owned.ts).
+  return events.findLast((e) => e.type === 'stimulus' && standsIn(ownWords(e), words)) ?? null;
 }
+
+/**
+ * A name as it is shown beside what the agent knows of its bearer. Anyone chooses their own name,
+ * and what stands in brackets after it here is the agent's knowledge and its owner's word: so a
+ * name is shown on one line and with no brackets of its own, which could be read as that.
+ */
+export const shownName = (name: string): string => name.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').replace(/[()[\]{}]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'someone';
 
 /** The most facts shown of one participant, and the most characters of each. */
 const FACTS_EACH = 4;
@@ -331,11 +336,11 @@ export function whoLines(events: JournalEvent[], speakers: Participant[], fresh:
     const count = seen.heard === 0 ? '' : `; heard ${seen.heard} ${seen.heard === 1 ? 'time' : 'times'} since ${seen.first!.slice(0, 10)}, answered ${seen.answered}`
       + (stand === null ? '' : `; tie ${stand.tie} of 100 (${tieWord(stand.tie)}), importance ${stand.importance} of 100`);
     const traits = Object.entries(c?.traits ?? {}).map(([name, value]) => `${name}: ${value}`).join('; ');
-    const maybe = (c?.maybe ?? []).map((key) => `${everyone.find((other) => keyOf(other) === key)?.name ?? ''} (${key})`.trim());
+    const maybe = (c?.maybe ?? []).map((key) => `${shownName(everyone.find((other) => keyOf(other) === key)?.name ?? '')} (${key})`.trim());
     const what = [maybe.length === 0 ? '' : `may be the same one as ${maybe.join(' or ')}, as you suppose: your owner has not said, so nothing of one is the other's yet`, traits, ...of.map(({ fact: f, unsure }) => `${f.mark} [${f.source}]${unsure ? ` [about someone called ${f.about}; others bear that name, so this may not be them]` : ''} ${f.text.replace(/\s+/g, ' ').slice(0, FACT_CHARS)}`)].filter((part) => part !== '').join(' · ');
-    return `- ${p.name} (${keyOf(p)}, ${kind}${circle}${count}): ${what !== '' ? what : first ? 'you have not met them before' : 'you have set nothing down about them yet'}`;
+    return `- ${shownName(p.name)} (${keyOf(p)}, ${kind}${circle}${count}): ${what !== '' ? what : first ? 'you have not met them before' : 'you have set nothing down about them yet'}`;
   });
-  return 'Who is speaking, and what you know of each:\n' + rows.join('\n')
+  return `${WHO_SPEAKS}\n` + rows.join('\n')
     + '\nWhen one of them says who they are, what they work on or answer for, or how they want to be dealt with, set it down: a lasting characteristic with `contact`, anything else with `know`, naming them with who they are, as above: Name (service:id). It is here the next time they speak. '
     + 'When you come to think one of them is the same person as an account you know elsewhere, do not treat them as one: `contact` with `same_as` and no words sets down what you suppose and the question for your owner. A circle is your owner\'s to give; how far you go with someone follows the circle they are in, and with someone in none you are helpful and say nothing of your owner\'s affairs.';
 }
@@ -359,7 +364,7 @@ export function enter(journal: string, gen: string, events: JournalEvent[], serv
   appendEvent(journal, gen, { type: 'note', kind: PLACE_KIND, data: { service, id: place.id, name: place.name, members: members?.length ?? null } });
   if (members === null || members.length === 0) return `This is the first you hear from ${place.name}.`;
   meet(journal, gen, events, members.map((m) => ({ ...m, met: place.name })));
-  const named = members.slice(0, ROSTER_SHOWN).map((m) => `${m.name} (${keyOf(m)}${m.bot === true ? ', a bot' : ''})`).join(', ');
+  const named = members.slice(0, ROSTER_SHOWN).map((m) => `${shownName(m.name)} (${keyOf(m)}${m.bot === true ? ', a bot' : ''})`).join(', ');
   const roster = `This is the first you hear from ${place.name}. There with you: ${named}${members.length > ROSTER_SHOWN ? `, and ${members.length - ROSTER_SHOWN} more` : ''}.`;
 
   const held = contacts(events);
@@ -377,7 +382,7 @@ export function enter(journal: string, gen: string, events: JournalEvent[], serv
     if (m.bot !== true) supposed.push(m);
   }
   if (supposed.length + unknown.length === 0) return roster;
-  const names = (list: Participant[]): string => list.slice(0, ROSTER_SHOWN).map((m) => m.name).join(', ') + (list.length > ROSTER_SHOWN ? ` and ${list.length - ROSTER_SHOWN} more` : '');
+  const names = (list: Participant[]): string => list.slice(0, ROSTER_SHOWN).map((m) => shownName(m.name)).join(', ') + (list.length > ROSTER_SHOWN ? ` and ${list.length - ROSTER_SHOWN} more` : '');
   const ask = `Who are the people I met in ${place.name} on ${service}, to you? `
     + (supposed.length > 0 ? `I suppose ${names(supposed)} ${supposed.length === 1 ? 'is' : 'are'} ${likely}, as most of those there you placed are. ` : '')
     + (unknown.length > 0 ? `I have nothing to go on for ${names(unknown)}.` : '');

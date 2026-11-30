@@ -1,5 +1,5 @@
 import type { JournalEvent } from './journal';
-import { fromOwner } from './owned';
+import { fromOwner, ownWords } from './owned';
 import { MEMORY_MARK } from './logbook';
 import { shown, sinceLines, type Found, type Past } from './past';
 import type { Provider } from './provider';
@@ -49,14 +49,9 @@ export const QUESTION_MAX = 2000;
 export function saidIn(stimulus: { source: string; text: string }): string {
   if (stimulus.source !== 'birth' && !fromOwner(stimulus.source)) return '';
   if (stimulus.source === 'terminal' || stimulus.source === 'birth') return stimulus.text;
-  for (const line of stimulus.text.split('\n').reverse()) {
-    if (!line.startsWith('{')) continue;
-    try {
-      const content = (JSON.parse(line) as { content?: unknown } | null)?.content;
-      if (typeof content === 'string') return content;
-    } catch { /* a line that only looks like one: the next */ }
-  }
-  return stimulus.text;
+  // What the owner wrote and nothing that came along with it: the earlier talk of others is no question of theirs.
+  const said = ownWords(stimulus).join('\n');
+  return said === '' ? stimulus.text : said;
 }
 /** A memory answers only if it shares at least this many of the question's words. */
 const TERMS_MIN = 2;

@@ -29,6 +29,56 @@ import type { EventBody, JournalEvent } from './journal';
 export const OWNER_PREFIX = 'owner:';
 export const fromOwner = (source: unknown): boolean => source === 'terminal' || (typeof source === 'string' && source.startsWith(OWNER_PREFIX) && source.length > OWNER_PREFIX.length);
 
+/** The line after which a chat stimulus holds what others said earlier, as context (body/chat.ts). A line of a message is JSON and cannot be this one. */
+export const EARLIER_TALK = 'Earlier subscribed-stream traffic; it did not wake the agent.';
+/** The line that begins what the agent knows of those who spoke (body/participants.ts). */
+export const WHO_SPEAKS = 'Who is speaking, and what you know of each:';
+/** How a board words a message it notifies of: `<name> in <place>: <text>`. The name and the place are not what was said. */
+const BOARD_HEAD = /^\S{1,40} in \S{1,80}: /;
+
+/**
+ * The owner's own words in a stimulus that is theirs: nothing for one that is not. A line typed in
+ * the terminal is all theirs. What a chat sensor journals for a message of theirs holds more than
+ * they said: the sensor's own sentences, the names of a channel and a topic, what others said
+ * earlier in the channels, who is there, what the agent knows of each. None of that is the
+ * owner's word, and some of it anyone may write. A message is one line of JSON there, with what
+ * its sender wrote in `content` (or `text`), and the owner's lines are those before the earlier
+ * talk begins; so those fields of those lines are their words and nothing else is. The record of a
+ * pairing is the body's own sentence and holds no word of the owner's. A sensor that writes no
+ * such lines has made sure of the whole text.
+ */
+export function ownWords(stimulus: { source?: unknown; text?: unknown }): string[] {
+  if (!fromOwner(stimulus.source) || typeof stimulus.text !== 'string') return [];
+  if (stimulus.source === 'terminal') return [stimulus.text];
+  if (stimulus.source === `${OWNER_PREFIX}pairing`) return [];
+  const said: string[] = [];
+  let lines = 0;
+  for (const line of stimulus.text.split('\n')) {
+    if (line.startsWith(EARLIER_TALK) || line === WHO_SPEAKS) break;
+    if (!line.startsWith('{')) continue;
+    lines += 1;
+    try {
+      const row = JSON.parse(line) as { content?: unknown; text?: unknown } | null;
+      if (typeof row?.content === 'string') said.push(row.content);
+      else if (typeof row?.text === 'string') said.push(row.text.replace(BOARD_HEAD, ''));
+    } catch { /* a line that only looks like one says nothing */ }
+  }
+  return lines === 0 && !stimulus.text.includes(EARLIER_TALK) && !stimulus.text.includes(WHO_SPEAKS) ? [stimulus.text] : said;
+}
+
+/**
+ * Whether `words` stand in what the owner said (`ownWords`), spaces and case aside, as words of
+ * their own: `ok` does not stand in `token`, nor `yes` in `eyes`. Two characters at least.
+ */
+export function standsIn(said: readonly string[], words: string): boolean {
+  const flat = (value: string): string => value.toLowerCase().replace(/\s+/g, ' ').trim();
+  const wanted = flat(words);
+  if (wanted.length < 2) return false;
+  const edge = '[\\p{L}\\p{N}_]';
+  const whole = new RegExp(`(?<!${edge})${wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!${edge})`, 'u');
+  return said.some((one) => whole.test(flat(one)));
+}
+
 export const PIN_KIND = 'memory.pin.v1';
 export const UNPIN_KIND = 'memory.unpin.v1';
 export const WITHDRAW_KIND = 'memory.withdraw.v1';
