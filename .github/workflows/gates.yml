@@ -25,14 +25,11 @@ jobs:
       # The tests make commits in repositories of their own.
       - run: git config --global user.name ci && git config --global user.email ci@localhost
       - run: bun install --frozen-lockfile
-      - name: types
-        run: bun x tsc --noEmit
-      - name: the tests of the stem, the immune gates, the species and the keeper
-        run: bun test test/stem test/immune test/species test/keeper
-      - name: the tests of the body, the brain and the heart
-        run: bun test test/body test/brain test/heart
-      # Once more as the stem itself runs them on a candidate, in a fresh checkout with a bare
-      # environment, ending with the smoke run: the body is started against a stand-in for the model.
+      # Everything is run once, the way the stem itself runs it on a candidate: in a fresh checkout with a
+      # bare environment, the type check, the tests of everything outside the body, the agent's own tests
+      # with its organs there, a start of its stem, and last the smoke run, in which the body is started
+      # against a stand-in for the model. They were run a second time before that, directly, which showed
+      # nothing this does not and took as long again.
       # What the seed pins, fetched into the cache and kept only with the pinned hash, as an install does when it starts.
       - name: the pinned archives
         run: bun immune/organs.ts fetch

@@ -577,7 +577,7 @@ Both lie in `.teneral/auth/`, readable only by your user.
 
 ### CI
 
-`.github/workflows/gates.yml` runs on every pull request, on its head: the type check, the tests of everything outside the body, the agent's own tests, and then `bun species/offer.ts gates`, which is the gate run of a mutation as the stem does it, ending with the smoke run against the stand-in for the model. It has read-only permissions and uses no secret. A second job lists the paths the pull request changes outside `body/`, `brain/`, `heart/`, their tests and `BACKLOG.md`, as a warning on the run and in its summary, so that a change to the stem is seen at a glance; it never fails. What runs is the pull request's own workflow, code and tests: a green run says the change is consistent with itself, and a change to the stem, or to the workflow, is exactly where that says least.
+`.github/workflows/gates.yml` runs on every pull request, on its head: `bun species/offer.ts gates`, which is the gate run of a mutation as the stem does it: the type check, the tests of everything outside the body, the agent's own tests, a start of its stem, ending with the smoke run against the stand-in for the model. Nothing is run a second time beside it. It has read-only permissions and uses no secret. A second job lists the paths the pull request changes outside `body/`, `brain/`, `heart/`, their tests and `BACKLOG.md`, as a warning on the run and in its summary, so that a change to the stem is seen at a glance; it never fails. What runs is the pull request's own workflow, code and tests: a green run says the change is consistent with itself, and a change to the stem, or to the workflow, is exactly where that says least.
 
 ### Maintainer
 

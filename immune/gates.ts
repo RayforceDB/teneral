@@ -558,7 +558,7 @@ const SMOKE_STIMULUS = 'This is the stem checking that a new generation can star
  */
 async function smokeRun(
   tree: string, commit: string, env: Record<string, string>,
-  o: { signal?: AbortSignal; graceMs: number; timeoutMs: number; provider?: string; organs?: string },
+  o: { signal?: AbortSignal; graceMs: number; timeoutMs: number; replyMs?: number; provider?: string; organs?: string },
 ): Promise<{ problem: string | null; interrupted: boolean }> {
   const home = join(tree, GATE_SMOKE);
   const at: BodyPlaces = {
@@ -589,12 +589,14 @@ async function smokeRun(
       ...env, ...bodyEnv(at),
       TENERAL_BASE_URL: stub.url, TENERAL_API_KEY: 'smoke', TENERAL_MODEL: 'smoke', TENERAL_HEARTBEAT_MINUTES: '0',
     }, 4096);
-    const deadline = Date.now() + o.timeoutMs;
+    let deadline = Date.now() + o.timeoutMs;
     let ready = false;
     let replied = false;
     const look = () => {
       const events = readEvents(at.journal);
       const readyAt = events.findIndex((e) => e.type === 'generation.ready' && e.gen === commit);
+      // Once it is ready, how long it took to start is behind it: when a time to reply in is given, that is what is left.
+      if (!ready && readyAt !== -1 && o.replyMs !== undefined) deadline = Math.min(deadline, Date.now() + o.replyMs);
       ready = readyAt !== -1;
       replied = ready && events.some((e, i) => i > readyAt && e.type === 'assistant');
     };
@@ -613,7 +615,7 @@ async function smokeRun(
     const missing = ready ? 'became ready but did not reply: its journal holds no assistant event' : 'did not journal generation.ready';
     let problem = replied
       ? 'became ready and replied, but could not be stopped afterwards, even with SIGKILL'
-      : `${missing} ${code === null ? `within ${o.timeoutMs / 1000} s` : `before it exited with ${code}`}`;
+      : `${missing} ${code === null ? (ready && o.replyMs !== undefined ? `within ${o.replyMs / 1000} s of being ready` : `within ${o.timeoutMs / 1000} s`) : `before it exited with ${code}`}`;
     if (!stopped && !replied) problem += ', and it could not be stopped afterwards';
     const said = running.stderr.text().trim();
     return {
@@ -676,6 +678,8 @@ export interface GateOptions {
   stemCheck?: boolean;
   /** How long the smoke run has to become ready and reply. Default 30 s. */
   smokeTimeoutMs?: number;
+  /** How long a candidate that became ready has to reply, when that is less than what is left of the time above. Not given: all that is left. */
+  smokeReplyMs?: number;
   /** How long one check may run. Default 10 minutes. */
   checkTimeoutMs?: number;
   /** The configured provider's id. The smoke run is made as that provider, against the stub, with a dummy key. */
@@ -890,7 +894,7 @@ export async function runGates(
     }
     if (smoke) {
       // Last, so a body is only ever started once its types and tests are in order.
-      const r = await smokeRun(tree, to, env, { signal: opts.signal, graceMs, timeoutMs: opts.smokeTimeoutMs ?? 30_000, provider: opts.provider, organs: tried.dir ?? undefined });
+      const r = await smokeRun(tree, to, env, { signal: opts.signal, graceMs, timeoutMs: opts.smokeTimeoutMs ?? 30_000, replyMs: opts.smokeReplyMs, provider: opts.provider, organs: tried.dir ?? undefined });
       if (r.interrupted) return interrupted();
       if (r.problem !== null) return fail('smoke', r.problem);
     }

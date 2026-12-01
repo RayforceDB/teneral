@@ -649,15 +649,17 @@ async function smokeOwn(provider: string | undefined, change?: (dir: string) => 
     change(dir);
     next = commitAll(dir, 'candidate');
   }
-  // This checks the wire protocol, not four-second startup. Give the intentionally
-  // broken body the same cold-start budget as the healthy control.
-  return runGates(dir, seed, next, [], { smoke: true, smokeTimeoutMs: 20_000, killGraceMs: 200, provider });
+  // What is asked here is which wire protocol a body speaks, not how fast it starts: a body made to fail has the time to
+  // start that a sound one has. Once it is ready a sound body answers the stand-in within a second, so a body that has
+  // not answered three seconds after is one that will not, and the test does not wait out the rest.
+  return runGates(dir, seed, next, [], { smoke: true, smokeTimeoutMs: 20_000, ...(change ? { smokeReplyMs: 3000 } : {}), killGraceMs: 200, provider });
 }
 
 test('smoke: this project\'s own body passes under every provider in the table, and with none set', async () => {
-  for (const provider of [undefined, ...PROVIDERS.map((p) => p.id)]) {
-    expect({ provider, result: await smokeOwn(provider) }).toEqual({ provider, result: OK });
-  }
+  // Side by side: each is a body of its own in a checkout of its own, with a stand-in for the model of its own.
+  const all = [undefined, ...PROVIDERS.map((p) => p.id)];
+  const results = await Promise.all(all.map(async (provider) => ({ provider, result: await smokeOwn(provider) })));
+  expect(results).toEqual(all.map((provider) => ({ provider, result: OK })));
 }, 4 * SLOW);
 
 test('smoke: a body whose Responses path is broken is rejected when the configuration uses that protocol, where it would pass as chat', async () => {
