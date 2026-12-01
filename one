@@ -704,9 +704,17 @@ case "$command" in
       echo "This agent was started before its page had a port. ./one down, then ./one up, gives it one; then run ./one web again." >&2
       exit 1
     fi
-    # The server is told where to listen in the container and under what address its owner sees it.
-    exec docker exec --interactive --env "TENERAL_WEB_LISTEN=0.0.0.0:$web_port" --env "TENERAL_WEB_URL=http://127.0.0.1:$port" \
-      "$name" bun "$server" "$@"
+    # A page of an earlier run may still be there: one whose terminal was closed, or that was started
+    # with no terminal, is not ended by the end of the command that started it. Its address holds a
+    # secret nobody has any more, and it holds the port. There is one page of an agent at a time.
+    docker exec "$name" pkill -f 'bun .*keeper/web/server\.ts' >/dev/null 2>&1 || true
+    # With a terminal the server has one too, so that Ctrl-C here ends it there.
+    web_tty=()
+    if [ -t 0 ] && [ -t 1 ]; then web_tty=(--tty); fi
+    # The server is told where to listen in the container, under what address its owner sees it,
+    # and where the agent lives on this machine, which is what the page shows.
+    exec docker exec --interactive ${web_tty[@]+"${web_tty[@]}"} --env "TENERAL_WEB_LISTEN=0.0.0.0:$web_port" --env "TENERAL_WEB_URL=http://127.0.0.1:$port" \
+      --env "TENERAL_HOST_DIR=$PWD" "$name" bun "$server" "$@"
     ;;
   talk)
     if ! alive; then

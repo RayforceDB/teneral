@@ -265,6 +265,11 @@ test.skipIf(bash === null)('./one web runs the generation\'s own page at the por
   const exec = r.calls.split('\n').find((line) => line.includes('bun ./keeper/web/server.ts'))!;
   // Told where to listen in the container, and under what address its owner sees it.
   expect(exec).toContain('--env TENERAL_WEB_LISTEN=0.0.0.0:7474 --env TENERAL_WEB_URL=http://127.0.0.1:49207');
+  // A page an earlier run left behind holds the port and a secret nobody has: it is ended first.
+  expect(r.calls.indexOf("pkill -f bun .*keeper/web/server\\.ts")).toBeGreaterThan(-1);
+  expect(r.calls.indexOf('pkill')).toBeLessThan(r.calls.indexOf('bun ./keeper/web/server.ts'));
+  // It shows where the agent lives on this machine, not where that is in the container.
+  expect(exec).toContain('--env TENERAL_HOST_DIR=');
   expect(exec).toContain('bun ./keeper/web/server.ts');
 
   const none = await run(stand(''), { args: ['web'], state: 'running' });
