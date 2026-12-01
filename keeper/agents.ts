@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { authDir } from '../brain/providers';
 import type { Io } from './setup';
@@ -25,7 +25,7 @@ export interface Kind {
   from: string;
   /** Its own sign-in, by a one-time code, and its own word on whether it is signed in. */
   signIn: string[];
-  status: string[];
+  status?: string[];
   /** Whether a sign-in lies in its profile. */
   signedIn: (profile: string) => boolean;
   /** How its sign-in goes, said to the owner before it begins. */
@@ -46,6 +46,14 @@ export const KINDS: Kind[] = [
     signIn: ['auth', 'login'], status: ['auth', 'status'],
     signedIn: (profile) => existsSync(join(profile, '.credentials.json')),
     how: 'It shows an address. Open it in a browser where you are logged in to the account it is to use, and paste the code that page gives you here.',
+    types: true,
+  },
+  {
+    name: 'kimi', title: 'Kimi Code', program: 'kimi', home: 'KIMI_CODE_HOME', from: '@moonshot-ai/kimi-code',
+    signIn: ['login'],
+    // Its sign-in leaves files under credentials/ (body/driver-kimi.ts looks for the same).
+    signedIn: (profile) => { try { return readdirSync(join(profile, 'credentials')).length > 0; } catch { return false; } },
+    how: 'It shows an address and a one-time code. Open the address in a browser where you are logged in to the account it is to use, and enter the code there. It may first ask which region the account is of.',
     types: true,
   },
 ];
@@ -98,7 +106,7 @@ export async function signInAgents(o: { root: string; io: Io; env?: Record<strin
     io.say(kind.how);
     const code = await run([program, ...kind.signIn], env, kind.types === true);
     if (code !== 0 || !kind.signedIn(profile)) { io.say(`${kind.title}: not signed in (its sign-in ended with status ${code}). Nothing else was changed; run ./one setup agents to try again.`); continue; }
-    await run([program, ...kind.status], env);
+    if (kind.status !== undefined) await run([program, ...kind.status], env);
     io.say(`${kind.title}: signed in. Your agent has it from now on, with no restart: it starts one with its subagent tool (who: ${kind.name}).`);
   }
   return 0;

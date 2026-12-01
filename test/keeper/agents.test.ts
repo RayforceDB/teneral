@@ -83,17 +83,24 @@ test('each kind is signed in by its own program in its own profile, and one whos
   const run: Run = async (argv, env, types = false) => {
     const kind = KINDS.find((k) => argv[0]!.endsWith(`/${k.program}`))!;
     ran.push({ program: kind.program, argv: argv.slice(1), profile: env[kind.home], types });
-    if (argv.slice(1).join(' ') === kind.signIn.join(' ')) writeFileSync(join(env[kind.home]!, kind.name === 'codex' ? 'auth.json' : '.credentials.json'), '{}');
+    if (argv.slice(1).join(' ') === kind.signIn.join(' ')) {
+      // What each program's sign-in leaves in its profile.
+      const left = { codex: 'auth.json', claude: '.credentials.json', kimi: 'credentials/kimi-code.json' }[kind.name]!;
+      mkdirSync(join(env[kind.home]!, left, '..'), { recursive: true });
+      writeFileSync(join(env[kind.home]!, left), '{}');
+    }
     return 0;
   };
   expect(await signInAgents({ root, io, env: {}, run })).toBe(0);
-  expect(KINDS.map((k) => k.name)).toEqual(['codex', 'claude']);
+  expect(KINDS.map((k) => k.name)).toEqual(['codex', 'claude', 'kimi']);
   expect(ran).toEqual([
     { program: 'codex', argv: ['login', '--device-auth'], profile: profileOf(root, 'codex'), types: false },
     { program: 'codex', argv: ['login', 'status'], profile: profileOf(root, 'codex'), types: false },
     { program: 'claude', argv: ['auth', 'login'], profile: profileOf(root, 'claude'), types: true },
     { program: 'claude', argv: ['auth', 'status'], profile: profileOf(root, 'claude'), types: false },
+    // It has no word of its own on how it stands: that its sign-in left one is all that is asked.
+    { program: 'kimi', argv: ['login'], profile: profileOf(root, 'kimi'), types: true },
   ]);
   for (const kind of KINDS) expect(kind.signedIn(profileOf(root, kind.name))).toBe(true);
-  expect(said.filter((line) => line.includes('signed in. Your agent has it'))).toHaveLength(2);
+  expect(said.filter((line) => line.includes('signed in. Your agent has it'))).toHaveLength(3);
 });

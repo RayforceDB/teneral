@@ -5,6 +5,7 @@
   "dependencies": {
     "@anthropic-ai/claude-code": "2.1.332",
     "@ast-grep/cli": "0.51.3",
+    "@moonshot-ai/kimi-code": "2.8.1",
     "@openai/codex": "0.171.0"
   }
 }
