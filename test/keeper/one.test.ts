@@ -260,7 +260,9 @@ test.skipIf(bash === null)('./one web runs the generation\'s own page at the por
   const r = await run(stand('49207'), { args: ['web'], state: 'running' });
   expect(r.code).toBe(0);
   expect(r.calls).toContain('port teneral-');
-  const exec = r.calls.split('\n').find((line) => line.includes('keeper/web/server.ts'))!;
+  // First it asks whether the generation has a page at all; then it runs it.
+  expect(r.calls).toContain('test -f ./keeper/web/server.ts');
+  const exec = r.calls.split('\n').find((line) => line.includes('bun ./keeper/web/server.ts'))!;
   // Told where to listen in the container, and under what address its owner sees it.
   expect(exec).toContain('--env TENERAL_WEB_LISTEN=0.0.0.0:7474 --env TENERAL_WEB_URL=http://127.0.0.1:49207');
   expect(exec).toContain('bun ./keeper/web/server.ts');
