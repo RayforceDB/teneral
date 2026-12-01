@@ -28,6 +28,10 @@ export interface Kind {
   status: string[];
   /** Whether a sign-in lies in its profile. */
   signedIn: (profile: string) => boolean;
+  /** How its sign-in goes, said to the owner before it begins. */
+  how: string;
+  /** Its sign-in asks for something to be typed here (a code its page shows), so the terminal is its own while it runs. */
+  types?: true;
 }
 
 export const KINDS: Kind[] = [
@@ -35,6 +39,14 @@ export const KINDS: Kind[] = [
     name: 'codex', title: 'Codex', program: 'codex', home: 'CODEX_HOME', from: '@openai/codex',
     signIn: ['login', '--device-auth'], status: ['login', 'status'],
     signedIn: (profile) => existsSync(join(profile, 'auth.json')),
+    how: 'It shows an address and a one-time code. Open the address in a browser where you are logged in to the account it is to use, and type the code there.',
+  },
+  {
+    name: 'claude', title: 'Claude Code', program: 'claude', home: 'CLAUDE_CONFIG_DIR', from: '@anthropic-ai/claude-code',
+    signIn: ['auth', 'login'], status: ['auth', 'status'],
+    signedIn: (profile) => existsSync(join(profile, '.credentials.json')),
+    how: 'It shows an address. Open it in a browser where you are logged in to the account it is to use, and paste the code that page gives you here.',
+    types: true,
   },
 ];
 
@@ -50,11 +62,17 @@ export function programOf(root: string, kind: Kind): string | null {
   return null;
 }
 
-/** Runs a program at the owner's terminal, which it writes to; it reads nothing. Returns its exit status. */
-export type Run = (argv: string[], env: Record<string, string | undefined>) => Promise<number>;
-const atTerminal: Run = async (argv, env) => {
-  const p = Bun.spawn(argv, { env, stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' });
-  return p.exited;
+/** Runs a program at the owner's terminal, which it writes to, and reads from when `types`. Returns its exit status. */
+export type Run = (argv: string[], env: Record<string, string | undefined>, types?: boolean) => Promise<number>;
+const atTerminal: Run = async (argv, env, types = false) => {
+  // While it reads the terminal the setup does not: a line typed for the program would otherwise go to either.
+  if (types) process.stdin.pause();
+  try {
+    const p = Bun.spawn(argv, { env, stdin: types ? 'inherit' : 'ignore', stdout: 'inherit', stderr: 'inherit' });
+    return await p.exited;
+  } finally {
+    if (types) process.stdin.resume();
+  }
 };
 
 /** The step: each kind in turn, signed in when the owner says so. Returns the exit status of the setup. */
@@ -77,8 +95,8 @@ export async function signInAgents(o: { root: string; io: Io; env?: Record<strin
     if (answer === null) return 1;
     const yes = answer.trim() === '' ? !has : /^y/i.test(answer.trim());
     if (!yes) { io.say(has ? `${kind.title}: left as it is.` : `${kind.title}: left for later. ./one setup agents signs it in.`); continue; }
-    io.say(`${kind.title} shows an address and a one-time code. Open the address in a browser where you are logged in to the account it is to use, and type the code there.`);
-    const code = await run([program, ...kind.signIn], env);
+    io.say(kind.how);
+    const code = await run([program, ...kind.signIn], env, kind.types === true);
     if (code !== 0 || !kind.signedIn(profile)) { io.say(`${kind.title}: not signed in (its sign-in ended with status ${code}). Nothing else was changed; run ./one setup agents to try again.`); continue; }
     await run([program, ...kind.status], env);
     io.say(`${kind.title}: signed in. Your agent has it from now on, with no restart: it starts one with its subagent tool (who: ${kind.name}).`);

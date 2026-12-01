@@ -30,7 +30,7 @@ const signsIn = (s: ReturnType<typeof stage>, ok = true): Run => async (argv, en
 
 test('./one setup agents signs a kind in with its own program, into the install\'s own place for sign-ins', async () => {
   const s = stage(['']);
-  expect(await signInAgents({ root: s.root, io: s.io, env: {}, run: signsIn(s) })).toBe(0);
+  expect(await signInAgents({ root: s.root, io: s.io, env: {}, kinds: [KINDS[0]!], run: signsIn(s) })).toBe(0);
   const profile = profileOf(s.root, 'codex');
   expect(profile).toBe(join(s.root, '.teneral', 'auth', 'agents', 'codex'));
   expect(s.asked).toEqual(['Codex is not signed in. Sign it in now? [Y/n] ']);
@@ -47,27 +47,53 @@ test('a sign-in that is there is left unless the owner says otherwise, one that 
   const kept = stage(['']);
   mkdirSync(profileOf(kept.root, 'codex'), { recursive: true });
   writeFileSync(join(profileOf(kept.root, 'codex'), 'auth.json'), '{}');
-  await signInAgents({ root: kept.root, io: kept.io, env: {}, run: signsIn(kept) });
+  await signInAgents({ root: kept.root, io: kept.io, env: {}, kinds: [KINDS[0]!], run: signsIn(kept) });
   expect(kept.asked).toEqual(['Codex is signed in. Sign it in again? [y/N] ']);
   expect(kept.ran).toEqual([]);
   expect(kept.said.at(-1)).toBe('Codex: left as it is.');
 
   const failed = stage(['y']);
-  expect(await signInAgents({ root: failed.root, io: failed.io, env: {}, run: signsIn(failed, false) })).toBe(0);
+  expect(await signInAgents({ root: failed.root, io: failed.io, env: {}, kinds: [KINDS[0]!], run: signsIn(failed, false) })).toBe(0);
   expect(failed.said.at(-1)).toContain('Codex: not signed in (its sign-in ended with status 1)');
   expect(existsSync(join(profileOf(failed.root, 'codex'), 'auth.json'))).toBe(false);
 
   const later = stage(['n']);
-  await signInAgents({ root: later.root, io: later.io, env: {}, run: signsIn(later) });
+  await signInAgents({ root: later.root, io: later.io, env: {}, kinds: [KINDS[0]!], run: signsIn(later) });
   expect(later.ran).toEqual([]);
   expect(later.said.at(-1)).toBe('Codex: left for later. ./one setup agents signs it in.');
 });
 
 test('an agent whose body has not got the program is told how it takes it, and nothing is asked', async () => {
   const s = stage([], { program: 'none' });
-  expect(await signInAgents({ root: s.root, io: s.io, env: {}, run: signsIn(s) })).toBe(0);
+  expect(await signInAgents({ root: s.root, io: s.io, env: {}, kinds: [KINDS[0]!], run: signsIn(s) })).toBe(0);
   expect(s.asked).toEqual([]);
   expect(s.said.at(-1)).toContain("Codex: your agent's body does not have it. It takes it by a mutation that adds @openai/codex to body/package.json");
   // A seed that was never started has it in its own body.
   expect(programOf(stage([], { program: 'own' }).root, KINDS[0]!)).toContain('/body/node_modules/.bin/codex');
+});
+
+test('each kind is signed in by its own program in its own profile, and one whose sign-in is typed into has the terminal while it runs', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'teneral-agents-'));
+  const bin = join(root, '.teneral', 'live', 'body', 'node_modules', '.bin');
+  mkdirSync(bin, { recursive: true });
+  for (const kind of KINDS) writeFileSync(join(bin, kind.program), '');
+  const said: string[] = [];
+  const io: Io = { say: (text) => { said.push(text); }, ask: async () => '' };
+  const ran: { program: string; argv: string[]; profile: string | undefined; types: boolean }[] = [];
+  const run: Run = async (argv, env, types = false) => {
+    const kind = KINDS.find((k) => argv[0]!.endsWith(`/${k.program}`))!;
+    ran.push({ program: kind.program, argv: argv.slice(1), profile: env[kind.home], types });
+    if (argv.slice(1).join(' ') === kind.signIn.join(' ')) writeFileSync(join(env[kind.home]!, kind.name === 'codex' ? 'auth.json' : '.credentials.json'), '{}');
+    return 0;
+  };
+  expect(await signInAgents({ root, io, env: {}, run })).toBe(0);
+  expect(KINDS.map((k) => k.name)).toEqual(['codex', 'claude']);
+  expect(ran).toEqual([
+    { program: 'codex', argv: ['login', '--device-auth'], profile: profileOf(root, 'codex'), types: false },
+    { program: 'codex', argv: ['login', 'status'], profile: profileOf(root, 'codex'), types: false },
+    { program: 'claude', argv: ['auth', 'login'], profile: profileOf(root, 'claude'), types: true },
+    { program: 'claude', argv: ['auth', 'status'], profile: profileOf(root, 'claude'), types: false },
+  ]);
+  for (const kind of KINDS) expect(kind.signedIn(profileOf(root, kind.name))).toBe(true);
+  expect(said.filter((line) => line.includes('signed in. Your agent has it'))).toHaveLength(2);
 });

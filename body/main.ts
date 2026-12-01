@@ -10,6 +10,7 @@ import { install as speciesInstall, retireStale, retiredText } from '../species/
 import { repoRoot } from '../immune/gates';
 import { git } from '../immune/gates';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, tiersFrom } from './subagents';
+import { claudeDriver } from './driver-claude';
 import { codexDriver } from './driver-codex';
 import { program } from './path';
 import { GLANCE_SAID, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
@@ -196,6 +197,7 @@ const subagents = new Subagents({
   // whether it is signed in, its driver says when one is started.
   more: [
     ...(program('codex') !== null && process.env.TENERAL_AUTH ? [codexDriver({ gen, program: [program('codex')!], home: join(process.env.TENERAL_AUTH, 'agents', 'codex') })] : []),
+    ...(program('claude') !== null && process.env.TENERAL_AUTH ? [claudeDriver({ gen, program: [program('claude')!], home: join(process.env.TENERAL_AUTH, 'agents', 'claude') })] : []),
   ],
   tiers: (() => { try { return tiersFrom(JSON.parse(readFileSync(join(import.meta.dir, 'agents.json'), 'utf8'))); } catch { return {}; } })(),
   ...(Number(process.env.TENERAL_AGENT_MINUTES) > 0 ? { agentMs: Math.floor(Number(process.env.TENERAL_AGENT_MINUTES) * 60_000) } : {}),
