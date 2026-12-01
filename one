@@ -19,6 +19,10 @@ usage: ./one <command>
                   leaves. The agent goes on.
                   With its input from a pipe it is plain text, one line in and the reply out:
                   echo "..." | ./one talk [--wait <seconds>]
+  web             the agent's page, in a browser on this machine: the conversation, everything
+                  that waits for you or is at work in one list, and the change a mutation asks
+                  your approval for. It prints the address to open. Ctrl-C ends the page; the
+                  agent goes on.
   acp             attach an editor or a workbench that speaks the Agent Client Protocol: it runs
                   this as its agent command and talks over standard input and output. What it
                   sends is said to the agent as your words, and what the agent says and does
@@ -173,6 +177,12 @@ bare=(--init
   --security-opt no-new-privileges)
 # The agent and its commands also get the owner's configuration. The setup, which writes it, does not.
 cage=("${bare[@]}" --env-file .env)
+# The agent's page (./one web, keeper/web/server.ts) is served from the agent's own container, and a
+# container's ports are given when it is made. So the agent's gets one, on this machine's loopback
+# address and no other, at a number Docker chooses from the free ones: several agents on one
+# machine do not meet. Nothing listens there until ./one web is run.
+web_port=7474
+page=(--publish "127.0.0.1::$web_port")
 
 # What a program in the container has to know about this terminal to draw on it: its kind, its
 # colours, whether NO_COLOR is set, and whether its locale is UTF-8. The image has the locale
@@ -575,7 +585,7 @@ start() {
   # from a crash: `on-failure` and `unless-stopped` would both start it again, the second
   # without end. So after a reboot the agent is down until `./one up`.
   docker run --detach --name "$name" --restart no \
-    "${cage[@]}" ${extra[@]+"${extra[@]}"} "$image" >/dev/null
+    "${cage[@]}" "${page[@]}" ${extra[@]+"${extra[@]}"} "$image" >/dev/null
   sleep 1
   if ! alive; then
     echo "It stopped right away, with status $(exit_code):" >&2
@@ -652,7 +662,7 @@ case "$command" in
     install
     clear_stopped
     exec docker run --rm --interactive ${tty[@]+"${tty[@]}"} --name "$name" \
-      "${cage[@]}" ${extra[@]+"${extra[@]}"} "$image"
+      "${cage[@]}" "${page[@]}" ${extra[@]+"${extra[@]}"} "$image"
     ;;
 
   run)
@@ -677,6 +687,26 @@ case "$command" in
       exit 1
     fi
     exec docker exec --interactive "$name" bun "$acp" "$@"
+    ;;
+  web)
+    if ! alive; then
+      say_not_running
+      exit 1
+    fi
+    server="$(stem_home)/keeper/web/server.ts"
+    if ! docker exec "$name" test -f "$server"; then
+      echo "The generation that is running has no page yet: it comes with the next update it takes." >&2
+      exit 1
+    fi
+    # Which port of this machine Docker led to the container's: asked of Docker, never guessed.
+    port="$(docker port "$name" "$web_port/tcp" 2>/dev/null | sed -n 's/^127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p' | head -n 1)"
+    if [ -z "$port" ]; then
+      echo "This agent was started before its page had a port. ./one down, then ./one up, gives it one; then run ./one web again." >&2
+      exit 1
+    fi
+    # The server is told where to listen in the container and under what address its owner sees it.
+    exec docker exec --interactive --env "TENERAL_WEB_LISTEN=0.0.0.0:$web_port" --env "TENERAL_WEB_URL=http://127.0.0.1:$port" \
+      "$name" bun "$server" "$@"
     ;;
   talk)
     if ! alive; then

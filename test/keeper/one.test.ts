@@ -239,3 +239,37 @@ test.skipIf(bash === null)('one reset refuses before it moves anything when a fi
   expect(again.code).toBe(0);
   expect(readFileSync(join(l.dir, 'notes.txt'), 'utf8')).toBe('the species\' own\n');
 });
+
+test.skipIf(bash === null)('the agent\'s container is given one port, on the loopback address alone and at a number Docker chooses', async () => {
+  const r = await run('exit 0', { args: ['up'], state: 'running' });
+  // It is up already here, so nothing is started; the flag is read from the script as a run would give it.
+  const text = await Bun.file(one).text();
+  expect(text).toContain('page=(--publish "127.0.0.1::$web_port")');
+  expect(text.match(/"\$\{cage\[@\]\}" "\$\{page\[@\]\}"/g)).toHaveLength(2);
+  // No address but the loopback one is ever published by this script.
+  expect([...text.matchAll(/--publish "?([^" ]+)/g)].map((m) => m[1]!.split(':')[0])).toEqual(['127.0.0.1', '127.0.0.1']);
+  expect(r.code).toBe(0);
+});
+
+test.skipIf(bash === null)('./one web runs the generation\'s own page at the port Docker chose, and says what to do for an agent that has none', async () => {
+  const stand = (port: string): string => `case "$1" in
+    port) ${port === '' ? 'exit 0' : `echo '127.0.0.1:${port}'; echo '[::1]:${port}'`} ;;
+    exec) case "$*" in *"launcher.ts home"*) echo . ;; esac ;;
+  esac
+  exit 0`;
+  const r = await run(stand('49207'), { args: ['web'], state: 'running' });
+  expect(r.code).toBe(0);
+  expect(r.calls).toContain('port teneral-');
+  const exec = r.calls.split('\n').find((line) => line.includes('keeper/web/server.ts'))!;
+  // Told where to listen in the container, and under what address its owner sees it.
+  expect(exec).toContain('--env TENERAL_WEB_LISTEN=0.0.0.0:7474 --env TENERAL_WEB_URL=http://127.0.0.1:49207');
+  expect(exec).toContain('bun ./keeper/web/server.ts');
+
+  const none = await run(stand(''), { args: ['web'], state: 'running' });
+  expect(none.code).toBe(1);
+  expect(none.out).toContain('This agent was started before its page had a port. ./one down, then ./one up, gives it one');
+  expect(none.calls).not.toContain('keeper/web/server.ts');
+
+  const down = await run('exit 0', { args: ['web'] });
+  expect(down.code).toBe(1);
+});

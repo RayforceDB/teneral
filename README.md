@@ -196,7 +196,7 @@ The launcher and a stem agree by a versioned contract, written at the top of `st
 | Command | Runs |
 |---|---|
 | `./one up`, `./one fg` | this checkout's launcher, which starts the current generation's stem |
-| `./one talk`, `./one acp`, `./one back`, `./one approve` | the stem in `.teneral/live`, once a generation has one; this checkout's for a generation from before the launcher. `bun stem/launcher.ts home` prints which |
+| `./one talk`, `./one web`, `./one acp`, `./one back`, `./one approve` | the stem in `.teneral/live`, once a generation has one; this checkout's for a generation from before the launcher. `bun stem/launcher.ts home` prints which |
 | `./one setup`, `./one run <command>` | this checkout: `./one run bun keeper/back.ts` is this checkout's `back`, for when the generation's own is what is broken |
 | `./one logs`, `./one down` | no stem: Docker |
 
@@ -230,6 +230,23 @@ It is a window, like `./one talk`. The client does not start the agent and closi
 
 The agent works where it lives. Nothing of the protocol that would move its hands into the client's place is offered: it reads and writes no files through the client, runs nothing in the client's terminal and asks the client for no permission. A workbench that gives each agent a worktree of its own will find this one working in its own workspace instead, and coming to your repository the way it always does: by its own clone, a branch and a pull request. Only text is taken from a prompt; a file attached by reference is named to the agent by where it is.
 
+## In a browser
+
+`./one web` is the terminal client with more room: it prints an address, and the page there shows the conversation as `./one talk` draws it, drawn by the same code, beside what a terminal has no room for.
+
+- **At the left, everything there is to look at**, in one list sorted by whether it needs you: a mutation that waits for your approval first, then what is at work (the agent in a turn, a worker, a job it left running), then a worker that ended and that you have not looked at, then what rests. Pressing one opens it beside the conversation.
+- **A mutation that waits is shown with the change itself**, by file, with the approval under it. What you approve is then in front of you, and not only its paths.
+- **A worker is shown by its own steps**, from its own journal: what it was told, what it ran, what it said.
+- **At the bottom, the terminal's footer**: the model, what the agent is doing, the directory, the generation; at the right how many things need you, how many are at work, and how much of the last request the provider read from its cache.
+
+What you type is said to the agent as a line typed at the terminal is; Enter sends, Esc interrupts a turn. It is a window, like `./one talk`: it starts nothing, and closing it or ending `./one web` stops nothing.
+
+**It is for this machine alone.** The server listens in the agent's container, at a port of the loopback address that `./one up` gave the container when it made it (an agent started before this has none until it is next brought down and up). A port there is open to every page your browser has open, so the address `./one web` prints carries a secret made for that run, kept in a cookie after the first request; nothing is answered without it, to a host other than the one printed, or, where it would change anything, to a request that does not come from the page itself. Whoever can run a program as you on this machine can read that secret, as they can write to `.teneral/owner/`. From another machine: `ssh -L <port>:127.0.0.1:<port> <machine>`, and open the same address there.
+
+**The agent rewrites it as it rewrites its terminal client**: it is the generation's own, under `keeper/web/`, changed by a mutation that waits for your approval. It waits because the page's code runs in your browser and sends what you send, an approval included: a page changed on the agent's own word could approve its next mutation.
+
+The server is a plain program (`bun keeper/web/server.ts`): it is told where to listen (`TENERAL_WEB_LISTEN`, as `host:port`) and, when that is not where you open it, under what address you do (`TENERAL_WEB_URL`). Without a container it listens on `127.0.0.1` at a free port and prints the address.
+
 ## Talking to it from outside
 
 Anything can reach the agent by putting a JSON file into `inbox/` (create the directory if it is not there yet): another teneral agent, a script, a bridge to a chat service. The format is in `body/envelope.ts`:
@@ -250,6 +267,7 @@ Requires Docker and git. On Linux, `one` warns when Docker is installed through 
 
     ./one up                # start the agent in the background; the first time, it sets up a model provider first
     ./one talk              # attach this terminal to it
+    ./one web               # its page, in a browser on this machine
     ./one down              # stop it
     ./one back              # send it back to the generation before
     ./one approve           # approve the mutation it asked for that changes something outside its body
@@ -278,7 +296,7 @@ The setup offers what `brain/providers.ts` lists:
 What the ChatGPT sign-in does:
 
 - The setup shows an address at `auth.openai.com`, as one line that your terminal wraps, so that selecting it copies it whole; where the terminal supports links it can also be clicked. You open it in your own browser, sign in there and approve the app, which OpenAI shows under the name `teneral`; you never type a password into teneral. The address is for you alone. The setup waits until your browser comes back; Esc gives up.
-- OpenAI sends your browser back to `http://127.0.0.1:1455/auth/callback`, where the setup is listening. For that, and only for the time of the sign-in, `./one setup` publishes port 1455 on this machine's loopback address. No other command opens a port. If 1455 is taken, `TENERAL_CALLBACK_PORT=<port> ./one setup` uses another.
+- OpenAI sends your browser back to `http://127.0.0.1:1455/auth/callback`, where the setup is listening. For that, and only for the time of the sign-in, `./one setup` publishes port 1455 on this machine's loopback address. The only other port is the one of [the agent's page](#in-a-browser): `./one up` gives the agent's container one on the loopback address, at a number Docker chooses, and nothing listens there until `./one web` is run. If 1455 is taken, `TENERAL_CALLBACK_PORT=<port> ./one setup` uses another.
 - The tokens OpenAI issues are stored in `.teneral/auth/chatgpt.json`, readable only by your user. An access token lasts an hour and is renewed by itself; the sign-in as a whole lasts 30 days from its last renewal. `.env` holds no key for this provider.
 - **The agent's own shell can read that file.** It runs as your user in a directory it can see all of. The agent is told the credentials are yours and to leave them alone, and its code keeps the token out of its environment, its journal and its workspace; nothing stops a command it runs from reading the file. The same has always been true of an API key in `.env`. What the agent's commands are kept from is the environment: a variable whose name ends in `KEY`, `TOKEN`, `SECRET` or `PASSWORD` is not passed on to `bash`, a script or a subagent.
 - What the agent uses counts against your plan. On Plus, the five-hour limit is one total shared with everything else that uses your plan. Review it, limit this app's share or disconnect it at [ChatGPT Settings, Usage](https://chatgpt.com/settings/usage). `./one talk` reminds you with one line that the plan is in use. When a limit is reached the agent waits and tries again (after 10 s, 1 min, 5 min, then every 15 min); `./one logs` shows the reason with that link, while `./one talk` shows nothing until a request passes again.
