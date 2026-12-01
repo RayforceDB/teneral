@@ -515,8 +515,8 @@ export function assemble(frame: Frame, system: string, budgetChars = DEFAULT_BUD
   const room = budgetChars - prompt.length;
   // What was remembered and no longer fits as it happened is shown as memories; the rest is cut to fit as before.
   // The logbook reads places in the whole conversation; here they were counted from the first event at hand.
-  const { head, known, seam, start } = logbook(frame.head, out, origin.map((at) => at + frame.first), room, view);
-  const taken = [...head, ...known].reduce((sum, m) => sum + size(m), 0);
+  const { head, seam, start } = logbook(frame.head, out, origin.map((at) => at + frame.first), room, view);
+  const taken = head.reduce((sum, m) => sum + size(m), 0);
   const fitted = fit(seam === null ? out : [seam, ...out.slice(start)], room - taken, ask !== undefined);
   if (view.shownFrom !== undefined) {
     // Among `out`: the seam stands for no event, and what follows it is the first that is shown.
@@ -525,10 +525,7 @@ export function assemble(frame: Frame, system: string, budgetChars = DEFAULT_BUD
     // The question itself is made from no event: a request that shows nothing else shows nothing of the conversation.
     view.shownFrom(at === undefined || at >= events.length ? null : at + frame.first, fitted.cut);
   }
-  // What is known stands last, where a change to it costs nothing that follows it; a question put after everything
-  // (`View.ask`) is still the last thing said.
-  const shown = ask === undefined ? [...fitted.messages, ...known] : [...fitted.messages.slice(0, -1), ...known, ...fitted.messages.slice(-1)];
-  return [{ role: 'system', content: prompt }, ...head, ...shown];
+  return [{ role: 'system', content: prompt }, ...head, ...fitted.messages];
 }
 
 /** True when the last thing in the conversation is not the agent's own finished reply, nor its owner stopping the turn. */
