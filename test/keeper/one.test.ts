@@ -270,7 +270,8 @@ test.skipIf(bash === null)('./one web runs the generation\'s own page at the por
   const none = await run(stand(''), { args: ['web'], state: 'running' });
   expect(none.code).toBe(1);
   expect(none.out).toContain('This agent was started before its page had a port. ./one down, then ./one up, gives it one');
-  expect(none.calls).not.toContain('keeper/web/server.ts');
+  // It asked whether there is a page, and ran none.
+  expect(none.calls).not.toContain('bun ./keeper/web/server.ts');
 
   const down = await run('exit 0', { args: ['web'] });
   expect(down.code).toBe(1);
