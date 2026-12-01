@@ -4,10 +4,16 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { SUBAGENT_KIND, subagents } from '../../body/subagents';
 import { readEvents } from '../../brain/journal';
+import { readState } from '../../stem/supervisor';
 import { ownerCommand } from '../../species/offer';
 import { installRoot } from '../../stem/supervisor';
-import { interrupt, tell } from '../owner';
+import { formatList, generations } from '../back';
+import { memoryCommand } from '../memory';
+import { modelCommand } from '../model';
+import { interrupt, leaveWord, tell } from '../owner';
+import { IMAGES_PER_MESSAGE, IMAGE_MAX_BYTES, NotKept, describe, keepFitted, look, withMarkers } from '../tui/images';
 import { clean } from '../tui/text';
+import { formatUsage, usageReport } from '../usage';
 import { PAGE, STYLE } from './page';
 import { Session } from './state';
 
@@ -98,6 +104,38 @@ function stepsOf(root: string, journal: string, name: string): { lines: { kind: 
   return { lines: lines.slice(-STEPS) };
 }
 
+/**
+ * A command of the terminal, run as the terminal runs it: the lines to show, or null for a line
+ * that is none. What changes the agent goes where it goes from the terminal: a word on its memory
+ * and a pulse to the owner's files, a model to `.env` after it was tried.
+ */
+async function command(root: string, session: Session, line: string, env: Record<string, string | undefined>): Promise<{ title: string; lines: string[] } | null> {
+  const [name = '', ...rest] = line.trim().split(/\s+/);
+  const arg = rest.join(' ');
+  const events = () => readEvents(session.p.journal);
+  const current = (): string => { try { return readState(session.p).current; } catch { return ''; } };
+  switch (name) {
+    case '/heart':
+      if (arg !== '') return { title: 'a pulse', lines: ['/heart takes nothing after it.'] };
+      tell(session.p.owner, '/heart');
+      return { title: 'a pulse', lines: ['Asked for one pulse now: the agent looks at what is its own to do.'] };
+    case '/memory': {
+      const chars = Number(env.TENERAL_CONTEXT_CHARS);
+      const answer = memoryCommand(events(), arg, Date.now(), chars > 0 ? Math.floor(chars) : undefined);
+      // The word goes to the body, which journals it between turns; this only says what was asked.
+      if (answer.word !== undefined) leaveWord(session.p.owner, answer.word);
+      return { title: "the agent's memory", lines: answer.lines };
+    }
+    case '/model': return { title: 'the model', lines: await modelCommand(root, arg) };
+    case '/usage': return arg !== '' ? { title: 'what the requests cost', lines: ['/usage takes nothing after it.'] } : { title: 'what the requests cost', lines: formatUsage(usageReport(events(), Date.now(), current() || null)) };
+    case '/generations': return { title: 'the generations it has lived in', lines: formatList(generations(events(), current())).split('\n') };
+    default: {
+      const lines = ownerCommand(root, line);
+      return lines === null ? null : { title: name.slice(1), lines };
+    }
+  }
+}
+
 export async function web(o: WebOptions): Promise<Web> {
   const secret = o.secret ?? randomBytes(24).toString('base64url');
   const base = new URL(o.url ?? `http://${o.host === '0.0.0.0' || o.host === '::' ? '127.0.0.1' : o.host}:${o.port}`);
@@ -124,14 +162,29 @@ export async function web(o: WebOptions): Promise<Web> {
     if (request.method !== 'GET') {
       // Only the page itself changes anything: a request another site had the browser make names that site.
       if ((request.headers.get('origin') ?? '') !== base.origin) return refused(403, 'only this page sends this');
+      if (request.method !== 'POST') return refused(405, 'POST');
+      if (url.pathname === '/image') {
+        // An image the owner pasted or dropped: kept as the terminal keeps one, under memory/images/ by the hash of its bytes.
+        if (Number(request.headers.get('content-length') ?? 0) > IMAGE_MAX_BYTES) return json({ why: `an image is at most ${IMAGE_MAX_BYTES / 1024 / 1024} MB` }, 400);
+        const bytes = new Uint8Array(await request.arrayBuffer());
+        if (bytes.byteLength === 0 || bytes.byteLength > IMAGE_MAX_BYTES) return json({ why: `an image is at most ${IMAGE_MAX_BYTES / 1024 / 1024} MB` }, 400);
+        try {
+          const kept = await keepFitted(o.root, bytes);
+          return json({ path: kept.path, label: describe(kept) });
+        } catch (err) {
+          return json({ why: err instanceof NotKept ? err.message : 'it could not be kept' }, 400);
+        }
+      }
       let body: Record<string, unknown> = {};
       try { const parsed: unknown = await request.json(); if (typeof parsed === 'object' && parsed !== null) body = parsed as Record<string, unknown>; } catch { return refused(400, 'not JSON'); }
-      if (request.method !== 'POST') return refused(405, 'POST');
       if (url.pathname === '/say') {
         const text = typeof body.text === 'string' ? body.text : '';
-        if (text.trim() === '' || text.length > 200_000) return json({ why: 'a line is 1 to 200,000 characters' }, 400);
-        session.said(text);
-        tell(session.p.owner, text);
+        const images = Array.isArray(body.images) ? body.images.filter((path): path is string => typeof path === 'string') : [];
+        if (images.length > IMAGES_PER_MESSAGE || images.some((path) => look(o.root, path) === null)) return json({ why: `a message holds at most ${IMAGES_PER_MESSAGE} images, each one this page kept` }, 400);
+        if ((text.trim() === '' && images.length === 0) || text.length > 200_000) return json({ why: 'a line is 1 to 200,000 characters' }, 400);
+        const message = withMarkers(text, images);
+        session.said(message);
+        tell(session.p.owner, message);
         for (const s of streams) s.send();
         return json({ ok: true });
       }
@@ -142,11 +195,16 @@ export async function web(o: WebOptions): Promise<Web> {
       }
       if (url.pathname === '/command') {
         const line = typeof body.line === 'string' ? body.line.trim() : '';
-        const lines = /^\/[a-z]+( .*)?$/.test(line) && line.length <= 300 ? ownerCommand(o.root, line) : null;
-        if (lines === null) return json({ why: 'that is no command this page runs' }, 400);
+        let answer: Awaited<ReturnType<typeof command>> = null;
+        try {
+          answer = /^\/[a-z]+( .*)?$/.test(line) && line.length <= 300 ? await command(o.root, session, line, o.env ?? process.env) : null;
+        } catch (err) {
+          answer = { title: line, lines: [`It could not be done: ${err instanceof Error ? err.message : String(err)}`] };
+        }
+        if (answer === null) return json({ why: 'that is no command this page runs' }, 400);
         session.version += 1;
         for (const s of streams) s.send();
-        return json({ lines: clean(lines.join('\n')).split('\n') });
+        return json({ title: answer.title, lines: clean(answer.lines.join('\n')).split('\n') });
       }
       return refused(404, 'nothing is here');
     }

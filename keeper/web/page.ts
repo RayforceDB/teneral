@@ -21,9 +21,10 @@ export const PAGE = `<!doctype html>
     <header class="bar"><span id="who"></span><span id="state"></span></header>
     <div id="rows" tabindex="0"></div>
     <div id="doing"></div>
+    <div id="chips"></div>
     <form id="say">
       <label for="line">›</label>
-      <textarea id="line" rows="1" placeholder="type to talk, Enter sends" autocomplete="off" spellcheck="false"></textarea>
+      <textarea id="line" rows="1" placeholder="type to talk, Enter sends · / runs a command · paste or drop an image" autocomplete="off" spellcheck="false"></textarea>
       <button type="button" id="stop" hidden>interrupt</button>
     </form>
   </main>
@@ -68,6 +69,12 @@ button { cursor: pointer; }
 #rows .gap { height: 1.55em; }
 #doing { flex: none; padding: 0 16px 4px; color: ${rgb('amber')}; min-height: 1.55em; white-space: nowrap; overflow: hidden; }
 #say { flex: none; display: flex; gap: 10px; align-items: flex-start; margin: 0 16px 12px; padding: 8px 12px; border: 1px solid var(--deep); border-radius: 6px; }
+#chips { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px; }
+#chips:not(:empty) { padding-bottom: 6px; }
+#chips button { background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; color: var(--dim); }
+#talk.over { outline: 1px dashed var(--deep); outline-offset: -6px; }
+#inbox button.plain { flex-direction: row; justify-content: space-between; color: var(--dim); }
+#side .text { white-space: pre-wrap; padding: 4px 14px; }
 #say label { color: ${rgb('accent')}; }
 #say textarea { flex: 1; min-width: 0; resize: none; background: transparent; border: 0; outline: none; max-height: 12.4em; }
 #say button { background: transparent; border: 1px solid var(--deep); border-radius: 4px; padding: 0 10px; }

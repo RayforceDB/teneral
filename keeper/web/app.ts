@@ -30,6 +30,8 @@ let frame: Frame | null = null;
 let open: Item | null = null;
 let source: EventSource | null = null;
 let cols = 0;
+/** The images kept for the line being typed: where each lies, and what it is called to the owner. */
+let attached: { path: string; label: string }[] = [];
 
 /** What the owner has looked at, by what each thing was then: a worker that has since done more is new again. */
 const seen: Record<string, string> = JSON.parse(localStorage.getItem('teneral.seen') ?? '{}');
@@ -83,6 +85,46 @@ function drawInbox(f: Frame): void {
       button.addEventListener('click', () => { void show(item); });
       inbox.append(button);
     }
+  }
+
+  // What the terminal shows on asking, a press away.
+  inbox.append(el('h2', '', 'look at'));
+  for (const [label, line] of [['memory', '/memory'], ['what it cost', '/usage'], ['generations', '/generations'], ['the model', '/model'], ['offers to the species', '/offers']] as const) {
+    const button = el('button', 'plain', el('span', '', label), el('span', 'mark', line));
+    button.addEventListener('click', () => { void run(line); });
+    inbox.append(button);
+  }
+}
+
+/** Runs a command of the terminal and shows what it answered beside the conversation. */
+async function run(command: string): Promise<void> {
+  const answer = await post('/command', { line: command });
+  open = null;
+  app.classList.remove('alone');
+  const lines = Array.isArray(answer.lines) ? answer.lines as string[] : [String(answer.why ?? 'nothing came back')];
+  side.replaceChildren(el('header', 'bar', el('span', '', String(answer.title ?? command)), el('span', '', command)), el('div', 'body', el('div', 'text', lines.join('\n'))));
+  if (frame !== null) drawInbox(frame);
+}
+
+function drawChips(): void {
+  $('chips').replaceChildren(...attached.map((image, at) => {
+    const chip = el('button', '', `[image ${at + 1} · ${image.label}] ×`);
+    chip.setAttribute('aria-label', `Take image ${at + 1} off`);
+    chip.addEventListener('click', () => { attached = attached.filter((_, i) => i !== at); drawChips(); });
+    return chip;
+  }));
+}
+
+/** Keeps the images among what was pasted or dropped, as the terminal keeps one. */
+async function attach(files: FileList | File[]): Promise<void> {
+  for (const file of [...files]) {
+    if (!file.type.startsWith('image/')) continue;
+    if (attached.length >= 4) { $('doing').textContent = 'A message holds at most four images.'; break; }
+    const r = await fetch('/image', { method: 'POST', body: file });
+    const got = await r.json() as { path?: string; label?: string; why?: string };
+    if (got.path === undefined) { $('doing').textContent = `That image was not taken: ${got.why ?? 'it could not be kept'}`; continue; }
+    attached.push({ path: got.path, label: got.label ?? 'image' });
+    drawChips();
   }
 }
 
@@ -173,11 +215,24 @@ setInterval(drawDoing, 1000);
 
 function send(): void {
   const text = line.value;
-  if (text.trim() === '') return;
+  if (text.trim() === '' && attached.length === 0) return;
   line.value = '';
   line.style.height = '';
-  void post('/say', { text });
+  // A slash and a word of small letters is a command, as at the terminal; two slashes send a line that begins with one.
+  if (attached.length === 0 && /^\/[a-z]+( .*)?$/.test(text.trim())) { void run(text.trim()); return; }
+  const images = attached.map((image) => image.path);
+  attached = [];
+  drawChips();
+  void post('/say', { text: text.startsWith('//') ? text.slice(1) : text, images });
 }
+line.addEventListener('paste', (e) => {
+  const files = e.clipboardData?.files;
+  if (files !== undefined && [...files].some((file) => file.type.startsWith('image/'))) { e.preventDefault(); void attach(files); }
+});
+const talk = $('talk');
+talk.addEventListener('dragover', (e) => { e.preventDefault(); talk.classList.add('over'); });
+talk.addEventListener('dragleave', () => { talk.classList.remove('over'); });
+talk.addEventListener('drop', (e) => { e.preventDefault(); talk.classList.remove('over'); if (e.dataTransfer !== null) void attach(e.dataTransfer.files); });
 line.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing) { e.preventDefault(); send(); }
 });

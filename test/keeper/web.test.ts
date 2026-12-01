@@ -121,7 +121,7 @@ test('a command of the terminal is run as the terminal runs it, and what is no c
     const answer = await (await s.ask('/command', post({ line: '/approve' }))).json() as { lines: string[] };
     expect(answer.lines.join(' ')).toContain('nothing is waiting for your approval');
     expect((await s.ask('/command', post({ line: 'rm -rf /' }))).status).toBe(400);
-    expect((await s.ask('/command', post({ line: '/memory' }))).status).toBe(400);
+    expect((await s.ask('/command', post({ line: '/nosuchcommand' }))).status).toBe(400);
     // Only a change that waits for the owner is shown: this is no way to read the repository.
     expect((await s.ask(`/change?commit=${'a'.repeat(40)}`)).status).toBe(404);
   } finally { s.page.stop(); }
@@ -155,5 +155,41 @@ test('the inbox holds everything there is to look at, what needs the owner first
     expect(whole.entries.length).toBeGreaterThan(1);
     // It was not typed at this page, and is shown as the terminal shows such a line.
     expect(next.entries.map((e) => e.rows.map(plain).join(''))).toEqual(['› one more thing  from another terminal']);
+  } finally { s.page.stop(); }
+});
+
+test('an image pasted into the page is kept as the terminal keeps one, and goes with the line as its marker', async () => {
+  const s = await stage();
+  try {
+    // The smallest PNG there is: one pixel.
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    const kept = await (await s.ask('/image', { method: 'POST', body: png, headers: { origin: ORIGIN } })).json() as { path: string; label: string };
+    expect(kept.path).toMatch(/^memory\/images\/[0-9a-f]{64}\.png$/);
+    expect(kept.label).toContain('png');
+    expect(readFileSync(join(s.root, kept.path))).toEqual(png);
+    // What is no image is not kept, and neither is one from another site.
+    expect((await s.ask('/image', { method: 'POST', body: 'not an image', headers: { origin: ORIGIN } })).status).toBe(400);
+    expect((await s.ask('/image', { method: 'POST', body: png, headers: { origin: 'http://evil.test' } })).status).toBe(403);
+    expect(await (await s.ask('/say', post({ text: 'look at this', images: [kept.path] }))).json()).toEqual({ ok: true });
+    const owner = join(s.root, '.teneral', 'owner');
+    const [file] = readdirSync(owner).filter((name) => name.endsWith('.txt'));
+    expect(readFileSync(join(owner, file!), 'utf8')).toBe(`look at this\n[image: ${kept.path}]`);
+    // A path this page did not keep an image at is no image of a message.
+    expect((await s.ask('/say', post({ text: 'x', images: ['memory/images/nothing.png'] }))).status).toBe(400);
+    expect((await s.ask('/say', post({ text: 'x', images: ['../../etc/passwd'] }))).status).toBe(400);
+  } finally { s.page.stop(); }
+});
+
+test('what the terminal shows on asking, the page shows too: a pulse, the memory, what was spent, the generations', async () => {
+  const s = await stage();
+  try {
+    const run = async (line: string): Promise<{ title: string; lines: string[] }> => await (await s.ask('/command', post({ line }))).json() as { title: string; lines: string[] };
+    expect((await run('/heart')).lines).toEqual(['Asked for one pulse now: the agent looks at what is its own to do.']);
+    const owner = join(s.root, '.teneral', 'owner');
+    expect(readdirSync(owner).filter((name) => name.endsWith('.txt')).map((name) => readFileSync(join(owner, name), 'utf8'))).toEqual(['/heart']);
+    expect((await run('/memory')).title).toBe("the agent's memory");
+    expect((await run('/usage')).lines.join('\n')).toContain('1');
+    expect((await run('/generations')).title).toBe('the generations it has lived in');
+    expect((await run('/usage now')).lines).toEqual(['/usage takes nothing after it.']);
   } finally { s.page.stop(); }
 });
