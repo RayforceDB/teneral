@@ -1,0 +1,3 @@
+[test]
+# One temporary directory for a run, removed when it ends: see test/tmp.ts.
+preload = ["./test/tmp.ts"]
