@@ -1,6 +1,6 @@
 import { afterAll } from 'bun:test';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,9 +20,10 @@ const dir = mkdtempSync(join(tmpdir(), 'teneral-test-'));
 for (const name of ['TMPDIR', 'TMP', 'TEMP']) process.env[name] = dir;
 
 // Set down here, before any test, this runs once, after the last test of the last file. (Bun's test
-// runner does not raise `exit` on the process, so nothing can be hung on that.)
+// runner does not raise `exit` on the process, so nothing can be hung on that.) The removing is
+// handed to a program of its own that outlives the run: a hook has five seconds, and gigabytes of
+// packages are not removed in five seconds on a slow disk. Some of what the tests make is made
+// unwritable on purpose, and is not removed until it is writable again.
 afterAll(() => {
-  // Some of what the tests make is made unwritable on purpose, and is not removed until it is writable again.
-  spawnSync('chmod', ['-R', 'u+rwX', dir], { stdio: 'ignore' });
-  try { rmSync(dir, { recursive: true, force: true }); } catch { /* what is left bears the run's name */ }
+  spawn('sh', ['-c', 'chmod -R u+rwX "$1" 2>/dev/null; rm -rf "$1"', 'sh', dir], { detached: true, stdio: 'ignore' }).unref();
 });
