@@ -258,7 +258,7 @@ const SECRET_NAME = /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$/i;
  * What a command may see of the agent's environment: all of it but what is named as a key, a token,
  * a secret or a password. Docker hands the container every line of `.env`, so the provider's key is
  * not the only one there; and what a command prints is journaled and sent to the provider in every
- * request after. `git` and `gh` lose nothing by it: they read the owner's token from its file (Dockerfile).
+ * request after. `git` and `gh` lose nothing by it: they read the token of the agent's own account from its file (Dockerfile).
  */
 export function bashEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !SECRET_NAME.test(name)));

@@ -8,7 +8,7 @@ import { TOKEN_FILE, api, githubRemote, hasToken, saveToken, GitHubError } from 
 import { readEvents } from '../../brain/journal';
 import {
   SECTIONS, WAITING, approvePending, check, checkBranch, cleanReport, consent, formatReport, hubOf, install, main, outletOf, ownSecrets, ownerCommand, pending, publish, publishing, readReport, readWitness,
-  scan, settings, sign, slugOf, speciesHead, speciesRef, speciesUpdate, storeToken, retireStale, retiredText, withdrawOffer, witness,
+  scan, settings, sign, slugOf, speciesHead, speciesRef, speciesUpdate, retireStale, retiredText, withdrawOffer, witness,
 } from '../../species/offer';
 import { KEY_FILE, commitSigner, ensureKey, readKey, signCommits } from '../../species/offerkey';
 import * as github from '../../species/github';
@@ -964,8 +964,9 @@ t('auto publishes without asking; without a token nothing is tried', async () =>
   rmSync(join(i.auth, TOKEN_FILE));
   const none = await publish(i, 'offer/greeting');
   expect(none.status).toBe(1);
-  expect(none.text).toContain('./one offer token');
-  expect(none.text).toContain('a classic token with the `public_repo` scope');
+  expect(none.text).toContain('./one setup github');
+  expect(none.text).toContain('an account of your own on GitHub');
+  expect(none.text).not.toContain('offer token');
   saveToken(i.auth, TOKEN);
   expect((await publish(i, 'offer/greeting')).status).toBe(0);
   expect(git(w.bare, 'rev-parse', `refs/heads/contrib/${i.id}/greeting`)).toBe(commit);
@@ -1007,34 +1008,6 @@ t('a home that is behind the species an offer was checked against is sent nothin
   expect(readReport(w.root, commit)!.published).toBeUndefined();
 });
 
-test('a typed token is tried from a place of its own: the one in use stays until the new one works, and a run that was cut off leaves no untried token in its place', async () => {
-  const auth = join(mkdtempSync(join(tmpdir(), 'teneral-token-')), 'auth');
-  const stored = (): string => readFileSync(join(auth, TOKEN_FILE), 'utf8');
-  // The first token: tried where it was put for the trial, stored when it passed.
-  let triedFrom = '';
-  await storeToken(auth, 'first-token-0123456789', async (dir) => { triedFrom = dir; expect(readFileSync(join(dir, TOKEN_FILE), 'utf8')).toBe('first-token-0123456789'); expect(hasToken(auth)).toBe(false); });
-  expect(triedFrom).not.toBe(auth);
-  expect(stored()).toBe('first-token-0123456789');
-  expect(statSync(join(auth, TOKEN_FILE)).mode & 0o777).toBe(0o600);
-  // A second that is refused: the first is in use throughout, and afterwards.
-  await expect(storeToken(auth, 'second-token-0123456789', async () => { expect(stored()).toBe('first-token-0123456789'); throw new Error('GitHub did not accept the token'); })).rejects.toThrow('did not accept');
-  expect(stored()).toBe('first-token-0123456789');
-  expect(readdirSync(auth)).toEqual([TOKEN_FILE]);
-  // Cut off in the middle, as by Ctrl-C: the trial never ends. What is in use is still the first.
-  void storeToken(auth, 'third-token-0123456789', () => new Promise(() => {}));
-  await Bun.sleep(20);
-  expect(stored()).toBe('first-token-0123456789');
-  expect(readdirSync(auth).some((name) => name.startsWith('.token-trial-'))).toBe(true);
-  // The next run clears what that one left, and what a run of before trials left: the token in use set aside, an untried one in its place.
-  renameSync(join(auth, TOKEN_FILE), join(auth, `.${TOKEN_FILE}.before`));
-  writeFileSync(join(auth, TOKEN_FILE), 'never-tried-0123456789');
-  await expect(storeToken(auth, 'fourth-token-0123456789', async () => { expect(stored()).toBe('first-token-0123456789'); throw new Error('no'); })).rejects.toThrow('no');
-  expect(stored()).toBe('first-token-0123456789');
-  expect(readdirSync(auth)).toEqual([TOKEN_FILE]);
-  await storeToken(auth, 'fifth-token-0123456789', async () => {});
-  expect(stored()).toBe('fifth-token-0123456789');
-});
-
 t('a token GitHub does not accept, a missing permission, a limit and a dead network are each said so that they can be acted on, and a second run finishes', async () => {
   const w = await world('ask');
   const i = install(w.root);
@@ -1048,10 +1021,11 @@ t('a token GitHub does not accept, a missing permission, a limit and a dead netw
   let out = await publish(i, 'offer/greeting');
   expect(out.status).toBe(1);
   expect(out.text).toContain('Nothing was published');
-  expect(out.text).toContain('./one offer token');
+  expect(out.text).toContain('./one setup github');
+  expect(out.text).not.toContain('offer token');
   expect(out.text).not.toContain('a-wrong-token-altogether');
   expect(git(w.bare, 'for-each-ref', 'refs/heads/contrib')).toBe('');
-  await expect(api(hubOf(w.root, i.s), i.auth, 'GET', `/repos/${SLUG}`)).rejects.toThrow(/did not accept the token \(401: Bad credentials\).*\.\/one offer token/);
+  await expect(api(hubOf(w.root, i.s), i.auth, 'GET', `/repos/${SLUG}`)).rejects.toThrow(/did not accept the token \(401: Bad credentials\).*\.\/one setup github/);
   saveToken(i.auth, TOKEN);
 
   // 403: the token may push but not open a pull request.
@@ -1059,7 +1033,8 @@ t('a token GitHub does not accept, a missing permission, a limit and a dead netw
   out = await publish(i, 'offer/greeting');
   expect(out.status).toBe(1);
   expect(out.text).toContain(`pushed to ${SLUG} as ${target}, but the pull request was not opened`);
-  expect(out.text).toContain('open pull requests');
+  expect(out.text).toContain('Your account most likely lacks a permission');
+  expect(out.text).toContain('./one setup github');
   expect(out.text).toContain('Resource not accessible by personal access token');
   expect(git(w.bare, 'rev-parse', `refs/heads/${target}`)).toBe(commit);
   expect(approved(i.owner, commit)).toBe(true);
@@ -1129,10 +1104,10 @@ t('a pull request that is already open for the branch (422) is found and named, 
   expect(readEvents(join(w.root, 'memory', 'journal.jsonl')).map((e) => (e as { commit?: string }).commit)).toEqual([expect.any(String), second]);
 });
 
-test('a request without a stored token says who stores one, and an error never carries the token', async () => {
+test('a request without a sign-in says who signs the agent in, and an error never carries the token', async () => {
   const auth = join(mkdtempSync(join(tmpdir(), 'teneral-token-')), 'auth');
   const hub = { url: 'x', slug: SLUG, api: 'http://127.0.0.1:9' };
-  await expect(api(hub, auth, 'GET', '/x')).rejects.toThrow(/\.\/one offer token/);
+  await expect(api(hub, auth, 'GET', '/x')).rejects.toThrow(/\.\/one setup github/);
   expect(() => saveToken(auth, 'two words')).toThrow(/one word/);
   saveToken(auth, `  ${TOKEN}\n`);
   expect(readFileSync(join(auth, TOKEN_FILE), 'utf8')).toBe(TOKEN);

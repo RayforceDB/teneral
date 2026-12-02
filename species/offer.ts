@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { identity } from '../body/envelope';
 import { DEFAULT_CHECKS, dropLeftoverGateTrees, repoRoot, runGates, type Check, type GateResult } from '../immune/gates';
-import { DEFAULT_API, GitHubError, TOKEN_FILE, TOKEN_NEEDS, api, gitRemote, githubRemote, hasToken, remoteFailure, saveToken, type Hub } from './github';
+import { DEFAULT_API, GitHubError, ACCOUNT_NEEDS, api, gitRemote, githubRemote, hasToken, remoteFailure, type Hub } from './github';
 import { appendEvent } from '../brain/journal';
 import { GIT_NAMESPACE, KEY_FILE, WITNESS_NAMESPACE, commitSigner, ensureKey, run, signCommits, signText, signerOf, type Key } from './offerkey';
 import { approvedSummary, chooseApproval } from '../immune/approval';
@@ -108,13 +108,14 @@ export function hubOf(root: string, s: Record<string, string | undefined>): Hub 
 export interface Outlet { url: string; slug: string; owner: string; fork: boolean }
 
 /**
- * Where this owner's offers are pushed. A stranger has no right to write to the species' repository
- * and needs none: the commit goes to the owner's fork, and the pull request is opened from there.
+ * Where this agent's offers are pushed. A stranger has no right to write to the species' repository
+ * and needs none: the commit goes to the fork of the agent's own account, and the pull request is
+ * opened from there.
  *
  * `TENERAL_FORK` (`owner/name`) names the fork outright. Unset, GitHub is asked who the token
  * belongs to, and the fork is that account's repository of the species' name, when it is a fork of
- * the species. An owner who may push to the species itself and has no fork, a maintainer, pushes
- * there. Anyone else is told to make the fork. `TENERAL_FORK_URL` gives the address git pushes
+ * the species. An account that may push to the species itself and has no fork, one the maintainer
+ * added to it, pushes there. Anyone else is told to make the fork. `TENERAL_FORK_URL` gives the address git pushes
  * to where it cannot be told from the species' own: a GitHub server of one's own, or a test.
  */
 export async function outletOf(i: Install, hub: Hub, send?: typeof fetch): Promise<Outlet> {
@@ -541,34 +542,6 @@ export function reports(root: string): Report[] {
 /** Whether a checked commit is waiting for the owner's word. */
 const waiting = (owner: string, r: Report): boolean => (r.what === 'witness' || r.ok) && !r.published && !r.withdrawn && !approved(owner, r.commit);
 
-// --- the token ---
-
-/** A directory beside the stored token where one that was typed is tried before it takes that place. */
-const TRIAL = '.token-trial-';
-
-/**
- * Stores `token` as this install's GitHub token, once `tryIt` has passed with it. The token is tried
- * from a directory of its own, so the one in use stays in use until the new one is known to work:
- * a command that is cut off in the middle leaves the old token where it was, never an untried one
- * in its place. `tryIt` is given the directory to read the token from, and throws when it is refused.
- */
-export async function storeToken(auth: string, token: string, tryIt: (auth: string) => Promise<unknown>): Promise<void> {
-  mkdirSync(auth, { recursive: true, mode: 0o700 });
-  // What an earlier run that was cut off left: a trial that never ended, and, from before trials, the
-  // token in use set aside under `.github-token.before` with an untried one standing in its place.
-  for (const name of readdirSync(auth)) if (name.startsWith(TRIAL)) rmSync(join(auth, name), { recursive: true, force: true });
-  const before = join(auth, `.${TOKEN_FILE}.before`);
-  if (existsSync(before)) renameSync(before, join(auth, TOKEN_FILE));
-  const trial = mkdtempSync(join(auth, TRIAL));
-  try {
-    saveToken(trial, token);
-    await tryIt(trial);
-    saveToken(auth, token);
-  } finally {
-    rmSync(trial, { recursive: true, force: true });
-  }
-}
-
 // --- the install, as these commands need it ---
 
 interface Install {
@@ -702,7 +675,7 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
     return { status: 1, text: `The species moved to ${short(species)} since the check, and ${branch} is not built on that. Rebase it, sign and check again.` };
   }
   if (mode === 'ask' && !approved(i.owner, commit)) return { status: WAITING, text: askOwner(commit) };
-  if (!hasToken(i.auth)) return { status: 1, text: `No GitHub token is stored here, so nothing can be sent. Your owner stores one with ./one offer token; it needs ${TOKEN_NEEDS}.` };
+  if (!hasToken(i.auth)) return { status: 1, text: `You are not signed in to GitHub here, so nothing can be sent. Publishing takes ${ACCOUNT_NEEDS}.` };
   const key = ensureKey(i.auth, i.id);
 
   // The species as it stands at its home, now: an offer built on an older head is one the maintainer would have to mend.
@@ -801,7 +774,7 @@ export interface WitnessOptions extends NetOptions {
 export async function witness(i: Install, pr: number, o: WitnessOptions = {}): Promise<Outcome> {
   const mode = consent(i.s);
   if (mode === 'off') return { status: 1, text: OFF };
-  if (!hasToken(i.auth)) return { status: 1, text: `No GitHub token is stored here, so a report could not be posted. Your owner stores one with ./one offer token; it needs ${TOKEN_NEEDS}.` };
+  if (!hasToken(i.auth)) return { status: 1, text: `You are not signed in to GitHub here, so a report could not be posted. Posting one takes ${ACCOUNT_NEEDS}.` };
   const hub = hubOf(i.root, i.s);
   let pull: Pull;
   try {
@@ -1174,7 +1147,6 @@ const USAGE = `usage: bun species/offer.ts <command>     (your owner: ./one offe
 
 for the owner, at a terminal:
   approve <commit>          let exactly this commit go out
-  token                     store the GitHub token publishing needs
 
 TENERAL_PUBLISH in .env: ask (the default: the owner approves each commit), auto, or off.`;
 
@@ -1256,31 +1228,12 @@ export async function main(
         }
         return say(approvePending(i, shown.report.commit));
       }
-      case 'token': {
-        if (rest.length !== 0) break;
-        if (!tty) {
-          err('The token is typed by the owner at a terminal: ./one offer token. This is not a terminal, and nothing was stored.');
-          return 1;
-        }
-        const hub = hubOf(i.root, i.s);
-        const { terminalIo } = await import('../keeper/setup');
-        out(`A token for publishing to ${hub.slug}: ${TOKEN_NEEDS}.`);
-        out('GitHub cannot limit a token to some branches. What keeps this one out of the species\' main branch is that branch\'s protection, not the token.');
-        out(`It is stored in ${join(i.auth, TOKEN_FILE)}, readable only by you, and by the agent's shell.\n`);
-        const typed = (await terminalIo().ask('Token (not shown): ', { hidden: true }))?.trim() ?? '';
-        if (typed === '') {
-          err('Nothing was entered, and nothing was stored.');
-          return 1;
-        }
-        try {
-          await storeToken(i.auth, typed, (auth) => api(hub, auth, 'GET', `/repos/${hub.slug}`));
-        } catch (e) {
-          err(`Not stored: the token was tried on ${hub.slug} first, and ${reasonOf(e)}`);
-          return 1;
-        }
-        out(`Stored. GitHub accepted it for reading ${hub.slug}; whether it may push and open pull requests shows at the first publish.`);
-        return 0;
-      }
+      case 'token':
+        // The command that stored a token the owner typed. It put an owner's own account, with whatever that account
+        // may write to, into the agent's shell, and what the agent then published appeared under the owner's name.
+        err('`offer token` is gone. An offer goes out under the agent\'s own account on GitHub, never its owner\'s: ./one setup github signs the agent in to its account (/login github in ./one talk does the same).');
+        err('An agent the maintainer trusts is added to the species\' repository by its own account; any other publishes from that account\'s fork.');
+        return 1;
       case '': case 'help': case '-h': case '--help':
         out(USAGE);
         return 0;

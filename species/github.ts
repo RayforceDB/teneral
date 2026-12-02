@@ -10,7 +10,9 @@ import { userAgent } from '../brain/providers';
 // https://docs.github.com/en/rest/pulls/pulls and https://docs.github.com/en/rest/issues/comments
 // (read 2026-11-12). Written from those pages and tried only against a stand-in: see the README.
 //
-// The owner's token is kept in the auth directory, readable only by the owner. It reaches git
+// The token is that of the agent's own account on GitHub, which its owner signed it in to
+// (./one setup github): an offer goes out under the agent's name, never its owner's. It is kept
+// in the auth directory, readable only by the owner. It reaches git
 // through an askpass program made for one command, which reads the file when git asks, and it
 // reaches `fetch` in a header. It is never in an environment, an argument, git's configuration,
 // the journal or anything printed.
@@ -51,7 +53,7 @@ function readToken(auth: string): string {
   try {
     token = readFileSync(join(auth, TOKEN_FILE), 'utf8').trim();
   } catch { /* none */ }
-  if (token === '') throw new GitHubError(0, 'no GitHub token is stored here. Your owner stores one with: ./one offer token');
+  if (token === '') throw new GitHubError(0, 'you are not signed in to GitHub here. Your owner signs you in to your own account with: ./one setup github');
   return token;
 }
 
@@ -79,15 +81,15 @@ export class GitHubError extends Error {
   }
 }
 
-/** What the token has to be able to do, as the README tells the owner: push to the owner's fork, and open a pull request on the species' repository. */
-export const TOKEN_NEEDS = 'a personal access token that may push to your fork and open pull requests: a classic token with the `public_repo` scope does both. A fine-grained token limited to the fork can push there, and GitHub may still refuse it the pull request on a repository that is not yours'
+/** What publishing takes, as the README tells the owner: the agent's own account, and somewhere it may push. */
+export const ACCOUNT_NEEDS = 'an account of your own on GitHub, which your owner signs you in to with ./one setup github (or /login github in ./one talk), and a place it may push to: its fork of the species, or the species itself where the maintainer added your account to it';
 
 function refusal(hub: Hub, status: number, said: string, limited: boolean): string {
   const tail = said === '' ? '' : `: ${said}`;
-  if (status === 401) return `GitHub did not accept the token (401${tail}). It was mistyped, has expired or was revoked: your owner makes a new one and stores it with ./one offer token`;
+  if (status === 401) return `GitHub did not accept the token (401${tail}). It has expired or was revoked: your owner signs you in again with ./one setup github`;
   if (status === 403 || status === 429) {
     if (limited) return `GitHub is limiting requests (${status}${tail}). Wait and run this again; nothing was left half done that a second run does not finish`;
-    return `GitHub refused (${status}${tail}). The token most likely lacks a permission on ${hub.slug}: it needs ${TOKEN_NEEDS}`;
+    return `GitHub refused (${status}${tail}). Your account most likely lacks a permission on ${hub.slug}: publishing takes ${ACCOUNT_NEEDS}`;
   }
   if (status === 404) return `GitHub found nothing there (404${tail}). Either ${hub.slug} is not the repository, or the token was not given access to it`;
   if (status === 422) return `GitHub would not take the request as it was (422${tail})`;
@@ -173,7 +175,7 @@ export function remoteFailure(hub: Hub, what: string, r: Ran): string {
   if (r.timedOut) return `${what} at ${hub.url} timed out; check the network and run the command again.`;
   const said = (r.stderr || r.stdout.toString()).trim().slice(-800);
   const hint = /authentication failed|could not read (username|password)|terminal prompts disabled|\b40[13]\b/i.test(said)
-    ? ` The token was not accepted for it: it needs ${TOKEN_NEEDS}; your owner stores one with ./one offer token.`
+    ? ` The sign-in was not accepted for it: publishing takes ${ACCOUNT_NEEDS}.`
     : '';
   return `${what} at ${hub.url} failed:\n${said}\n${hint}`.trimEnd();
 }

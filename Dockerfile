@@ -23,7 +23,7 @@ RUN apt-get update \
     chromium fonts-liberation jq \
  && rm -rf /var/lib/apt/lists/*
 
-# The agent's git and gh sign in to github.com with the token its owner stored (./one offer token):
+# The agent's git and gh sign in to github.com as the agent's own account (./one setup github):
 # git asks the first program below, and gh is started by the second. With no token stored, or in a
 # run that is given no auth directory (the gates), both stay silent. The token is read from its file
 # at each use; it is in no configuration and no image layer.
