@@ -9,11 +9,10 @@ its owner's word and asks questions of its own has more to show than one column 
 what waits for the owner, who is at work, what a mutation that asks for approval really changes.
 `./one web` shows that in a browser on the owner's machine.
 
-It is the terminal client with more room, not another product. The reference is a workbench
-such as Herdr, of which three things are taken and nothing of its look: the window is made of
-panes that show what a terminal would show, not cards drawn over it; one list holds everything
-there is to look at, sorted by whether it needs the owner; one line at the bottom says how
-things stand. What it looks like is the terminal client's own: its mark, its marks before a
+It is the terminal client with more room, not another product. It is a workbench, and three
+things make it one: the window is made of panes that show what a terminal would show, not cards
+drawn over it; one list holds everything there is to look at, sorted by whether it needs the
+owner; one line at the bottom says how things stand. What it looks like is the terminal client's own: its mark, its marks before a
 line (`›`, `●`, `◦`, `▪`), its colours and the segments of its footer (`keeper/tui/theme.ts`).
 
 ## What was decided
