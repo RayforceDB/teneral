@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { reflectQuestion } from '../../brain/agenda';
+import { SELF_KIND, reflectQuestion, turnsDue } from '../../brain/agenda';
 import type { JournalEvent } from '../../brain/journal';
 import { known } from '../../brain/known';
 import type { Lesson } from '../../brain/lessons';
@@ -70,3 +70,23 @@ test('the agent is told which of its tools it never calls and what has come of i
   expect(asked).toContain('How you work, counted: you hold no lesson.');
   expect(asked).toContain('mending it is work of your own');
 });
+
+test('the look ahead turns to the agent itself once a day and outward once a week, by when it last did', () => {
+  const note = (what: string, ts: string): JournalEvent => ({ type: 'note', kind: SELF_KIND, data: { what }, v: 1, id: `${what}-${ts}`, ts, gen: 'g1' }) as JournalEvent;
+  const at = Date.parse('2026-12-10T12:00:00.000Z');
+  // Never asked: both are due.
+  expect(turnsDue([], at)).toEqual({ review: true, outward: true });
+  expect(turnsDue([note('review', '2026-12-10T02:00:00.000Z'), note('outward', '2026-12-05T12:00:00.000Z')], at)).toEqual({ review: false, outward: false });
+  expect(turnsDue([note('review', '2026-12-09T11:00:00.000Z'), note('outward', '2026-12-03T11:00:00.000Z')], at)).toEqual({ review: true, outward: true });
+  const held = known([]);
+  const plain = reflectQuestion(held, '', at);
+  expect(plain).not.toContain('begins with yourself');
+  expect(plain).not.toContain('look outward');
+  const both = reflectQuestion(held, '', at, '', { review: true, outward: true });
+  // A thing that measures badly is changed on the measure, and leaving it is what needs the reason.
+  expect(both).toContain('leaving it as it is needs a reason');
+  expect(both).toContain('Where you have no measure of one of these, that is the first finding.');
+  // What is learned elsewhere is taken for what it does here, and its source is no reason given in public.
+  expect(both).toContain('names where an idea came from as its reason');
+});
+

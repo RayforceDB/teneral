@@ -40,6 +40,26 @@ export const REFLECTION_KIND = 'memory.reflection.v1';
 export const REFLECT_EVERY = 6;
 /** A commitment that has waited this many days with nothing recorded is named when the agent looks ahead. */
 export const STALE_DAYS = 2;
+/**
+ * That the look ahead turned to the agent itself: `{ what }`, `review` for the look at its own
+ * working and `outward` for the look at how others solve what it does badly. It is what the next
+ * one is timed by, and what the owner can see was asked.
+ */
+export const SELF_KIND = 'agenda.self.v1';
+/** Days between two looks at its own working, and between two looks outward. */
+export const REVIEW_DAYS = 1;
+export const OUTWARD_DAYS = 7;
+export interface Turned { review: boolean; outward: boolean }
+
+/** Which of the two looks at itself are due at `now`, by when each was last asked: `notes` are those of `SELF_KIND`. One never asked is due. */
+export function turnsDue(notes: JournalEvent[], now: number): Turned {
+  const last = (what: string): number => {
+    let at = -Infinity;
+    for (const e of notes) if (e.type === 'note' && e.kind === SELF_KIND && (e.data as { what?: unknown } | null)?.what === what) at = Math.max(at, Date.parse(e.ts) || -Infinity);
+    return at;
+  };
+  return { review: now - last('review') >= REVIEW_DAYS * DAY_MS, outward: now - last('outward') >= OUTWARD_DAYS * DAY_MS };
+}
 const LISTED_STALE = 8;
 /** The most lines of one list that a look may set down: a longer list is not a list of what matters. */
 const LIST_MAX = 12;
@@ -183,7 +203,7 @@ export function reflectionDueOf(notes: JournalEvent[], held: Known, idleSince: (
 }
 
 /** What the agent is asked, after everything a turn would show it. */
-export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = ''): string {
+export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false, outward: false }): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
   const stale = held.intentions.filter((i) => !i.waits && i.work?.status === 'waiting' && now - Date.parse(i.work.at ?? i.at) >= STALE_DAYS * DAY_MS);
   return [
@@ -200,6 +220,17 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
     ...(working === '' ? [] : [`How you work, counted: ${working}. A tool you never call is one you do not need, or one you were not told of well enough to reach for; `
       + 'no lesson in weeks of work means that nothing taught you anything, or that what did was not set down. Which it is, you can tell and nobody else can. '
       + 'Where the fault is in how you are made, the description of a tool, a word of your prompt, mending it is work of your own, and belongs on your agenda like any other.']),
+    // An agent mends what its measures show it, and for weeks they showed one nothing: every fault that was found in it
+    // was found by somebody measuring from outside. So the look ahead turns to the agent itself, on days of its own.
+    ...(!turned.review ? [] : ['Today this look begins with yourself, before anything that waits. Look at how you work, by what you can count and not by how it feels: '
+      + 'what your requests cost and how much of each your provider had already read, how often your owner had to correct you and about what, what failed in your own working, '
+      + 'what you needed and your memory no longer had, what you waited for that nobody knew you waited for. Where you have no measure of one of these, that is the first finding. '
+      + 'Name the one thing that is worst, and put mending it on your agenda as a change to your body. '
+      + 'Here the proof is owed the other way round: a change to a thing that measures badly needs no more proof than the measure, and leaving it as it is needs a reason, which you set down.']),
+    ...(!turned.outward ? [] : ['And this week look outward. Others build what you are and write about it: papers, write-ups, the source of other systems. '
+      + 'Take one thing you do badly and find how it is solved elsewhere; read it for the mechanism, and say what of it would mend you and what it would cost. '
+      + 'Put that reading on your agenda if you have not done it. What you take, you describe by what is wrong in you and what the change does, on your own numbers: '
+      + 'nothing you publish, a commit, an offer, a note for others, names where an idea came from as its reason.']),
     ...(measured === '' ? [] : [`What has come of it so far: ${measured}. Let that tell you what is worth setting down: `
       + 'ideas that are never done are not worth more of, and what your owner refused once is not to be asked again in other words.']),
     'An idea of your own is no permission. What your owner has plainly allowed you, or what touches only your own work, goes under Agenda. '
@@ -295,7 +326,10 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false)
       console.error(`[memory] how the agent works was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  let messages: ChatMessage[] = requestFrom(d.asked, events, d.system(), budget, undefined, { ask: reflectQuestion(held, initiativeText(counted), at, working), ...(d.tailChars === undefined ? {} : { tailChars: d.tailChars }) });
+  // Whether this look turns to the agent itself: timed by when it last did, which the journal says.
+  let turned: Turned = { review: false, outward: false };
+  try { turned = turnsDue(asked === undefined ? events : asked.notes([SELF_KIND]), at); } catch { /* it is asked another day */ }
+  let messages: ChatMessage[] = requestFrom(d.asked, events, d.system(), budget, undefined, { ask: reflectQuestion(held, initiativeText(counted), at, working, turned), ...(d.tailChars === undefined ? {} : { tailChars: d.tailChars }) });
   let usage: Usage | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {
     let reply;
@@ -327,6 +361,8 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false)
       }
       // What it was shown of how it works, for the owner's status line and for whoever asks later what it was told.
       if (tally !== null) put(d, { type: 'note', kind: WORKING_KIND, data: tally });
+      if (turned.review) put(d, { type: 'note', kind: SELF_KIND, data: { what: 'review' } });
+      if (turned.outward) put(d, { type: 'note', kind: SELF_KIND, data: { what: 'outward' } });
       put(d, { type: 'note', kind: REFLECTION_KIND, data: { own: own.length, unsure: unsure.length, asks: asks.length, closed, ...(usage ? { usage } : {}) } });
       return 'reflected';
     }
