@@ -1,6 +1,6 @@
 import { readEvents } from '../../brain/journal';
 import { health, healthBadge } from '../../brain/health';
-import { known } from '../../brain/known';
+import { known, type Known } from '../../brain/known';
 import { standing } from '../../brain/owned';
 import { troubles, type Trouble } from '../../brain/trouble';
 import { workingBadge } from '../../brain/working';
@@ -24,6 +24,38 @@ export interface MemorySurvey { badge: string; waits: string; troubled: Trouble[
 /** What the lineage has that the species has not, the offers that wait for the owner or were approved and not sent, and what the species has that the lineage has not. */
 export interface OffersSurvey { commit: string | null; pending: boolean; waiting: number; unsent: number; ahead: number }
 
+/**
+ * What the agent's open work waits for, in a few words, for the line that says how it stands: an
+ * agent at rest with nothing to do and one at rest because everything it holds waits read the
+ * same word, and its owner could not tell that it stood. In the order that matters to the owner:
+ * what waits for them; what is ready to be taken; what the agent set a time to look at again,
+ * with the soonest; what waits for something to arrive with no time set to look, which nothing
+ * will ever take up if that thing does not come; and what is set to follow those.
+ */
+export function waitsBadge(held: Known, now: number): string {
+  let you = 0, ready = 0, timed = 0, untimed = 0, behind = 0;
+  let soonest = Infinity;
+  for (const i of held.intentions) {
+    if (i.waits) { if (i.to === undefined) you += 1; continue; }
+    const w = i.work;
+    if (w === undefined) continue;
+    if (w.status === 'queued') ready += 1;
+    // What waits on a question put to the owner is counted by the question, which is one whatever number of things wait on it.
+    else if (w.ownerDecision !== undefined) continue;
+    else if (w.after !== undefined) behind += 1;
+    else if (w.checkAt !== undefined) { timed += 1; soonest = Math.min(soonest, w.checkAt); }
+    else untimed += 1;
+  }
+  const at = !Number.isFinite(soonest) ? '' : soonest <= now ? 'now' : new Date(soonest).toISOString().slice(11, 16) + ' UTC';
+  return [
+    you === 0 ? '' : `${you} for you`,
+    ready === 0 ? '' : `${ready} ready`,
+    timed === 0 ? '' : `${timed} looked at ${at}`,
+    untimed === 0 ? '' : `${untimed} wait with no time set`,
+    behind === 0 ? '' : `${behind} behind them`,
+  ].filter((part) => part !== '').join(' · ');
+}
+
 /** Read from the whole journal, here and now. */
 export function surveyMemory(journal: string, now: number): MemorySurvey {
   const all = readEvents(journal);
@@ -34,8 +66,7 @@ export function surveyMemory(journal: string, now: number): MemorySurvey {
   try {
     const events = standing(all);
     badge = [healthBadge(health(events, now)) || 'memory well · exam pending', workingBadge(events)].filter((part) => part !== '').join(' · ');
-    const count = known(events).intentions.filter((i) => i.waits && i.to === undefined).length;
-    waits = count === 0 ? '' : `${count} for you`;
+    waits = waitsBadge(known(events), now);
   } catch { /* a journal that cannot be worked out says nothing of the memory; what failed is still told */ }
   return { badge, waits, troubled };
 }

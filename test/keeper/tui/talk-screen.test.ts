@@ -12,7 +12,7 @@ import { clockText } from '../../../body/sensors';
 import { IMAGE_MAX_BYTES } from '../../../keeper/tui/images';
 import { ENTRY_LIMIT } from '../../../keeper/tui/model';
 import { ago, lineage } from '../../../keeper/tui/talk';
-import { memoryApart, offersApart, surveyMemory, surveyOffers, type MemorySurvey, type OffersSurvey } from '../../../keeper/tui/survey';
+import { memoryApart, offersApart, surveyMemory, surveyOffers, waitsBadge, type MemorySurvey, type OffersSurvey } from '../../../keeper/tui/survey';
 import { commitAll, writeFiles } from '../../helpers';
 import { gif, jpeg, png } from './pictures';
 import { A, B, C, T0, expectFrame, stage, type Stage } from './stage';
@@ -1927,4 +1927,21 @@ test('an action that holds something for the owner says so, and Down goes onto i
   expect(s.live()).toContain(`approved ${short}`);
   expect(s.live()).toContain('nothing more is needed from you');
   expect(s.live()).not.toContain('let the waiting mutation through');
+});
+
+test('what the open work waits for is said by kind: for the owner, ready, timed, with no time set, and behind those', () => {
+  const now = Date.parse('2026-12-03T09:00:00Z');
+  const one = (work: object | undefined, more: object = {}) => ({ id: crypto.randomUUID(), mark: 'I0', text: 't', at: new Date(now).toISOString(), waits: false, ...more, ...(work === undefined ? {} : { work: { next: 'n', attempts: 0, resumeAt: 0, ...work } }) });
+  const held = { facts: [], intentions: [
+    one(undefined, { waits: true }),
+    one({ status: 'queued' }),
+    one({ status: 'waiting', checkAt: now + 80 * 60_000 }),
+    one({ status: 'waiting', checkAt: now + 20 * 60_000 }),
+    one({ status: 'waiting' }), one({ status: 'waiting' }),
+    one({ status: 'waiting', after: 'x' }),
+    // What waits on a question put to the owner is counted by the question.
+    one({ status: 'waiting', ownerDecision: 'd' }),
+  ] } as unknown as Parameters<typeof waitsBadge>[0];
+  expect(waitsBadge(held, now)).toBe('1 for you · 1 ready · 2 looked at 09:20 UTC · 2 wait with no time set · 1 behind them');
+  expect(waitsBadge({ facts: [], intentions: [] } as unknown as Parameters<typeof waitsBadge>[0], now)).toBe('');
 });
