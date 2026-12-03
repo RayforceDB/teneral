@@ -1,5 +1,5 @@
 import { requestBudget } from './budget';
-import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, WORKING_KIND, countedOf, workersOf, workingText, type Counted } from './working';
+import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, WORKING_KIND, countedOf, wokeOf, workersOf, workingText, type Counted } from './working';
 import { appendEvent, type EventBody, type JournalEvent, type Usage } from './journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
 import { DECISION_KIND, formationAnswer, formationQuestion, type Evidence } from './formation';
@@ -310,6 +310,9 @@ export function parseLook(reply: string): Looked | { problem: string } {
   return headed ? found : { problem: 'it had none of the lists "Agenda:", "Unsure:", "Ask:", "Done:" and was not the one word "Nothing"' };
 }
 
+/** How many of the journal's last events are read for what woke the agent in a day: a busy day is some ten thousand. */
+const WOKE_EVENTS = 30_000;
+
 /**
  * Looks ahead once, when it is time: asks the agent what follows from what it remembers, and
  * journals what it sets down. Whatever comes of it, a record that it looked is journaled, so that
@@ -336,7 +339,9 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   if (asked !== undefined) {
     try {
       const w = { calls: asked.called(at - WORKING_DAYS * DAY_MS), tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held,
-        workers: workersOf(asked.notes([WORKER_NOTE]), at - WORKERS_DAYS * DAY_MS, asked.called(at - WORKERS_DAYS * DAY_MS).reduce((sum, c) => sum + c.n, 0)) };
+        workers: workersOf(asked.notes([WORKER_NOTE]), at - WORKERS_DAYS * DAY_MS, asked.called(at - WORKERS_DAYS * DAY_MS).reduce((sum, c) => sum + c.n, 0)),
+        // The last day is at the journal's end: its last events are asked for, not the whole of it.
+        woke: wokeOf(asked.standingFrom(Math.max(0, asked.count() - WOKE_EVENTS)), at - DAY_MS) };
       working = workingText(w);
       tally = countedOf(w);
     } catch (err) {

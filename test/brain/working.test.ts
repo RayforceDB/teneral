@@ -8,7 +8,7 @@ import { known } from '../../brain/known';
 import type { Lesson } from '../../brain/lessons';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
 import { openStore } from '../../brain/store';
-import { WORKING_DAYS, WORKING_KIND, aloneText, countedOf, workersOf, workingBadge, workingText } from '../../brain/working';
+import { WORKING_DAYS, WORKING_KIND, aloneText, countedOf, wokeOf, wokeText, workersOf, workingBadge, workingText } from '../../brain/working';
 import { library, ray } from './rayforce';
 
 const DAY = 86_400_000;
@@ -116,4 +116,32 @@ test('an agent that did nearly all of its work alone is told so and asked for tw
   // It follows what is said of tools and lessons, and is in the note the count leaves.
   expect(workingText({ calls: [{ name: 'bash', n: 12 }], tools: ['bash', 'subagent', 'lesson'], lessons: [], workers: k })).toStartWith('you hold no lesson. In the last 7 days you made 1500');
   expect(countedOf({ calls: [{ name: 'bash', n: 12 }], tools, lessons: [], workers: k }).workers).toEqual(k);
+});
+
+test('what woke the agent in a day is counted by what it was, with what each cost, and a decision is asked for what stands out', () => {
+  let n = 0;
+  const at = Date.parse('2026-12-03T12:00:00Z');
+  const ev = (more: object) => ({ id: `e${n++}`, v: 1 as const, seq: n, gen: 'g', ts: new Date(at - 3_600_000 + n * 1000).toISOString(), ...more });
+  const woke = (source: string, text: string, replies: [string, number, number][]) => [ev({ type: 'stimulus', source, text }), ...replies.map(([words, calls, input]) => ev({ type: 'assistant', text: words, toolCalls: Array.from({ length: calls }, () => ({ id: 'c', name: 'bash', args: {} })), usage: { input, output: 1, cached: 0 } }))];
+  const events = [
+    // Before the day looked at: not counted.
+    { ...ev({ type: 'stimulus', source: 'agent:github', text: 'old' }), ts: '2026-12-01T00:00:00.000Z' },
+    ...Array.from({ length: 30 }, () => woke('work', 'Resume I1, the previously recorded task.', [['', 2, 60_000], ['Done a step.', 0, 40_000]])).flat(),
+    ...Array.from({ length: 12 }, (_, i) => woke('agent:github', 'GitHub pull request 1', [[i < 5 ? '[teneral: no reply]' : 'Looked.', i < 5 ? 0 : 1, 10_000]])).flat(),
+    ...woke('work', 'The background job suite has ended.', [['', 1, 20_000]]),
+    ...woke('terminal', 'How is it going?', [['Well.', 0, 30_000]]),
+  ];
+  const counted = wokeOf(events as never, at - 86_400_000);
+  expect(counted.map((w) => [w.what, w.turns, w.quiet])).toEqual([['your own work coming due', 30, 0], ['github', 12, 5], ['your owner', 1, 0], ['a job of yours ending', 1, 0]]);
+  expect(counted[0]!.input).toBe(3_000_000);
+  const said = wokeText(counted);
+  expect(said).toStartWith('in the last day you were woken 44 times: your own work coming due 30 times (95% of the tokens), github 12 times (4% of the tokens)');
+  // Five of twelve ended in nothing: asked whether that should wake it at all.
+  expect(said).toContain('Of the 12 wakes by github, 5 ended with nothing said and nothing done: decide whether');
+  // One kind that is not the owner took most of what was read: asked what a wake of it buys.
+  expect(said).toContain('Your own work coming due took 95% of everything you read');
+  // Too few wakes to judge by: nothing is said.
+  expect(wokeText(counted.map((w) => ({ ...w, turns: 3 })))).toBe('');
+  expect(workingText({ calls: [], tools: ['bash'], lessons: [], woke: counted })).toStartWith('in the last day you were woken 44 times');
+  expect(countedOf({ calls: [], tools: ['bash'], lessons: [], woke: counted }).woke).toEqual(counted);
 });

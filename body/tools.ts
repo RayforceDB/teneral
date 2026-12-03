@@ -7,7 +7,7 @@ import { CHAT_TOOLS } from './chat-tools';
 import type { Community } from './community';
 import { rayboardReply } from './rayboard-tools';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { readPeers } from './peers';
 import { dirname, join, resolve } from 'node:path';
 import { ENVELOPE_VERSION, MAX_HOPS, deliver, findSeen, parseEnvelope, type Envelope } from './envelope';
@@ -24,7 +24,8 @@ import { LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_KIND, lessons } from '../
 import type { SkillRegistry } from '../brain/skills';
 import type { ToolSpec } from '../brain/provider';
 import { Clipped, clip } from './text';
-import { JOB_KIND, jobHistory, jobName, jobStatus, listJobs, stopJob, trackBackground } from './jobs';
+import { JOB_KIND, jobHistory, jobName, jobStatus, listJobs, resultOf, stopJob, trackBackground } from './jobs';
+import { tmpdir } from 'node:os';
 
 export interface ToolContext {
   isOwner?: (service: string, user: string) => boolean;
@@ -346,17 +347,40 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
   return `${status}\n${output.text()}${note}${job}`;
 }
 
+/**
+ * Starts a command as a job: in a group of its own, with everything it prints kept in a file and
+ * its exit status written beside that as it ends, so that the agent is told how it went when it is
+ * told that it ended (`endedText` in body/jobs.ts). The command runs in a shell of its own inside
+ * the one that records its status: whatever it is, the status is of the whole of it. One that
+ * ended before it could be recorded is answered here, as a command that was waited for is.
+ */
+export function startJob(command: string, cwd: string, track: { journal: string; gen: string; name: string }): string {
+  const dir = mkdtempSync(join(tmpdir(), `teneral-job-${track.name}-`));
+  const kept = { log: join(dir, 'output.log'), exit: join(dir, 'exit') };
+  const p = Bun.spawn(['bash', '-c', 'bash -c "$1" >"$TENERAL_JOB_LOG" 2>&1; echo $? >"$TENERAL_JOB_EXIT"', 'job', command], {
+    cwd, env: { ...withCommands(bashEnv(process.env)), TENERAL_JOB_LOG: kept.log, TENERAL_JOB_EXIT: kept.exit }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true,
+  });
+  p.unref();
+  const tracked = trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command, kept);
+  if (tracked === null) {
+    const result = resultOf(kept)!;
+    return `${result.status}\n${result.tail}\n[it had ended before it could be left running; all it printed is in ${kept.log}]`;
+  }
+  return `Started the job ${tracked.name}. You are woken when it ends, with its exit status and the end of what it printed, so there is no need to wait for it or to set a time to look. Everything it prints goes to ${kept.log}; jobs action=stop name=${tracked.name} stops it.`;
+}
+
 const bash: Tool = {
   scripted: true,
   spec: {
     name: 'bash',
     description: 'Run a bash command in your workspace. Two-minute limit, then everything it started is killed. Returns the exit code and the output; the middle of long output is dropped. It does not see your API key, nor any other variable named as a key, a token, a secret or a password.',
-    parameters: params({ command: 'The command', name: 'Optional stable job name (a-z, 0-9, dot, underscore, dash); returned and recorded when a process survives bash.' }),
+    parameters: { type: 'object', properties: { command: { type: 'string', description: 'The command' }, name: { type: 'string', description: 'Optional stable job name (a-z, 0-9, dot, underscore, dash); returned and recorded when a process survives bash.' }, background: { type: 'boolean', description: 'true: run it as a job. The call returns at once and no limit of time applies; what it prints is kept in a file, and when it ends you are woken with its exit status and the end of its output. Use this for anything long (a test suite, a build, a check of an offer) rather than `&` with a redirect, which leaves you nothing to know its result by.' } }, required: ['command'] },
   },
   async run(args, ctx, signal) {
     const name = jobName(typeof args === 'object' && args !== null ? (args as Record<string, unknown>).name as string | undefined : undefined);
     const previous = jobHistory(pastOf(ctx).notes([JOB_KIND])).get(name);
     if (previous !== undefined && jobStatus(previous) === 'running') throw new Error(`background job ${name} is already running`);
+    if (typeof args === 'object' && args !== null && (args as Record<string, unknown>).background === true) return startJob(str(args, 'command'), ctx.workspace, { journal: ctx.journal, gen: ctx.gen, name });
     return runBash(str(args, 'command'), ctx.workspace, BASH_LIMIT_MS, signal, {
       journal: ctx.journal, gen: ctx.gen, name,
     });

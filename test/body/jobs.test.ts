@@ -196,3 +196,36 @@ test('a job killed as the process ended is told once at the next start, and one 
   // One stopped more than a day ago is passed over: the agent has long since gone on.
   expect(stoppedUnder(readEvents(ctx.journal).map((e) => (e.type === 'note' && (e.data as { told?: boolean }).told ? { ...e, data: { ...(e.data as object), told: false } } : e)), Date.now() + 25 * 60 * 60_000)).toEqual([]);
 });
+
+test('a command started as a job returns at once, and its ending tells the agent how it went with the end of what it printed', async () => {
+  const { ctx } = setup();
+  const started = await tool('bash').run({ name: 'suite', background: true, command: 'echo first; sleep 0.3; echo "12 pass"; exit 3' }, ctx);
+  expect(started).toStartWith('Started the job suite. You are woken when it ends, with its exit status');
+  const job = jobHistory(readEvents(ctx.journal)).get('suite')!;
+  expect(job).toMatchObject({ state: 'running' });
+  expect(job.log).toEndWith('output.log');
+  expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))).toBeNull();
+  await Bun.sleep(900);
+  const told = endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))!;
+  expect(told.source).toBe('work');
+  expect(told.text).toStartWith('The background job suite has ended. It ran: echo first');
+  expect(told.text).toContain('It failed: it exited with status 3.');
+  expect(told.text).toContain('first\n12 pass');
+  expect(told.text).toContain(`All it printed is in ${job.log}`);
+  expect(told.text).not.toContain('Nothing told you how it went');
+  expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))).toBeNull();
+
+  // One that passes says so; one that was killed left no status, and is not taken for a pass.
+  await tool('bash').run({ name: 'green', background: true, command: 'true' }, ctx);
+  await tool('bash').run({ name: 'long', background: true, command: 'echo begun; sleep 300' }, ctx);
+  await Bun.sleep(400);
+  await tool('jobs').run({ action: 'stop', name: 'long' }, ctx);
+  const again = jobHistory(readEvents(ctx.journal));
+  const green = again.get('green');
+  // It may have ended before it was recorded: then the call itself answered with its status.
+  if (green !== undefined) expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))?.text ?? 'It exited with status 0.').toContain('It exited with status 0.');
+  const { resultOf } = await import('../../body/jobs');
+  expect(resultOf(again.get('long')!)).toMatchObject({ status: expect.stringContaining('It left no exit status'), tail: 'begun' });
+  // A job left the old way keeps nothing, and is told as before.
+  expect(resultOf({})).toBeNull();
+});

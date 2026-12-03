@@ -1,6 +1,6 @@
 import { readsState } from '../brain/states-table';
 import { randomUUID } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
 import { appendEvent, readEvents, type JournalEvent } from '../brain/journal';
 import type { Stimulus } from './sensors';
 
@@ -24,6 +24,9 @@ export interface JobRecord {
   reason?: string;
   /** Set once the agent was told that this job was stopped under it (`stoppedUnder`). */
   told?: boolean;
+  /** Of a job started as one (`bash` with `background`): the file that holds everything it printed, and the file its exit status is written to as it ends. */
+  log?: string;
+  exit?: string;
 }
 
 export function jobName(value: string | undefined): string {
@@ -71,7 +74,7 @@ function record(value: unknown): JobRecord | null {
   const members = j.members.filter((m): m is JobMember => typeof m === 'object' && m !== null
     && Number.isSafeInteger((m as JobMember).pid) && (m as JobMember).pid > 0
     && typeof (m as JobMember).started === 'string' && /^\d+$/.test((m as JobMember).started));
-  return { name: j.name, gen: j.gen, pgid: j.pgid!, cwd: j.cwd, command: j.command, members, state: j.state, ...(typeof j.reason === 'string' ? { reason: j.reason } : {}), ...(j.told === true ? { told: true } : {}) };
+  return { name: j.name, gen: j.gen, pgid: j.pgid!, cwd: j.cwd, command: j.command, members, state: j.state, ...(typeof j.reason === 'string' ? { reason: j.reason } : {}), ...(j.told === true ? { told: true } : {}), ...(typeof j.log === 'string' && typeof j.exit === 'string' ? { log: j.log, exit: j.exit } : {}) };
 }
 
 // How a job stands is the last said of its name (brain/states-table.ts): the database is asked which are running.
@@ -88,10 +91,10 @@ export function jobHistory(events: JournalEvent[]): Map<string, JobRecord> {
 }
 
 /** Register only survivors. The command's own bash is normally gone by now. */
-export function trackBackground(journal: string, gen: string, name: string, pgid: number, cwd: string, command: string): JobRecord | null {
+export function trackBackground(journal: string, gen: string, name: string, pgid: number, cwd: string, command: string, kept?: { log: string; exit: string }): JobRecord | null {
   const members = groupMembers(pgid);
   if (members.length === 0) return null;
-  const job: JobRecord = { name, gen, pgid, cwd, command: command.slice(0, 500), members, state: 'running' };
+  const job: JobRecord = { name, gen, pgid, cwd, command: command.slice(0, 500), members, state: 'running', ...(kept ?? {}) };
   appendEvent(journal, gen, { type: 'note', kind: JOB_KIND, data: job });
   return job;
 }
@@ -178,8 +181,40 @@ export function stopCurrentJobs(journal: string, gen: string): void {
   }
 }
 
+/** How much of the end of a job's output the agent is told. */
+const TAIL_BYTES = 2_500;
+
+/** How a job started as one went, from the two files it leaves: null for a job that keeps none. */
+export function resultOf(job: Pick<JobRecord, 'log' | 'exit'>): { status: string; tail: string } | null {
+  if (job.log === undefined || job.exit === undefined) return null;
+  let status = 'It left no exit status: it was killed or cut off before it could end by itself, so nothing it was to produce can be relied on.';
+  try {
+    const code = readFileSync(job.exit, 'utf8').trim();
+    if (/^\d+$/.test(code)) status = code === '0' ? 'It exited with status 0.' : `It failed: it exited with status ${code}.`;
+  } catch { /* none was written */ }
+  let tail = '';
+  try {
+    const fd = openSync(job.log, 'r');
+    try {
+      const size = fstatSync(fd).size, from = Math.max(0, size - TAIL_BYTES);
+      const buf = Buffer.alloc(size - from);
+      readSync(fd, buf, 0, buf.length, from);
+      tail = buf.toString('utf8').replace(/^[^\n]*\n/, from > 0 ? '' : '$&').trimEnd();
+      if (from > 0) tail = `[…]\n${tail}`;
+    } finally { closeSync(fd); }
+  } catch { /* it printed to nowhere that is left */ }
+  return { status, tail };
+}
+
 /** What the agent is told when a job it left running has ended. It comes by the same source as the other wakes for the agent's own work. */
-export function endedText(job: Pick<JobRecord, 'name' | 'command'>): string {
+export function endedText(job: Pick<JobRecord, 'name' | 'command' | 'log' | 'exit'>): string {
+  const result = resultOf(job);
+  // A job started as one says how it went, and the turn that was spent on going to look is not needed: of the wakes
+  // an agent had in a day, the endings of its jobs were a fifth of everything it read, each a turn of four or five
+  // requests to find an exit status.
+  if (result !== null) {
+    return `The background job ${job.name} has ended. It ran: ${job.command}\n${result.status}${result.tail === '' ? ' It printed nothing.' : `\nThe end of what it printed:\n${result.tail}`}\nAll it printed is in ${job.log}. This is its result: go on with what waited for it and record the state with work, and read the file only if the end of it does not tell you what you need. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it.`;
+  }
   return `The background job ${job.name} that you left running has ended. It ran: ${job.command}\nNothing told you how it went: look once at what it left (its exit status, its log), then go on with what waited for it and record the state with work. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it. If you already have its result and have said it, there is nothing to do.`;
 }
 

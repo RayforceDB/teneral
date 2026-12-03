@@ -1,5 +1,6 @@
 import type { JournalEvent } from './journal';
 import type { Lesson } from './lessons';
+import { QUIET_REPLY } from './quiet';
 
 // How the agent works, in numbers it can act on: which of its tools it calls and which it never
 // does, and what has come of its lessons. The agent is shown this when it looks ahead
@@ -26,6 +27,8 @@ export interface Working {
   tools: string[];
   /** The lessons that stand. */
   lessons: Lesson[];
+  /** What woke it in the last day and what each kind of wake cost: counted where the last day of the journal could be asked. */
+  woke?: Woke[];
   /** How much it did itself and how much it gave to workers, in the days of `WORKERS_DAYS`: counted where the journal's notes of workers could be asked. */
   workers?: Workers;
 }
@@ -67,7 +70,7 @@ export function workersOf(notes: JournalEvent[], since: number, calls: number): 
  * for them. It is what the owner's status line reads: the keeper has no list of the agent's tools.
  */
 export const WORKING_KIND = 'working.counted.v1';
-export interface Counted { days: number; total: number; never?: string[]; kept?: number; waiting?: number; workers?: Workers }
+export interface Counted { days: number; total: number; never?: string[]; kept?: number; waiting?: number; workers?: Workers; woke?: Woke[] }
 
 export function countedOf(w: Working): Counted {
   const total = w.calls.reduce((sum, c) => sum + c.n, 0);
@@ -78,6 +81,7 @@ export function countedOf(w: Working): Counted {
     ...(total >= CALLS_MIN ? { never: w.tools.filter((name) => !called.has(name)).sort() } : {}),
     ...(w.tools.includes('lesson') ? { kept, waiting: w.lessons.length - kept } : {}),
     ...(w.workers === undefined ? {} : { workers: w.workers }),
+    ...(w.woke === undefined || w.woke.length === 0 ? {} : { woke: w.woke }),
   };
 }
 
@@ -110,8 +114,9 @@ export function workingText(w: Working): string {
   const waiting = w.lessons.length - kept;
   if (w.tools.includes('lesson')) parts.push(w.lessons.length === 0 ? 'you hold no lesson' : `of your lessons ${kept} ${kept === 1 ? 'is' : 'are'} kept and ${waiting} ${waiting === 1 ? 'waits' : 'wait'} to be`);
   const said = parts.join('; ');
-  const alone = aloneText(w);
-  return alone === '' ? said : said === '' ? alone : `${said}. ${alone[0]!.toUpperCase()}${alone.slice(1)}`;
+  const more = [aloneText(w), wokeText(w.woke ?? [])].filter((part) => part !== '').map((part) => `${part[0]!.toUpperCase()}${part.slice(1)}`);
+  if (more.length === 0) return said;
+  return said === '' ? `${more[0]![0]!.toLowerCase()}${more[0]!.slice(1)}${more.length > 1 ? `. ${more.slice(1).join('. ')}` : ''}` : `${said}. ${more.join('. ')}`;
 }
 
 /**
@@ -128,4 +133,74 @@ export function aloneText(w: Working): string {
     + 'Look back over those days for two things. Parts you did one after another that did not depend on each other: they could have gone side by side. '
     + 'And judgements that stood on your word alone: a change offered that nobody else reviewed, a measurement reported or a setting recommended that nobody else read, a question researched by the one who already had an answer in mind. '
     + 'For each of the two, name the last case and decide what a worker takes next time; record the decision as a lesson or a commitment, or say why working alone was right there';
+}
+
+/** One kind of thing that woke the agent in the stretch looked at: how often, the tokens its turns read, and how many of those turns ended with nothing said and nothing done. */
+export interface Woke { what: string; turns: number; input: number; quiet: number }
+
+/** Fewer wakes than this in a day say nothing of what wakes the agent. */
+const WAKES_MIN = 40;
+/** A kind of wake is remarked on when at least this many of it came and this share ended in nothing. */
+const QUIET_MIN = 8;
+const QUIET_SHARE = 0.25;
+/** And when one kind that is not the owner took this share of everything read. */
+const HEAVY_SHARE = 0.4;
+
+/** What a thing said to the agent is, by where it came from: the owner, the agent's own work by what of it came due, or the service it arrived by. */
+function wakeOf(source: string, text: string): string {
+  if (source === 'terminal' || source.startsWith('owner')) return 'your owner';
+  if (source === 'work') return text.startsWith('The background job') || / background jobs? you left running/.test(text.slice(0, 80)) ? 'a job of yours ending' : /subagent/.test(text.slice(0, 120)) ? 'a worker of yours ending' : 'your own work coming due';
+  if (source === 'clock') return 'the clock';
+  if (source === 'species') return 'the species';
+  return source.startsWith('agent:') ? source.slice('agent:'.length, 40) : source.slice(0, 40);
+}
+
+/**
+ * What woke the agent since a time, from that stretch of its journal: every thing said to it begins
+ * a turn, and the replies up to the next one are that turn's. A turn is quiet when it called no
+ * tool and its last word was to say nothing. Most first.
+ */
+export function wokeOf(events: JournalEvent[], since: number): Woke[] {
+  const by = new Map<string, Woke>();
+  let turn: Woke | null = null;
+  let did = false, said = false;
+  const close = (): void => { if (turn !== null && !did && !said) turn.quiet += 1; };
+  for (const e of events) {
+    if (Date.parse(e.ts) < since) continue;
+    if (e.type === 'stimulus') {
+      close();
+      const what = wakeOf(e.source, e.text);
+      turn = by.get(what) ?? { what, turns: 0, input: 0, quiet: 0 };
+      by.set(what, turn);
+      turn.turns += 1;
+      did = false; said = false;
+    } else if (e.type === 'assistant' && turn !== null) {
+      turn.input += e.usage?.input ?? 0;
+      if ((e.toolCalls?.length ?? 0) > 0) did = true;
+      const words = e.text.trim();
+      said = words !== '' && words !== QUIET_REPLY;
+    }
+  }
+  close();
+  return [...by.values()].sort((a, b) => b.input - a.input || b.turns - a.turns);
+}
+
+/**
+ * The same in words, with a decision asked for what stands out: a kind of wake that mostly ends in
+ * nothing, and a kind other than the owner that took most of what was read. Empty when too little
+ * woke it to judge by. A whole turn is read for every wake, so what wakes the agent is what it
+ * spends, and nothing else showed it which of its wakes bought anything.
+ */
+export function wokeText(woke: Woke[]): string {
+  const turns = woke.reduce((sum, w) => sum + w.turns, 0), input = woke.reduce((sum, w) => sum + w.input, 0);
+  if (turns < WAKES_MIN || input === 0) return '';
+  const share = (w: Woke): number => Math.round((100 * w.input) / input);
+  const rows = woke.slice(0, 6).map((w) => `${w.what} ${w.turns} ${w.turns === 1 ? 'time' : 'times'} (${share(w)}% of the tokens)`).join(', ');
+  const empty = woke.filter((w) => w.turns >= QUIET_MIN && w.quiet / w.turns >= QUIET_SHARE && w.what !== 'your owner');
+  const heavy = woke.filter((w) => w.what !== 'your owner' && w.input / input >= HEAVY_SHARE);
+  const asked = [
+    ...empty.map((w) => `Of the ${w.turns} wakes by ${w.what}, ${w.quiet} ended with nothing said and nothing done: decide whether that should wake you at all, be gathered into one wake, or be seen without one, and record what you decide.`),
+    ...heavy.map((w) => `${w.what[0]!.toUpperCase()}${w.what.slice(1)} took ${share(w)}% of everything you read: look at what one such wake costs at its first request and at what it did, and decide whether fewer and longer turns, or an ending that tells you its result, would have done the same work for less; record what you decide.`),
+  ];
+  return `in the last day you were woken ${turns} times: ${rows}${asked.length === 0 ? '' : `. ${asked.join(' ')}`}`;
 }
