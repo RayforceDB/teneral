@@ -75,7 +75,7 @@ export interface AcpOptions {
   owner: string;
   /** One message of the protocol, as a line. */
   send: (line: string) => void;
-  /** An owner's command typed as a prompt (`/update take`, `/approve`): its answer as lines, or null when it is none. */
+  /** An owner's command typed as a prompt (`/update take`, `/publish`): its answer as lines, or null when it is none. */
   command?: (line: string) => string[] | null;
   /** The agent's name for the client, and the version of what runs. */
   name?: string;

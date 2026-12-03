@@ -48,6 +48,6 @@ export function publicationLines(p: Pick<Paths, 'candidate'>, env: NodeJS.Proces
     '',
     ...(state.commits.length > 0 ? ['Unpublished commits:', ...state.commits, ''] : []),
     `Inspect: git -C ${p.candidate} log --oneline ${state.species}..HEAD`,
-    'Ask the agent to prepare and publish the specific changes. Publishing a signed offer still follows the owner approval rules; this display does not publish anything.',
+    'Ask the agent to prepare and publish the specific changes. The agent publishes a signed offer itself once its check has passed, unless TENERAL_PUBLISH is off; this display does not publish anything.',
   ];
 }

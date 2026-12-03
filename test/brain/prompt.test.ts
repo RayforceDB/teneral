@@ -122,7 +122,7 @@ test('it says the stem speaks only through three events, and what rewriting thei
 test('it says the journal is part of the brain, how to append, and that its file waits for the owner', () => {
   expect(flat).toMatch(/It is part of your brain: `brain\/journal\.ts` holds its event types and the functions that write and read it/);
   expect(flat).toMatch(/Append to it only through `appendEvent`/);
-  expect(flat).toMatch(/a commit that changes that file waits for your owner's approval like a change to the stem/);
+  expect(flat).toMatch(/a commit that changes that file must hold it as the species does, like a change to the stem/);
 });
 
 test('it says how to reproduce a start failure by hand', () => {
@@ -255,51 +255,58 @@ test('it says what a note is and the rule it exists for', () => {
   expect(JSON.stringify(buildMessages([note], 'S', 200_000))).not.toContain('not for the model');
 });
 
-test('it says that everything outside the body is its own to change, and that such a change waits for the owner\'s approval', () => {
-  expect(flat).toMatch(/A stem supervises you, as a brainstem does: it keeps you alive, and you do not steer it\. It is code in this same repository, in `stem\/`\. Beside it are `immune\/`, .*`species\/`, .*`keeper\/`, your owner's tools\. You may change all of it as you change yourself/);
-  expect(flat).toMatch(/Everything outside `body\/`, `brain\/`, `heart\/`, their tests and `BACKLOG\.md` \(the stem, its tests, the project files\) is yours to change as well/);
-  expect(flat).toContain('`TENERAL_APPROVAL`');
-  for (const mode of ['ask', 'auto', 'off']) expect(flat).toContain(`\`${mode}\``);
-  expect(flat).toMatch(/answered at gate `approval` with the paths you changed outside your body, brain and heart/);
-  expect(flat).toMatch(/`\/approve` in their terminal or `\.\/one approve`/);
-  expect(flat).toMatch(/you call `mutate` again for the same commit/);
-  expect(flat).toMatch(/a later commit that changes only your body, brain and heart passes on it/);
-  expect(flat).toMatch(/With `off` such a commit is refused at gate `stem`/);
-  expect(flat).toMatch(/it is not counted against the commit/);
+test('it says that everything outside the body is the species\', that the stem holds a mutation to it with git, and that a change there is offered and never approved', () => {
+  expect(flat).toMatch(/A stem supervises you, as a brainstem does: it keeps you alive, and you do not steer it\. It is code in this same repository, in `stem\/`\. Beside it are `immune\/`, .*`species\/`, .*`keeper\/`, your owner's tools\. None of that is yours alone: it is the species'/);
+  expect(flat).toMatch(/Everything outside `body\/`, `brain\/`, `heart\/`, their tests and `BACKLOG\.md` \(the stem, its tests, the project files\) is the species', and the species is the word for it/);
+  expect(flat).toMatch(/2\. Gate `species`: compared with the running generation/);
+  expect(flat).toMatch(/at each such path a commit holds either what your running generation holds or what the species holds/);
+  expect(flat).toMatch(/the stem checks with git and nobody is asked about/);
+  expect(flat).toMatch(/A change of your own there is refused at gate `species`, with the paths named/);
+  expect(flat).toMatch(/offer it with `bun species\/offer\.ts`/);
+  expect(flat).toMatch(/take it back as an update once it is merged/);
+  expect(flat).toMatch(/A later commit that changes only your body, brain and heart needs nothing/);
+  expect(flat).toMatch(/Do not ask your owner to approve such a change: there is nothing for them to approve/);
   expect(flat).toMatch(/`site\/`, `docs\/`, `\.github\/`, `README\.md` and `LICENSE` are run by no stem/);
+  // Nothing of the mechanism that is gone is taught any more.
+  for (const gone of ['TENERAL_APPROVAL', '/approve', './one approve', 'Gate `approval`', 'waits for your owner\'s approval']) expect(flat).not.toContain(gone);
 });
 
 test('it says that the new stem is started by the launcher, which puts a generation back when that stem fails, and that the cage is the owner\'s', () => {
   expect(flat).toMatch(/the stem that judges it is the one running, not the one in the commit/);
   expect(flat).toMatch(/a small launcher, which no mutation changes, starts the stem of your new generation/);
   expect(flat).toMatch(/the launcher puts you back on the generation before/);
-  expect(flat).toMatch(/A stem that starts and then judges wrongly is caught by nobody but you and your owner/);
+  expect(flat).toMatch(/Offer a change to the stem with the care that deserves: it is what checks every individual's next body/);
   expect(flat).toMatch(/`one` \(the script your owner addresses you by: `\.\/one up`, `\.\/one talk`\), the `Dockerfile` and the launcher \(`stem\/launcher\.ts`\) are your owner's install, the cage/);
-  expect(flat).toMatch(/no mutation puts it into effect/);
+  expect(flat).toMatch(/Whatever your generation holds of them, the install's own copies are what runs/);
   expect(flat).toMatch(/your owner must update the install/);
 });
 
-test('it says what the species is and how what it brings is taken: a merge, which waits for the owner like any change outside the body', () => {
+test('it says what the species is and how what it brings is taken: a merge, which nobody approves, since outside the body it holds what the species holds', () => {
   expect(flat).toMatch(/a git ref named by `TENERAL_UPSTREAM`/);
   expect(flat).toMatch(/`origin\/main` where the repository has a remote `origin`, else the branch your owner's checkout is on/);
-  expect(flat).toMatch(/Nothing obliges your stem to equal the species'/);
-  const steps = ['`git fetch origin`', '`git merge origin/main`', '`git checkout origin/main -- <path>`', 'Run `bun run check` and `bun test`', 'Tell your owner what the species brings'].map((phrase) => flat.indexOf(phrase));
+  expect(flat).toMatch(/Outside your body your generation holds what the species holds/);
+  const steps = ['`git fetch origin`', '`git merge origin/main`', '`git checkout origin/main -- <path>`', 'Run `bun run check` and `bun test`', 'Ask to mutate, and tell your owner what the species brought'].map((phrase) => flat.indexOf(phrase));
   expect(steps.every((at) => at !== -1)).toBe(true);
   expect([...steps].sort((a, b) => a - b)).toEqual(steps);
   expect(flat).toMatch(/keeping your own behaviour/);
-  expect(flat).toMatch(/it waits for your owner's approval like any such commit/);
+  expect(flat).toMatch(/Nobody approves it: outside your body the merge holds what the species holds, which is all gate `species` asks/);
+  expect(flat).toMatch(/When a commit of the species arrives as a GitHub update, do not leave it as unacted activity/);
   expect(flat).toMatch(/Offering a change of your own back is a path of its own/);
 });
 
-test('it says how to offer a change to the species, as it is checked, and that going public is the owner\'s decision', async () => {
+test('it says how to offer a change to the species, as it is checked, that publishing follows a passed check with nobody asked, and that a witness alone waits for the owner', async () => {
   const { SECTIONS, WAITING } = await import('../../species/offer');
   expect(prompt).toContain('## Offering a change to the species');
   for (const section of SECTIONS) expect(flat).toContain(`\`${section}\``);
   for (const command of ['sign', 'check', 'publish']) expect(flat).toContain(`\`bun species/offer.ts ${command} offer/<name>\``);
-  expect(flat).toContain(`exits with ${WAITING} and sends nothing`);
-  expect(flat).toMatch(/Never write an approval yourself and never touch `TENERAL_PUBLISH`/);
+  expect(flat).toMatch(/3\. Publish, once the check has passed: `bun species\/offer\.ts publish offer\/<name>`\. Nobody is asked first/);
+  expect(flat).not.toContain('Ask your owner. Publishing');
+  expect(flat).toMatch(/When `TENERAL_PUBLISH` is `off`, nothing goes out: do not ask, and never touch that setting/);
+  expect(flat).toMatch(/4\. Follow it\. An offer is yours until it is merged or closed/);
   expect(flat).toMatch(/Never anything from your soul, your journal or your inbox/);
   expect(flat).toMatch(/It runs a stranger's code on your install, so your owner approves that commit first/);
+  expect(flat).toContain(`until then the command exits with ${WAITING}, runs nothing and says what to ask them`);
+  expect(flat).toMatch(/Never write an approval yourself/);
   expect(flat).toMatch(/not a vote/);
 });
 

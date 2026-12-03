@@ -8,7 +8,7 @@ import { modelCommand } from './model';
 import { pairingLine } from './pairing';
 import { current } from '../stem/configuration';
 import { planNotice } from '../brain/providers';
-import { cageNotice } from '../immune/approval';
+import { cageNotice } from '../immune/species-rule';
 import { installRoot, paths } from '../stem/supervisor';
 import { quietReply } from '../brain/quiet';
 
@@ -16,8 +16,7 @@ import { quietReply } from '../brain/quiet';
 // the agent as files in the owner directory (keeper/owner.ts); what the agent says is read back
 // from the journal. Nothing here talks to the agent's process, so any number of these can run at
 // once, and ending one ends nothing else. `/stop` asks the agent, over the same channel, to stop
-// the turn it is in; that is all this program can do to it. `/approve` is not said to the agent at
-// all: it leaves the owner's approval of a mutation for the stem (immune/approval.ts).
+// the turn it is in; that is all this program can do to it.
 //
 // It is in keeper/ because it is the owner's tool, not part of the agent: it has to keep working
 // whatever the body does to itself. For the same reason nothing here trusts the shape of what the
@@ -106,8 +105,8 @@ export function render(e: JournalEvent): string | null {
       // Whatever else woke the agent, in one line: another agent's message, the clock, the birth letter.
       return `[${oneLine(asText(f.source), 80)}] ${oneLine(gist(asText(f.source), asText(f.text)), 200)}`.trimEnd();
     case 'mutation.rejected': {
-      // Not a refusal: the stem judged nothing, and waits for the owner's word (immune/approval.ts).
-      if (f.gate === 'approval') return `[stem] mutation to ${short(f.commit)} waits for the owner's approval, /approve: ${oneLine(asText(f.output).split('\n')[0] ?? '', 600)}`;
+      // An old journal's: a mutation once waited for the owner's word at this gate. No new one is written.
+      if (f.gate === 'approval') return `[stem] mutation to ${short(f.commit)} waited for the owner's approval: ${oneLine(asText(f.output).split('\n')[0] ?? '', 600)}`;
       const output = tail(asText(f.output), 1500);
       const said = output === '' ? '' : `:\n${output.split('\n').map((line) => `    ${line}`).join('\n')}`;
       return `[stem] mutation to ${short(f.commit)} rejected at gate "${oneLine(asText(f.gate), 40)}"${said}`;
@@ -118,6 +117,7 @@ export function render(e: JournalEvent): string | null {
       return `[stem] rolled back ${short(f.commit)} to ${short(f.to)}: ${oneLine(asText(f.reason), 300)}`;
     case 'turn.interrupted':
       return '[interrupted by the owner]';
+    // An old journal's as well: no new one is written.
     case 'mutation.approved':
       return `[stem] mutation to ${short(f.commit)} approved by the owner (${f.route === 'talk' ? '/approve' : './one approve'})`;
     case 'species.accepted':
@@ -285,7 +285,7 @@ export interface TalkOptions {
   pollMs?: number;
   /** Piped input only: how long the journal may stay silent while a line waits to be sent or answered. Default 5 minutes. */
   waitMs?: number;
-  /** A person typing only: lines that are the owner's commands to the stem (`/offers`, `/approve`), with what to say; null for any other line. */
+  /** A person typing only: lines that are the owner's commands to the stem (`/offers`, `/publish`, `/update`), with what to say; null for any other line. */
   command?: (line: string) => string[] | null;
   /** A person typing only: `/model` and what followed it, carried out (keeper/model.ts). */
   model?: (arg: string) => Promise<string[]>;
@@ -381,16 +381,6 @@ export async function talk(o: TalkOptions): Promise<number> {
     }
   };
 
-  /**
-   * `/approve [commit]`: the owner approves a mutation outside the body, the one named or the one the gate
-   * last asked about, or lets an offer go out. It goes to the stem as a file of its own kind (keeper/owner.ts), never to the agent.
-   */
-  const approveCommit = (text: string): void => {
-    const lines = o.command?.(text) ?? null;
-    if (lines === null) return o.note('(this client was not told where its install is, so it cannot approve anything)');
-    for (const line of lines) o.note(`(${plain(line)})`);
-  };
-
   /** A line that is a command to the stem is answered here and never sent as text. */
   const answered = (text: string): boolean => {
     const lines = o.command?.(text) ?? null;
@@ -415,10 +405,8 @@ export async function talk(o: TalkOptions): Promise<number> {
         const text = raw.trim();
         if (text === '') continue;
         if (text === '/quit') { quit = true; return; }
-        // Piped in, every line is a line for the agent: an approval is the owner's, given at a terminal, and a script does not approve.
+        // Piped in, every line is a line for the agent: a command is the owner's, given at a terminal.
         if (!o.interactive) queue.push(text);
-        // The owner's word to the stem: never a line for the agent, also in a client that cannot take it.
-        else if (text === '/approve' || text.startsWith('/approve ')) approveCommit(text);
         else if (text === '/stop') stop();
         else if (text === '/model' || text.startsWith('/model ')) {
           // The owner's word about the model: answered here, never a line for the agent. A name is tested first, which
@@ -449,7 +437,7 @@ export async function talk(o: TalkOptions): Promise<number> {
 
   if (o.interactive) {
     history();
-    o.note('--- attached. Type to talk. /stop interrupts what the agent is doing. /approve approves a mutation outside its body that it asked you about. /help lists the commands. /quit, Ctrl-D or Ctrl-C leaves; the agent goes on without you. ---');
+    o.note('--- attached. Type to talk. /stop interrupts what the agent is doing. /help lists the commands. /quit, Ctrl-D or Ctrl-C leaves; the agent goes on without you. ---');
     if (turn.busy) o.note('(the agent is in the middle of a turn)');
   }
 

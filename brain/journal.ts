@@ -9,8 +9,8 @@ import { dirname } from 'node:path';
 // functions below, and reads the file to know what a generation did.
 //
 // This file is in brain/ and is the agent's to change, but not on its own word like the rest of
-// the brain: a change here waits for the owner's approval (HELD in immune/protected.ts), as a
-// change to the stem does. The journal is never rolled back with the code, so a form that was
+// the brain: a change here is held to what the species holds (HELD in immune/protected.ts), as a
+// change to the stem is. The journal is never rolled back with the code, so a form that was
 // written once is read for good: by every later generation, by the one before this after a
 // rollback, by the stem and by the owner's terminal. Add a field as optional, add a type that
 // older readers pass over, and never change what an existing one means.
@@ -67,9 +67,10 @@ export type StemEvent =
   | { type: 'generation.ready'; commit: string }
   | { type: 'generation.promoted'; commit: string; previous: string }
   | { type: 'generation.rolledback'; commit: string; to: string; reason: string }
-  // The owner approved a mutation that changes something outside the body (immune/approval.ts).
-  // `route` says how: `one` for `./one approve` (`box` while that script had that name), or `talk` for `/approve` in a talk client. It is a record: nothing is
-  // owed for it, and a reader from before it passes it by.
+  // From when a mutation that changed something outside the body waited for the owner's word: the owner
+  // approved it, and `route` says where, at the owner's script (`one`, or `box` while it had that name) or in a
+  // talk client. Older journals hold it, as they hold `mutation.rejected` with gate `approval` for the wait
+  // itself; nothing writes either any more.
   | { type: 'mutation.approved'; commit: string; route: 'one' | 'box' | 'talk' }
   // The same record from when the stem changed only by a merge of the species, and the owner
   // accepted the species commit. Older journals hold it; nothing writes it any more.

@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { JOB_KIND, jobHistory, type JobRecord } from '../../body/jobs';
 import { SUBAGENT_KIND, subagents, type Subagent } from '../../body/subagents';
 import { journalSize, readEventsFrom, type JournalEvent } from '../../brain/journal';
-import { chooseApproval, readApproval } from '../../immune/approval';
 import { holder, paths, readState, type Paths } from '../../stem/supervisor';
 import { Follower } from '../talk';
 import { look } from '../tui/images';
@@ -27,7 +26,7 @@ const HISTORY_BYTES = 256_000;
 /** One thing there is to look at. `need` is how it stands for the owner, and what the inbox is sorted by. */
 export interface Item {
   id: string;
-  kind: 'conversation' | 'mutation' | 'worker' | 'job';
+  kind: 'conversation' | 'worker' | 'job';
   title: string;
   /** One line under the title. */
   about: string;
@@ -37,7 +36,7 @@ export interface Item {
   need: 'needs' | 'working' | 'ended' | 'resting';
   /** What changes when there is something new to look at in it. */
   stamp: string;
-  /** For a mutation: the commit; for a worker: its name. */
+  /** For a worker: its name. */
   ref?: string;
 }
 
@@ -143,14 +142,6 @@ export class Session {
     return { g: this.g, tools: false, image: (path) => look(this.root, path) };
   }
 
-  /** The commit a mutation waits for the owner's approval of, with its first line and what it changes outside the body; null when none waits. */
-  waiting(): { commit: string; subject: string; changes: string[] } | null {
-    const approval = readApproval(this.root);
-    if (approval.asked === undefined || approval.asked === approval.approved || approval.asked === this.standing.current) return null;
-    const chosen = chooseApproval(this.root, '', this.standing.current ?? undefined);
-    return 'why' in chosen ? null : chosen;
-  }
-
   inbox(): Item[] {
     const s = this.standing;
     const word = stateWord(s, this.alive());
@@ -158,13 +149,6 @@ export class Session {
       id: 'conversation', kind: 'conversation', title: nameOf(this.p.soul) ?? 'the agent', about: 'the conversation', mark: word,
       need: word === 'waiting for you' ? 'needs' : s.turn.busy || s.mutation !== null ? 'working' : 'resting', stamp: `${this.transcript.entries.at(-1)?.id ?? 0}`,
     }];
-    const waits = this.waiting();
-    if (waits !== null) {
-      items.push({
-        id: `mutation:${waits.commit}`, kind: 'mutation', title: `mutation ${shortSha(waits.commit)}`, mark: 'approve?', need: 'needs', stamp: waits.commit, ref: waits.commit,
-        about: waits.changes.length === 0 ? clean(waits.subject) : `${waits.changes.length} path${waits.changes.length === 1 ? '' : 's'} outside the body`,
-      });
-    }
     for (const w of this.workers.values()) {
       const kind = w.who === undefined ? (w.reader ? 'own · no hands' : 'own') : `${w.who} · ${w.tier ?? 'standard'}`;
       const running = w.state === 'running' || w.state === 'queued';

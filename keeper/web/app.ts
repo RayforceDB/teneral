@@ -7,7 +7,7 @@
 export {};
 
 interface Span { text: string; style?: { fg?: string; bg?: string; bold?: boolean; italic?: boolean; underline?: boolean; inverse?: boolean } }
-interface Item { id: string; kind: 'conversation' | 'mutation' | 'worker' | 'job'; title: string; about: string; mark: string; need: 'needs' | 'working' | 'ended' | 'resting'; stamp: string; ref?: string }
+interface Item { id: string; kind: 'conversation' | 'worker' | 'job'; title: string; about: string; mark: string; need: 'needs' | 'working' | 'ended' | 'resting'; stamp: string; ref?: string }
 interface Segment { text: string; tone: string }
 interface Frame {
   name: string; word: string; since: number | null; busy: boolean; inbox: Item[]; left: Segment[]; right: Segment[];
@@ -151,33 +151,12 @@ async function show(item: Item): Promise<void> {
   app.classList.remove('alone');
   const body = el('div', 'body');
   const head = el('header', 'bar', el('span', '', item.title), el('span', '', item.about));
-  const acts = el('div', 'acts');
-  side.replaceChildren(head, body, acts);
-  if (item.kind === 'mutation' && item.ref !== undefined) {
-    const commit = item.ref;
-    const got = await (await fetch(`/change?commit=${commit}`)).json() as { why?: string; subject?: string; cut?: boolean; files?: { path: string; lines: { kind: string; text: string }[] }[] };
-    if (got.why !== undefined) { body.append(el('div', 'said', got.why)); return; }
-    body.append(el('div', 'said', got.subject ?? ''));
-    for (const file of got.files ?? []) {
-      body.append(el('div', 'file', file.path));
-      for (const l of file.lines) body.append(el('div', l.kind === '+' ? 'add' : l.kind === '-' ? 'del' : l.kind === '@' ? 'hunk' : '', `${l.kind === '@' ? '' : l.kind} ${l.text}`));
-    }
-    if (got.cut) body.append(el('div', 'said', 'The change is longer than this page shows: read the rest with git diff.'));
-    const go = el('button', 'go', `approve ${commit.slice(0, 7)}`);
-    go.addEventListener('click', () => {
-      void post('/command', { line: `/approve ${commit}` }).then((answer) => {
-        const lines = Array.isArray(answer.lines) ? answer.lines as string[] : [String(answer.why ?? 'nothing came back')];
-        side.replaceChildren(head, el('div', 'body', el('div', 'said', lines.join('\n'))));
-      });
-    });
-    acts.append(go);
-  }
+  side.replaceChildren(head, body);
   if (item.kind === 'worker' && item.ref !== undefined) {
     const got = await (await fetch(`/steps?name=${encodeURIComponent(item.ref)}`)).json() as { why?: string; lines?: { kind: string; text: string }[] };
     if (got.why !== undefined) { body.append(el('div', 'said', got.why)); return; }
     for (const l of got.lines ?? []) body.append(el('div', l.kind, `${l.kind === 'tool' ? '▪ ' : l.kind === 'told' ? 'told: ' : l.kind === 'said' ? 'said: ' : '  ✗ '}${l.text}`));
     body.scrollTop = body.scrollHeight;
-    acts.remove();
   }
 }
 

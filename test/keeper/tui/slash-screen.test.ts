@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { approve } from '../../../keeper/owner';
 import type { Report } from '../../../species/offer';
 import { COMMANDS, takes } from '../../../keeper/commands';
 import { trackBackground } from '../../../body/jobs';
@@ -48,20 +47,29 @@ function working(s: Stage): void {
   s.clock.at = 4100;
 }
 
-/** A local report only; no approval, publication, or network operation is performed. */
-function waitingOffer(s: Stage, commit = A, unsent = false): void {
+/** A local report only: an offer that passed its check and was not sent. No publication or network operation is performed. */
+function unsentOffer(s: Stage, commit = A): void {
   const report: Report = {
     what: 'publish', ok: true, commit, species: B, branch: 'offer/status-footer', title: 'Status footer fixture', body: '',
     commits: [], files: [], outside: [], binary: [], steps: [], at: new Date(T0).toISOString(),
   };
   mkdirSync(join(s.p.root, '.teneral', 'offers'), { recursive: true });
   writeFileSync(join(s.p.root, '.teneral', 'offers', `${commit}.json`), JSON.stringify(report));
-  if (unsent) approve(s.p.owner, commit);
+}
+
+/** A local report only: somebody else's pull request that the agent asked to witness, and that waits for the owner. */
+function waitingWitness(s: Stage, commit = A): void {
+  const report: Report = {
+    what: 'witness', ok: false, commit, species: B, pr: 4, title: 'A stranger\'s change', body: '',
+    commits: [], files: [], outside: [], binary: [], steps: [], at: new Date(T0).toISOString(),
+  };
+  mkdirSync(join(s.p.root, '.teneral', 'offers'), { recursive: true });
+  writeFileSync(join(s.p.root, '.teneral', 'offers', `${commit}.json`), JSON.stringify(report));
 }
 
 // --- the list ---
 
-test('the publish action is marked for a waiting offer, and its menu opens the shared publication page', () => {
+test('the publish action says when an offer is checked and unsent, and its menu takes it back or opens the shared publication page', () => {
   const s = stage(100, 35);
   settled(s);
   expect(s.live()).toContain('publish');
@@ -71,22 +79,22 @@ test('the publish action is marked for a waiting offer, and its menu opens the s
   expect(s.term.vt.block).toBeNull();
   s.type(ESC);
   expect(transcript(s)).toBe('');
-  waitingOffer(s);
+  unsentOffer(s);
   s.clock.at = 31_000;
   s.frame();
   expect(rows(s.live()).at(-1)).toContain('publish');
-  expect(rows(s.live()).at(-1)).toContain('1 waiting');
+  expect(rows(s.live()).at(-1)).toContain('1 unsent');
   s.type(DOWN);
   s.type(ENTER);
-  expect(s.live()).toContain('let go');
+  expect(s.live()).toContain(`withdraw ${A.slice(0, 12)}`);
   expect(s.live()).toContain('what each holds');
   s.type(DOWN);
   s.type(DOWN);
   expect(s.live()).toContain('▸ how it works');
   s.type(ENTER);
   expect(flowed(s)).toContain('publishing');
-  expect(flowed(s)).toContain('Nothing your agent makes goes out by itself');
-  expect(flowed(s)).toContain('One offer waits for you.');
+  expect(flowed(s)).toContain('What your agent offers goes out without a word from you');
+  expect(flowed(s)).toContain('One offer passed its check and was not sent yet.');
   expect(flowed(s)).toContain('Status footer fixture');
   expect(channel(s)).toEqual([]);
   expect(typed(s)).toEqual(['›']);
@@ -111,21 +119,20 @@ test('the publish action is marked for a waiting offer, and its menu opens the s
   expect(typed(s)).toEqual(['›']);
 });
 
-test('an approved but unsent offer is marked on the publish action', () => {
+test('a witness that waits for the owner is marked on the publish action, with what lets it run', () => {
   const s = stage(100, 35);
-  waitingOffer(s, A, true);
+  waitingWitness(s);
   settled(s);
   expect(rows(s.live()).at(-1)).toContain('publish');
-  expect(rows(s.live()).at(-1)).toContain('1 unsent');
+  expect(rows(s.live()).at(-1)).toContain('1 waiting');
   s.type(DOWN);
   s.type(ENTER);
-  expect(s.live()).toContain('send again');
-  s.type(DOWN);
-  s.type(DOWN);
-  expect(s.live()).toContain('▸ how it works');
+  expect(s.live()).toContain('witness #4');
+  expect(s.live()).toContain(`./one offer approve ${A.slice(0, 12)}`);
   s.type(ENTER);
-  expect(flowed(s)).toContain('One offer has your yes and was never sent.');
-  expect(flowed(s)).toContain('Status footer fixture');
+  expect(flowed(s)).toContain('pull request #4');
+  expect(flowed(s)).toContain('Witnessing runs its commit here, so it waits for you');
+  // Nothing was approved or sent by looking.
   expect(channel(s)).toEqual([]);
 });
 
@@ -140,20 +147,20 @@ test('a slash lists the commands under the box, and each letter leaves fewer; Up
     `╭${'─'.repeat(77)}╮`,
     `│ › /${' '.repeat(73)}│`,
     `╰${'─'.repeat(77)}╯`,
-    '  ▸ /help              the keys and commands',
-    '    /image <path>      attach an image file from your machine',
-    '    /stop              interrupt what the agent is doing now',
-    '    /approve [commit]  approve the mutation the agent asked about, or the comm…',
-    '    /tools             show or hide what each tool call returned',
-    '    /generations       the generations this individual has lived in',
-    ` Tab completes · Enter runs · Esc closes · Up/Down choose${' '.repeat(15)}1 of 19`,
+    '  ▸ /help                the keys and commands',
+    '    /image <path>        attach an image file from your machine',
+    '    /stop                interrupt what the agent is doing now',
+    '    /tools               show or hide what each tool call returned',
+    '    /generations         the generations this individual has lived in',
+    '    /history             print the earlier conversation that was read from the…',
+    ` Tab completes · Enter runs · Esc closes · Up/Down choose${' '.repeat(15)}1 of 18`,
   ]);
   // The cursor the owner sees is still in the box, after the slash.
   expect(s.term.vt.block).toEqual({ row: s.term.vt.cursor.row + 2, col: 5 });
   // Down past the sixth: the list moves with the choice. Up from the first goes to the last.
   s.type(DOWN.repeat(7));
-  expect(listed(s)).toEqual(['/tools', '/generations', '/history', '[/offers]', '/plain', '/usage']);
-  expect(rows(s.live()).at(-1)).toMatch(/ {3,}8 of 19$/);
+  expect(listed(s)).toEqual(['/generations', '/history', '/offers', '[/plain]', '/usage', '/model']);
+  expect(rows(s.live()).at(-1)).toMatch(/ {3,}8 of 18$/);
   s.type(UP.repeat(8));
   expect(listed(s)).toEqual(['/heart', '/memory', '/reasoning', '/publish', '/update', '[/quit]']);
   s.type(DOWN);
@@ -209,20 +216,20 @@ test('Tab completes the chosen command, with a blank after it when something may
   expect(s.term.vt.block).toEqual({ row: s.term.vt.cursor.row + 2, col: 11 });
   expect(listed(s)).toEqual([]);
   // On a whole name Tab still adds the blank that what follows needs.
-  s.type(`${CTRL_U}/approve`);
-  expect(listed(s)).toEqual(['[/approve]']);
+  s.type(`${CTRL_U}/update`);
+  expect(listed(s)).toEqual(['[/update]']);
   s.type(TAB);
-  expect(s.term.vt.block).toEqual({ row: s.term.vt.cursor.row + 2, col: 13 });
+  expect(s.term.vt.block).toEqual({ row: s.term.vt.cursor.row + 2, col: 12 });
   expect(listed(s)).toEqual([]);
-  s.type(`${CTRL_U}/ap${TAB}abc`);
-  expect(typed(s)).toEqual(['› /approve abc']);
+  s.type(`${CTRL_U}/up${TAB}abc`);
+  expect(typed(s)).toEqual(['› /update abc']);
   // Nothing was run or sent by any of it.
-  expect(s.all()).not.toMatch(/── \w|approved|attaches an image/i);
+  expect(s.all()).not.toMatch(/── \w|was told to take|attaches an image/i);
   expect(channel(s)).toEqual([]);
   // Tab with no list open shows what tool calls returned, as before.
   s.type(TAB);
   expect(flowed(s)).toContain('From now on each tool call is shown with a few rows of what it returned.');
-  expect(typed(s)).toEqual(['› /approve abc']);
+  expect(typed(s)).toEqual(['› /update abc']);
 });
 
 test('Enter on a whole name runs it as before; on part of one it runs the chosen command when nothing follows one, and only completes it when something does or may', () => {
@@ -244,17 +251,17 @@ test('Enter on a whole name runs it as before; on part of one it runs the chosen
   // The whole name, as before this list was there: /image alone says what it wants.
   s.type(`${CTRL_U}/image${ENTER}`);
   expect(flowed(s)).toContain('/image <path> attaches an image file from your machine: /image ~/Pictures/plan.png');
-  // Something may follow /approve: part of the name is only completed, and nothing is approved by a slip of the hand.
-  s.type(`/ap${ENTER}`);
-  expect(typed(s)).toEqual(['› /approve']);
-  expect(flowed(s)).not.toMatch(/approved/i);
+  // Something may follow /update: part of the name is only completed, and nothing is done by a slip of the hand.
+  s.type(`/up${ENTER}`);
+  expect(typed(s)).toEqual(['› /update']);
+  expect(flowed(s)).not.toMatch(/the species/i);
   s.type(ENTER);
-  expect(flowed(s)).toMatch(/Not approved: |That could not be done: /);
+  expect(flowed(s)).toMatch(/What the species has cannot be told here|That could not be done: /);
   expect(typed(s)).toEqual(['›']);
   // What the row under the list says Enter does is what it does.
-  s.type('/a');
+  s.type('/up');
   expect(rows(s.live()).at(-1)).toBe(' Tab completes · Enter completes · Esc closes · Up/Down choose');
-  s.type('pprove');
+  s.type('date');
   expect(rows(s.live()).at(-1)).toBe(' Tab completes · Enter runs · Esc closes · Up/Down choose');
   s.type(`${CTRL_U}/q`);
   expect(rows(s.live()).at(-1)).toBe(' Tab completes · Enter runs · Esc closes · Up/Down choose');
@@ -522,12 +529,12 @@ test('at 40, 80 and 120 columns the list fits the width, its rows cut with a mar
     s.type('/');
     if (cols !== 80) expectFrame(`commands-listed-${cols}x30`, s.all());
     const live = rows(s.live());
-    expect(listed(s)).toEqual(['[/help]', '/image', '/stop', '/approve', '/tools', '/generations']);
+    expect(listed(s)).toEqual(['[/help]', '/image', '/stop', '/tools', '/generations', '/history']);
     for (const row of live) expect([...row].length).toBeLessThanOrEqual(cols - 1);
-    expect(live.at(-1)).toMatch(/^ Tab completes · Enter runs.* {3,}1 of 19$/);
-    expect(live[7]).toBe(cols === 40 ? '    /approve [commit]  approve the mut…' : cols === 80 ? '    /approve [commit]  approve the mutation the agent asked about, or the comm…' : '    /approve [commit]  approve the mutation the agent asked about, or the commit or offer named');
-    s.type(`a${TAB}`);
-    expect(typed(s)).toEqual(['› /approve']);
+    expect(live.at(-1)).toMatch(/^ Tab completes · Enter runs.* {3,}1 of 18$/);
+    expect(live[9]).toBe(cols === 40 ? '    /history             print the ear…' : cols === 80 ? '    /history             print the earlier conversation that was read from the…' : '    /history             print the earlier conversation that was read from the journal');
+    s.type(`up${TAB}`);
+    expect(typed(s)).toEqual(['› /update']);
   }
 });
 
@@ -547,7 +554,7 @@ test('resize while the list is open: it is drawn anew at each size with the same
       expect(listed(s).filter((name) => name.startsWith('['))).toEqual(['[/stop]']);
       expect(s.term.vt.block).not.toBeNull();
       if (height >= 24) {
-        expect(listed(s)).toEqual(['/help', '/image', '[/stop]', '/approve', '/tools', '/generations']);
+        expect(listed(s)).toEqual(['/help', '/image', '[/stop]', '/tools', '/generations', '/history']);
         expect(live.filter((row) => row.startsWith('╭'))).toEqual([`╭${'─'.repeat(cols - 3)}╮`]);
         expect(live.filter((row) => row.includes('Tab completes'))).toHaveLength(1);
       }
@@ -574,8 +581,8 @@ test('on a low screen fewer commands are shown and the list still follows the ch
     `╭${'─'.repeat(57)}╮`,
     `│ › /${' '.repeat(53)}│`,
     `╰${'─'.repeat(57)}╯`,
-    '  ▸ /help              the keys and commands',
-    '    /image <path>      attach an image file from your mach…',
+    '  ▸ /help                the keys and commands',
+    '    /image <path>        attach an image file from your ma…',
   ]);
   for (let i = 1; i < COMMANDS.length; i++) {
     s.type(DOWN);

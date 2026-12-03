@@ -198,14 +198,14 @@ test('the commands offered stand under the box, the chosen one marked, each with
 test('of more commands than six, the six around the chosen one are shown, and the row under them says which of how many it is', () => {
   const at = (chosen: number, cols = 80, rows = 30): string[] => text(liveRows(live(cols, rows, { edit: typing('/'), list: offered('/', chosen) }))).slice(4);
   const shown = (rows: string[]): string[] => rows.slice(0, -1).map((row) => /\/[a-z]+/.exec(row)![0]);
-  expect(shown(at(0))).toEqual(['/help', '/image', '/stop', '/approve', '/tools', '/generations']);
-  expect(at(0).at(-1)).toBe(` Tab completes · Enter runs · Esc closes · Up/Down choose${' '.repeat(15)}1 of 19`);
+  expect(shown(at(0))).toEqual(['/help', '/image', '/stop', '/tools', '/generations', '/history']);
+  expect(at(0).at(-1)).toBe(` Tab completes · Enter runs · Esc closes · Up/Down choose${' '.repeat(15)}1 of 18`);
   expect(at(0)[0]!.startsWith('  ▸ /help ')).toBe(true);
-  expect(shown(at(5))).toEqual(['/stop', '/approve', '/tools', '/generations', '/history', '/offers']);
-  expect(at(5)[3]!.startsWith('  ▸ /generations ')).toBe(true);
-  expect(shown(at(18))).toEqual(['/heart', '/memory', '/reasoning', '/publish', '/update', '/quit']);
-  expect(at(18)[5]!.startsWith('  ▸ /quit ')).toBe(true);
-  expect(at(18).at(-1)).toMatch(/ {3,}19 of 19$/);
+  expect(shown(at(5))).toEqual(['/stop', '/tools', '/generations', '/history', '/offers', '/plain']);
+  expect(at(5)[3]!.startsWith('  ▸ /history ')).toBe(true);
+  expect(shown(at(17))).toEqual(['/heart', '/memory', '/reasoning', '/publish', '/update', '/quit']);
+  expect(at(17)[5]!.startsWith('  ▸ /quit ')).toBe(true);
+  expect(at(17).at(-1)).toMatch(/ {3,}18 of 18$/);
   for (let chosen = 0; chosen < COMMANDS.length; chosen++) expect(at(chosen).filter((row) => row.startsWith('  ▸ '))).toEqual([expect.stringContaining(COMMANDS[chosen]!.name)]);
 });
 
@@ -232,16 +232,16 @@ test('with commands offered the live region still takes no more than half the sc
     `╭${'─'.repeat(37)}╮`,
     `│ › /${' '.repeat(33)}│`,
     `╰${'─'.repeat(37)}╯`,
-    '  ▸ /help              the keys and co…',
-    '    /image <path>      attach an image…',
-    '    /stop              interrupt what …',
-    '    /approve [commit]  approve the mut…',
-    '    /tools             show or hide wh…',
-    '    /generations       the generations…',
-    ' Tab completes · Enter runs     1 of 19',
+    '  ▸ /help                the keys and …',
+    '    /image <path>        attach an ima…',
+    '    /stop                interrupt wha…',
+    '    /tools               show or hide …',
+    '    /generations         the generatio…',
+    '    /history             print the ear…',
+    ' Tab completes · Enter runs     1 of 18',
   ]);
-  expect(text(liveRows(live(40, 10, { edit: typing('/'), list: offered('/', 4) }))).map((row) => row.slice(0, 12))).toEqual(['╭───────────', '│ › /       ', '╰───────────', '    /approve', '  ▸ /tools  ']);
-  expect(text(liveRows(live(40, 6, { edit: typing('/'), list: offered('/', 4) })))).toEqual(['› /', '  ▸ /tools             show or hide wh…']);
+  expect(text(liveRows(live(40, 10, { edit: typing('/'), list: offered('/', 3) }))).map((row) => row.slice(0, 12))).toEqual(['╭───────────', '│ › /       ', '╰───────────', '    /stop   ', '  ▸ /tools  ']);
+  expect(text(liveRows(live(40, 6, { edit: typing('/'), list: offered('/', 3) })))).toEqual(['› /', '  ▸ /tools               show or hide …']);
 });
 
 test('in the box a command\'s name is drawn in the owner\'s colour, a name still being typed set back, a mistake as a warning; what follows it and every other text stay plain', () => {

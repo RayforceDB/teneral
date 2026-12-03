@@ -6,9 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { helpRows } from '../../keeper/commands';
 import { appendEvent, readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
-import { INTERRUPT_SUFFIX, MUTATION_SUFFIX, approvedLine } from '../../keeper/owner';
+import { INTERRUPT_SUFFIX } from '../../keeper/owner';
 import { git } from '../../immune/gates';
-import { readApproval } from '../../immune/approval';
 import { ownerCommand } from '../../species/offer';
 import { makeRepo } from '../helpers';
 import {
@@ -352,7 +351,7 @@ test('/help typed by a person lists the commands this client has, from the table
   expect(said).toContain('--- attached. Type to talk.');
   expect(said).toContain('/help lists the commands.');
   expect(said).toContain(['The commands here; every other line goes to the agent as your words:', ...helpRows('plain')].join('\n'));
-  for (const name of ['/help', '/stop', '/offers', '/approve [commit]', '/quit']) expect(said).toContain(`\n  ${name} `);
+  for (const name of ['/help', '/stop', '/offers', '/update [take]', '/quit']) expect(said).toContain(`\n  ${name} `);
   // What only the screen client has is not offered here.
   expect(said).not.toMatch(/\/image|\/tools|\/history|\/generations|\/plain|Esc|Tab/);
   expect(existsSync(s.owner)).toBe(false);
@@ -550,9 +549,9 @@ test('piped /stop with the agent at rest sends nothing, says so, and the lines a
   expect(readEvents(s.journal).map((e) => e.type)).not.toContain('turn.interrupted');
 });
 
-// --- the owner's approval: /approve, what is said about the cage, and events a client does not know ---
+// --- an approval in an older journal, what is said about the cage, and events a client does not know ---
 
-test('an approval prints as one stem line that says how it was given, and moves no turn; so does an acceptance in an older journal', () => {
+test('an approval in an older journal prints as one stem line that says how it was given, and moves no turn; so does an acceptance', () => {
   expect(render(ev({ type: 'mutation.approved', commit: B, route: 'talk' }))).toBe('[stem] mutation to bbbbbbbbbbbb approved by the owner (/approve)');
   expect(render(ev({ type: 'mutation.approved', commit: B, route: 'one' }))).toBe('[stem] mutation to bbbbbbbbbbbb approved by the owner (./one approve)');
   expect(render(ev({ type: 'species.accepted', commit: B, route: 'talk' }))).toBe('[stem] species commit bbbbbbbbbbbb accepted by the owner (/accept)');
@@ -563,9 +562,9 @@ test('an approval prints as one stem line that says how it was given, and moves 
   }
 });
 
-test('a mutation that waits for the owner prints as waiting, with what it changes, and not as a rejection', () => {
+test('a mutation that once waited for the owner, in an older journal, prints as that, with what it changed, and not as a rejection', () => {
   const line = render(ev({ type: 'mutation.rejected', commit: B, gate: 'approval', output: 'this commit changes 1 path outside `body/`: stem/k.ts\nThat is yours to change, and more.' }));
-  expect(line).toBe('[stem] mutation to bbbbbbbbbbbb waits for the owner\'s approval, /approve: this commit changes 1 path outside `body/`: stem/k.ts');
+  expect(line).toBe('[stem] mutation to bbbbbbbbbbbb waited for the owner\'s approval: this commit changes 1 path outside `body/`: stem/k.ts');
   expect(render(ev({ type: 'mutation.rejected', commit: B, gate: 'stem', output: 'no' }))).toContain('rejected at gate "stem"');
 });
 
@@ -583,45 +582,19 @@ test('an event of a kind this client has never heard of, as a later stem may jou
   expect(recent([said('one'), ...later, reply('to one')])).toEqual(['> one', 'to one\n']);
 });
 
-test('/approve goes to the stem as a file of its own kind, and the agent gets one line saying it may ask again: with a commit or for the one asked about, and never from a pipe', async () => {
+test('nothing typed leaves a word for the stem about a mutation: /approve is no command any more, and no file of a kind of its own is written', async () => {
   const { dir: root, seed } = makeRepo({ 'body/a.ts': 'a\n' });
   const s = setup();
   const base = { ...s.base, owner: join(root, '.teneral', 'owner'), command: (line: string) => ownerCommand(root, line) };
-  const files = () => (existsSync(base.owner) ? readdirSync(base.owner).filter((name) => name !== '.approved').sort() : []);
-  // Nothing was asked, and nothing that is no commit is approved.
-  expect(await talk({ ...base, lines: from('/approve', '/approve main', '/approve 1234567', '/quit'), interactive: true })).toBe(0);
-  expect(files()).toEqual([]);
-  expect(s.notes.filter((note) => note.startsWith('(Not approved: '))).toHaveLength(3);
-  expect(s.notes.join('\n')).toContain('nothing is waiting for your approval');
-  // A commit named, by a prefix.
-  expect(await talk({ ...base, lines: from(` /approve ${seed.slice(0, 9)} `, '/quit'), interactive: true })).toBe(0);
-  const read = (name: string) => readFileSync(join(base.owner, name), 'utf8');
-  const approvals = () => files().filter((name) => name.startsWith('.'));
-  const told = () => files().filter((name) => !name.startsWith('.')).map(read);
-  expect(approvals()).toHaveLength(1);
-  expect(approvals()[0]!.endsWith(MUTATION_SUFFIX)).toBe(true);
-  expect(read(approvals()[0]!)).toBe(seed);
-  // The approval itself wakes nobody, so the agent is told in a line of the owner's: it need not be nudged.
-  expect(told()).toEqual([approvedLine(seed)]);
-  expect(s.notes.at(-1)).toBe(`(Approved commit ${seed.slice(0, 12)}, "seed". The stem takes that in when the agent next asks for its mutation, and the agent was told to ask again.)`);
-  for (const name of files()) rmSync(join(base.owner, name));
-  // The one the gate asked about.
-  writeFileSync(join(root, '.teneral', 'approval.json'), JSON.stringify({ asked: seed }));
-  expect(await talk({ ...base, lines: from('/approve', '/quit'), interactive: true })).toBe(0);
-  expect(approvals().map(read)).toEqual([seed]);
-  expect(told()).toEqual([approvedLine(seed)]);
-  for (const name of files()) rmSync(join(base.owner, name));
-  // From a pipe it is a line like any other: a script does not approve.
-  await talk({ ...base, lines: from('/approve'), interactive: false, waitMs: 100 });
-  expect(approvals()).toEqual([]);
-  expect(told()).toEqual(['/approve']);
-  // The client only leaves the word; the stem is what takes it in.
-  expect(readApproval(root).approved).toBeUndefined();
-  // A client that was not told where its install is says so and sends nothing as a line either.
-  const blind = setup();
-  expect(await talk({ ...blind.base, lines: from(`/approve ${seed}`, '/quit'), interactive: true })).toBe(0);
-  expect(existsSync(blind.owner)).toBe(false);
-  expect(blind.notes.join('\n')).toContain('cannot approve anything');
+  expect(ownerCommand(root, '/approve')).toBeNull();
+  expect(ownerCommand(root, `/approve ${seed.slice(0, 9)}`)).toBeNull();
+  expect(await talk({ ...base, lines: from('/approve', ` /approve ${seed.slice(0, 9)} `, '/quit'), interactive: true })).toBe(0);
+  // Each is a line like any other, which the agent reads as words. No name starts with a dot, as the owner's word to the stem did.
+  const names = readdirSync(base.owner).sort();
+  expect(names.filter((name) => name.startsWith('.'))).toEqual([]);
+  expect(names.map((name) => readFileSync(join(base.owner, name), 'utf8'))).toEqual(['/approve', `/approve ${seed.slice(0, 9)}`]);
+  expect(existsSync(join(root, '.teneral', 'approval.json'))).toBe(false);
+  expect(s.notes.join('\n')).not.toMatch(/approv/i);
 });
 
 test('a line that only starts like /approve is a line for the agent', async () => {

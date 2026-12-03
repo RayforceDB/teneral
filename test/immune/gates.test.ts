@@ -21,26 +21,25 @@ test('a change inside body/ passes', async () => {
   expect(await runGates(dir, seed, next, NO_CHECKS)).toEqual({ ok: true, gate: 'all', output: '' });
 });
 
-/** As a supervisor the launcher started, on an install whose owner is asked: the default. */
-const ASK = { approval: { launcher: 1 } };
+/** As a supervisor the launcher started, on an install whose species is its branch `main`. */
+const HELD = { outside: { launcher: 1, upstream: 'main' } };
 
-test('a change outside the body waits for the owner, and is named', async () => {
+test('a change of the agent\'s own outside the body is refused as not the species\', and is named', async () => {
   const { dir, seed } = makeLineage({ 'stem/k.ts': 'export const k = 1;\n' });
   writeFiles(dir, { 'stem/k.ts': 'export const k = 2;\n' });
   const next = commitAll(dir, 'touch stem');
-  const result = await runGates(dir, seed, next, NO_CHECKS, ASK);
+  const result = await runGates(dir, seed, next, NO_CHECKS, HELD);
   expect(result.ok).toBe(false);
-  expect(result.gate).toBe('approval');
-  expect(result.undecided).toBe(true);
+  expect(result.gate).toBe('species');
   expect(result.output).toContain('stem/k.ts');
 });
 
-test('moving a file out of the stem waits for the owner', async () => {
+test('moving a file out of the stem is refused: the species still holds it there', async () => {
   const { dir, seed } = makeLineage({ 'stem/k.ts': 'export const k = 1;\n' });
   writeFiles(dir, { 'body/k.ts': 'export const k = 1;\n' });
   rmSync(join(dir, 'stem/k.ts'));
   const next = commitAll(dir, 'move');
-  expect((await runGates(dir, seed, next, NO_CHECKS, ASK)).gate).toBe('approval');
+  expect((await runGates(dir, seed, next, NO_CHECKS, HELD)).gate).toBe('species');
 });
 
 test('a name outside ASCII is matched and reported as it is, not as git quotes it', async () => {
@@ -51,22 +50,22 @@ test('a name outside ASCII is matched and reported as it is, not as git quotes i
 
   writeFiles(dir, { 'stem/é.ts': 'export const e = 1;\n' });
   const forbidden = commitAll(dir, 'add stem/é.ts');
-  const result = await runGates(dir, seed, forbidden, NO_CHECKS, ASK);
+  const result = await runGates(dir, seed, forbidden, NO_CHECKS, HELD);
   expect(result.ok).toBe(false);
-  expect(result.gate).toBe('approval');
+  expect(result.gate).toBe('species');
   expect(result.output).toContain('stem/é.ts');
   expect(result.output).not.toContain('\\303');
   expect(result.output.split('\n')[0]).not.toContain('"');
 });
 
-test('a name that only looks like the body once whitespace is trimmed waits for the owner', async () => {
+test('a name that only looks like the body once whitespace is trimmed is held to the species', async () => {
   const spaced = makeLineage({ 'body/a.ts': 'a\n' });
   writeFiles(spaced.dir, { ' body/x.ts': 'x\n' });
-  expect((await runGates(spaced.dir, spaced.seed, commitAll(spaced.dir, 'space'), NO_CHECKS, ASK)).gate).toBe('approval');
+  expect((await runGates(spaced.dir, spaced.seed, commitAll(spaced.dir, 'space'), NO_CHECKS, HELD)).gate).toBe('species');
 
   const tabbed = makeLineage({ 'body/a.ts': 'a\n' });
   writeFiles(tabbed.dir, { '\tBACKLOG.md': 'x\n' });
-  expect((await runGates(tabbed.dir, tabbed.seed, commitAll(tabbed.dir, 'tab'), NO_CHECKS, ASK)).gate).toBe('approval');
+  expect((await runGates(tabbed.dir, tabbed.seed, commitAll(tabbed.dir, 'tab'), NO_CHECKS, HELD)).gate).toBe('species');
 });
 
 test('uncommitted work in the candidate is rejected', async () => {

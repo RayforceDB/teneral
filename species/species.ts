@@ -2,9 +2,9 @@ import { sh } from '../immune/gates';
 
 // The species: one git ref the owner trusts, the project's published line. A lineage is a branch
 // of its own; it merges the species when it wants what the species brings, and offers its own
-// changes back (species/offer.ts). Nothing here judges a mutation: a commit that changes anything
-// outside the body, by a merge of the species or by the agent's own hand, waits for the owner's
-// approval all the same (immune/approval.ts). This file only says which ref the species is.
+// changes back (species/offer.ts). Nothing here judges a mutation: the gate holds what a commit
+// has outside the body to what this ref holds (immune/species-rule.ts). This file only says which
+// ref the species is.
 
 /** The branch a lineage's own commits are on (LINEAGE_BRANCH in stem/supervisor.ts, which builds on this file). */
 const LINEAGE = 'lineage/local';

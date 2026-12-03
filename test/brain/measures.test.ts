@@ -68,7 +68,7 @@ test('mutations, requests and what the owner waited for are counted from the eve
     ev({ type: 'mutation.requested', commit: 'b' }), ev({ type: 'mutation.rejected', commit: 'b', gate: 'smoke', output: '' }),
     ev({ type: 'generation.promoted', commit: 'c' }), ev({ type: 'offer.published', commit: 'd', url: 'https://x' }),
   ];
-  // A refusal for want of the owner's approval is no fault of a check.
+  // An old journal's refusal for want of the owner's approval was no fault of a check.
   expect(changesOf(events, 0)).toEqual({ asked: 2, installed: 1, back: 0, offered: 1, refused: [{ gate: 'smoke', times: 1 }] });
   expect(requestsOf([ev({ type: 'note', kind: 'budget.sent.v1', data: { input: 100, cached: 60, windowTokens: 1000 } }), ev({ type: 'note', kind: 'budget.sent.v1', data: { input: 300, cached: 60, windowTokens: 1000 } })], 0)).toEqual({ n: 2, input: 100, window: 1000, cached: 0.3 });
   expect(requestsOf([], 0)).toBeNull();

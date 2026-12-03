@@ -460,6 +460,7 @@ export class Transcript {
         // The owner stopped the turn, from this terminal or another.
         this.push({ kind: 'quiet', label: 'interrupted by you', text: '' });
         return;
+      // An old journal's: a mutation outside the body once waited for the owner's word. No new one is written.
       case 'mutation.approved':
         this.push({ kind: 'quiet', label: `mutation to ${shortSha(f.commit)} approved by you`, text: '' });
         return;
@@ -473,12 +474,9 @@ export class Transcript {
         this.tools.clear();
         return;
       case 'mutation.rejected':
-        // Not a refusal: the stem judged nothing, and waits for the owner's word (immune/approval.ts).
+        // An old journal's: the stem judged nothing and waited for the owner's word at this gate. No new one is written.
         if (f.gate === 'approval') {
-          this.push({
-            kind: 'notice', tone: 'warn', title: `mutation to ${shortSha(f.commit)} waits for your approval`,
-            lead: cut(flat(clean(asText(f.output)).split('\n')[0] ?? ''), 600), body: `/approve lets it through to the checks; /approve ${shortSha(f.commit)} says the same by name.`,
-          });
+          this.push({ kind: 'quiet', label: `mutation to ${shortSha(f.commit)} waited for your approval`, text: cut(flat(clean(asText(f.output)).split('\n')[0] ?? ''), 600) });
           return;
         }
         this.push({

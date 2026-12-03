@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -32,8 +31,6 @@ import { Session } from './state';
 // the host this server was told is its own, and, to change anything, has to be the page itself.
 
 const COOKIE = 'teneral_web';
-/** The most of a change that is sent to a browser: the rest is read with git. */
-const CHANGE_LINES = 3000;
 const STEPS = 40;
 
 export interface WebOptions {
@@ -66,25 +63,6 @@ async function script(): Promise<string> {
   const built = await Bun.build({ entrypoints: [join(import.meta.dir, 'app.ts')], target: 'browser', minify: false });
   if (!built.success || built.outputs.length === 0) throw new Error(`the page's script could not be made ready: ${built.logs.map(String).join('; ').slice(0, 400)}`);
   return built.outputs[0]!.text();
-}
-
-/** A change as the owner reads it before approving: by file, each line with what it is. */
-function changeOf(root: string, from: string, commit: string): { files: { path: string; lines: { kind: '+' | '-' | ' ' | '@'; text: string }[] }[]; cut: boolean } | { why: string } {
-  if (!/^[0-9a-f]{40}$/.test(commit) || !/^[0-9a-f]{40}$/.test(from)) return { why: 'a change is named by two whole commits' };
-  const r = spawnSync('git', ['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '-U3', from, commit], { cwd: root, encoding: 'utf8', timeout: 20_000, maxBuffer: 64 * 1024 * 1024 });
-  if (r.status !== 0) return { why: clean(r.stderr ?? '').slice(0, 300) || 'git could not show the change' };
-  const files: { path: string; lines: { kind: '+' | '-' | ' ' | '@'; text: string }[] }[] = [];
-  let count = 0;
-  for (const line of r.stdout.split('\n')) {
-    if (line.startsWith('diff --git ')) { files.push({ path: clean(line.replace(/^diff --git a\/.* b\//, '')), lines: [] }); continue; }
-    const file = files.at(-1);
-    if (file === undefined || /^(index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode)/.test(line)) continue;
-    if (count >= CHANGE_LINES) return { files, cut: true };
-    const kind = line[0] === '+' ? '+' : line[0] === '-' ? '-' : line[0] === '@' ? '@' : ' ';
-    file.lines.push({ kind, text: clean(kind === '@' ? line : line.slice(1)) });
-    count += 1;
-  }
-  return { files, cut: false };
 }
 
 /** A worker's own last steps, from its own journal: as `peek` shows them to the agent. */
@@ -143,7 +121,7 @@ export async function web(o: WebOptions): Promise<Web> {
   const encoder = new TextEncoder();
   const streams = new Set<{ send: () => void }>();
   const timer = setInterval(() => { if (session.poll()) for (const s of streams) s.send(); }, o.pollMs ?? 250);
-  // Where the agent stands can change with no line added: its supervisor went away, a mutation was approved elsewhere.
+  // Where the agent stands can change with no line added: its supervisor went away, a generation was promoted.
   const slow = setInterval(() => { session.version += 1; for (const s of streams) s.send(); }, 2000);
 
   const cookieOf = (request: Request): string => (new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`).exec(request.headers.get('cookie') ?? '')?.[1] ?? '');
@@ -210,15 +188,6 @@ export async function web(o: WebOptions): Promise<Web> {
     if (url.pathname === '/') return new Response(PAGE, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' } });
     if (url.pathname === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' } });
     if (url.pathname === '/app.css') return new Response(STYLE, { headers: { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'no-store' } });
-    if (url.pathname === '/change') {
-      const waits = session.waiting();
-      const commit = url.searchParams.get('commit') ?? '';
-      // Only the change that waits is shown: this is no way to read the repository.
-      if (waits === null || waits.commit !== commit) return json({ why: 'no mutation of that commit waits for you' }, 404);
-      let from = '';
-      try { from = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: session.p.live, encoding: 'utf8' }).stdout.trim(); } catch { /* said below */ }
-      return json({ ...changeOf(o.root, from, commit), subject: clean(waits.subject), outside: waits.changes.map(clean) });
-    }
     if (url.pathname === '/steps') return json(stepsOf(o.root, session.p.journal, url.searchParams.get('name') ?? ''));
     if (url.pathname === '/events') {
       const cols = Math.max(20, Math.min(400, Math.floor(Number(url.searchParams.get('cols')) || 100)));

@@ -20,9 +20,8 @@ usage: ./one <command>
                   With its input from a pipe it is plain text, one line in and the reply out:
                   echo "..." | ./one talk [--wait <seconds>]
   web             the agent's page, in a browser on this machine: the conversation, everything
-                  that waits for you or is at work in one list, and the change a mutation asks
-                  your approval for. It prints the address to open. Ctrl-C ends the page; the
-                  agent goes on.
+                  that waits for you or is at work in one list. It prints the address to
+                  open. Ctrl-C ends the page; the agent goes on.
   acp             attach an editor or a workbench that speaks the Agent Client Protocol: it runs
                   this as its agent command and talks over standard input and output. What it
                   sends is said to the agent as your words, and what the agent says and does
@@ -33,9 +32,6 @@ usage: ./one <command>
   back [<commit>] send the agent back to the generation before, or to the earlier one named;
                   --list shows the generations it has lived in. A running agent is stopped
                   for it and started again
-  approve [<commit>]
-                  approve the mutation the agent asked for that changes something outside its
-                  body, its stem included, or the commit named. /approve in talk does the same
   logs            follow what the stem and the agent print
   reset [--yes]   begin again here as a newborn: the journal, the memory, the soul and the lineage
                   are moved aside into .teneral/past/<time>/ (nothing is deleted), the code
@@ -44,7 +40,8 @@ usage: ./one <command>
                   and the credentials the agent kept for its services. --keep-code leaves the
                   code as it is
   offer <command> what the agent offers to the species: `offer list` shows what was checked and
-                  what waits for you, `offer approve <commit>` lets exactly that commit go out,
+                  sent, `offer withdraw <commit>` takes one back before it goes out, `offer
+                  approve <commit>` lets the agent run the checks on another's pull request,
                   `offer key` prints this individual's public signing key. `offer help` lists
                   the rest. An offer goes out under the agent's own account: setup github
   run <command>   run a command in a fresh container instead of the agent: ./one run bun test
@@ -610,7 +607,7 @@ once() {
   docker run --rm "${cage[@]}" ${extra[@]+"${extra[@]}"} "$image" "$@"
 }
 
-# Where the stem is that answers the owner's commands (talk, back, approve), relative to this
+# Where the stem is that answers the owner's commands (talk, back), relative to this
 # directory: the current generation's own, in .teneral/live, once a generation has one, else this
 # checkout's. The launcher says which (stem/launcher.ts); it is asked beside a running agent, or
 # in a container of its own. This script, the Dockerfile and the launcher are the install's own and
@@ -931,19 +928,6 @@ case "$command" in
     # It was up, so it comes up again, on the earlier generation or, had the change failed, as it was.
     start || status=$?
     exit "$status"
-    ;;
-
-  approve)
-    prepare
-    # The owner's word to the stem: it writes a small file under .teneral/ and a line in the
-    # journal, and can be said while the agent runs. A generation from before this command has
-    # the one it was then, accept.ts, which accepts a species commit; that is what answers there.
-    approve="$(owner_tool approve)"
-    [ -f "$approve" ] || approve="$(stem_home)/kernel/accept.ts"
-    if alive; then
-      exec docker exec "$name" bun "$approve" "$@"
-    fi
-    once bun "$approve" "$@"
     ;;
 
   '' | help | -h | --help)

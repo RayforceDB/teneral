@@ -46,8 +46,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # A report, not a verdict: it never fails. These are the paths a mutation changes only with its owner's
-      # approval. The list is immune/protected.ts, and a test keeps the two the same.
+      # A report, not a verdict: it never fails. These are the paths an individual holds only as the species
+      # holds them, so what is merged here reaches every one. The list is immune/protected.ts, and a test keeps the two the same.
       - name: report them
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -57,13 +57,13 @@ jobs:
           changed="$(git -c core.quotePath=false diff --name-only --no-renames "$(git merge-base "$BASE" HEAD)" HEAD)"
           outside="$({ printf '%s\n' "$changed" | grep -v -E "$FREE" || true; printf '%s\n' "$changed" | grep -E "$HELD" || true; } | sed '/^$/d' | sort -u)"
           if [ -z "$outside" ]; then
-            echo "This pull request changes only what a mutation changes without asking its owner: body/, brain/, heart/, their tests and BACKLOG.md." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "This pull request changes only what a mutation changes on the agent's own word: body/, brain/, heart/, their tests and BACKLOG.md." | tee -a "$GITHUB_STEP_SUMMARY"
           else
             count="$(printf '%s\n' "$outside" | wc -l | tr -d ' ')"
-            echo "::warning title=Outside the body::This pull request changes $count path(s) a mutation changes only with its owner's approval: the stem, its tests or the project's own files."
+            echo "::warning title=Outside the body::This pull request changes $count path(s) every individual takes from the species as they are: the stem, its tests or the project's own files."
             {
               echo "### This pull request changes $count path(s) outside the body"
-              echo "A mutation makes these changes only with its owner's approval: the stem, its tests, the project's own files."
+              echo "No mutation makes these changes by itself: every individual holds them as the species does, so this merge is the one reading they get. The stem, its tests, the project's own files."
               echo
               printf '%s\n' "$outside" | sed 's/^/- `/; s/$/`/'
             } | tee -a "$GITHUB_STEP_SUMMARY"

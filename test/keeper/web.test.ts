@@ -118,11 +118,13 @@ test('what the owner says from the page goes where a line typed at the terminal 
 test('a command of the terminal is run as the terminal runs it, and what is no command is refused', async () => {
   const s = await stage();
   try {
-    const answer = await (await s.ask('/command', post({ line: '/approve' }))).json() as { lines: string[] };
-    expect(answer.lines.join(' ')).toContain('nothing is waiting for your approval');
+    const answer = await (await s.ask('/command', post({ line: '/offers' }))).json() as { lines: string[] };
+    expect(answer.lines.join(' ')).toContain('Nothing was checked or sent yet.');
+    // No mutation waits for the owner, so there is no command that lets one through.
+    expect((await s.ask('/command', post({ line: '/approve' }))).status).toBe(400);
     expect((await s.ask('/command', post({ line: 'rm -rf /' }))).status).toBe(400);
     expect((await s.ask('/command', post({ line: '/nosuchcommand' }))).status).toBe(400);
-    // Only a change that waits for the owner is shown: this is no way to read the repository.
+    // And no change is served to be approved: the page is no way to read the repository.
     expect((await s.ask(`/change?commit=${'a'.repeat(40)}`)).status).toBe(404);
   } finally { s.page.stop(); }
 });

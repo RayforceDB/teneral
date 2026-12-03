@@ -39,7 +39,7 @@ if (process.argv[2] === '--check') {
   try {
     missingConfig(process.env, root);
     paths(root);
-    for (const command of ['back', 'approve', 'talk', 'acp']) {
+    for (const command of ['back', 'talk', 'acp']) {
       const file = join(import.meta.dir, '..', 'keeper', `${command}.ts`);
       if (existsSync(file)) await import(file);
     }

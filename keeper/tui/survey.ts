@@ -4,7 +4,7 @@ import { known, type Known } from '../../brain/known';
 import { standing } from '../../brain/owned';
 import { troubles, type Trouble } from '../../brain/trouble';
 import { workingBadge } from '../../brain/working';
-import { install, publishing, speciesUpdate } from '../../species/offer';
+import { install, pending, publishing, speciesUpdate } from '../../species/offer';
 import { paths } from '../../stem/supervisor';
 import { publication } from '../publication';
 
@@ -21,7 +21,7 @@ export const TROUBLE_DAY_MS = 24 * 3_600_000;
 
 /** How the memory stands, how much the agent holds that waits for the owner's word, and what failed in its own working in the last day. */
 export interface MemorySurvey { badge: string; waits: string; troubled: Trouble[] }
-/** What the lineage has that the species has not, the offers that wait for the owner or were approved and not sent, and what the species has that the lineage has not. */
+/** What the lineage has that the species has not, the witnesses that wait for the owner, the offers that were checked and not sent, and what the species has that the lineage has not. */
 export interface OffersSurvey { commit: string | null; pending: boolean; waiting: number; unsent: number; ahead: number }
 
 /**
@@ -79,8 +79,8 @@ export function surveyOffers(root: string, env: Record<string, string | undefine
   let ahead = 0;
   try {
     const standing = publishing(install(root));
-    waiting = standing.waits.length;
-    unsent = standing.approved.length;
+    waiting = pending(install(root)).length;
+    unsent = standing.unsent.length;
   } catch { /* nothing to count */ }
   try { ahead = speciesUpdate(install(root))?.ahead ?? 0; } catch { /* not known here */ }
   return { commit: p.commit, pending: p.pending, waiting, unsent, ahead };

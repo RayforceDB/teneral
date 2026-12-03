@@ -8,7 +8,7 @@ import { appendEvent, readEvents } from '../brain/journal';
 import { ENGINES_FILE, ORGANS_FILE, ORGAN_CHECK_TIMEOUT_MS, organRoot, parsePins, provideOrgans, type Organ, type Pins } from './organs';
 import { PACKAGES_FILE, PACKAGES_LOCK, linkPackages, providePackages, type Installer, type Packages } from './packages';
 import { protectedChanges } from './protected';
-import { judgeApproval, type ApprovalOptions } from './approval';
+import { judgeOutside, type OutsideOptions } from './species-rule';
 import { QUESTIONS_MIN, cloze, examine, lastResult, questionsOf, rate } from '../brain/exam';
 import { importClosure } from './closure';
 
@@ -16,11 +16,10 @@ export interface GateResult {
   ok: boolean;
   gate: string;
   output: string;
-  /** A rejection that judged nothing, so that the same commit may be asked for again: the owner has yet to approve it. */
-  undecided?: boolean;
   /**
    * A rejection that says nothing of the commit: the gate run could not be made (git failed, the
-   * registry could not be reached, the run itself threw). It is not held against the commit.
+   * registry could not be reached, the run itself threw), or it was judged against a species that
+   * could not be fetched. It is not held against the commit.
    */
   fault?: boolean;
 }
@@ -688,8 +687,8 @@ export interface GateOptions {
   organTimeoutMs?: number;
   /** In place of bun's install, for tests of the `packages` gate. */
   install?: Installer;
-  /** What the owner allows outside the free paths, and the launcher this supervisor runs under (immune/approval.ts). */
-  approval?: ApprovalOptions;
+  /** Which ref is the species, and the launcher this supervisor runs under: what a change outside the free paths is held to (immune/species-rule.ts). */
+  outside?: OutsideOptions;
   /** The individual's journal. With it, a candidate that changes the memory sits the exam the running generation last sat (see `memoryExam`). */
   journal?: string;
 }
@@ -832,9 +831,9 @@ export async function runGates(
     root = repoRoot(dir);
     const outside = protectedDiff(dir, from, to);
     if (outside.length > 0) {
-      // Outside the free paths a commit runs only on the owner's word. A mutation that stays inside them never gets here.
-      const verdict = judgeApproval(root, from, to, outside, opts.approval);
-      if (!verdict.ok) return { ...fail(verdict.gate, verdict.output), ...(verdict.undecided ? { undecided: true } : {}) };
+      // Outside the free paths a commit holds what the species holds. A mutation that stays inside them never gets here.
+      const verdict = judgeOutside(root, from, to, outside, opts.outside);
+      if (!verdict.ok) return { ...fail(verdict.gate, verdict.output), ...(verdict.fault ? { fault: true } : {}) };
     }
     const entries = bodyEntries(dir, to);
     const odd = entries.filter((entry) => !PLAIN_MODES.has(entry.mode));

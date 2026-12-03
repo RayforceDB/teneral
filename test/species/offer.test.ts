@@ -7,12 +7,12 @@ import { git, sh, type GateResult } from '../../immune/gates';
 import { TOKEN_FILE, api, githubRemote, hasToken, saveToken, GitHubError } from '../../species/github';
 import { readEvents } from '../../brain/journal';
 import {
-  SECTIONS, WAITING, approvePending, check, checkBranch, cleanReport, consent, formatReport, hubOf, install, main, outletOf, ownSecrets, ownerCommand, pending, publish, publishing, readReport, readWitness,
+  SECTIONS, WAITING, approvePending, check, checkBranch, cleanReport, formatReport, goesOut, hubOf, install, main, outletOf, ownSecrets, ownerCommand, pending, publish, publishing, readReport, readWitness,
   scan, settings, sign, slugOf, speciesHead, speciesRef, speciesUpdate, retireStale, retiredText, withdrawOffer, witness,
 } from '../../species/offer';
 import { KEY_FILE, commitSigner, ensureKey, readKey, signCommits } from '../../species/offerkey';
 import * as github from '../../species/github';
-import { APPROVALS_DIR, APPROVAL_SUFFIX, approve, approved, tell } from '../../keeper/owner';
+import { APPROVALS_DIR, APPROVAL_SUFFIX, approve, approved, tell, useApproval } from '../../keeper/owner';
 import { FREE, HELD, isProtected } from '../../immune/protected';
 import { userAgent } from '../../brain/providers';
 import { talk } from '../../keeper/talk';
@@ -79,8 +79,8 @@ afterAll(() => { for (const hub of hubs) hub.stop(); });
 
 interface World { base: string; bare: string; hub: FakeHub; root: string }
 
-/** A species on the stand-in, and one install cloned from it, with a token and `TENERAL_PUBLISH` as given. */
-async function world(mode = 'ask'): Promise<World> {
+/** A species on the stand-in, and one install cloned from it, with a token and `TENERAL_PUBLISH` as given: unset when nothing is. */
+async function world(mode?: string): Promise<World> {
   const base = mkdtempSync(join(tmpdir(), 'teneral-offer-'));
   const first = join(base, 'first');
   mkdirSync(first);
@@ -94,13 +94,13 @@ async function world(mode = 'ask'): Promise<World> {
   return { base, bare, hub, root: individual(base, hub, 'one', mode) };
 }
 
-function individual(base: string, hub: FakeHub, name: string, mode = 'ask'): string {
+function individual(base: string, hub: FakeHub, name: string, mode?: string): string {
   const root = join(base, name);
   git(base, 'clone', '-q', hub.git, root);
   git(root, 'config', 'user.name', name);
   git(root, 'config', 'user.email', `${name}@localhost`);
   symlinkSync(join(PROJECT, 'node_modules'), join(root, 'node_modules'));
-  writeFileSync(join(root, '.env'), `TENERAL_PUBLISH=${mode}\nTENERAL_SPECIES_REPO=${SLUG}\nTENERAL_GITHUB_API=${hub.api}\n`);
+  writeFileSync(join(root, '.env'), `${mode === undefined ? '' : `TENERAL_PUBLISH=${mode}\n`}TENERAL_SPECIES_REPO=${SLUG}\nTENERAL_GITHUB_API=${hub.api}\n`);
   saveToken(join(root, '.teneral', 'auth'), TOKEN);
   return root;
 }
@@ -182,14 +182,18 @@ t('signing writes each commit again with the same tree, author and message, and 
 
 test('settings come from .env itself when there is one, so a variable in the agent\'s shell changes nothing', () => {
   const root = mkdtempSync(join(tmpdir(), 'teneral-settings-'));
-  expect(consent(settings(root, { TENERAL_PUBLISH: 'auto' }))).toBe('auto');
-  expect(consent(settings(root, {}))).toBe('ask');
+  expect(goesOut(settings(root, { TENERAL_PUBLISH: 'off' }))).toBe(false);
+  expect(goesOut(settings(root, {}))).toBe(true);
   writeFileSync(join(root, '.env'), '# a comment\nTENERAL_MODEL=m\n');
-  expect(consent(settings(root, { TENERAL_PUBLISH: 'auto' }))).toBe('ask');
+  expect(goesOut(settings(root, { TENERAL_PUBLISH: 'off' }))).toBe(true);
   writeFileSync(join(root, '.env'), 'TENERAL_PUBLISH=off\n');
-  expect(consent(settings(root, { TENERAL_PUBLISH: 'auto' }))).toBe('off');
-  writeFileSync(join(root, '.env'), 'TENERAL_PUBLISH=yes please\n');
-  expect(consent(settings(root, {}))).toBe('ask');
+  expect(goesOut(settings(root, { TENERAL_PUBLISH: 'auto' }))).toBe(false);
+  // A setting from before, or anything else that is not `off`: the agent publishes.
+  for (const said of ['ask', 'auto', 'yes please']) {
+    writeFileSync(join(root, '.env'), `TENERAL_PUBLISH=${said}\n`);
+    expect(goesOut(settings(root, {}))).toBe(true);
+  }
+  expect(goesOut({ TENERAL_PUBLISH: ' OFF ' })).toBe(false);
 });
 
 test('a remote on github.com is known in every usual spelling, and pushed to over https; anything else is not guessed at', () => {
@@ -231,7 +235,7 @@ t('a branch on the species\' head, signed and described, passes: the report says
   expect(out.report.steps.map((s) => `${s.name} ${s.ok}`)).toEqual([
     'descends true', 'signed true', 'description true', 'scan true', 'body true', 'organs true', 'packages true', 'types true', 'tests-stem true', 'tests-body true', 'smoke true',
   ]);
-  for (const part of ['body: a greeting', 'What it changes:', 'body/greeting.ts', 'It changes 1 path a mutation could not', `contrib/${install(w.root).id}/greeting`, 'approve it first']) expect(out.text).toContain(part);
+  for (const part of ['body: a greeting', 'What it changes:', 'body/greeting.ts', 'It changes 1 path a mutation could not', `contrib/${install(w.root).id}/greeting`, 'Nobody is asked first']) expect(out.text).toContain(part);
   expect(readReport(w.root, commit)).toEqual(JSON.parse(JSON.stringify(out.report)));
 });
 
@@ -461,63 +465,61 @@ t('the gates run on the branch as on a fresh seed: a stem change is no obstacle,
   expect(git(w.root, 'worktree', 'list').split('\n')).toHaveLength(3);
 }, SLOW);
 
-// --- consent ---
+// --- nobody is asked ---
 
-t('off: nothing goes out. ask: nothing goes out until the owner approves exactly that commit, and no text is an approval', async () => {
-  const w = await world('ask');
+const USAGE = '/publish shows where every offer stands; /publish withdraw <commit> takes one back.';
+
+t('with TENERAL_PUBLISH unset a checked offer goes out with no word of the owner\'s; off: nothing goes out, whatever lies in the owner\'s directory', async () => {
+  const w = await world();
   const i = install(w.root);
+  const env = readFileSync(join(w.root, '.env'), 'utf8');
+  expect(env).not.toContain('TENERAL_PUBLISH');
   const commit = offer(w.root, 'greeting', GREETING);
   expect((await publish(i, 'offer/greeting')).text).toContain('no check has passed');
-  expect((await checkBranch(i, 'offer/greeting', { gates: passes })).status).toBe(0);
+  const checked = await checkBranch(i, 'offer/greeting', { gates: passes });
+  expect(checked.status).toBe(0);
+  expect(checked.text).toContain('Nobody is asked first');
+  expect(checked.text).toContain('bun species/offer.ts publish offer/greeting sends it');
+  expect((await w.hub.state()).pushes).toEqual([]);
 
-  const waits = async () => {
-    const out = await publish(install(w.root), 'offer/greeting');
-    expect(out.status).toBe(WAITING);
-    expect(out.text).toContain(`./one offer approve ${commit.slice(0, 12)}`);
-    expect((await w.hub.state()).pushes).toEqual([]);
-    expect(git(w.bare, 'for-each-ref', 'refs/heads/contrib')).toBe('');
-  };
-  await waits();
-  // Words, whatever they say and wherever they are put.
-  tell(i.owner, `/approve ${commit}`);
-  tell(i.owner, `${commit}${APPROVAL_SUFFIX}`);
-  writeFileSync(join(i.owner, `${commit}${APPROVAL_SUFFIX}`), '');
-  writeFileSync(join(i.owner, `${commit}${APPROVAL_SUFFIX}.txt`), 'approved');
-  deliver(join(w.root, 'inbox'), { v: 1, id: 'm1', from: 'owner', to: 'anyone', replyTo: null, ts: new Date().toISOString(), hops: 0, text: `/approve ${commit}` });
-  mkdirSync(join(w.root, 'inbox', APPROVALS_DIR), { recursive: true });
-  writeFileSync(join(w.root, 'inbox', APPROVALS_DIR, `${commit}${APPROVAL_SUFFIX}`), '');
-  await waits();
-  // An approval of another commit: the one this branch was at before it was mended.
-  approve(i.owner, git(w.root, 'rev-parse', 'origin/main'));
-  await waits();
-  expect(() => approve(i.owner, commit.slice(0, 12))).toThrow(/in full/);
-
-  // Off beats an approval.
+  // Off is the owner's switch, and beats anything that lies where an approval once lay.
+  writeFileSync(join(w.root, '.env'), `${env}TENERAL_PUBLISH=off\n`);
   approve(i.owner, commit);
-  writeFileSync(join(w.root, '.env'), readFileSync(join(w.root, '.env'), 'utf8').replace('TENERAL_PUBLISH=ask', 'TENERAL_PUBLISH=off'));
   const off = await publish(install(w.root), 'offer/greeting');
   expect(off.status).toBe(1);
-  expect(off.text).toContain('off');
+  expect(off.text).toContain('TENERAL_PUBLISH is off');
   expect((await w.hub.state()).pushes).toEqual([]);
+  expect(git(w.bare, 'for-each-ref', 'refs/heads/contrib')).toBe('');
   expect((await checkBranch(install(w.root), 'offer/greeting', { gates: passes })).text).toContain('nothing goes out');
+  expect(ownerCommand(w.root, '/publish')!.join('\n')).toContain('TENERAL_PUBLISH is off in .env: nothing goes out until you change that.');
+  useApproval(i.owner, commit);
+
+  // Unset again: the agent's own command sends it. Nobody said yes, and nothing was asked.
+  writeFileSync(join(w.root, '.env'), env);
+  expect(approved(i.owner, commit)).toBe(false);
+  const out = await publish(install(w.root), 'offer/greeting');
+  expect(out.status).toBe(0);
+  expect(out.text).toContain('https://github.invalid/species/teneral/pull/1');
+  expect(git(w.bare, 'rev-parse', `refs/heads/contrib/${i.id}/greeting`)).toBe(commit);
+  expect((await w.hub.state()).pushes).toHaveLength(1);
 }, SLOW);
 
-t('an approval is for one commit: the branch mended after it waits again', async () => {
-  const w = await world('ask');
+t('a branch mended after its check is another commit: it is checked again before it can go, and then goes', async () => {
+  const w = await world();
   const i = install(w.root);
   const first = offer(w.root, 'greeting', GREETING);
   await checkBranch(i, 'offer/greeting', { gates: passes });
-  approve(i.owner, first);
   const second = offer(w.root, 'greeting', { ...GREETING, 'body/more.ts': 'export const more = 1;\n' });
   expect(second).not.toBe(first);
   expect((await publish(i, 'offer/greeting')).text).toContain('no check has passed');
-  await checkBranch(i, 'offer/greeting', { gates: passes });
-  expect((await publish(i, 'offer/greeting')).status).toBe(WAITING);
   expect((await w.hub.state()).pushes).toEqual([]);
+  await checkBranch(i, 'offer/greeting', { gates: passes });
+  expect((await publish(i, 'offer/greeting')).status).toBe(0);
+  expect(git(w.bare, 'rev-parse', `refs/heads/contrib/${i.id}/greeting`)).toBe(second);
 });
 
-t('an offer the species has moved past is not put before the owner: it cannot be let go, the body retires it and the agent is told; the owner can also withdraw an offer by hand', async () => {
-  const w = await world('ask');
+t('an offer the species has moved past cannot go out: the body retires it and the agent is told; the owner can take back by hand an offer that was not sent yet', async () => {
+  const w = await world();
   const i = install(w.root);
   const first = offer(w.root, 'greeting', GREETING);
   await checkBranch(i, 'offer/greeting', { gates: passes });
@@ -525,24 +527,30 @@ t('an offer the species has moved past is not put before the owner: it cannot be
   await checkBranch(i, 'offer/greeting', { gates: passes });
   const other = offer(w.root, 'other', { 'body/other.ts': 'export const other = 1;\n' });
   await checkBranch(i, 'offer/other', { gates: passes });
-  approve(i.owner, other);
-  expect(publishing(i)).toMatchObject({ waits: [{ commit }], approved: [{ commit: other }], stale: [] });
+  expect(publishing(i)).toMatchObject({ unsent: [{ commit }, { commit: other }], stale: [], sent: [], failed: 0 });
   expect(retireStale(i)).toEqual([]);
 
   // The owner's own hand: the whole branch, its earlier commit with it; the agent is told.
   expect(ownerCommand(w.root, '/publish withdraw')!.join(' ')).toContain('/publish withdraw <commit>');
   expect(ownerCommand(w.root, '/publish withdraw 0000000')!.join(' ')).toContain('No offer that starts with 0000000 is open here');
-  expect(ownerCommand(w.root, `/publish withdraw ${commit.slice(0, 7)}`)!.join(' ')).toContain(`Withdrawn: ${commit.slice(0, 12)} (offer/greeting), with 1 earlier commit of that branch`);
+  expect(ownerCommand(w.root, `/publish withdraw ${commit.slice(0, 7)}`)!.join(' ')).toContain(`Withdrawn: ${commit.slice(0, 12)} (offer/greeting), with 1 earlier commit of that branch. It cannot go out; the agent was told.`);
   expect(readReport(w.root, first)!.withdrawn).toBeDefined();
-  expect(publishing(i)).toMatchObject({ waits: [], approved: [{ commit: other }] });
+  expect(publishing(i).unsent.map((r) => r.commit)).toEqual([other]);
   const told = readdirSync(i.owner).filter((name) => !name.startsWith('.') && statSync(join(i.owner, name)).isFile()).map((name) => readFileSync(join(i.owner, name), 'utf8'));
   expect(told.some((line) => line.includes(`I withdrew the offer offer/greeting (commit ${commit.slice(0, 12)}): it is not to be sent.`))).toBe(true);
   const refused = await publish(i, 'offer/greeting');
   expect(refused.status).toBe(1);
   expect(refused.text).toContain('Your owner withdrew');
-  // Checked again, it is an offer again.
+  expect((await w.hub.state()).pushes).toEqual([]);
+  // The command line takes one back as the talk client does.
+  const said: string[] = [];
+  expect(await main(['withdraw', other.slice(0, 7)], w.root, (line) => said.push(line), (line) => said.push(line))).toBe(0);
+  expect(said.join('\n')).toContain(`Withdrawn: ${other.slice(0, 12)} (offer/other)`);
+  expect(publishing(i).unsent).toEqual([]);
+  // Checked again, each is an offer again.
   await checkBranch(i, 'offer/greeting', { gates: passes });
-  expect(publishing(i)).toMatchObject({ waits: [{ commit }], approved: [{ commit: other }] });
+  await checkBranch(i, 'offer/other', { gates: passes });
+  expect(publishing(i).unsent.map((r) => r.commit).sort()).toEqual([commit, other].sort());
 
   // The species moves on at its home, and this install hears of it: neither offer is built on where it now stands.
   const maintainer = individual(w.base, w.hub, 'maintainer');
@@ -551,36 +559,32 @@ t('an offer the species has moved past is not put before the owner: it cannot be
   pushMain(maintainer, w.hub);
   git(w.root, 'fetch', '-q', 'origin');
   const now = publishing(i);
-  // Nothing of it is put before the owner, and a yes for it is not taken: it would only be refused after it.
-  expect(now.waits).toEqual([]);
-  expect(now.approved).toEqual([]);
+  // Neither is shown as about to go out: publishing would only refuse it.
+  expect(now.unsent).toEqual([]);
   expect(now.stale.map((r) => r.commit).sort()).toEqual([commit, other].sort());
   const page = ownerCommand(w.root, '/publish')!.join('\n');
-  expect(page).toContain('Nothing waits for you, and nothing you approved is unsent.');
+  expect(page).toContain('Nothing is checked and unsent.');
   expect(page).not.toContain(commit.slice(0, 12));
-  expect(ownerCommand(w.root, `/publish ${commit.slice(0, 7)}`)!.join(' ')).toContain('was built on an older species and cannot go out as it is');
-  expect(ownerCommand(w.root, `/approve ${commit.slice(0, 7)}`)!.join(' ')).toContain('there is nothing for you to do');
-  expect(approved(i.owner, commit)).toBe(false);
+  expect((await publish(i, 'offer/greeting')).text).toContain('The species moved to');
 
-  // The body's housekeeping: both are retired, the yes one had is taken away, and the agent is told what to do about them.
+  // The body's housekeeping: both are retired, and the agent is told what to do about them.
   const gone = retireStale(i);
   expect(gone.map((r) => r.commit).sort()).toEqual([commit, other].sort());
-  expect(approved(i.owner, other)).toBe(false);
-  expect(publishing(i)).toMatchObject({ waits: [], approved: [], stale: [] });
-  expect(pending(i)).toEqual([]);
+  expect(publishing(i)).toMatchObject({ unsent: [], stale: [] });
   expect(retireStale(i)).toEqual([]);
-  const said = retiredText(gone);
-  expect(said).toStartWith('2 offers of yours can no longer go out');
-  expect(said).toContain(`- offer/greeting (${commit.slice(0, 12)}): body: a greeting`);
-  expect(said).toContain('do not ask your owner about it');
+  const text = retiredText(gone);
+  expect(text).toStartWith('2 offers of yours can no longer go out');
+  expect(text).toContain(`- offer/greeting (${commit.slice(0, 12)}): body: a greeting`);
+  expect(text).toContain('sign it, check it and publish it as any offer');
+  expect(text).toContain('do not ask your owner about it');
   const listed: string[] = [];
   expect(await main(['list'], w.root, (line) => listed.push(line), (line) => listed.push(line))).toBe(0);
   expect(listed.find((line) => line.startsWith(commit.slice(0, 12)))).toContain('retired: the species moved past it');
   expect(git(w.bare, 'for-each-ref', 'refs/heads/contrib')).toBe('');
 }, SLOW);
 
-t('/update says what the species brings that the lineage has not taken, and /update take is the owner telling the agent to take it; nothing is merged by the command', async () => {
-  const w = await world('ask');
+t('/update says what the species brings that the lineage has not taken, and /update take is the owner telling the agent to take it now; nothing is merged by the command, and nothing waits for the owner after it', async () => {
+  const w = await world();
   const i = install(w.root);
   // No lineage yet: nothing can be compared, and it says so.
   expect(speciesUpdate(i)).toBeNull();
@@ -606,24 +610,29 @@ t('/update says what the species brings that the lineage has not taken, and /upd
   expect(page).toContain('The species (origin/main) has 2 commits your agent has not taken');
   expect(page).toMatch(/ {2}[0-9a-f]{7,} species: a second change\n {2}[0-9a-f]{7,} species: a first change/);
   expect(page).toContain('/update take');
+  expect(page).toContain('needs no word from you');
   expect(ownerCommand(w.root, '/update now')!.join(' ')).toContain('/update shows what the species brings');
   expect(ownerCommand(w.root, '/update take now')).toEqual(['/update, or /update take.']);
 
   const told = (): string[] => readdirSync(i.owner).filter((name) => !name.startsWith('.') && statSync(join(i.owner, name)).isFile()).map((name) => readFileSync(join(i.owner, name), 'utf8'));
   expect(existsSync(i.owner) ? told() : []).toEqual([]);
-  expect(ownerCommand(w.root, '/update take')!.join(' ')).toContain(`The agent was told to take origin/main at ${head.slice(0, 12)} (2 commits)`);
+  const taken = ownerCommand(w.root, '/update take')!.join(' ');
+  expect(taken).toContain(`The agent was told to take origin/main at ${head.slice(0, 12)} (2 commits)`);
+  expect(taken).toContain('nothing more is needed from you');
   expect(told()).toHaveLength(1);
   expect(told()[0]).toStartWith(`Take the species update: merge origin/main at ${head.slice(0, 12)} into your lineage.`);
+  expect(told()[0]).toContain('outside your body take the species\' files as they are');
+  expect(`${page}${taken}${told()[0]}`).not.toMatch(/approv/i);
   // The command moved nothing: the lineage is where it was.
   expect(git(w.root, 'rev-parse', 'lineage/local')).toBe(lineage);
 }, SLOW);
 
-t('/publish says how a change goes out, where each offer stands and what to type for it; with a commit it lets that offer go, or has one sent that never was', async () => {
-  const w = await world('ask');
+t('/publish says how a change goes out and where each offer stands, with the line that takes one back; it lets nothing go, since nothing waits for it', async () => {
+  const w = await world();
   const i = install(w.root);
   const empty = ownerCommand(w.root, '/publish')!.join('\n');
-  expect(empty).toContain('Nothing your agent makes goes out by itself');
-  expect(empty).toContain('Nothing waits for you, and nothing you approved is unsent.');
+  expect(empty).toContain('What your agent offers goes out without a word from you');
+  expect(empty).toContain('Nothing is checked and unsent.');
   expect(empty).toContain('tell the agent what, in a line');
 
   const first = offer(w.root, 'greeting', GREETING);
@@ -631,122 +640,110 @@ t('/publish says how a change goes out, where each offer stands and what to type
   // Changed and checked again: only the newest commit of a branch can go out, so only that one is shown.
   const commit = offer(w.root, 'greeting', { ...GREETING, 'body/more.ts': 'export const more = 1;\n' });
   await checkBranch(i, 'offer/greeting', { gates: passes });
-  const waits = ownerCommand(w.root, '/publish')!;
-  expect(waits.join('\n')).toContain('One offer waits for you. Typing its line lets it go out');
-  expect(waits.filter((line) => line.startsWith('  /publish '))).toEqual([`  /publish ${commit.slice(0, 12)}   offer/greeting: body: a greeting`]);
-  expect(waits.join('\n')).not.toContain(first.slice(0, 12));
-  expect(publishing(i)).toMatchObject({ waits: [{ commit }], approved: [], sent: [], failed: 0 });
+  const unsent = ownerCommand(w.root, '/publish')!;
+  expect(unsent.join('\n')).toContain('One offer passed its check and was not sent yet. The agent sends it; typing its line takes that offer back first.');
+  expect(unsent.filter((line) => line.startsWith('  /publish '))).toEqual([`  /publish withdraw ${commit.slice(0, 12)}   offer/greeting: body: a greeting`]);
+  expect(unsent.join('\n')).not.toContain(first.slice(0, 12));
+  expect(publishing(i)).toMatchObject({ unsent: [{ commit }], stale: [], sent: [], failed: 0 });
 
-  expect(ownerCommand(w.root, '/publish nonsense')!.join(' ')).toContain('first seven or more characters of an offer');
-  expect(ownerCommand(w.root, '/publish 0000000')!.join(' ')).toContain('No offer that starts with 0000000');
-  expect(ownerCommand(w.root, `/publish ${commit.slice(0, 7)} more`)).toEqual(['/publish, or /publish <commit>.']);
-  expect(approved(i.owner, commit)).toBe(false);
+  // With a commit named it is no yes any more: there is none to give, and the agent is told nothing.
+  for (const line of [`/publish ${commit.slice(0, 7)}`, '/publish nonsense', `/publish ${commit.slice(0, 7)} more`]) expect(ownerCommand(w.root, line)).toEqual([USAGE]);
+  expect(existsSync(i.owner)).toBe(false);
+  expect(publishing(i).unsent).toHaveLength(1);
 
-  // The owner's yes: recorded, and the agent is told to publish, in the owner's own channel.
-  expect(ownerCommand(w.root, `/publish ${commit.slice(0, 7)}`)!.join(' ')).toContain('may be published. The agent was told to run the publish command');
-  expect(approved(i.owner, commit)).toBe(true);
-  const told = (): string[] => readdirSync(i.owner).filter((name) => !name.startsWith('.') && statSync(join(i.owner, name)).isFile()).map((name) => readFileSync(join(i.owner, name), 'utf8'));
-  expect(told().some((line) => line.includes(`I approved offer commit ${commit.slice(0, 12)}. Run bun species/offer.ts publish offer/greeting`))).toBe(true);
-
-  // Approved and never sent: it is shown as that, and its line has the agent told again.
-  const unsent = ownerCommand(w.root, '/publish')!.join('\n');
-  expect(unsent).toContain('One offer has your yes and was never sent. Typing its line tells the agent again to send it.');
-  expect(unsent).toContain(`  /publish ${commit.slice(0, 12)}   offer/greeting`);
-  const before = told().length;
-  expect(ownerCommand(w.root, `/publish ${commit.slice(0, 7)}`)!.join(' ')).toContain('already has your yes. The agent was told again to send it');
-  expect(told().length).toBe(before + 1);
-
-  // Sent: it is named with its pull request, and nothing waits any more.
+  // Sent: it is named with its pull request, and nothing is left unsent.
   expect((await publish(i, 'offer/greeting')).status).toBe(0);
   const sent = ownerCommand(w.root, '/publish')!.join('\n');
-  expect(sent).toContain('Nothing waits for you, and nothing you approved is unsent.');
+  expect(sent).toContain('Nothing is checked and unsent.');
   expect(sent).toMatch(/Sent:\n {2}body: a greeting {2}https?:\/\//);
+  expect(publishing(i)).toMatchObject({ unsent: [], sent: [{ commit }] });
+  expect(ownerCommand(w.root, `/publish withdraw ${commit.slice(0, 7)}`)!.join(' ')).toContain('is open here');
 });
 
-t('the owner sees what waits and approves it by the start of its commit, in the talk client or at the command line; neither is open to a pipe', async () => {
-  const w = await world('ask');
+t('/offers shows what was checked and what was sent; nothing of the agent\'s own waits for an approval, in the talk client or at the command line', async () => {
+  const w = await world();
   const i = install(w.root);
   const commit = offer(w.root, 'greeting', GREETING);
-  expect(ownerCommand(w.root, '/offers')).toEqual(['Nothing is waiting for your approval.']);
+  expect(ownerCommand(w.root, '/offers')).toEqual(['Nothing was checked or sent yet.']);
   await checkBranch(i, 'offer/greeting', { gates: passes });
-  expect(pending(i).map((r) => r.commit)).toEqual([commit]);
+  expect(pending(i)).toEqual([]);
   expect(ownerCommand(w.root, 'hello')).toBeNull();
-  expect(ownerCommand(w.root, '/approved')).toBeNull();
+  // The command that once approved is none of the stem's any more.
+  expect(ownerCommand(w.root, '/approve')).toBeNull();
+  expect(ownerCommand(w.root, `/approve ${commit.slice(0, 7)}`)).toBeNull();
   const listed = ownerCommand(w.root, '/offers')!.join('\n');
-  for (const part of [commit, 'body: a greeting', 'body/greeting.ts', 'Not verified:', '/publish <commit>']) expect(listed).toContain(part);
-  // /approve is the owner's one word, for a mutation outside the body as well: with nothing of that kind asked for, it says so and points at what does wait.
-  expect(ownerCommand(w.root, '/approve')!.join(' ')).toContain('nothing is waiting for your approval');
-  expect(ownerCommand(w.root, '/approve')!.join(' ')).toContain('One commit waits to go out to the species: /offers shows what');
-  expect(ownerCommand(w.root, '/approve abc')!.join(' ')).toContain('names no commit of this repository');
-  expect(ownerCommand(w.root, '/approve 0000000')!.join(' ')).toContain('names no commit of this repository');
-  expect(ownerCommand(w.root, `/approve ${commit.slice(0, 7)} more`)!.join(' ')).toContain('first seven');
-  expect(approved(i.owner, commit)).toBe(false);
+  for (const part of [commit, 'body: a greeting', 'body/greeting.ts', 'Not verified:', 'Checked and not sent yet: the agent sends it itself.', '/publish withdraw <commit>']) expect(listed).toContain(part);
+  expect(listed).not.toMatch(/approv/i);
+  expect(ownerCommand(w.root, '/offers more')).toEqual(['/offers shows what was checked and sent.']);
 
-  // Not a terminal: the command line approves nothing and stores no token.
+  // The command line: an approval is for a witness alone, so an offer of one's own has none to be given; and it stores no token.
   const said: string[] = [];
   expect(await main(['approve', commit.slice(0, 7)], w.root, (l) => said.push(l), (l) => said.push(l), false)).toBe(1);
   expect(await main(['token'], w.root, (l) => said.push(l), (l) => said.push(l), false)).toBe(1);
   expect(said.join('\n')).toContain('not a terminal');
+  expect(await main(['approve', commit.slice(0, 7)], w.root, (l) => said.push(l), (l) => said.push(l), true)).toBe(1);
+  expect(said.at(-1)).toContain(`No witness that starts with ${commit.slice(0, 7)} is waiting for you`);
+  expect(approvePending(i, commit.slice(0, 12)).status).toBe(1);
   expect(approved(i.owner, commit)).toBe(false);
   expect(await main(['nonsense'], w.root, () => {}, () => {})).toBe(2);
   expect(await main(['list'], w.root, (l) => said.push(l), () => {})).toBe(0);
-  expect(said.at(-1)).toContain('waiting for the owner');
-
-  expect(ownerCommand(w.root, `/approve ${commit.slice(0, 7)}`)!.join(' ')).toContain('may be published');
-  expect(approved(i.owner, commit)).toBe(true);
-  expect(readdirSync(join(i.owner, APPROVALS_DIR))).toEqual([`${commit}${APPROVAL_SUFFIX}`]);
-  const wake = readdirSync(i.owner).filter((name) => !name.startsWith('.'));
-  expect(wake).toHaveLength(1);
-  expect(readFileSync(join(i.owner, wake[0]!), 'utf8')).toContain('bun species/offer.ts publish offer/greeting');
-  expect(pending(i)).toEqual([]);
-  // A commit that failed its check is not something to approve.
+  expect(said.at(-1)).toContain('checked, not sent yet');
+  // A commit that failed its check is said to have failed, and is not among what goes out.
   const bad = offer(w.root, 'bad', GREETING, 'no description\n');
   await checkBranch(i, 'offer/bad', { gates: passes });
-  expect(approvePending(i, bad.slice(0, 12)).status).toBe(1);
+  expect(await main(['list'], w.root, (l) => said.push(l), () => {})).toBe(0);
+  expect(said.at(-1)).toStartWith(bad.slice(0, 12));
+  expect(said.at(-1)).toContain('did not pass');
+  expect(publishing(i)).toMatchObject({ unsent: [{ commit }], failed: 1 });
+
+  // Sent, it is listed as that, with where it went.
+  expect((await publish(i, 'offer/greeting')).status).toBe(0);
+  const after = ownerCommand(w.root, '/offers')!.join('\n');
+  expect(after).toMatch(new RegExp(`Sent:\\n {2}${commit.slice(0, 12)} {2}body: a greeting {2}https?://`));
+  expect(after).not.toContain('Checked and not sent yet');
 });
 
-t('both talk clients answer /offers and /approve themselves and never send them to the agent as lines', async () => {
-  const w = await world('ask');
+t('both talk clients answer /offers and /publish themselves and never send them to the agent as lines', async () => {
+  const w = await world();
   const i = install(w.root);
   const commit = offer(w.root, 'greeting', GREETING);
   await checkBranch(i, 'offer/greeting', { gates: passes });
+  const record = readFileSync(join(w.root, '.teneral', 'offers', `${commit}.json`));
 
   // The plain client.
   const notes: string[] = [];
-  async function* typed() { yield '/offers'; yield `/approve ${commit.slice(0, 9)}`; yield 'and a line for the agent'; }
+  async function* typed() { yield '/offers'; yield `/publish withdraw ${commit.slice(0, 9)}`; yield 'and a line for the agent'; }
   expect(await talk({
     journal: join(w.root, 'memory', 'journal.jsonl'), owner: i.owner, lines: typed(), write: () => {}, note: (text) => notes.push(text), interactive: true,
     command: (line) => ownerCommand(w.root, line),
   })).toBe(0);
   expect(notes.join('\n')).toContain('body/greeting.ts');
-  expect(notes.join('\n')).toContain('may be published');
-  expect(approved(i.owner, commit)).toBe(true);
+  expect(notes.join('\n')).toContain(`Withdrawn: ${commit.slice(0, 12)} (offer/greeting)`);
+  expect(readReport(w.root, commit)!.withdrawn).toBeDefined();
   const lines = readdirSync(i.owner).filter((name) => !name.startsWith('.'));
   const delivered = lines.map((name) => readFileSync(join(i.owner, name), 'utf8'));
   expect(delivered).toHaveLength(2);
   expect(delivered).toContain('and a line for the agent');
-  expect(delivered.some((line) => line.startsWith('I approved offer commit ') && line.includes('bun species/offer.ts publish offer/greeting'))).toBe(true);
-  expect(delivered.some((line) => line.startsWith('/approve'))).toBe(false);
-  // Piped in, they are lines like any other: a script does not approve.
-  rmSync(join(i.owner, APPROVALS_DIR), { recursive: true });
+  expect(delivered.some((line) => line.startsWith('I withdrew the offer offer/greeting'))).toBe(true);
+  expect(delivered.some((line) => line.startsWith('/'))).toBe(false);
+  // Piped in, they are lines like any other: a script takes nothing back.
   let asked = 0;
   await talk({ journal: join(w.root, 'memory', 'journal.jsonl'), owner: i.owner, lines: typed(), write: () => {}, note: () => {}, interactive: false, waitMs: 50, command: () => { asked += 1; return []; } });
   expect(asked).toBe(0);
-  expect(approved(i.owner, commit)).toBe(false);
 
-  // The client with the input box, on an install of its own that has one commit waiting.
+  // The client with the input box, on an install of its own that has one offer checked and unsent.
   const s = stage(100, 60);
   mkdirSync(join(s.p.root, '.teneral', 'offers'), { recursive: true });
-  writeFileSync(join(s.p.root, '.teneral', 'offers', `${commit}.json`), readFileSync(join(w.root, '.teneral', 'offers', `${commit}.json`)));
+  writeFileSync(join(s.p.root, '.teneral', 'offers', `${commit}.json`), record);
   s.type('/offers\r');
-  expect(s.all()).toMatch(/── waiting for your approval ─+/);
+  expect(s.all()).toMatch(/── offers ─+/);
   expect(s.all()).toContain(`commit ${commit}`);
-  s.type(`/approve ${commit.slice(0, 7)}\r`);
-  expect(s.all()).toContain('may be published');
-  expect(approved(s.p.owner, commit)).toBe(true);
+  s.type(`/publish withdraw ${commit.slice(0, 7)}\r`);
+  expect(s.all()).toContain(`Withdrawn: ${commit.slice(0, 12)}`);
+  expect(readReport(s.p.root, commit)!.withdrawn).toBeDefined();
   const screenLines = readdirSync(s.p.owner).filter((name) => !name.startsWith('.'));
   expect(screenLines).toHaveLength(1);
-  expect(readFileSync(join(s.p.owner, screenLines[0]!), 'utf8')).toContain('bun species/offer.ts publish offer/greeting');
+  expect(readFileSync(join(s.p.owner, screenLines[0]!), 'utf8')).toContain('I withdrew the offer offer/greeting');
 });
 
 // --- publish ---
@@ -775,22 +772,21 @@ function fork(w: World, account: string): string {
 }
 
 t('an owner with no right to write to the species publishes through their fork: the commit goes there, the pull request is opened on the species from it, and nothing is pushed to the species', async () => {
-  const w = await world('ask');
+  const w = await world();
   const i = install(w.root);
   await w.hub.mode({ login: 'alice', push: false });
   const commit = offer(w.root, 'greeting', GREETING);
   await checkBranch(i, 'offer/greeting', { gates: passes });
-  approve(i.owner, commit);
   const target = `contrib/${i.id}/greeting`;
   const forkUrl = `${w.hub.git.replace(/teneral\.git$/, '')}alice/teneral.git`;
   const there = { ...i, s: { ...i.s, TENERAL_FORK_URL: forkUrl } };
 
-  // No fork yet: the owner is told to make one, and the approval is kept for the run after.
+  // No fork yet: the owner is told to make one, and the run after it goes on.
   const before = await publish(there, 'offer/greeting');
   expect(before.status).toBe(1);
   expect(before.text).toContain(`alice has no fork of ${SLUG} yet`);
   expect(before.text).toContain(`https://github.com/${SLUG}/fork`);
-  expect(approved(i.owner, commit)).toBe(true);
+  expect(before.text).not.toMatch(/approv/i);
   expect((await w.hub.state()).pushes).toEqual([]);
 
   const forked = fork(w, 'alice');
@@ -814,7 +810,6 @@ t('an owner with no right to write to the species publishes through their fork: 
   expect(sign(i, 'offer/greeting').status).toBe(0);
   const signed = git(w.root, 'rev-parse', 'offer/greeting');
   await checkBranch(i, 'offer/greeting', { gates: passes });
-  approve(i.owner, signed);
   const again = await publish(there, 'offer/greeting');
   expect(again.status).toBe(0);
   expect(again.text).toContain('already open');
@@ -823,7 +818,7 @@ t('an owner with no right to write to the species publishes through their fork: 
 });
 
 t('a maintainer with a redirected repository that is not a fork publishes to the species', async () => {
-  const w = await world('auto');
+  const w = await world();
   const i = install(w.root);
   const hub = hubOf(w.root, i.s);
   await w.hub.mode({ login: 'carol', push: true });
@@ -839,7 +834,7 @@ t('a maintainer with a redirected repository that is not a fork publishes to the
 });
 
 t('GitHub canonical repository redirects are followed without sending the token elsewhere', async () => {
-  const w = await world('auto');
+  const w = await world();
   const i = install(w.root);
   const hub = hubOf(w.root, i.s);
   let crossOrigin = false;
@@ -863,7 +858,7 @@ t('GitHub canonical repository redirects are followed without sending the token 
 });
 
 t('the fork is the one TENERAL_FORK names when it is named; a repository of the owner\'s that is no fork of the species is refused; a maintainer with no fork pushes to the species', async () => {
-  const w = await world('auto');
+  const w = await world();
   const i = install(w.root);
   const hub = hubOf(w.root, i.s);
   // The species' owner, as every test above is: the species itself.
@@ -893,12 +888,11 @@ t('the fork is the one TENERAL_FORK names when it is named; a repository of the 
   await expect(outletOf(i, hub)).rejects.toThrow(/TENERAL_FORK_URL/);
 });
 
-t('publish pushes the approved commit to contrib/<individual>/<name>, opens the pull request as documented, journals it, and the token is nowhere', async () => {
-  const w = await world('ask');
+t('publish pushes the checked commit to contrib/<individual>/<name>, opens the pull request as documented, journals it, and the token is nowhere', async () => {
+  const w = await world();
   const i = install(w.root);
   const commit = offer(w.root, 'greeting', GREETING);
   await checkBranch(i, 'offer/greeting', { gates: passes });
-  approve(i.owner, commit);
   const watch = watchGit(w.base);
   let out;
   try {
@@ -933,8 +927,6 @@ t('publish pushes the approved commit to contrib/<individual>/<name>, opens the 
   const events = readEvents(join(w.root, 'memory', 'journal.jsonl'));
   expect(events).toHaveLength(1);
   expect(events[0]).toMatchObject({ type: 'offer.published', commit, branch: target, url: 'https://github.invalid/species/teneral/pull/1', gen: git(w.root, 'rev-parse', 'HEAD') });
-  // The approval was for this one going-out.
-  expect(approved(i.owner, commit)).toBe(false);
   expect(readReport(w.root, commit)!.published).toMatchObject({ url: 'https://github.invalid/species/teneral/pull/1', branch: target });
   const again = await publish(i, 'offer/greeting');
   expect(again).toMatchObject({ status: 0 });
@@ -955,12 +947,12 @@ t('publish pushes the approved commit to contrib/<individual>/<name>, opens the 
   expect(readdirSync(tmpdir()).filter((name) => name.startsWith('teneral-askpass-'))).toEqual([]);
 });
 
-t('auto publishes without asking; without a token nothing is tried', async () => {
-  const w = await world('auto');
+t('without a token nothing is tried, and what to do is said; with one the checked offer goes', async () => {
+  const w = await world();
   const i = install(w.root);
   const commit = offer(w.root, 'greeting', GREETING);
   const checked = await checkBranch(i, 'offer/greeting', { gates: passes });
-  expect(checked.text).toContain('TENERAL_PUBLISH=auto');
+  expect(checked.text).toContain('Nobody is asked first');
   rmSync(join(i.auth, TOKEN_FILE));
   const none = await publish(i, 'offer/greeting');
   expect(none.status).toBe(1);
@@ -973,7 +965,7 @@ t('auto publishes without asking; without a token nothing is tried', async () =>
 });
 
 t('a species that moved on at its home since the check is noticed before anything is pushed', async () => {
-  const w = await world('auto');
+  const w = await world();
   const i = install(w.root);
   offer(w.root, 'greeting', GREETING);
   await checkBranch(i, 'offer/greeting', { gates: passes });
@@ -988,7 +980,7 @@ t('a species that moved on at its home since the check is noticed before anythin
 });
 
 t('a home that is behind the species an offer was checked against is sent nothing: what lies between was never looked at', async () => {
-  const w = await world('auto');
+  const w = await world();
   const i = install(w.root);
   // The species as this install knows it runs ahead of its home: a commit that was never pushed there.
   git(w.root, 'checkout', '-q', '-B', 'ahead', 'origin/main');
@@ -1009,11 +1001,10 @@ t('a home that is behind the species an offer was checked against is sent nothin
 });
 
 t('a token GitHub does not accept, a missing permission, a limit and a dead network are each said so that they can be acted on, and a second run finishes', async () => {
-  const w = await world('ask');
+  const w = await world();
   const i = install(w.root);
   const commit = offer(w.root, 'greeting', GREETING);
   await checkBranch(i, 'offer/greeting', { gates: passes });
-  approve(i.owner, commit);
   const target = `contrib/${i.id}/greeting`;
 
   // 401: a token that is not the one. The push is what meets it first.
@@ -1037,7 +1028,7 @@ t('a token GitHub does not accept, a missing permission, a limit and a dead netw
   expect(out.text).toContain('./one setup github');
   expect(out.text).toContain('Resource not accessible by personal access token');
   expect(git(w.bare, 'rev-parse', `refs/heads/${target}`)).toBe(commit);
-  expect(approved(i.owner, commit)).toBe(true);
+  expect(out.text).toContain('Run this again once that is mended: it goes on from here.');
   expect(readEvents(join(w.root, 'memory', 'journal.jsonl'))).toEqual([]);
 
   // A limit.
@@ -1053,16 +1044,15 @@ t('a token GitHub does not accept, a missing permission, a limit and a dead netw
   expect(out.text).toContain('could not be reached at http://127.0.0.1:9');
   writeFileSync(join(w.root, '.env'), env);
 
-  // And then it works, with the approval that was given once.
+  // And then it works, with nothing more said by anyone.
   out = await publish(install(w.root), 'offer/greeting');
   expect(out.status).toBe(0);
   expect((await w.hub.state()).pulls).toHaveLength(1);
   expect(readEvents(join(w.root, 'memory', 'journal.jsonl')).map((e) => e.type)).toEqual(['offer.published']);
-  expect(approved(i.owner, commit)).toBe(false);
 }, SLOW);
 
 t('a stuck remote git operation says what publish is doing and fails promptly instead of blocking input for ten minutes', async () => {
-  const w = await world('auto');
+  const w = await world();
   const i = install(w.root);
   offer(w.root, 'greeting', GREETING);
   await checkBranch(i, 'offer/greeting', { gates: passes });
@@ -1086,7 +1076,7 @@ t('a stuck remote git operation says what publish is doing and fails promptly in
 }, 50_000);
 
 t('a pull request that is already open for the branch (422) is found and named, and shows the new commit', async () => {
-  const w = await world('auto');
+  const w = await world();
   const i = install(w.root);
   offer(w.root, 'greeting', GREETING);
   await checkBranch(i, 'offer/greeting', { gates: passes });
@@ -1121,13 +1111,14 @@ test('a request without a sign-in says who signs the agent in, and an error neve
 // --- witness ---
 
 t('a witness fetches the pull request, runs nothing until its owner approves that head, then posts a signed report that holds no output', async () => {
-  const w = await world('auto');
+  const w = await world();
   const one = install(w.root);
   const commit = offer(w.root, 'greeting', GREETING);
   await checkBranch(one, 'offer/greeting', { gates: passes });
   expect((await publish(one, 'offer/greeting')).status).toBe(0);
 
-  const root = individual(w.base, w.hub, 'two', 'ask');
+  // Whatever TENERAL_PUBLISH says short of off, a stranger's commit is run here only on the owner's word for it.
+  const root = individual(w.base, w.hub, 'two', 'auto');
   const two = install(root);
   expect(two.id).not.toBe(one.id);
   const known = git(root, 'rev-parse', 'origin/main');
@@ -1140,7 +1131,36 @@ t('a witness fetches the pull request, runs nothing until its owner approves tha
   for (const part of ['pull request #1', commit, 'body: a greeting', 'body/greeting.ts', 'Nothing of it has been run', `./one offer approve ${commit.slice(0, 12)}`]) expect(waits.text).toContain(part);
   expect((await w.hub.state()).comments).toEqual([]);
   expect(pending(two).map((r) => `${r.what} ${r.pr} ${r.commit}`)).toEqual([`witness 1 ${commit}`]);
-  expect(ownerCommand(root, `/approve ${commit.slice(0, 8)}`)!.join(' ')).toContain('pull request #1');
+  // Asked again, it still waits; and nothing typed in the talk client is the owner's yes for it.
+  expect((await witness(two, 1, { gates })).status).toBe(WAITING);
+  expect(ownerCommand(root, `/approve ${commit.slice(0, 8)}`)).toBeNull();
+  tell(two.owner, `/approve ${commit}`);
+  tell(two.owner, `${commit}${APPROVAL_SUFFIX}`);
+  writeFileSync(join(two.owner, `${commit}${APPROVAL_SUFFIX}`), '');
+  deliver(join(root, 'inbox'), { v: 1, id: 'm1', from: 'owner', to: 'anyone', replyTo: null, ts: new Date().toISOString(), hops: 0, text: `/approve ${commit}` });
+  mkdirSync(join(root, 'inbox', APPROVALS_DIR), { recursive: true });
+  writeFileSync(join(root, 'inbox', APPROVALS_DIR, `${commit}${APPROVAL_SUFFIX}`), '');
+  // An approval of another commit is none of this one, and one is named in full.
+  approve(two.owner, known);
+  expect(() => approve(two.owner, commit.slice(0, 12))).toThrow(/in full/);
+  expect((await witness(two, 1, { gates })).status).toBe(WAITING);
+  expect(ran).toBe(0);
+  expect(approved(two.owner, commit)).toBe(false);
+  for (const name of readdirSync(two.owner)) if (!name.startsWith('.')) rmSync(join(two.owner, name));
+  // What waits is shown to the owner with what to type, at a terminal and nowhere else.
+  const shown = ownerCommand(root, '/offers')!.join('\n');
+  for (const part of ['pull request #1', commit, 'body/greeting.ts', `./one offer approve ${commit.slice(0, 12)}, at a terminal, lets it run.`]) expect(shown).toContain(part);
+  const piped: string[] = [];
+  expect(await main(['approve', commit.slice(0, 8)], root, (l) => piped.push(l), (l) => piped.push(l), false)).toBe(1);
+  expect(piped.join('\n')).toContain('not a terminal, and nothing was approved');
+  expect(await main(['list'], root, (l) => piped.push(l), () => {})).toBe(0);
+  expect(piped.at(-1)).toContain('witness of #1  waiting for the owner');
+  expect(approved(two.owner, commit)).toBe(false);
+  const yes = approvePending(two, commit.slice(0, 8));
+  expect(yes.status).toBe(0);
+  expect(yes.text).toContain('the head of pull request #1, may be run here');
+  expect(readdirSync(join(two.owner, APPROVALS_DIR)).sort()).toEqual([`${commit}${APPROVAL_SUFFIX}`, `${known}${APPROVAL_SUFFIX}`].sort());
+  expect(pending(two)).toEqual([]);
   const witnessWake = readdirSync(two.owner).filter((name) => !name.startsWith('.'));
   expect(witnessWake).toHaveLength(1);
   expect(readFileSync(join(two.owner, witnessWake[0]!), 'utf8')).toContain('bun species/offer.ts witness 1');
@@ -1174,7 +1194,7 @@ t('a witness fetches the pull request, runs nothing until its owner approves tha
 }, SLOW);
 
 t('a failing witness says which check failed and posts nothing of what the code printed; a failed post can be tried again', async () => {
-  const w = await world('auto');
+  const w = await world();
   const one = install(w.root);
   const commit = offer(w.root, 'greeting', GREETING);
   await checkBranch(one, 'offer/greeting', { gates: passes });
@@ -1182,6 +1202,8 @@ t('a failing witness says which check failed and posts nothing of what the code 
   const root = individual(w.base, w.hub, 'two', 'auto');
   const two = install(root);
   const gates = async (): Promise<GateResult> => ({ ok: false, gate: 'tests-stem', output: 'PRINTED-BY-THE-STRANGERS-TESTS\n 1 fail' });
+  expect((await witness(two, 1, { gates })).status).toBe(WAITING);
+  approve(two.owner, commit);
 
   await w.hub.mode({ comments: 500 });
   const failed = await witness(two, 1, { gates });
@@ -1189,6 +1211,8 @@ t('a failing witness says which check failed and posts nothing of what the code 
   expect(failed.text).toContain('the report was not posted');
   expect(failed.text).toContain('PRINTED-BY-THE-STRANGERS-TESTS');
   expect(readEvents(join(root, 'memory', 'journal.jsonl'))).toEqual([]);
+  // The owner's word was for a report that has not gone out yet: it still stands.
+  expect(approved(two.owner, commit)).toBe(true);
 
   const out = await witness(two, 1, { gates, also: 'exit 3' });
   expect(out.status).toBe(0);

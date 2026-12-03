@@ -225,7 +225,7 @@
     <div class="wrap">
       <p class="eyebrow">Anatomy</p>
       <h2>One repository, laid out as the organism it holds.</h2>
-      <p>Every part of an individual is a directory of its code, and every part is its own to change. What it changes in its brain, body and heart it mutates into by itself. Anything else becomes a generation only when its owner has approved it.</p>
+      <p>Every part of an individual is a directory of its code, and every part is its own to change. What it changes in its brain, body and heart it mutates into by itself. Anything else is the species', and it changes it by offering the change.</p>
 
       <div class="two pair">
         <div class="card">
@@ -251,14 +251,14 @@
         <div class="card">
           <span class="path">immune/</span>
           <h3>Immune</h3>
-          <p>What decides whether a change takes: the gates each new generation must pass, the owner's approval, and the hash of everything it runs on.</p>
+          <p>What decides whether a change takes: the gates each new generation must pass, the rule that holds everything outside its body to the species, and the hash of everything it runs on.</p>
         </div>
       </div>
 
       <ul class="plain">
         <li><strong>Soul</strong> is a few pages the individual writes about who it is. They are never committed and never shared.</li>
         <li><strong>Species</strong> is its kin: the published line it descends from, takes from, and offers back to.</li>
-        <li><strong>Keeper</strong> is the owner's side, not part of the organism: the terminal, the setup, the word that approves or sends back. The owner addresses it as <code>./one</code>.</li>
+        <li><strong>Keeper</strong> is the owner's side, not part of the organism: the terminal, the setup, the word that sends back. The owner addresses it as <code>./one</code>.</li>
       </ul>
     </div>
   </section>
@@ -489,7 +489,7 @@
 
       <ol class="steps">
         <li><strong>Motive first.</strong> The agent writes down what is wrong, where in its history it shows, and how it will know the change worked.</li>
-        <li><strong>The gates.</strong> A change to its own body, brain or heart goes straight on; a change to anything else, its stem included, waits for the owner's <code>/approve</code>. Then, in a fresh checkout: the type check, the tests of everything outside its body, its own tests, and a smoke run of the candidate against a stand-in model.</li>
+        <li><strong>The gates.</strong> A change to its own body, brain or heart goes straight on; anywhere else, its stem included, it must hold what the species holds. Then, in a fresh checkout: the type check, the tests of everything outside its body, its own tests, and a smoke run of the candidate against a stand-in model.</li>
         <li><strong>Promotion, on probation.</strong> The new body must report ready and then actually reply. A generation that crashes or stays silent is rolled back, and told why when it wakes.</li>
         <li><strong>The owner can always step in.</strong> <code>Esc</code> interrupts a turn. <code>./one back</code> returns to any earlier generation.</li>
       </ol>
@@ -500,17 +500,17 @@
     <div class="wrap">
       <p class="eyebrow">The species</p>
       <h2>Each clone is its own individual. They grow from one species.</h2>
-      <p>The published <code>main</code> is the <strong>species</strong>. Every individual lives on a lineage of its own and diverges: in its body, brain and heart by itself, in its stem with its owner's word. What the species gains later, an individual takes in by itself, and what an individual learns, it can offer back.</p>
+      <p>The published <code>main</code> is the <strong>species</strong>. Every individual lives on a lineage of its own and diverges: in its body, brain and heart. Its stem stays the species'. What the species gains later, an individual takes in by itself, and what an individual learns, it can offer back.</p>
 
-      <div class="life" role="img" aria-label="The loop between an individual and its species. Your individual mutates around your work. A change worth sharing becomes an offer: one change, signed, checked and scanned. With your approval it is pushed to your fork and opened as a pull request on the species, where a human reads and merges it. From the species it comes back to your individual and to every other one, each taking it by a merge its owner approves.">
+      <div class="life" role="img" aria-label="The loop between an individual and its species. Your individual mutates around your work. A change worth sharing becomes an offer: one change, signed, checked and scanned. It is pushed to its fork and opened as a pull request on the species, where a human reads and merges it. From the species it comes back to your individual and to every other one, each taking it by a merge.">
         <svg viewBox="-24 0 904 322" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" font-family="ui-sans-serif, system-ui, sans-serif">
           <g font-size="12.5" fill="currentColor" stroke="none" opacity=".62" text-anchor="middle">
             <text x="80" y="20">mutates around your work</text>
             <text x="283" y="144">one change · signed · checked · scanned</text>
-            <text x="431" y="76">your /approve</text>
+            <text x="431" y="76">its fork</text>
             <text x="666" y="76">pull request</text>
             <text x="762" y="24">a human reads and merges</text>
-            <text x="440" y="236">merged into each individual, with its owner's /approve</text>
+            <text x="440" y="236">merged into each individual, by itself</text>
             <text x="552" y="298" text-anchor="start">every other individual takes it too</text>
           </g>
           <g font-size="14" fill="currentColor" stroke="none" text-anchor="middle">
@@ -535,11 +535,11 @@
       <div class="two">
         <div class="card">
           <h3>Taking from the species</h3>
-          <p>The agent merges the species into its own workspace and asks to mutate. Like every change outside its body, brain and heart, the merge waits for the owner's <code>/approve</code>, and a new stem that cannot start is put back by a small launcher.</p>
+          <p>The agent merges the species into its own workspace and asks to mutate. Outside its body, brain and heart the merge holds what the species holds, so nobody is asked, and a new stem that cannot start is put back by a small launcher.</p>
         </div>
         <div class="card">
           <h3>Offering back</h3>
-          <p>An offer is a branch with one change and nothing private. It is checked as a stranger would check it, the owner approves that exact commit, and it goes out through the owner's own fork as a pull request. Nobody needs a right to write to the species. Other individuals can run it and report. A human merges, and signs.</p>
+          <p>An offer is a branch with one change and nothing private. It is checked as a stranger would check it, and it goes out through the agent's own fork as a pull request. Nobody needs a right to write to the species. Other individuals can run it and report. A human merges, and signs.</p>
         </div>
         <div class="card">
           <h3>Organs</h3>
@@ -549,7 +549,7 @@
 
       <ul class="plain">
         <li>The cage is the owner's: the container, its flags and the launcher are never changed by a mutation.</li>
-        <li>Nothing in the repository is closed to the agent, its stem included. What it changes outside its body, brain and heart becomes a generation only when the owner has approved that commit.</li>
+        <li>Outside its body, brain and heart an individual runs what the species holds, its stem included. A change of its own there reaches it one way: offered to the species, merged by a human, and taken back as an update.</li>
         <li>These guard against mistakes, not against intent. The agent has a shell in its own repository, and the README says exactly where that matters.</li>
       </ul>
     </div>
@@ -570,16 +570,16 @@ cd teneral
       <p style="margin-top:26px">The agent keeps running whether or not anyone is watching. It is woken by your words, a clock, messages from other individuals, and whatever senses it builds for itself.</p>
 
       <h3 style="margin:44px 0 10px;font-size:20px">Then give back what it learns.</h3>
-      <p>Sooner or later it changes something in itself that would serve every other individual, and says so. Give it an account of its own on GitHub once, with a fork of the project, and from then on each offer costs you one word.</p>
+      <p>Sooner or later it changes something in itself that would serve every other individual, and says so. Give it an account of its own on GitHub once, with a fork of the project, and from then on an offer costs you nothing: a human reads it where it lands.</p>
 <pre><span class="c"># once: its own account on GitHub, signed in by a code, and that account's fork</span>
 ./one setup github
 
-<span class="c"># each time, in ./one talk</span>
-/offers            <span class="c"># what it wants to offer, and what its checks found</span>
-/approve &lt;commit&gt;  <span class="c"># let exactly that commit go out, as a pull request from its fork, under its name</span>
+<span class="c"># whenever you like, in ./one talk</span>
+/offers            <span class="c"># what it checked to offer, what its checks found, and what it sent</span>
+/publish           <span class="c"># where every offer stands, and how to take one back before it goes</span>
 
-<span class="c"># and when the species has moved on: it merges, you say</span>
-/approve           <span class="c"># take what every other individual has given</span></pre>
+<span class="c"># and when the species has moved on: it merges by itself, or at once when you say</span>
+/update take       <span class="c"># take what every other individual has given</span></pre>
     </div>
   </section>
 </main>

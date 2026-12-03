@@ -4,8 +4,6 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { appendEvent, readEvents } from '../../brain/journal';
-import { leaveApproval } from '../../keeper/owner';
-import { readApproval } from '../../immune/approval';
 import {
   CRASH_LIMIT, REJECTION_LIMIT, excused, init, installRoot, paths, supervise, type Options,
 } from '../../stem/supervisor';
@@ -712,7 +710,7 @@ process.exit(0);
   expect(auth).toBe(p.auth);
   // The whole list of what the stem itself sets: one place, bodyEnv, decides it. The names left out are the owner's
   // settings: where these tests are run in an install, Bun reads them from its .env and the body inherits them. The last names the database's library for these tests themselves (test/brain/rayforce.ts).
-  const owners = ['TENERAL_API_KEY', 'TENERAL_BASE_URL', 'TENERAL_MODEL', 'TENERAL_HEARTBEAT_MINUTES', 'TENERAL_CONTEXT_CHARS', 'TENERAL_TAIL_CHARS', 'TENERAL_UPSTREAM', 'TENERAL_SPECIES', 'TENERAL_PUBLISH', 'TENERAL_CHECK_MINUTES', 'TENERAL_SMOKE_SECONDS', 'TENERAL_ZULIP_OWNER_ID', 'TENERAL_MAIL_CONFIG_FILE', 'TENERAL_LEGACY_WORK_FILE', 'TENERAL_RAYBOARD_URL', 'TENERAL_RAYBOARD_TOKEN_FILE', 'TENERAL_RAYBOARD_CA_FILE', 'TENERAL_RAYBOARD_OWNER_ID', 'TENERAL_ZULIP_CREDENTIALS_FILE', 'TENERAL_TEST_RAYFORCE'];
+  const owners = ['TENERAL_TELEGRAM_OWNER_ID', 'TENERAL_TELEGRAM_CREDENTIALS_FILE', 'TENERAL_TELEGRAM_AMBIENT', 'TENERAL_API_KEY', 'TENERAL_BASE_URL', 'TENERAL_MODEL', 'TENERAL_HEARTBEAT_MINUTES', 'TENERAL_CONTEXT_CHARS', 'TENERAL_TAIL_CHARS', 'TENERAL_UPSTREAM', 'TENERAL_SPECIES', 'TENERAL_PUBLISH', 'TENERAL_CHECK_MINUTES', 'TENERAL_SMOKE_SECONDS', 'TENERAL_ZULIP_OWNER_ID', 'TENERAL_MAIL_CONFIG_FILE', 'TENERAL_LEGACY_WORK_FILE', 'TENERAL_RAYBOARD_URL', 'TENERAL_RAYBOARD_TOKEN_FILE', 'TENERAL_RAYBOARD_CA_FILE', 'TENERAL_RAYBOARD_OWNER_ID', 'TENERAL_ZULIP_CREDENTIALS_FILE', 'TENERAL_TEST_RAYFORCE'];
   expect(names!.split(' ').filter((name) => !owners.includes(name))).toEqual([
     'TENERAL_AUTH', 'TENERAL_GEN', 'TENERAL_ID', 'TENERAL_INBOX', 'TENERAL_JOURNAL', 'TENERAL_OWNER', 'TENERAL_PEERS', 'TENERAL_PROVIDER', 'TENERAL_PULSE',
     'TENERAL_SOUL', 'TENERAL_WORKSPACE',
@@ -1139,7 +1137,7 @@ process.exit(75);`)}` });
   expect(readEvents(p.journal).filter((e) => e.type === 'note')).toHaveLength(2);
 });
 
-// --- outside the body: a generation with another stem, the owner's approval, a mutation that was not judged ---
+// --- outside the body: a generation with another stem, and a mutation refused as not the species' ---
 
 /** An install on a first generation with a stem file, and a second in the workspace that changes `files` as well as its body. */
 function withStem(files: Record<string, string>, body = `${V1}\n// v2`) {
@@ -1213,53 +1211,18 @@ test('rolling back to a generation with another stem ends the supervisor the sam
   expect(git(p.live, 'rev-parse', 'HEAD')).toBe(seed);
 });
 
-test('a mutation that was refused without a verdict may be asked for again, any number of times: the owner\'s word is what is waited for', async () => {
+test('a mutation refused at gate species is a verdict like any other: the same commit asked for again is counted, and left to the owner at the limit; one made while the species was out of reach is not', async () => {
   const rounds = REJECTION_LIMIT + 3;
+  const counted = await seedOnly(asksFor("'c'.repeat(40)", rounds), { gates: () => ({ ok: false, gate: 'species', output: 'not what the species holds' }), restartDelayMs: 20 });
+  expect(counted.outcome).toBe('halted');
+  expect(counted.events.filter((e) => e.type === 'mutation.rejected')).toHaveLength(REJECTION_LIMIT);
+  expect(counted.events.filter((e) => e.type === 'mutation.rejected').every((e) => e.gate === 'species')).toBe(true);
+  // Judged against a species that could not be fetched, the refusal says nothing of the commit: it may be asked for as often as it takes.
   const r = await seedOnly(asksFor("'c'.repeat(40)", rounds), {
-    gates: () => ({ ok: false, gate: 'approval', output: 'ask your owner', undecided: true }), restartDelayMs: 20,
+    gates: () => ({ ok: false, gate: 'species', output: 'the species could not be fetched just now', fault: true }), restartDelayMs: 1,
   });
   expect(r.outcome).toBe('stopped');
   expect(r.events.filter((e) => e.type === 'mutation.rejected')).toHaveLength(rounds);
-  for (const line of r.logs.filter((l) => l.includes('rejected at gate'))) expect(line).toContain('restarting in 20 ms');
-  // The same answer with a verdict in it is counted as ever.
-  const counted = await seedOnly(asksFor("'c'.repeat(40)", rounds), { gates: () => ({ ok: false, gate: 'stem', output: 'switched off' }) });
-  expect(counted.outcome).toBe('halted');
-});
-
-test('what the owner approved from a talk client is taken in at the start and before the gates judge: written down, journaled, and the file gone', async () => {
-  const { dir, seed } = makeRepo({ 'body/main.ts': V1 });
-  init(dir);
-  const p = paths(dir);
-  // The second generation is asked for by a first whose owner approves that very commit while it runs.
-  const saying = V1.replace("appendEvent(journal, gen, { type: 'mutation.requested'", `
-require('node:fs').writeFileSync(require('node:path').join(process.env.TENERAL_OWNER, '.said-while-running.mutation'), process.env.TEST_NEXT);
-appendEvent(journal, gen, { type: 'mutation.requested'`);
-  expect(saying).not.toBe(V1);
-  writeFiles(dir, { 'body/main.ts': saying });
-  const first = commitAll(dir, 'the owner speaks while it runs');
-  writeFileSync(p.state, JSON.stringify({ current: first, previous: null }));
-  writeFiles(p.candidate, { 'body/main.ts': `${V1}\n// v2` });
-  const next = commitAll(p.candidate, 'v2');
-  process.env.TEST_NEXT = next;
-  // And one that was said before anything ran.
-  leaveApproval(p.owner, seed);
-  const seen: (string | undefined)[] = [];
-  const logs: string[] = [];
-  expect(await supervise({
-    root: dir, ...QUIET, log: (line) => { logs.push(line); },
-    gates: () => {
-      seen.push(readApproval(dir).approved);
-      return PASS;
-    },
-  })).toBe('stopped');
-  expect(seen).toEqual([next]);
-  expect(readdirSync(p.owner)).toEqual([]);
-  expect(logs).toContain(`the owner approved the mutation to ${seed}`);
-  expect(logs).toContain(`the owner approved the mutation to ${next}`);
-  expect(readEvents(p.journal).filter((e) => e.type === 'mutation.approved')).toMatchObject([
-    { commit: seed, route: 'talk', gen: first }, { commit: next, route: 'talk', gen: first },
-  ]);
-  expect(readApproval(dir)).toMatchObject({ approved: next, route: 'talk' });
 });
 
 test('what the launcher tells a stem about itself is not handed on to the body', async () => {

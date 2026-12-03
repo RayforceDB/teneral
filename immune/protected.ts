@@ -3,14 +3,14 @@
  * it thinks and remembers with: the model's provider, memory, the turn), its heart (what moves it when
  * nothing is asked of it), the tests of the three and its list of known faults. A trailing slash means anything inside that directory; anything else is one exact file.
  *
- * Every other path may change as well, but only in a commit the owner approved (immune/approval.ts).
- * This is an allowlist on purpose: a file nobody thought to list (a new config file, a new
- * top-level file) asks for the owner's word by default.
+ * At every other path a candidate holds what the species holds, or what the running generation
+ * already held (immune/species-rule.ts). This is an allowlist on purpose: a file nobody thought to
+ * list (a new config file, a new top-level file) is the species' by default.
  */
 export const FREE: readonly string[] = ['body/', 'brain/', 'heart/', 'test/body/', 'test/brain/', 'test/heart/', 'BACKLOG.md'];
 
 /**
- * Paths inside the free directories that wait for the owner's approval all the same: the form of
+ * Paths inside the free directories that are held to the species all the same: the form of
  * the agent's memory. What is written in it stays in the journal for good, whatever the code is
  * rolled back to, so it is not changed on the agent's word alone.
  */
@@ -27,7 +27,7 @@ function isSuspect(path: string): boolean {
   return path.split('/').some((segment) => segment === '' || segment === '.' || segment === '..');
 }
 
-/** Whether a change to `path` waits for the owner's approval: every path that is not one of the free ones. */
+/** Whether `path` is held to the species: every path that is not one of the free ones. */
 export function isProtected(path: string): boolean {
   if (isSuspect(path) || HELD.includes(path)) return true;
   return !FREE.some((entry) => (
@@ -37,7 +37,7 @@ export function isProtected(path: string): boolean {
 
 /**
  * Protected paths that no part of a running individual reads as code: the project's page, its documents and
- * its CI. A change to them alone brings no other stem, so it asks for no approval and no handover.
+ * its CI. A change to them alone brings no other stem, so it is not held to the species and needs no handover.
  */
 export const INERT: readonly string[] = ['site/', 'docs/', '.github/', 'README.md', 'LICENSE'];
 

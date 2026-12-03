@@ -20,9 +20,9 @@ test('every command is a slash and lower-case letters, named once, with one line
 
 test('whether something follows a command is read from its hint: it has to, it may, or nothing does', () => {
   const by = (name: string) => takes(commandNamed(name)!);
-  expect([by('/image'), by('/approve'), by('/help'), by('/quit')]).toEqual(['required', 'optional', 'none', 'none']);
+  expect([by('/image'), by('/update'), by('/help'), by('/quit')]).toEqual(['required', 'optional', 'none', 'none']);
   expect(usage(commandNamed('/image')!)).toBe('/image <path>');
-  expect(usage(commandNamed('/approve')!)).toBe('/approve [commit]');
+  expect(usage(commandNamed('/update')!)).toBe('/update [take]');
   expect(usage(commandNamed('/stop')!)).toBe('/stop');
   expect(commandNamed('/nonsense')).toBeNull();
   expect(commandNamed('help')).toBeNull();
@@ -31,22 +31,21 @@ test('whether something follows a command is read from its hint: it has to, it m
 test('/help prints the table: every command for the screen client, with the key that does the same; for the plain client the ones it has, and no keys', () => {
   const screen = helpRows('screen');
   expect(screen).toHaveLength(COMMANDS.length);
-  expect(screen).toContain('  /image <path>      attach an image file from your machine');
-  expect(screen).toContain('  /stop              interrupt what the agent is doing now (also Esc)');
-  expect(screen).toContain('  /tools             show or hide what each tool call returned (also Tab)');
+  expect(screen).toContain('  /image <path>        attach an image file from your machine');
+  expect(screen).toContain('  /stop                interrupt what the agent is doing now (also Esc)');
+  expect(screen).toContain('  /tools               show or hide what each tool call returned (also Tab)');
   // What each does starts in the same column.
   expect(new Set(screen.map((row) => /^ {2}\S+(?: [<[]\S+)? +/.exec(row)![0].length)).size).toBe(1);
   expect(helpRows('plain')).toEqual([
-    '  /help              the keys and commands',
-    '  /stop              interrupt what the agent is doing now',
-    '  /approve [commit]  approve the mutation the agent asked about, or the commit or offer named',
-    '  /offers            what waits for your approval before it goes out to the species',
-    '  /model [name]      the model the agent thinks with; with a name, test that one and change to it',
-    '  /owner [service]   which chat accounts are yours; with a service, pair one',
-    '  /heart             give the agenda one pulse now',
-    "  /publish [commit]  how the agent's work goes out to the species; with a commit, let that offer go",
-    '  /update [take]     what the species brings that the agent has not taken; take has it merged',
-    '  /quit              leave',
+    '  /help                the keys and commands',
+    '  /stop                interrupt what the agent is doing now',
+    '  /offers              what the agent checked to offer to the species, and what it sent',
+    '  /model [name]        the model the agent thinks with; with a name, test that one and change to it',
+    '  /owner [service]     which chat accounts are yours; with a service, pair one',
+    '  /heart               give the agenda one pulse now',
+    "  /publish [withdraw]  how the agent's work goes out to the species; withdraw <commit> takes one back",
+    '  /update [take]       what the species brings that the agent has not taken; take has it merged',
+    '  /quit                leave',
   ]);
 });
 
@@ -54,7 +53,7 @@ test('the commands the stem answers for both clients are in the table under the 
   const root = mkdtempSync(join(tmpdir(), 'teneral-commands-'));
   for (const c of COMMANDS) {
     const answered = ownerCommand(root, c.name) !== null;
-    expect(answered).toBe(c.name === '/offers' || c.name === '/approve' || c.name === '/publish' || c.name === '/update');
+    expect(answered).toBe(c.name === '/offers' || c.name === '/publish' || c.name === '/update');
   }
 });
 
@@ -67,7 +66,9 @@ test('the command a mistyped name most likely meant: the one it begins, else the
   expect(near('/quite')).toBe('/quit');
   expect(near('/exit')).toBe('/quit');
   expect(near('/images')).toBe('/image');
-  expect(near('/aprove')).toBe('/approve');
+  expect(near('/ofers')).toBe('/offers');
+  // A command that is gone is near nothing: it is not turned into another.
+  expect(near('/approve')).toBeNull();
   expect(near('/generation')).toBe('/generations');
   expect(near('/nonsense')).toBeNull();
   expect(near('/home')).toBeNull();

@@ -55,31 +55,29 @@
   WebP). They are kept in memory/images/. The agent sees them once its own body knows
   how; until then it sees one line of text naming each file.
 
-    /help              the keys and commands
-    /image <path>      attach an image file from your machine
-    /stop              interrupt what the agent is doing now (also Esc)
-    /approve [commit]  approve the mutation the agent asked about, or the commit or offer
-  named
-    /tools             show or hide what each tool call returned (also Tab)
-    /generations       the generations this individual has lived in
-    /history           print the earlier conversation that was read from the journal
-    /offers            what waits for your approval before it goes out to the species
-    /plain             how to get the plain text client
-    /usage             what the requests to the model cost, and how much came from the
+    /help                the keys and commands
+    /image <path>        attach an image file from your machine
+    /stop                interrupt what the agent is doing now (also Esc)
+    /tools               show or hide what each tool call returned (also Tab)
+    /generations         the generations this individual has lived in
+    /history             print the earlier conversation that was read from the journal
+    /offers              what the agent checked to offer to the species, and what it sent
+    /plain               how to get the plain text client
+    /usage               what the requests to the model cost, and how much came from the
   cache
-    /model [name]      the model the agent thinks with; with a name, test that one and
+    /model [name]        the model the agent thinks with; with a name, test that one and
   change to it
-    /owner [service]   which chat accounts are yours; with a service, pair one
-    /login [where]     the agent's own accounts; with github, sign it in
-    /heart             give the agenda one pulse now
-    /memory [what]     the agent's memory, and your hand on it: pin, unpin, withdraw,
+    /owner [service]     which chat accounts are yours; with a service, pair one
+    /login [where]       the agent's own accounts; with github, sign it in
+    /heart               give the agenda one pulse now
+    /memory [what]       the agent's memory, and your hand on it: pin, unpin, withdraw,
   back
-    /reasoning         print in full what the model last thought (also Ctrl-R)
-    /publish [commit]  how the agent's work goes out to the species; with a commit, let
-  that offer go
-    /update [take]     what the species brings that the agent has not taken; take has it
-  merged
-    /quit              leave (also Ctrl-D on an empty line, and Ctrl-C)
+    /reasoning           print in full what the model last thought (also Ctrl-R)
+    /publish [withdraw]  how the agent's work goes out to the species; withdraw <commit>
+  takes one back
+    /update [take]       what the species brings that the agent has not taken; take has
+  it merged
+    /quit                leave (also Ctrl-D on an empty line, and Ctrl-C)
 
   Esc, or /stop, interrupts the agent in the middle of a turn: the request to the model
   is cancelled, a command that is running is killed with everything it started, and the
@@ -88,15 +86,12 @@
   it. While commands are listed under the box, Esc closes the list and interrupts
   nothing; press it again for the agent.
 
-  /approve is your word to the stem, not to the agent. The agent may change anything, its
-  stem included; what it changes in its own body it mutates into by itself, and a
-  mutation that changes anything else waits for you. With TENERAL_APPROVAL=ask, the
-  default, the stem lets none through until you have approved a commit that holds the
-  same outside the body. The agent asks you; /approve answers for the commit it asked
-  about, /approve <commit> for another, and tells the agent to ask for its mutation
-  again. A new stem that cannot bring the agent to ready is put back by the launcher.
-  /approve <commit> with a commit that /offers lists lets that one go out to the species
-  instead.
+  The agent changes its own body by itself, and nothing waits for you. Everything outside
+  its body, its stem included, is the species': there a mutation holds what the species
+  holds, and the stem refuses anything else. What the agent wants changed there it offers
+  to the species (/publish shows where each offer stands) and takes back as an update
+  once it is merged (/update). A new stem that cannot bring the agent to ready is put
+  back by the launcher.
 
   Leaving ends this client only. Nothing else here stops the agent or changes it.
 

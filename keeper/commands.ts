@@ -20,12 +20,11 @@ export const COMMANDS: readonly Command[] = [
   { name: '/help', hint: '', about: 'the keys and commands', plain: true },
   { name: '/image', hint: '<path>', about: 'attach an image file from your machine', plain: false },
   { name: '/stop', hint: '', about: 'interrupt what the agent is doing now', also: 'Esc', plain: true },
-  // Answered by `ownerCommand` in species/offer.ts, as `/offers` is.
-  { name: '/approve', hint: '[commit]', about: 'approve the mutation the agent asked about, or the commit or offer named', plain: true },
   { name: '/tools', hint: '', about: 'show or hide what each tool call returned', also: 'Tab', plain: false },
   { name: '/generations', hint: '', about: 'the generations this individual has lived in', plain: false },
   { name: '/history', hint: '', about: 'print the earlier conversation that was read from the journal', plain: false },
-  { name: '/offers', hint: '', about: 'what waits for your approval before it goes out to the species', plain: true },
+  // Answered by `ownerCommand` in species/offer.ts.
+  { name: '/offers', hint: '', about: 'what the agent checked to offer to the species, and what it sent', plain: true },
   { name: '/plain', hint: '', about: 'how to get the plain text client', plain: false },
   { name: '/usage', hint: '', about: 'what the requests to the model cost, and how much came from the cache', plain: false },
   // Answered by keeper/model.ts; the stem takes up what it writes to `.env` (stem/configuration.ts).
@@ -39,7 +38,7 @@ export const COMMANDS: readonly Command[] = [
   { name: '/memory', hint: '[what]', about: 'the agent\'s memory, and your hand on it: pin, unpin, withdraw, back', plain: false },
   { name: '/reasoning', hint: '', about: 'print in full what the model last thought', also: 'Ctrl-R', plain: false },
   // Answered by `ownerCommand` in species/offer.ts.
-  { name: '/publish', hint: '[commit]', about: 'how the agent\'s work goes out to the species; with a commit, let that offer go', plain: true },
+  { name: '/publish', hint: '[withdraw]', about: 'how the agent\'s work goes out to the species; withdraw <commit> takes one back', plain: true },
   // Answered by `ownerCommand` in species/offer.ts.
   { name: '/update', hint: '[take]', about: 'what the species brings that the agent has not taken; take has it merged', plain: true },
   { name: '/quit', hint: '', about: 'leave', also: 'Ctrl-D on an empty line, and Ctrl-C', plain: true },

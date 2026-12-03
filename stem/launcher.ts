@@ -4,7 +4,7 @@ import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, rena
 import { dirname, join } from 'node:path';
 
 // The launcher: the one program the container starts, and the one part of the stem that is the
-// install's and never a generation's. A mutation the owner approved can replace every other file of
+// install's and never a generation's. A mutation that takes the species' stem replaces every other file of
 // the stem, and the stem of a generation is the stem that runs it: the supervisor, the gates
 // and the owner's commands are started from `.teneral/live`, the checkout of the current
 // generation. This file stays in the owner's checkout and decides only which stem that is, and

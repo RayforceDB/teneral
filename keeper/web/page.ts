@@ -81,14 +81,7 @@ button { cursor: pointer; }
 #side { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #side .body { flex: 1; min-height: 0; overflow: auto; padding: 10px 0; white-space: pre; font-size: 12.5px; }
 #side .body > div { padding: 0 14px; }
-#side .file { color: var(--dim); padding-top: 10px; }
-#side .add { background: #17291b; color: #a6d9a0; }
-#side .del { background: #2e1a18; color: #e8a9a2; }
-#side .hunk { color: var(--dim); }
 #side .told, #side .tool { color: var(--dim); }
-#side .acts { flex: none; display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
-#side .acts button { height: 36px; padding: 0 14px; background: transparent; border: 1px solid var(--deep); border-radius: 4px; }
-#side .acts button.go { background: ${rgb('amber')}; color: #1a1408; border: 0; font-weight: 700; }
 #side .said { white-space: pre-wrap; padding: 6px 14px; color: var(--dim); }
 #foot { flex: none; height: 26px; display: flex; font-size: 12px; line-height: 26px; white-space: nowrap; overflow: hidden; }
 #foot span { padding: 0 12px; }

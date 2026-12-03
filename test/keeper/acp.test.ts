@@ -171,7 +171,7 @@ test('the terminal\'s other commands are answered in the window or said to be no
   await s.until(() => lines.every((_, n) => s.answer(10 + n) !== undefined));
   for (let n = 0; n < lines.length; n++) expect(s.answer(10 + n).result).toEqual({ stopReason: 'end_turn' });
   const said = texts();
-  expect(said.some((t) => t.startsWith('The commands answered here') && t.includes('/approve') && t.includes('/heart'))).toBe(true);
+  expect(said.some((t) => t.startsWith('The commands answered here') && t.includes('/update') && !t.includes('/approve') && t.includes('/heart'))).toBe(true);
   expect(said).toContain('model asked: which[2J');
   expect(said).toContain('model asked: gpt-next[2J');
   for (const name of ['/memory', '/usage', '/quit']) expect(said.filter((t) => t.startsWith(`${name} is a command of the terminal client`))).toHaveLength(1);

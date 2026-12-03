@@ -183,7 +183,7 @@ const owners = new Owners({
   },
 });
 // Only commits observed on the owner's explicitly resolved species ref become update proposals.
-// Other watched repositories remain ordinary untrusted activity. GitHub never grants mutation approval.
+// Other watched repositories remain ordinary untrusted activity. Nothing GitHub says lets a mutation through: the stem holds it to the species with git.
 let upstream: { repository: string; branch: string } | undefined;
 try {
   const species = speciesRef(workspace, process.env.TENERAL_UPSTREAM);

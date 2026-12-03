@@ -12,7 +12,7 @@ import {
 import { parsePins, provideOrgans } from '../immune/organs';
 import { linkPackages, providePackages } from '../immune/packages';
 import { authDir, providerFor } from '../brain/providers';
-import { cageNotice, takeApprovals } from '../immune/approval';
+import { cageNotice } from '../immune/species-rule';
 import { isInert } from '../immune/protected';
 import { describe, watchConfiguration, type Managed } from './configuration';
 
@@ -24,6 +24,8 @@ export const MOLT_EXIT = MUTATION_EXIT;
 export const CRASH_LIMIT = 3;
 /** Rejections in a row of one and the same commit before the supervisor stops and leaves it to the owner. */
 export const REJECTION_LIMIT = 3;
+/** What the stem says once at its start when TENERAL_APPROVAL is still set. */
+export const APPROVAL_GONE = 'TENERAL_APPROVAL is set and no longer does anything: no mutation waits for the owner. What a mutation holds outside the body must be what the species holds (README, "The species is the word"); the line can be removed from .env';
 /** How often one and the same commit may be promoted and rolled back before it is refused unchanged. */
 export const ROLLBACK_LIMIT = 2;
 
@@ -612,15 +614,16 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
   const stableRunMs = opts.stableRunMs ?? 3_600_000;
   const configPollMs = opts.configPollMs ?? 2_000;
   const showStderr = opts.stderr ?? ((chunk: Uint8Array) => { process.stderr.write(chunk); });
+  const log = opts.log ?? ((line: string) => console.error(`[teneral] ${line}`));
   const gates = opts.gates
     ?? ((dir: string, from: string, to: string, stop?: AbortSignal) => runGates(dir, from, to, DEFAULT_CHECKS, {
       signal: stop, killGraceMs, provider: process.env.TENERAL_PROVIDER,
       checkTimeoutMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000), smokeTimeoutMs: allowance(process.env.TENERAL_SMOKE_SECONDS, 1000),
-      approval: { mode: process.env.TENERAL_APPROVAL, launcher: Number(process.env.TENERAL_LAUNCHER) || null },
+      // What lies outside the body is held to the species, whose head the stem fetches itself before it judges.
+      outside: { upstream: process.env.TENERAL_UPSTREAM, launcher: Number(process.env.TENERAL_LAUNCHER) || null, log },
       // With the journal, a candidate that changes the memory is held against what the running generation last scored in its exam.
       journal: p.journal,
     }));
-  const log = opts.log ?? ((line: string) => console.error(`[teneral] ${line}`));
 
   try {
     const holder = takeLock(p.lock);
@@ -675,15 +678,8 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       log(`${join(p.root, 'node_modules')} holds packages the install's lock does not name: ${strays.names.join(', ')}${strays.more > 0 ? ` and ${strays.more} more` : ''}. `
         + 'Code that imports one passes the gates here and is broken in every other install: what the body takes belongs in body/package.json');
     }
-    /** What the owner approved from a talk client since this was last looked at; never throws. */
-    const approvals = (gen: string): void => {
-      try {
-        for (const commit of takeApprovals(p.root, p.owner, p.journal, gen, log)) log(`the owner approved the mutation to ${commit}`);
-      } catch (err) {
-        log(`the owner's approvals could not be read: ${reasonOf(err)}`);
-      }
-    };
-    approvals(state.current);
+    // A setting from before the species was the word for what lies outside the body: an old .env may still hold it.
+    if (process.env.TENERAL_APPROVAL !== undefined) log(APPROVAL_GONE);
     /** Crashes in a row with no reply in between. */
     let crashes = 0;
     /** Restarts of this generation after a crash, in total. */
@@ -712,8 +708,8 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
     const otherStem = (gen: string, next: string): boolean => {
       try {
         if (protectedDiff(p.root, gen, next).some((path) => !isInert(path))) return true;
-        // The stem loads some of the agent's own files, which it changes on its own word and without
-        // the owner's. A commit that changes one of those brings another stem all the same: this one
+        // The stem loads some of the agent's own files, which it changes on its own word. A commit
+        // that changes one of those brings another stem all the same: this one
         // goes on with the modules it has loaded, and the next start would be the first time anything
         // ran the new ones. So it is handed over now, and the launcher holds it on trial.
         return stemDiff(p.root, gen, next).length > 0;
@@ -969,7 +965,6 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         // journal, and the next start answers it as interrupted.
         const abort = new AbortController();
         terminate = () => abort.abort();
-        approvals(gen);
         try {
           result = await gates(p.candidate, gen, request.commit, abort.signal);
         } finally {
@@ -984,9 +979,8 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         // waits one unit and is never stopped. Asking for the same rejected commit again is slowed more
         // each time and, at the limit, left to the owner. A run that was only interrupted judged nothing.
         const last = rejected as { commit: string; times: number } | null;
-        // Neither did one that waits for the owner's approval.
-        // Nor one that could not be made at all: git failed, the registry was away, the run itself threw.
-        const times: number = result.gate === 'interrupted' || result.undecided || result.fault ? 0 : (last?.commit === request.commit ? last.times : 0) + 1;
+        // Nor did one that could not be made at all: git failed, the registry or the species was away, the run itself threw.
+        const times: number = result.gate === 'interrupted' || result.fault ? 0 : (last?.commit === request.commit ? last.times : 0) + 1;
         if (times > 0) rejected = { commit: request.commit, times };
         faults = result.fault ? faults + 1 : 0;
         if (times >= REJECTION_LIMIT) {

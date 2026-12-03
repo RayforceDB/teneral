@@ -132,7 +132,7 @@ const failures: Measure<Failures> = {
 interface Changes { asked: number; installed: number; back: number; offered: number; refused: { gate: string; times: number }[] }
 const CHANGES_DAYS = 7;
 
-/** The mutations asked for since a time and what became of them, with the offers sent: a refusal for want of the owner's approval is no fault of a check and is not counted as one. */
+/** The mutations asked for since a time and what became of them, with the offers sent: an old journal's refusal for want of the owner's approval was no fault of a check and is not counted as one. */
 export function changesOf(events: JournalEvent[], since: number): Changes {
   const refused = new Map<string, number>();
   const c: Changes = { asked: 0, installed: 0, back: 0, offered: 0, refused: [] };

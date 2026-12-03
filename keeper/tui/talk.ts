@@ -4,8 +4,7 @@ import { formatList, generations } from '../back';
 import { helpRows, takes, type Command } from '../commands';
 import { formatUsage, usageReport } from '../usage';
 import { journalSize, readEvents, readEventsFrom, type JournalEvent } from '../../brain/journal';
-import { install, ownerCommand, publishing } from '../../species/offer';
-import { readApproval } from '../../immune/approval';
+import { install, ownerCommand, pending, publishing } from '../../species/offer';
 import { interrupt, leaveWord, tell } from '../owner';
 import { pairingCommand } from '../pairing';
 import { realGithub, type GithubStep } from '../github';
@@ -64,7 +63,7 @@ const IN_PROGRESS_MS = 15 * 60_000;
 /** One thing a menu offers: what it is called, what it does, and the command line it stands for; null for a line that only says something. */
 interface MenuItem { name: string; about: string; run: string | null }
 /** One of the actions under the footer, with the menu it opens. */
-/** A commit as the stem and the agent name it to the owner (./one approve 202b3cf6c50e): the same letters here, so that one is found by the other. */
+/** A commit as the stem and the agent name it to the owner (mutation to 202b3cf6c50e): the same letters here, so that one is found by the other. */
 const SHORT = 12;
 interface Action extends BarAction { items: () => MenuItem[] }
 /** How many troubles a menu lists. */
@@ -88,7 +87,7 @@ const HELP = [
   '',
   'Esc, or /stop, interrupts the agent in the middle of a turn: the request to the model is cancelled, a command that is running is killed with everything it started, and the agent waits for what you say next. It is told that you interrupted it. When it is doing nothing, Esc does nothing. A mutation the stem is already checking is not stopped by it. While commands are listed under the box, Esc closes the list and interrupts nothing; press it again for the agent.',
   '',
-  '/approve is your word to the stem, not to the agent. The agent may change anything, its stem included; what it changes in its own body it mutates into by itself, and a mutation that changes anything else waits for you. With TENERAL_APPROVAL=ask, the default, the stem lets none through until you have approved a commit that holds the same outside the body. The agent asks you; /approve answers for the commit it asked about, /approve <commit> for another, and tells the agent to ask for its mutation again. A new stem that cannot bring the agent to ready is put back by the launcher. /approve <commit> with a commit that /offers lists lets that one go out to the species instead.',
+  'The agent changes its own body by itself, and nothing waits for you. Everything outside its body, its stem included, is the species\': there a mutation holds what the species holds, and the stem refuses anything else. What the agent wants changed there it offers to the species (/publish shows where each offer stands) and takes back as an update once it is merged (/update). A new stem that cannot bring the agent to ready is put back by the launcher.',
   '',
   'Leaving ends this client only. Nothing else here stops the agent or changes it.',
   '',
@@ -270,11 +269,7 @@ export class TalkScreen {
   private publishPending = false;
   private offersWaiting = 0;
   private offersUnsent = 0;
-  /** The mutation that waits for the owner's approval, by the start of its commit; empty when none does. */
-  private mutationWaiting = '';
-  /** The commit the owner approved a little while ago that is not the running generation yet: it is on its way through the checks, and there is nothing left to approve. */
-  private mutationPassing = '';
-  /** When the owner last had the species' update taken: until it shows as a mutation or the species has nothing new, it is on its way. */
+  /** When the owner last had the species' update taken: until the species has nothing new, it is on its way. */
   private updateTakenAt = 0;
   /** Commits the species has that the lineage has not taken, as this install last heard: a mutation proposed from outside. */
   private speciesAhead = 0;
@@ -591,9 +586,9 @@ export class TalkScreen {
     this.speciesAhead = found?.ahead ?? 0;
   }
 
-  /** The owner had the species' update taken: that is over once it shows as a mutation, the species has nothing new, or long enough has passed. */
+  /** The owner had the species' update taken: that is over once the species has nothing new, or long enough has passed. */
   private updateOver(now: number): void {
-    if (this.mutationWaiting !== '' || this.mutationPassing !== '' || this.speciesAhead === 0 || now - this.updateTakenAt >= IN_PROGRESS_MS) this.updateTakenAt = 0;
+    if (this.speciesAhead === 0 || now - this.updateTakenAt >= IN_PROGRESS_MS) this.updateTakenAt = 0;
   }
 
   /** The pulse file as it was last read, and when: it is looked at a few times a second at most. */
@@ -805,22 +800,16 @@ export class TalkScreen {
    * have typed, so nothing can be done here that could not be done in words.
    */
   private actions(): Action[] {
-    const waits = this.mutationWaiting;
-    // What the owner already said yes to and is still on its way: shown as that, and not offered again.
-    const passing = this.mutationPassing;
     const taking = this.updateTakenAt !== 0;
-    const ahead = passing !== '' ? 0 : this.speciesAhead;
+    const ahead = this.speciesAhead;
     return [
       {
-        label: 'mutate', icon: 'mutate', tone: 'amber', hot: waits !== '' || (ahead > 0 && !taking),
-        note: waits !== '' ? `approve ${waits.slice(0, SHORT)}` : passing !== '' ? `approved ${passing.slice(0, SHORT)} ${this.g.sep} in progress` : taking ? `update ${this.g.sep} in progress` : ahead > 0 ? `update ${this.g.sep} ${ahead} new` : '',
+        label: 'mutate', icon: 'mutate', tone: 'amber', hot: ahead > 0 && !taking,
+        note: taking ? `update ${this.g.sep} in progress` : ahead > 0 ? `update ${this.g.sep} ${ahead} new` : '',
         items: () => [
-          ...(waits === '' && passing === '' && ahead === 0 ? [{ name: 'nothing waits', about: 'no mutation waits for your approval, and the species has nothing new', run: null }] : []),
-          ...(waits === '' ? [] : [{ name: `approve ${waits.slice(0, SHORT)}`, about: 'let the waiting mutation through; the agent is told to ask again', run: `/approve ${waits}` }]),
-          ...(passing === '' ? [] : [{ name: `approved ${passing.slice(0, SHORT)}`, about: 'you said yes; it is being checked, and nothing more is needed from you', run: null }]),
-          // From outside: what the species has that this lineage has not taken. From inside: what the agent asked for, above.
-          ...(ahead === 0 ? [] : [
-            taking ? { name: 'the update is being taken', about: 'the agent merges and tests it, then asks to mutate; what lies outside its body will wait for your approval', run: null }
+          // No mutation waits for the owner: what is listed is what the species has that this lineage has not taken.
+          ...(ahead === 0 ? [{ name: 'nothing new', about: 'the species has nothing the agent has not taken, and no mutation waits for you', run: null }] : [
+            taking ? { name: 'the update is being taken', about: 'the agent merges and tests it, then asks to mutate; nothing more is needed from you', run: null }
               : { name: 'take the update', about: `have the agent merge the species' ${ahead} new ${ahead === 1 ? 'commit' : 'commits'}, test and ask to mutate`, run: '/update take' },
             { name: 'what it brings', about: 'the changes the species has that the agent has not taken', run: '/update' },
           ]),
@@ -830,13 +819,18 @@ export class TalkScreen {
       {
         label: 'publish', icon: 'publish', tone: 'brand', note: this.offersWaiting > 0 ? `${this.offersWaiting} waiting` : this.offersUnsent > 0 ? `${this.offersUnsent} unsent` : '', hot: this.offersWaiting + this.offersUnsent > 0,
         items: () => {
-          let standing: ReturnType<typeof publishing> = { waits: [], approved: [], stale: [], sent: [], failed: 0 };
-          try { standing = publishing(install(this.o.paths.root)); } catch { /* nothing to list */ }
-          const row = (verb: string, r: { commit: string; branch?: string; title: string }): MenuItem => ({ name: `${verb} ${r.commit.slice(0, SHORT)}`, about: `${r.branch ?? ''}: ${r.title}`, run: `/publish ${r.commit.slice(0, 12)}` });
+          let standing: ReturnType<typeof publishing> = { unsent: [], stale: [], sent: [], failed: 0 };
+          let witnesses: ReturnType<typeof pending> = [];
+          try {
+            standing = publishing(install(this.o.paths.root));
+            witnesses = pending(install(this.o.paths.root));
+          } catch { /* nothing to list */ }
           return [
-            ...standing.waits.map((r) => row('let go', r)), ...standing.approved.map((r) => row('send again', r)),
-            ...(standing.waits.length + standing.approved.length === 0 ? [{ name: 'nothing waits', about: 'no offer waits for you, and none you approved is unsent', run: null }] : []),
-            { name: 'what each holds', about: 'every waiting offer, file by file', run: '/offers' },
+            // An offer goes out by the agent's own hand; what the owner can do with one that has not gone yet is take it back.
+            ...standing.unsent.map((r): MenuItem => ({ name: `withdraw ${r.commit.slice(0, SHORT)}`, about: `${r.branch ?? ''}: ${r.title}`, run: `/publish withdraw ${r.commit.slice(0, 12)}` })),
+            ...witnesses.map((r): MenuItem => ({ name: `witness #${r.pr}`, about: `waits for you: ./one offer approve ${r.commit.slice(0, SHORT)}, at a terminal, lets it run here`, run: '/offers' })),
+            ...(standing.unsent.length + witnesses.length === 0 ? [{ name: 'nothing waits', about: 'no offer is checked and unsent, and no witness waits for you', run: null }] : []),
+            { name: 'what each holds', about: 'what was checked and sent, file by file', run: '/offers' },
             { name: 'how it works', about: 'how the agent\'s work goes out, and where everything stands', run: '/publish' },
           ];
         },
@@ -1202,12 +1196,11 @@ export class TalkScreen {
         this.restate();
         return lines.length === 1 ? this.say(lines[0]!) : this.page(name === '/update' ? 'the species' : 'publishing', lines);
       }
-      case '/offers':
-      case '/approve': {
-        // The owner's word to the stem (immune/approval.ts) or about what goes out (species/offer.ts). The agent is not told by the command itself.
+      case '/offers': {
+        // What was checked and sent (species/offer.ts). The agent is not told by the command itself.
         const lines = clean((ownerCommand(this.o.paths.root, `${name} ${arg}`) ?? []).join('\n')).split('\n');
         this.restate();
-        return name === '/approve' && lines.length === 1 ? this.say(lines[0]!) : this.page(name === '/offers' ? 'waiting for your approval' : 'approval', lines);
+        return lines.length === 1 ? this.say(lines[0]!) : this.page('offers', lines);
       }
       default:
         // A command in the table (keeper/commands.ts) that nothing above carries out.
@@ -1425,17 +1418,6 @@ export class TalkScreen {
       } else {
         this.offers(asked);
       }
-      try {
-        const approval = readApproval(this.o.paths.root);
-        // The owner's yes from this client lies in their directory until the stem takes it, when the agent next asks: from then on the stem's own record says it.
-        let given: string[] = [];
-        try { given = readdirSync(this.o.paths.owner).filter((name) => name.endsWith('.mutation')).map((name) => readFileSync(join(this.o.paths.owner, name), 'utf8').trim()); } catch { /* none given */ }
-        const asked = approval.asked !== undefined && approval.asked !== approval.approved ? approval.asked : '';
-        const since = approval.at === undefined ? NaN : now - Date.parse(approval.at);
-        const taken = asked === '' && approval.approved !== undefined && approval.approved !== s.current && since >= 0 && since < IN_PROGRESS_MS ? approval.approved : '';
-        this.mutationWaiting = asked !== '' && !given.includes(asked) ? asked.slice(0, 12) : '';
-        this.mutationPassing = (asked !== '' && given.includes(asked) ? asked : taken).slice(0, 12);
-      } catch { this.mutationWaiting = ''; this.mutationPassing = ''; }
       // While the answer about the species is still on its way, nothing is concluded from the last one.
       if (!this.surveying.offers) this.updateOver(now);
     }
@@ -1448,7 +1430,7 @@ export class TalkScreen {
     const background = s.background || remembering !== '';
     const beat = !s.background && (word === 'thinking' || word === 'waking') ? this.beat(now) : '';
     const tip = Math.floor(now / TIP_MS);
-    const stamp = `${remembering === '' ? '' : Math.floor(now / SPIN_MS)}|${s.trouble === null ? '' : `${s.trouble.failures}:${s.trouble.retryAt === null ? '' : Math.ceil((s.trouble.retryAt - now) / 30_000)}`}|${cols}x${rows}|${word}|${spin}|${clock}|${beat}|${this.name}|${s.current}|${tip}|${s.tool?.name}|${s.subagents.map(a => `${a.name}:${a.task}`).join('|')}|${this.publishPending}:${this.publishedCommit}:${this.offersWaiting}:${this.offersUnsent}:${this.speciesAhead}:${this.mutationWaiting}:${this.mutationPassing}:${this.updateTakenAt}:${this.bar}:${this.menu?.chosen}:${this.menu?.title}|${this.interrupting !== null}`;
+    const stamp = `${remembering === '' ? '' : Math.floor(now / SPIN_MS)}|${s.trouble === null ? '' : `${s.trouble.failures}:${s.trouble.retryAt === null ? '' : Math.ceil((s.trouble.retryAt - now) / 30_000)}`}|${cols}x${rows}|${word}|${spin}|${clock}|${beat}|${this.name}|${s.current}|${tip}|${s.tool?.name}|${s.subagents.map(a => `${a.name}:${a.task}`).join('|')}|${this.publishPending}:${this.publishedCommit}:${this.offersWaiting}:${this.offersUnsent}:${this.speciesAhead}:${this.updateTakenAt}:${this.bar}:${this.menu?.chosen}:${this.menu?.title}|${this.interrupting !== null}`;
     if (!this.dirty && stamp === this.painted) return;
     this.dirty = false;
     this.painted = stamp;

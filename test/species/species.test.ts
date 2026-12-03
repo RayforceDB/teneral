@@ -5,7 +5,7 @@ import { speciesRef } from '../../species/species';
 import { makeRepo } from '../helpers';
 
 // The species: which ref it is. What a mutation that merges it must pass is the same as for any
-// change outside the body, and is in approval.test.ts.
+// change outside the body, and is in test/immune/species-rule.test.ts.
 
 const SEED = { 'stem/k.ts': 'export const k = 1;\n', 'stem/launch.json': '{ "launcher": 1 }\n', 'body/a.ts': 'export const a = 1;\n', 'README.md': 'one\n' };
 

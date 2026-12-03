@@ -11,26 +11,18 @@ import { join } from 'node:path';
 // always written under a name ending in `.txt`, so no text, whatever it says, can be taken for an
 // interrupt. A body from before interrupts reads the file as an empty line and drops it.
 //
-// A third thing is left here for the stem and not for the body: the owner's approval of a
-// mutation that changes something outside the body (immune/approval.ts). Its name ends in
-// `.mutation` and starts with a dot, and a name that starts with a dot is one every body's reader
-// passes over, so no body takes it for a line. It holds the commit approved. Here too the kind is
-// in the name alone.
-
-// A fifth thing is the owner's word about the agent's memory (brain/owned.ts): pin a stretch, withdraw a
+// A third thing is the owner's word about the agent's memory (brain/owned.ts): pin a stretch, withdraw a
 // memory, take the conversation back. It is for the body, which journals it, but it is no line: its
 // name starts with a dot, so a body from before it passes it over like every such name, and ends in
 // `.memory`. It holds the word as JSON, and is read as nothing more than that.
 
-// A sixth thing is a pairing code (body/pairing.ts): the owner asks for one of their accounts in a
+// A fourth thing is a pairing code (body/pairing.ts): the owner asks for one of their accounts in a
 // chat service to be taken as theirs, and proves the account by sending the code from it. Like a
 // word about memory it is for the body and is no line: a dot in front, `.pairing` at the end, JSON
 // inside. It is never journaled, so the model does not see the code.
 
 /** What the name of an interrupt ends with. */
 export const INTERRUPT_SUFFIX = '.interrupt';
-/** What the name of an approval of a mutation ends with. */
-export const MUTATION_SUFFIX = '.mutation';
 /** What the name of a word about the agent's memory ends with. */
 export const MEMORY_SUFFIX = '.memory';
 /** What the name of a pairing code ends with. */
@@ -96,22 +88,9 @@ export function leavePairing(dir: string, pairing: { service: string; code: stri
   return name;
 }
 
-/**
- * Say, as the owner, that the mutation to `commit` is approved, with what it changes outside the body.
- * The supervisor takes the file in before it next judges a mutation (`takeApprovals` in
- * immune/approval.ts); the body never reads it. Returns the file's name.
- */
-export function leaveApproval(dir: string, commit: string): string {
-  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('an approval names one commit by its full id');
-  mkdirSync(dir, { recursive: true });
-  const name = `.${nextName(MUTATION_SUFFIX)}`;
-  const tmp = join(dir, `${name}.tmp`);
-  writeFileSync(tmp, commit);
-  renameSync(tmp, join(dir, name));
-  return name;
-}
-
-// A fourth thing: the owner's approval of one commit going out to the species (species/offer.ts).
+// A fifth thing: the owner's approval of one witness (species/offer.ts), which runs the commit of
+// somebody else's pull request on this install. It is the one thing here the owner is asked for:
+// no mutation and no offer of the agent's own waits for a word.
 // Unlike a line and an interrupt it is not for the body, so it lies where the body does not read:
 // a directory of its own under this one, whose name starts with a dot. An approval is an empty
 // file named after the commit it is for, ending in `.approve`. The name says everything: which
@@ -128,7 +107,7 @@ const approvalFile = (dir: string, commit: string): string => {
   return join(dir, APPROVALS_DIR, `${commit}${APPROVAL_SUFFIX}`);
 };
 
-/** Say, as the owner, that exactly this commit may go out. Returns the file's name. */
+/** Say, as the owner, that exactly this commit may be run here and reported on. Returns the file's name. */
 export function approve(dir: string, commit: string): string {
   const file = approvalFile(dir, commit);
   mkdirSync(join(dir, APPROVALS_DIR), { recursive: true });
@@ -143,15 +122,7 @@ export function approved(dir: string, commit: string): boolean {
   return existsSync(approvalFile(dir, commit));
 }
 
-/** An approval is for one going-out: it is taken away once that has happened. */
+/** An approval is for one witness: it is taken away once the report is posted. */
 export function useApproval(dir: string, commit: string): void {
   rmSync(approvalFile(dir, commit), { force: true });
-}
-
-/**
- * The line the agent gets when its owner has approved a mutation. An approval is for the stem and
- * wakes nobody; without this the agent would sit waiting for an answer that had already been given.
- */
-export function approvedLine(commit: string): string {
-  return `I approved commit ${commit.slice(0, 12)}. Ask to mutate again for the same commit.`;
 }

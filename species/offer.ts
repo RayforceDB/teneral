@@ -5,8 +5,7 @@ import { DEFAULT_CHECKS, dropLeftoverGateTrees, repoRoot, runGates, type Check, 
 import { DEFAULT_API, GitHubError, ACCOUNT_NEEDS, api, gitRemote, githubRemote, hasToken, remoteFailure, type Hub } from './github';
 import { appendEvent } from '../brain/journal';
 import { GIT_NAMESPACE, KEY_FILE, WITNESS_NAMESPACE, commitSigner, ensureKey, run, signCommits, signText, signerOf, type Key } from './offerkey';
-import { approvedSummary, chooseApproval } from '../immune/approval';
-import { approve, approved, approvedLine, leaveApproval, tell, useApproval } from '../keeper/owner';
+import { approve, approved, tell, useApproval } from '../keeper/owner';
 import { isProtected } from '../immune/protected';
 import { speciesRef as resolveSpecies } from './species';
 import { authDir, userAgent } from '../brain/providers';
@@ -19,9 +18,14 @@ import { authDir, userAgent } from '../brain/providers';
 //   check     the stem looks at the branch as a stranger would: it descends from the species, its
 //             commits are signed with this individual's key, its last commit says what and why,
 //             nothing in it looks private, and the gates pass on it as on a fresh seed;
-//   approve   the owner says that exactly this commit may go out (keeper/owner.ts);
 //   publish   the commit is pushed to contrib/<individual>/<name> and a pull request is opened;
 //   witness   another individual runs the same check on that pull request and posts what it saw.
+//
+// Nobody is asked before an offer goes out: a pull request changes nothing until a maintainer
+// merges it, and that one reading is the review. The owner has a switch (`TENERAL_PUBLISH=off`:
+// nothing goes out) and can take back an offer that was checked and not yet sent. A witness is
+// another matter, since it runs a stranger's commit on this install: the owner approves that
+// exact commit first (keeper/owner.ts).
 //
 // None of it reaches the species' main branch, and none of it is a boundary against a body that
 // means harm: the agent has a shell where the key, the token and the approvals lie. It keeps an
@@ -61,11 +65,12 @@ export function settings(root: string, env: Record<string, string | undefined> =
   return found;
 }
 
-export type Consent = 'ask' | 'auto' | 'off';
-
-/** `TENERAL_PUBLISH`: whether anything goes out, and whether the owner is asked first. Anything but `auto` and `off` is `ask`. */
-export function consent(s: Record<string, string | undefined>): Consent {
-  return s.TENERAL_PUBLISH === 'auto' || s.TENERAL_PUBLISH === 'off' ? s.TENERAL_PUBLISH : 'ask';
+/**
+ * `TENERAL_PUBLISH`: whether anything goes out from this install. `off` is the owner's switch that
+ * nothing does. Unset, or anything else: the agent publishes what passed its check, and nobody is asked.
+ */
+export function goesOut(s: Record<string, string | undefined>): boolean {
+  return (s.TENERAL_PUBLISH ?? '').trim().toLowerCase() !== 'off';
 }
 
 /**
@@ -148,7 +153,7 @@ export async function outletOf(i: Install, hub: Hub, send?: typeof fetch): Promi
   if (repo !== null && repo.full_name !== hub.slug) throw new Error(`${slug} exists and is not a fork of ${hub.slug}. If the fork has another name, TENERAL_FORK in .env names it, as owner/name`);
   const species = await api(hub, i.auth, 'GET', `/repos/${hub.slug}`, undefined, send) as { permissions?: { push?: unknown } } | null;
   if (species?.permissions?.push === true) return own;
-  throw new Error(`${login} has no fork of ${hub.slug} yet. Your owner makes one, with one click, at https://github.com/${hub.slug}/fork; then run this again. The approval still stands`);
+  throw new Error(`${login} has no fork of ${hub.slug} yet. Your owner makes one, with one click, at https://github.com/${hub.slug}/fork; then run this again`);
 }
 
 // --- the leak scan ---
@@ -253,7 +258,7 @@ function pathProblem(path: string, layout: ReadonlySet<string>): string | null {
  * What it does not catch: anything private that is prose (a name, an address, something the owner
  * said), a secret that is encoded, split or shaped unlike the above, anything inside a file git
  * takes for binary, and a secret of somebody else's that has no known shape. It is a net for
- * mistakes. The owner reading the summary is the check.
+ * mistakes, and the only one before the commits are public: the agent reads the report before it sends.
  */
 export function scan(root: string, base: string, tip: string, secrets: readonly Secret[]): { findings: Finding[]; binary: string[] } {
   const findings: Finding[] = [];
@@ -261,7 +266,7 @@ export function scan(root: string, base: string, tip: string, secrets: readonly 
   const layout = new Set(git(root, 'ls-tree', '-z', '--name-only', base).split('\0').filter(Boolean));
   // A directory first adopted into this individual's accepted live generation is not an unknown
   // private layout merely because the species has not merged it yet. This is a narrow receipt of
-  // the existing approval/promotion, not permission to publish other new top-level paths.
+  // the existing promotion, not permission to publish other new top-level paths.
   try {
     const current = JSON.parse(readFileSync(join(root, '.teneral', 'state.json'), 'utf8')) as { current?: unknown };
     if (typeof current.current === 'string' && COMMIT.test(current.current)) {
@@ -326,7 +331,7 @@ export interface Report {
   body: string;
   commits: { commit: string; subject: string; signer: string | null }[];
   files: { path: string; change: string; bytes: number }[];
-  /** The changed paths outside the body, which a mutation changes only with its owner's approval: the stem, its tests, the project's own files. */
+  /** The changed paths outside the body, which a mutation holds only as the species holds them: the stem, its tests, the project's own files. */
   outside: string[];
   /** Changed files git takes for binary: nothing looked inside them. */
   binary: string[];
@@ -335,7 +340,7 @@ export interface Report {
   /** The end of what the failing gate printed. Kept here and shown here; never sent anywhere. */
   output?: string;
   published?: { url: string; branch: string; at: string };
-  /** The owner took it back: it does not wait, cannot go out, and is no longer shown. A new check of the branch makes a new record. */
+  /** The owner took it back, or the species moved past it: it cannot go out and is no longer shown. A new check of the branch makes a new record. */
   withdrawn?: { at: string; why?: 'stale' };
 }
 
@@ -464,7 +469,7 @@ const mark = (ok: boolean | null): string => (ok === null ? 'not run' : ok ? 'pa
 
 // A report holds words nobody here wrote: a commit's message, its paths, what its code printed, and
 // for a witness all of it a stranger's. It is read at the terminal where the owner decides whether
-// that code may run or go out, so nothing in it may move the cursor, clear the screen or turn the
+// a stranger's code may run here, so nothing in it may move the cursor, clear the screen or turn the
 // order of the letters around.
 const UNSEEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 /** Text of several lines, with nothing in it but what is seen. */
@@ -539,8 +544,8 @@ export function reports(root: string): Report[] {
     .sort((a, b) => a.at.localeCompare(b.at));
 }
 
-/** Whether a checked commit is waiting for the owner's word. */
-const waiting = (owner: string, r: Report): boolean => (r.what === 'witness' || r.ok) && !r.published && !r.withdrawn && !approved(owner, r.commit);
+/** Whether a witness is waiting for the owner's word: the one thing here that does. */
+const waiting = (owner: string, r: Report): boolean => r.what === 'witness' && !r.published && !r.withdrawn && !approved(owner, r.commit);
 
 // --- the install, as these commands need it ---
 
@@ -572,8 +577,8 @@ export interface Outcome { status: 0 | 1 | 3; text: string }
 export const WAITING = 3;
 
 const OFF = 'TENERAL_PUBLISH is off in your owner\'s settings: nothing goes out from this install.';
-const askOwner = (commit: string): string => `Waiting for your owner. Nothing goes out until they approve exactly this commit:\n\n    ./one offer approve ${short(commit)}\n\n`
-  + `(or /approve ${short(commit)} in ./one talk; /offers shows what is waiting). Tell them what it is and why, then run this command again. A commit changed after the approval needs a new one.`;
+const askOwner = (commit: string): string => `Waiting for your owner. Nothing of it is run until they approve exactly this commit, at a terminal on their machine:\n\n    ./one offer approve ${short(commit)}\n\n`
+  + `(/offers in ./one talk shows what is waiting). Tell them whose pull request it is and why you want to witness it, then run this command again. A pull request that moved after the approval needs a new one.`;
 
 function resolve(root: string, name: string): string {
   const r = run(['git', 'rev-parse', '--verify', '--quiet', `${name}^{commit}`], { cwd: root });
@@ -617,11 +622,10 @@ export async function checkBranch(i: Install, branch: string, o: Pick<CheckOptio
   const species = speciesHead(i.root, i.s);
   const report = { ...await check(i.root, species, commit, { what: 'publish', key: ensureKey(i.auth, i.id), secrets: ownSecrets(i.root), provider: i.s.TENERAL_PROVIDER, ...o }), branch };
   saveReport(i.root, report);
-  const mode = consent(i.s);
   const next = !report.ok ? 'Not ready to publish. Mend what failed, commit, sign and check again: a changed branch is another commit, and is checked from the start.'
-    : mode === 'off' ? OFF
+    : !goesOut(i.s) ? OFF
       : `Ready. This is what would be published, as contrib/${i.id}/${slugOf(branch)} and a pull request against the species.\n`
-        + (mode === 'auto' ? `Your owner set TENERAL_PUBLISH=auto: bun species/offer.ts publish ${branch} sends it.` : `Your owner has to approve it first: bun species/offer.ts publish ${branch} says how.`);
+        + `Nobody is asked first, and what is public cannot be taken back: read the above as a stranger would, then bun species/offer.ts publish ${branch} sends it.`;
   return { status: report.ok ? 0 : 1, text: `${formatReport(report)}\n\n${next}`, report };
 }
 
@@ -654,14 +658,13 @@ export interface NetOptions { send?: typeof fetch; progress?: (line: string) => 
 const TRANSFER_MS = 3 * 60_000;
 
 /**
- * `publish <branch>`: push the checked and approved commit to `contrib/<individual>/<name>` on the
- * species' repository and open a pull request against its branch. Every step can be run again: a
- * push of the same commit changes nothing, a pull request that is already there is found and named,
- * and the approval is used up only when all of it is done.
+ * `publish <branch>`: push the checked commit to `contrib/<individual>/<name>` on the species'
+ * repository and open a pull request against its branch. Nobody is asked: the check passed, and
+ * the owner neither switched publishing off nor took this offer back. Every step can be run again:
+ * a push of the same commit changes nothing, and a pull request that is already there is found and named.
  */
 export async function publish(i: Install, branch: string, o: NetOptions = {}): Promise<Outcome> {
-  const mode = consent(i.s);
-  if (mode === 'off') return { status: 1, text: OFF };
+  if (!goesOut(i.s)) return { status: 1, text: OFF };
   const commit = resolve(i.root, branchRef(i.root, branch));
   const report = readReport(i.root, commit);
   if (report === null || report.what !== 'publish' || !report.ok) {
@@ -674,7 +677,6 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   if (species !== report.species && !gitOk(i.root, 'merge-base', '--is-ancestor', species, commit)) {
     return { status: 1, text: `The species moved to ${short(species)} since the check, and ${branch} is not built on that. Rebase it, sign and check again.` };
   }
-  if (mode === 'ask' && !approved(i.owner, commit)) return { status: WAITING, text: askOwner(commit) };
   if (!hasToken(i.auth)) return { status: 1, text: `You are not signed in to GitHub here, so nothing can be sent. Publishing takes ${ACCOUNT_NEEDS}.` };
   const key = ensureKey(i.auth, i.id);
 
@@ -685,13 +687,13 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   const theirs = heads.stdout.toString().split(/\s+/)[0] ?? '';
   if (!COMMIT.test(theirs)) return { status: 1, text: `${hub.url} has no branch ${hub.branch}.` };
   if (!gitOk(i.root, 'merge-base', '--is-ancestor', theirs, commit)) {
-    return { status: 1, text: `The species is at ${short(theirs)} at its home, and ${branch} is not built on that. Fetch it, rebase the branch onto it, sign and check again; then your owner approves the new commit.` };
+    return { status: 1, text: `The species is at ${short(theirs)} at its home, and ${branch} is not built on that. Fetch it, rebase the branch onto it, sign and check again.` };
   }
-  // The check looked at what lies between the species it knew and the commit, and showed the owner that. A
+  // The check looked at what lies between the species it knew and the commit, and nothing else. A
   // home that is behind that species would be sent the commits in between as well, which nobody looked at.
   if (theirs !== report.species && !gitOk(i.root, 'merge-base', '--is-ancestor', report.species, theirs)) {
-    return { status: 1, text: `The species is at ${short(theirs)} at its home, which is behind the ${short(report.species)} this offer was checked against: the pull request would carry what lies between them too, and none of that was looked at or shown to your owner. `
-      + `Nothing was published. The species ref here is ahead of its home (a local branch named by TENERAL_UPSTREAM that was not pushed, or a home that was taken back). Build the branch on ${short(theirs)}, sign and check it again; then your owner approves the new commit.` };
+    return { status: 1, text: `The species is at ${short(theirs)} at its home, which is behind the ${short(report.species)} this offer was checked against: the pull request would carry what lies between them too, and none of that was looked at. `
+      + `Nothing was published. The species ref here is ahead of its home (a local branch named by TENERAL_UPSTREAM that was not pushed, or a home that was taken back). Build the branch on ${short(theirs)}, sign and check it again.` };
   }
 
   let out: Outlet;
@@ -707,7 +709,7 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   // Forced: the branch is this individual's own, and a mended offer replaces the one before it.
   o.progress?.(`Pushing ${target} (up to ${TRANSFER_MS / 60_000} minutes)`);
   const pushed = gitRemote(i.root, i.auth, ['push', '--quiet', out.url, `+${commit}:refs/heads/${target}`], TRANSFER_MS);
-  if (pushed.code !== 0) return { status: 1, text: `${remoteFailure(there, `Pushing ${target}`, pushed)}\nNothing was published. Run this again once that is mended; the approval still stands.` };
+  if (pushed.code !== 0) return { status: 1, text: `${remoteFailure(there, `Pushing ${target}`, pushed)}\nNothing was published. Run this again once that is mended.` };
 
   let pull: Pull;
   let note = '';
@@ -723,12 +725,11 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
       note = ' The pull request was already open; it now shows this commit, with the title and text it had.';
     }
   } catch (err) {
-    return { status: 1, text: `The commit was pushed to ${out.slug} as ${target}, but the pull request was not opened: ${reasonOf(err)}.\nRun this again once that is mended: it goes on from here, and the approval still stands.` };
+    return { status: 1, text: `The commit was pushed to ${out.slug} as ${target}, but the pull request was not opened: ${reasonOf(err)}.\nRun this again once that is mended: it goes on from here.` };
   }
   const published = { url: pull.html_url, branch: target, at: new Date().toISOString() };
   saveReport(i.root, { ...report, published });
   appendEvent(journalOf(i.root), generation(i.root), { type: 'offer.published', commit, branch: target, url: pull.html_url });
-  if (mode === 'ask') useApproval(i.owner, commit);
   return { status: 0, text: `Published ${short(commit)} as ${target}${out.fork ? `, in your fork ${out.slug}` : ''}: ${pull.html_url}${note}\nIt is an offer now. A human reads it and decides; nothing here merges it.` };
 }
 
@@ -764,16 +765,16 @@ export interface WitnessOptions extends NetOptions {
 
 /**
  * `witness <pr>`: fetch an open pull request, run on its head what `check` runs on an offer of
- * one's own, and post what was seen as a signed comment. Under `ask` the owner approves the pull
- * request's exact head commit first, and nothing of it is run before that: running it is running
- * a stranger's code here, with everything this install's shell can reach.
+ * one's own, and post what was seen as a signed comment. The owner approves the pull request's
+ * exact head commit first, and nothing of it is run before that: running it is running a
+ * stranger's code here, with everything this install's shell can reach. It is the one thing in
+ * this file the owner is asked for.
  *
  * What goes out is pass or fail per check and a few facts about this environment. What the
  * commit's code printed stays here: its tests could print anything they can read.
  */
 export async function witness(i: Install, pr: number, o: WitnessOptions = {}): Promise<Outcome> {
-  const mode = consent(i.s);
-  if (mode === 'off') return { status: 1, text: OFF };
+  if (!goesOut(i.s)) return { status: 1, text: OFF };
   if (!hasToken(i.auth)) return { status: 1, text: `You are not signed in to GitHub here, so a report could not be posted. Posting one takes ${ACCOUNT_NEEDS}.` };
   const hub = hubOf(i.root, i.s);
   let pull: Pull;
@@ -797,7 +798,7 @@ export async function witness(i: Install, pr: number, o: WitnessOptions = {}): P
   if (commit !== pull.head.sha) return { status: 1, text: `Pull request #${pr} moved while it was being fetched (${short(pull.head.sha)}, then ${short(commit)}). Run this again.` };
 
   const key = ensureKey(i.auth, i.id);
-  if (mode === 'ask' && !approved(i.owner, commit)) {
+  if (!approved(i.owner, commit)) {
     // Read, not run: the owner is shown what they would be letting in.
     const seen = await check(i.root, species, commit, { what: 'witness', secrets: ownSecrets(i.root), gates: async () => ({ ok: false, gate: 'waiting', output: '' }) });
     const waitingReport: Report = { ...seen, pr, ok: false, steps: seen.steps.filter((s) => s.name !== 'gates'), output: undefined };
@@ -830,13 +831,13 @@ export async function witness(i: Install, pr: number, o: WitnessOptions = {}): P
   }
   saveReport(i.root, { ...report, ok, published: { url, branch: pull.head.ref, at: new Date().toISOString() } });
   appendEvent(journalOf(i.root), generation(i.root), { type: 'offer.witnessed', commit, pr, ok, url });
-  if (mode === 'ask') useApproval(i.owner, commit);
+  useApproval(i.owner, commit);
   return { status: 0, text: `${formatReport(report)}\n\nWitnessed pull request #${pr} at ${short(commit)}: ${ok ? 'pass' : 'fail'}. Posted: ${url}\nWhat the checks printed was kept here and not posted.` };
 }
 
 // --- the owner's side ---
 
-/** What is waiting for the owner, each with what was found; for `list`, `/offers`, and before an approval. */
+/** The witnesses that wait for the owner, each with what was found; for `/offers`, and before an approval. */
 export function pending(i: Install): Report[] {
   return reports(i.root).filter((r) => waiting(i.owner, r));
 }
@@ -845,65 +846,43 @@ function one(i: Install, prefix: string): Report | string {
   if (!/^[0-9a-f]{7,40}$/.test(prefix)) return 'Name the commit by its first seven or more characters, as the list shows it.';
   const found = pending(i).filter((r) => r.commit.startsWith(prefix));
   if (found.length === 1) return found[0]!;
-  return found.length === 0 ? `Nothing that starts with ${prefix} is waiting for you. What is: ${pending(i).map((r) => short(r.commit)).join(', ') || 'nothing'}.`
+  return found.length === 0 ? `No witness that starts with ${prefix} is waiting for you. What is: ${pending(i).map((r) => short(r.commit)).join(', ') || 'nothing'}. An offer of your agent's own needs no approval.`
     : `${prefix} is the start of ${found.length} waiting commits; give more of it.`;
 }
 
-/** The report for a waiting commit, with what it holds read again from git now rather than taken from the record. */
+/** A report with what its commit holds read again from git now rather than taken from the record. */
+function fresh(i: Install, r: Report): Report {
+  try { return { ...r, ...describe(i.root, r.species, r.commit) }; } catch { return r; /* the record's own account stands */ }
+}
+
+/** The report for a waiting witness, as the owner is shown it before they decide. */
 export function showPending(i: Install, prefix: string): { report: Report | null; text: string } {
   const r = one(i, prefix);
   if (typeof r === 'string') return { report: null, text: r };
-  let fresh = r;
-  try { fresh = { ...r, ...describe(i.root, r.species, r.commit) }; } catch { /* the record's own account stands */ }
-  return { report: fresh, text: formatReport(fresh) };
+  const report = fresh(i, r);
+  return { report, text: formatReport(report) };
 }
 
-/** The owner approves one waiting commit. Returns what to tell them. */
+/** The owner approves one waiting witness. Returns what to tell them. */
 export function approvePending(i: Install, prefix: string): Outcome {
   const r = one(i, prefix);
   if (typeof r === 'string') return { status: 1, text: r };
-  if (consent(i.s) === 'off') return { status: 1, text: 'TENERAL_PUBLISH is off in .env: nothing goes out, approved or not. Change that first.' };
-  if (r.what === 'publish' && staleBy(i)(r)) return { status: 1, text: staleText(r) };
+  if (!goesOut(i.s)) return { status: 1, text: 'TENERAL_PUBLISH is off in .env: nothing goes out, approved or not. Change that first.' };
   approve(i.owner, r.commit);
-  const command = r.what === 'witness' ? `bun species/offer.ts witness ${r.pr}` : `bun species/offer.ts publish ${r.branch}`;
-  const line = r.what === 'witness'
-    ? `I approved witness commit ${short(r.commit)} for pull request #${r.pr}. Run ${command} and report the result.`
-    : `I approved offer commit ${short(r.commit)}. Run ${command} and report the result.`;
-  tell(i.owner, line);
-  return {
-    status: 0,
-    text: r.what === 'witness' ? `Approved: ${short(r.commit)}, the head of pull request #${r.pr}, may be run here and a report on it posted. The agent was told to run the witness command.`
-      : `Approved: ${short(r.commit)} (${r.branch}) may be published. The agent was told to run the publish command. If the branch changes, this approval is for nothing.`,
-  };
-}
-
-/**
- * `/approve [commit]` in the talk clients, the owner's one word for both things that wait for it: a
- * commit waiting to go out to the species, when what is named is the start of one; else a mutation
- * that changes something outside the body (immune/approval.ts), the one named or the one last asked for.
- */
-function approveCommand(i: Install, arg: string): string[] {
-  if (/^[0-9a-f]{7,40}$/.test(arg) && pending(i).some((r) => r.commit.startsWith(arg))) return approvePending(i, arg).text.split('\n');
-  const chosen = chooseApproval(i.root, arg, generation(i.root));
-  if ('why' in chosen) {
-    const offers = pending(i).length;
-    return [`Not approved: ${chosen.why}.`, ...(offers === 0 ? [] : [`${offers === 1 ? 'One commit waits' : `${offers} commits wait`} to go out to the species: /offers shows what, and /approve <commit> lets one go.`])];
-  }
-  // The owner's word to the stem, as a file of its own kind in the owner's channel (keeper/owner.ts). The line after it is what tells the agent.
-  leaveApproval(i.owner, chosen.commit);
-  tell(i.owner, approvedLine(chosen.commit));
-  return [`${approvedSummary(chosen)} The stem takes that in when the agent next asks for its mutation, and the agent was told to ask again.`];
+  tell(i.owner, `I approved witness commit ${short(r.commit)} for pull request #${r.pr}. Run bun species/offer.ts witness ${r.pr} and report the result.`);
+  return { status: 0, text: `Approved: ${short(r.commit)}, the head of pull request #${r.pr}, may be run here and a report on it posted. The agent was told to run the witness command.` };
 }
 
 /** How many of the newest sent offers `/publish` names. */
 const SENT_SHOWN = 3;
 
 /**
- * Where publishing stands, for the owner, in the order they would act on it. An offer the agent
+ * Where publishing stands, for the owner: what passed its check and the agent has not sent yet,
+ * what the species moved past, what was sent, and how many did not pass. An offer the agent
  * checked again after changing it leaves its older commits behind in the record: of each branch
  * only the newest is shown, since the older ones can no longer go out.
  */
-export function publishing(i: Install): { waits: Report[]; approved: Report[]; stale: Report[]; sent: Report[]; failed: number } {
+export function publishing(i: Install): { unsent: Report[]; stale: Report[]; sent: Report[]; failed: number } {
   const newest = new Map<string, Report>();
   for (const r of reports(i.root)) if (r.what === 'publish') newest.set(r.branch ?? r.commit, r);
   // A branch whose newest offer was withdrawn is withdrawn: its older commits do not come back in its place.
@@ -912,8 +891,7 @@ export function publishing(i: Install): { waits: Report[]; approved: Report[]; s
   const open = all.filter((r) => !r.published && r.ok);
   const stale = staleBy(i);
   return {
-    waits: open.filter((r) => !stale(r) && waiting(i.owner, r)),
-    approved: open.filter((r) => !stale(r) && approved(i.owner, r.commit)),
+    unsent: open.filter((r) => !stale(r)),
     stale: open.filter(stale),
     sent, failed: all.filter((r) => !r.published && !r.ok).length,
   };
@@ -922,7 +900,7 @@ export function publishing(i: Install): { waits: Report[]; approved: Report[]; s
 /**
  * Whether an offer can no longer go out as it is: the species, as this install knows it, has moved
  * since the check and the offer is not built on where it now stands. `publish` refuses exactly
- * such a commit, so one that is shown as waiting would only be refused after the owner's yes.
+ * such a commit, so one that is shown as about to go out would only be refused when it is sent.
  * Nothing is asked of the network; a species that cannot be read here makes nothing stale.
  */
 function staleBy(i: Install): (r: Report) => boolean {
@@ -937,8 +915,8 @@ function staleBy(i: Install): (r: Report) => boolean {
 }
 
 /**
- * Retire every open offer that has gone stale: it stops waiting, loses any yes it had and is no
- * longer shown to the owner. This is the agent's own housekeeping and asks nothing of the owner:
+ * Retire every open offer that has gone stale: it can no longer go out and is no longer shown to
+ * the owner. This is the agent's own housekeeping and asks nothing of the owner:
  * the body does it (body/main.ts) and tells the agent which, so that it can make again what is
  * still wanted. Returns the newest of each branch that was retired just now.
  */
@@ -946,10 +924,7 @@ export function retireStale(i: Install): Report[] {
   const stale = staleBy(i);
   const gone = reports(i.root).filter((r) => r.what === 'publish' && r.ok && !r.published && !r.withdrawn && stale(r));
   const at = new Date().toISOString();
-  for (const r of gone) {
-    saveReport(i.root, { ...r, withdrawn: { at, why: 'stale' } });
-    useApproval(i.owner, r.commit);
-  }
+  for (const r of gone) saveReport(i.root, { ...r, withdrawn: { at, why: 'stale' } });
   const newest = new Map<string, Report>();
   for (const r of gone) newest.set(r.branch ?? r.commit, r);
   return [...newest.values()];
@@ -962,17 +937,14 @@ export function retiredText(gone: readonly Report[]): string {
       + `${gone.length === 1 ? 'It was' : 'They were'} taken off your owner's list. Nothing was deleted: the ${gone.length === 1 ? 'branch is as it was' : 'branches are as they were'}.`,
     ...gone.map((r) => `- ${r.branch} (${short(r.commit)}): ${r.title}`),
     'For each, look whether the species already has what it changes. If it has, or it no longer matters, there is nothing to do. '
-      + 'If something in it is still wanted and the species lacks it, make a fresh branch at the species\' head with only that, sign it and check it; it then waits for your owner as any offer does. '
+      + 'If something in it is still wanted and the species lacks it, make a fresh branch at the species\' head with only that, sign it, check it and publish it as any offer. '
       + 'This is your own housekeeping: do not ask your owner about it, and tell them nothing of the ones that need nothing.',
   ].join('\n');
 }
 
-const staleText = (r: Report): string => `${short(r.commit)} (${r.branch}) was built on an older species and cannot go out as it is: the species has moved since, and what it changes may already be there. `
-  + 'The agent is told of it and makes it again if it is still wanted; there is nothing for you to do.';
-
 /**
- * The owner takes an offer back: every commit of that branch that was checked and not sent stops
- * waiting, loses any yes it had, and can no longer go out. The agent is told. Nothing is deleted:
+ * The owner takes an offer back: every commit of that branch that was checked and not sent can
+ * no longer go out. The agent is told. Nothing is deleted:
  * the branch and its commits stay, and checking the branch again makes a new offer of it.
  */
 export function withdrawOffer(i: Install, prefix: string): Outcome {
@@ -983,19 +955,16 @@ export function withdrawOffer(i: Install, prefix: string): Outcome {
   const r = found[0]!;
   const at = new Date().toISOString();
   const gone = open.filter((o) => o.commit === r.commit || (r.branch !== undefined && o.branch === r.branch));
-  for (const o of gone) {
-    saveReport(i.root, { ...o, withdrawn: { at } });
-    useApproval(i.owner, o.commit);
-  }
+  for (const o of gone) saveReport(i.root, { ...o, withdrawn: { at } });
   tell(i.owner, `I withdrew the offer ${r.branch} (commit ${short(r.commit)}): it is not to be sent. Its branch is untouched.`);
-  return { status: 0, text: `Withdrawn: ${short(r.commit)} (${r.branch})${gone.length > 1 ? `, with ${gone.length - 1} earlier ${gone.length === 2 ? 'commit' : 'commits'} of that branch` : ''}. It no longer waits and cannot go out; the agent was told. The branch itself is untouched.` };
+  return { status: 0, text: `Withdrawn: ${short(r.commit)} (${r.branch})${gone.length > 1 ? `, with ${gone.length - 1} earlier ${gone.length === 2 ? 'commit' : 'commits'} of that branch` : ''}. It cannot go out; the agent was told. The branch itself is untouched.` };
 }
 
-/** What `/publish` says: how a change reaches the species, what stands where, and the one thing to type next. */
+/** What `/publish` says: how a change reaches the species, what stands where, and how one is taken back. */
 function publishPage(i: Install): string[] {
-  const { waits, approved: ready, sent, failed } = publishing(i);
-  // Each line begins with what to type for it.
-  const row = (r: Report): string => `  /publish ${short(r.commit)}   ${r.branch}: ${r.title}`;
+  const { unsent, sent, failed } = publishing(i);
+  // Each line begins with what to type to take that offer back.
+  const row = (r: Report): string => `  /publish withdraw ${short(r.commit)}   ${r.branch}: ${r.title}`;
   const ahead = (() => {
     try {
       const candidate = join(i.root, '.teneral', 'candidate');
@@ -1006,19 +975,15 @@ function publishPage(i: Install): string[] {
     } catch { return null; }
   })();
   const lines = [
-    'Nothing your agent makes goes out by itself. It goes out as an offer: the agent prepares a branch and checks it, you let that one commit go, and the agent opens a pull request on the species.',
+    'What your agent offers goes out without a word from you: it prepares a branch, the stem checks it, and the agent opens a pull request on the species. Nothing reaches the species until a maintainer has read and merged it.',
     '',
   ];
-  if (consent(i.s) === 'off') lines.push('TENERAL_PUBLISH is off in .env: nothing goes out until you change that.', '');
-  if (waits.length > 0) {
-    lines.push(`${waits.length === 1 ? 'One offer waits' : `${waits.length} offers wait`} for you. Typing its line lets it go out: the agent is told and opens the pull request.`, ...waits.map(row),
-      '  /offers                  shows what each holds, file by file, before you decide', '');
-  }
-  if (ready.length > 0) {
-    lines.push(`${ready.length === 1 ? 'One offer has' : `${ready.length} offers have`} your yes and ${ready.length === 1 ? 'was' : 'were'} never sent. Typing its line tells the agent again to send it.`, ...ready.map(row), '');
-  }
+  if (!goesOut(i.s)) lines.push('TENERAL_PUBLISH is off in .env: nothing goes out until you change that.', '');
   // An offer the species has moved past is the agent's to retire or make again (retireStale): nothing here asks the owner about it.
-  if (waits.length + ready.length === 0) lines.push('Nothing waits for you, and nothing you approved is unsent.', '');
+  if (unsent.length > 0) {
+    lines.push(`${unsent.length === 1 ? 'One offer passed its check and was' : `${unsent.length} offers passed their checks and were`} not sent yet. The agent sends ${unsent.length === 1 ? 'it' : 'them'}; typing ${unsent.length === 1 ? 'its' : 'a'} line takes that offer back first.`, ...unsent.map(row),
+      '  /offers                           shows what each holds, file by file', '');
+  } else lines.push('Nothing is checked and unsent.', '');
   if (sent.length > 0) lines.push(`Sent${sent.length > SENT_SHOWN ? ` (the last ${SENT_SHOWN} of ${sent.length})` : ''}:`, ...sent.slice(-SENT_SHOWN).map((r) => `  ${r.title}  ${r.published!.url}`), '');
   if (ahead !== null && ahead.count > 0) {
     lines.push(`The agent's lineage holds ${ahead.count} ${ahead.count === 1 ? 'commit' : 'commits'} that ${ahead.name} does not have. That is its own life and need not go anywhere. `
@@ -1065,8 +1030,9 @@ export function speciesUpdate(i: Install): SpeciesUpdate | null {
 
 /**
  * `/update`: what the species brings that the agent has not taken. `/update take`: the owner's
- * word to take it. The agent merges it into its lineage, tests it and asks to mutate, as it does
- * for a change of its own; whatever of it lies outside the body still waits for `/approve`.
+ * word to take it now. The agent merges it into its lineage, tests it and asks to mutate, as it
+ * does for a change of its own; what the merge brings outside the body is the species' own, which
+ * is what the gate asks of it (immune/species-rule.ts).
  */
 function updateCommand(i: Install, arg: string): string[] {
   if (arg !== '' && arg !== 'take') return ['/update shows what the species brings; /update take has the agent take it.'];
@@ -1074,9 +1040,8 @@ function updateCommand(i: Install, arg: string): string[] {
   if (u === null) return ['What the species has cannot be told here: there is no lineage yet, or nothing says which ref is the species (TENERAL_UPSTREAM in .env).'];
   if (u.ahead === 0) return [`Nothing new: the agent's lineage holds all of ${u.name}, which stands at ${short(u.head)} as this install last heard.`];
   if (arg === 'take') {
-    tell(i.owner, `Take the species update: merge ${u.name} at ${short(u.head)} into your lineage. Where it meets your own changes keep both if you can, and tell me what you gave up if you cannot. Run the tests, then ask to mutate. `
-      + 'What it changes outside your body the stem will ask me to approve, as always.');
-    return [`The agent was told to take ${u.name} at ${short(u.head)} (${u.ahead} ${u.ahead === 1 ? 'commit' : 'commits'}). It merges and tests it, then asks to mutate; what lies outside its body will wait for your /approve.`];
+    tell(i.owner, `Take the species update: merge ${u.name} at ${short(u.head)} into your lineage. Where it meets your own changes in your body keep both if you can, and tell me what you gave up if you cannot; outside your body take the species\' files as they are. Run the tests, then ask to mutate.`);
+    return [`The agent was told to take ${u.name} at ${short(u.head)} (${u.ahead} ${u.ahead === 1 ? 'commit' : 'commits'}). It merges and tests it, then asks to mutate; nothing more is needed from you.`];
   }
   return [
     `The species (${u.name}) has ${u.ahead} ${u.ahead === 1 ? 'commit' : 'commits'} your agent has not taken. It stands at ${short(u.head)}, as this install last heard.`,
@@ -1086,46 +1051,37 @@ function updateCommand(i: Install, arg: string): string[] {
     '',
     '  /update take   has the agent merge it into its lineage, test it and ask to mutate',
     '',
-    'Nothing is taken by itself. A mutation that brings it changes the stem as well as the body, so it will wait for your /approve like any other.',
+    'The agent takes it in its own time, and needs no word from you: a mutation that brings it holds outside the body what the species holds, and passes the same checks as any other.',
   ];
 }
 
-/** `/publish <commit>`: let a waiting offer go out, or tell the agent again about one that has the owner's yes and was not sent. */
-function publishCommand(i: Install, arg: string): string[] {
-  if (arg === '') return publishPage(i);
-  if (!/^[0-9a-f]{7,40}$/.test(arg)) return ['/publish, or /publish <commit>: the first seven or more characters of an offer, as /publish lists them.'];
-  const { waits, approved: ready, stale } = publishing(i);
-  const old = stale.filter((r) => r.commit.startsWith(arg));
-  if (old.length === 1) return [staleText(old[0]!)];
-  if (waits.some((r) => r.commit.startsWith(arg))) return approvePending(i, arg).text.split('\n');
-  const again = ready.filter((r) => r.commit.startsWith(arg));
-  if (again.length === 1) {
-    const r = again[0]!;
-    tell(i.owner, `I approved offer commit ${short(r.commit)} earlier and it has not been sent. Run bun species/offer.ts publish ${r.branch} and report the result.`);
-    return [`${short(r.commit)} (${r.branch}) already has your yes. The agent was told again to send it, and will say what came of it.`];
+/** What `/offers` says: what was checked and not sent, each with what it holds; what was sent; and the witnesses that wait for the owner. */
+function offersPage(i: Install): string[] {
+  const { unsent, sent } = publishing(i);
+  const witnesses = pending(i);
+  if (unsent.length + sent.length + witnesses.length === 0) return ['Nothing was checked or sent yet.'];
+  const lines: string[] = [];
+  for (const r of unsent) lines.push(...formatReport(fresh(i, r)).split('\n'), '');
+  if (unsent.length > 0) lines.push(`Checked and not sent yet: the agent sends ${unsent.length === 1 ? 'it' : 'them'} itself. /publish withdraw <commit> takes one back first.`, '');
+  if (sent.length > 0) lines.push(`Sent${sent.length > SENT_SHOWN ? ` (the last ${SENT_SHOWN} of ${sent.length})` : ''}:`, ...sent.slice(-SENT_SHOWN).map((r) => `  ${short(r.commit)}  ${r.title}  ${r.published!.url}`), '');
+  for (const r of witnesses) {
+    lines.push(...formatReport(fresh(i, r)).split('\n'), '',
+      `That is somebody else's pull request, which your agent asks to witness. Witnessing runs its commit here, so it waits for you: ./one offer approve ${short(r.commit)}, at a terminal, lets it run.`, '');
   }
-  // A witness runs a stranger's code here: that yes is given with /approve, where what it is stands in front of the owner.
-  if (pending(i).some((r) => r.what === 'witness' && r.commit.startsWith(arg))) return [`${arg} is a witness of someone else's pull request, not an offer of your agent's. /offers shows it; /approve ${arg} lets it run.`];
-  return [`No offer that starts with ${arg} waits for you or is unsent. /publish lists what does.`];
+  return lines.slice(0, -1);
 }
 
-/** `/offers`, `/publish [commit]`, `/publish withdraw <commit>`, `/update [take]` and `/approve [commit]` in the talk clients: the lines to show, or null for a line that is none of them. */
+/** `/offers`, `/publish`, `/publish withdraw <commit>` and `/update [take]` in the talk clients: the lines to show, or null for a line that is none of them. */
 export function ownerCommand(root: string, line: string): string[] | null {
   const [name = '', arg = '', ...more] = line.trim().split(/\s+/);
-  if (name !== '/offers' && name !== '/approve' && name !== '/publish' && name !== '/update') return null;
+  if (name !== '/offers' && name !== '/publish' && name !== '/update') return null;
   try {
     const i = install(root);
     if (name === '/update') return more.length > 0 ? ['/update, or /update take.'] : updateCommand(i, arg);
     // `/publish withdraw <commit>`: the owner takes an offer back.
     if (name === '/publish' && arg === 'withdraw') return more.length !== 1 ? ['/publish withdraw <commit>: the first seven or more characters of an offer, as /publish lists it.'] : withdrawOffer(i, more[0]!).text.split('\n');
-    if (name === '/publish') return more.length > 0 ? ['/publish, or /publish <commit>.'] : publishCommand(i, arg);
-    if (name === '/offers') {
-      const all = pending(i);
-      if (all.length === 0) return ['Nothing is waiting for your approval.'];
-      return [...all.flatMap((r) => [...showPending(i, r.commit).text.split('\n'), '']), `/publish <commit> lets one of them go out (TENERAL_PUBLISH is ${consent(i.s)}); /publish alone shows where everything stands.`];
-    }
-    if (more.length > 0) return ['/approve, or /approve <commit>: the first seven or more characters of one commit.'];
-    return approveCommand(i, arg);
+    if (name === '/publish') return arg !== '' ? ['/publish shows where every offer stands; /publish withdraw <commit> takes one back.'] : publishPage(i);
+    return arg !== '' ? ['/offers shows what was checked and sent.'] : offersPage(i);
   } catch (err) {
     return [`That could not be done: ${reasonOf(err)}`];
   }
@@ -1137,18 +1093,19 @@ const USAGE = `usage: bun species/offer.ts <command>     (your owner: ./one offe
 
   check <branch>            look at a branch as an offer to the species: what it would publish, and whether it may
   sign <branch>             sign the branch's own commits with this individual's key
-  publish <branch>          push the checked commit, approved by the owner, and open a pull request
+  publish <branch>          push the checked commit and open a pull request
   witness <pr> [--also <command>]
-                            run the same checks on an open pull request and post what was seen
-  list                      what was checked here, and what waits for the owner
-  withdraw <commit>         take an offer back: it no longer waits and cannot go out
+                            run the same checks on an open pull request and post what was seen,
+                            once the owner has approved its commit
+  list                      what was checked here, and what became of it
+  withdraw <commit>         take an offer back: it cannot go out
   key                       print this individual's public signing key, making it first if there is none
   gates [<commit>]          the gates of a mutation on a commit as a fresh seed, and nothing else (default: HEAD)
 
 for the owner, at a terminal:
-  approve <commit>          let exactly this commit go out
+  approve <commit>          let exactly this commit of somebody else's pull request be run here, for a witness
 
-TENERAL_PUBLISH in .env: ask (the default: the owner approves each commit), auto, or off.`;
+TENERAL_PUBLISH in .env: off, and nothing goes out from this install. Unset, a checked offer is published without asking.`;
 
 /** The command line. Returns the exit status: 0 done, 1 refused or failed, 2 not understood, 3 waiting for the owner. */
 export async function main(
@@ -1192,7 +1149,7 @@ export async function main(
         if (all.length === 0) out('Nothing has been checked here yet.');
         const stale = staleBy(i);
         for (const r of all) {
-          const state = r.published ? `sent: ${r.published.url}` : r.withdrawn ? (r.withdrawn.why === 'stale' ? 'retired: the species moved past it' : 'withdrawn') : r.what === 'publish' && r.ok && stale(r) ? 'stale: built on an older species' : waiting(i.owner, r) ? 'waiting for the owner' : approved(i.owner, r.commit) ? 'approved, not sent yet' : 'did not pass';
+          const state = r.published ? `sent: ${r.published.url}` : r.withdrawn ? (r.withdrawn.why === 'stale' ? 'retired: the species moved past it' : 'withdrawn') : r.what === 'publish' && r.ok && stale(r) ? 'stale: built on an older species' : waiting(i.owner, r) ? 'waiting for the owner' : r.what === 'witness' ? (approved(i.owner, r.commit) ? 'approved, not run yet' : 'did not pass') : r.ok ? 'checked, not sent yet' : 'did not pass';
           out(`${short(r.commit)}  ${r.what === 'witness' ? `witness of #${r.pr}` : `offer ${r.branch}`}  ${state}  ${r.title}`);
         }
         return 0;
@@ -1212,7 +1169,7 @@ export async function main(
       case 'approve': {
         if (rest.length !== 1) break;
         if (!tty) {
-          err('An approval is the owner\'s, given at a terminal: ./one offer approve <commit>, or /approve <commit> in ./one talk. This is not a terminal, and nothing was approved.');
+          err('An approval is the owner\'s, given at a terminal: ./one offer approve <commit>. This is not a terminal, and nothing was approved.');
           return 1;
         }
         const shown = showPending(i, rest[0]!);
@@ -1220,7 +1177,7 @@ export async function main(
         if (shown.report === null) return 1;
         const { terminalIo } = await import('../keeper/setup');
         const io = terminalIo();
-        out(`\nThis goes to a public place and cannot be taken back. The stem's check is above; what the agent told you about it is not part of it.`);
+        out(`\nThis runs somebody else's commit here, with what the agent's shell can reach, and posts the result in public. What was read of it is above; what the agent told you about it is not part of it.`);
         const answer = (await io.ask(`Type ${short(shown.report.commit).slice(0, 7)} to approve, anything else to leave it: `))?.trim() ?? '';
         if (answer.length < 7 || !shown.report.commit.startsWith(answer)) {
           err('Left as it was: nothing was approved.');
