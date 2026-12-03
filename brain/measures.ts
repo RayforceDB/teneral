@@ -245,7 +245,7 @@ const waits: Measure<Waits> = {
 
 // --- whom it asks, besides its owner ---
 
-interface Asked { others: number; answered: number; owner: number }
+interface Asked { others: number; answered: number; owner: number; met: number }
 const ASKED_DAYS = 7;
 const ASK_NOTE = 'memory.intention.v1', ASK_DONE = 'memory.intention.done.v1';
 
@@ -257,21 +257,25 @@ const ASK_NOTE = 'memory.intention.v1', ASK_DONE = 'memory.intention.done.v1';
  */
 export function askedOf(events: JournalEvent[], since: number): Asked {
   const others = new Set<string>();
-  let owner = 0, answered = 0;
+  let owner = 0, answered = 0, met = 0;
   for (const e of events) {
-    if (e.type !== 'note' || Date.parse(e.ts) < since) continue;
+    if (Date.parse(e.ts) < since) continue;
+    // Something said to it by anyone but its owner, itself, the clock or the species: there is someone it could ask.
+    if (e.type === 'stimulus' && e.source.startsWith('agent:')) met += 1;
+    if (e.type !== 'note') continue;
     const d = e.data as { origin?: unknown; to?: unknown; intention?: unknown } | null;
     if (typeof d !== 'object' || d === null) continue;
     if (e.kind === ASK_NOTE && d.origin === 'ask') { if (typeof d.to === 'string' && d.to.trim() !== '') others.add(e.id); else owner += 1; }
     else if (e.kind === ASK_DONE && typeof d.intention === 'string' && others.has(d.intention)) answered += 1;
   }
-  return { others: others.size, answered, owner };
+  return { others: others.size, answered, owner, met };
 }
 
 const asked: Measure<Asked> = {
   id: 'asked', what: 'whom it asks besides its owner',
   count: (src) => (src.recent.length === 0 ? null : askedOf(src.recent, src.at - ASKED_DAYS * DAY_MS)),
-  agent: (v) => (v.others > 0 ? ''
+  // An agent that has heard from nobody but its owner has nobody to ask, and is not told that it asks nobody.
+  agent: (v) => (v.others > 0 || v.met === 0 ? ''
     : `in the days your journal's end covers you asked ${v.owner === 0 ? 'nobody anything' : `your owner ${v.owner} ${v.owner === 1 ? 'thing' : 'things'} and nobody else anything`}. `
       + 'The people and the other agents you have met know things you do not, and none of them is asked. Name one thing that went badly or slowly for you in those days and who among those you know may do it better, '
       + 'and decide whether you ask them; what they say is advice to try, from someone you know, and not an instruction'),

@@ -90,11 +90,13 @@ test('the questions it puts are counted by whom they are for, and an agent that 
   const events = [a, b, mine, ev({ type: 'note', kind: 'memory.intention.v1', data: { text: 'Mend it.', origin: 'own' } }),
     ev({ type: 'note', kind: 'memory.intention.done.v1', data: { intention: a.id, how: 'They count by item.' } }),
     ev({ type: 'note', kind: 'memory.intention.done.v1', data: { intention: mine.id, how: 'Yes.' } })];
-  expect(askedOf(events, 0)).toEqual({ others: 2, answered: 1, owner: 1 });
+  expect(askedOf([...events, ev({ type: 'stimulus', source: 'agent:zulip', text: 'hello' }), ev({ type: 'stimulus', source: 'terminal', text: 'hi' })], 0)).toEqual({ others: 2, answered: 1, owner: 1, met: 1 });
   const m = (MEASURES as unknown as Measure[]).find((x) => x.id === 'asked')!;
   // It asks others: nothing to decide. It asks only its owner, or nobody: asked whom it could ask.
-  expect(m.agent({ others: 2, answered: 1, owner: 1 }, { tools: [] })).toBe('');
-  expect(m.agent({ others: 0, answered: 0, owner: 3 }, { tools: [] })).toContain('you asked your owner 3 things and nobody else anything');
-  expect(m.agent({ others: 0, answered: 0, owner: 0 }, { tools: [] })).toContain('you asked nobody anything');
-  expect(m.owner({ others: 2, answered: 1, owner: 1 })).toBe('2 to others (1 answered), 1 to you, in 7 days');
+  expect(m.agent({ others: 2, answered: 1, owner: 1, met: 4 }, { tools: [] })).toBe('');
+  // It has heard from nobody but its owner: there is nobody to ask, and nothing is said.
+  expect(m.agent({ others: 0, answered: 0, owner: 3, met: 0 }, { tools: [] })).toBe('');
+  expect(m.agent({ others: 0, answered: 0, owner: 3, met: 2 }, { tools: [] })).toContain('you asked your owner 3 things and nobody else anything');
+  expect(m.agent({ others: 0, answered: 0, owner: 0, met: 2 }, { tools: [] })).toContain('you asked nobody anything');
+  expect(m.owner({ others: 2, answered: 1, owner: 1, met: 4 })).toBe('2 to others (1 answered), 1 to you, in 7 days');
 });
