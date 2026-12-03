@@ -116,8 +116,10 @@ export interface Limits {
   tokens: number;
 }
 
-export const LIMITS: Limits = { max: 3, steps: 30, ms: 15 * 60_000, tokens: 2_000_000 };
-/** How long one turn of a worker of another kind may last: it works by itself for longer than a subagent's quarter of an hour. */
+// A change with its tests rarely fits thirty steps and a quarter of an hour: workers given real work ran out and
+// came back with half of it, and the agent learned to do such work itself. So the room is that of a piece of work.
+export const LIMITS: Limits = { max: 3, steps: 80, ms: 40 * 60_000, tokens: 2_000_000 };
+/** How long one turn of a worker of another kind may last: it works by itself for longer than a subagent's forty minutes. */
 export const AGENT_MS = 60 * 60_000;
 /** How many workers of other kinds may rest at a time: each keeps a copy of a repository. */
 export const RESTING_MAX = 8;
@@ -677,8 +679,14 @@ export class Subagents {
         try { said = lastWords(journal); } catch { /* no journal left */ }
         // What it left running in the background has nobody to report to any more.
         try { if (existsSync(journal)) stopCurrentJobs(journal, s.gen); } catch { /* nothing it left running is known */ }
+        // What it had changed comes back as its branch before its copy is removed: a worker cut off by a new
+        // generation had its work thrown away with the copy, and an agent that mutates several times a day lost
+        // every worker it had running each time, with nothing to go on from.
+        let back: ReturnType<typeof bringBack> = null;
+        try { if (!s.reader && s.base !== undefined && existsSync(join(s.dir, 'work', '.git'))) back = bringBack(this.whereOf(s), join(s.dir, 'work'), branchOf(s.name), s.base); } catch { /* nothing came back */ }
         try { rmSync(join(s.dir, 'work'), { recursive: true, force: true }); } catch { /* stays */ }
-        this.note({ ...s, state: 'ended', outcome: 'cut_off', report: (said === '' ? '(it had said nothing yet)' : said).slice(0, REPORT_CHARS) });
+        const words = (said === '' ? '(it had said nothing yet)' : said).slice(0, REPORT_CHARS);
+        this.note({ ...s, state: 'ended', outcome: 'cut_off', report: back === null ? words : `${words}\nIt was cut off before it had finished. What it had changed by then is on its branch: look at it before you start the work again.`.slice(0, REPORT_CHARS + 200), ...(back ?? {}) });
         closed.push(s.name);
         continue;
       }
@@ -778,7 +786,9 @@ export function subagentTool(all: Subagents): Tool {
         'list: all of them. peek: the last steps of one. message: a line to one that runs or waits. stop: ends one; what it changed still comes back.',
         'who: a worker of another kind than your own, when you have one (list names them): a coding agent somebody else makes, on a plan of its own, for long work in a repository by itself or a second opinion from a model that did not follow your reasoning. It works in a copy of where (your workspace when not given) at a tier: light for mechanical work, standard, heavy where a mistake is dear. When it has answered it rests: message is its next turn (with tier to change it), from starts another where its branch stands, and close ends it, saying whether you took what it did.',
         'A few run at a time; one started beyond that waits for a place and starts by itself.',
-        'Use one for work that goes on without you (a long search, an independent fix, a second opinion), several for parts that do not depend on each other. Not for what a few calls of your own would do.',
+        'Start several whenever the work in front of you has parts that do not depend on each other (four branches to move and check, a list of separate fixes, the same question over several files): they run side by side while you go on, and that is the good way, not the costly one.',
+        'Start one, without telling it what you concluded, whenever a judgement of your own would otherwise stand unchecked: a review of a change before you offer it, a second reading of a measurement before you report it, a piece of research whose answer you do not know. A worker that did not follow your reasoning sees what you no longer can.',
+        'Not for what a few calls of your own would do.',
       ].join('\n'),
       parameters: {
         type: 'object',

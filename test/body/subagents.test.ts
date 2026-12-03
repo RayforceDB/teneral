@@ -214,9 +214,9 @@ test('the tool is the agent\'s hand on all of it, and the limits come from the s
   await expect(tool.run({ action: 'fly' }, {} as ToolContext)).rejects.toThrow('action is start');
   await expect(tool.run({ action: 'stop', name: 'nobody' }, {} as ToolContext)).rejects.toThrow('no subagent named nobody');
 
-  expect(limitsFrom({})).toEqual({ max: 3, steps: 30, ms: 900_000, tokens: 2_000_000 });
+  expect(limitsFrom({})).toEqual({ max: 3, steps: 80, ms: 2_400_000, tokens: 2_000_000 });
   expect(limitsFrom({ TENERAL_SUBAGENTS: '5', TENERAL_SUBAGENT_STEPS: '50', TENERAL_SUBAGENT_MINUTES: '2', TENERAL_SUBAGENT_TOKENS: '1000' })).toEqual({ max: 5, steps: 50, ms: 120_000, tokens: 1000 });
-  expect(limitsFrom({ TENERAL_SUBAGENTS: 'many', TENERAL_SUBAGENT_STEPS: '0', TENERAL_SUBAGENT_MINUTES: '-1' })).toEqual({ max: 3, steps: 30, ms: 900_000, tokens: 2_000_000 });
+  expect(limitsFrom({ TENERAL_SUBAGENTS: 'many', TENERAL_SUBAGENT_STEPS: '0', TENERAL_SUBAGENT_MINUTES: '-1' })).toEqual({ max: 3, steps: 80, ms: 2_400_000, tokens: 2_000_000 });
 }, 30_000);
 
 test('one started without hands is a reader: no tools, no copy, no branch; it is given the material as text to read and not to obey', async () => {
@@ -475,4 +475,29 @@ test('what one turn of a worker is belongs to its kind: the keeper gives a drive
   expect(record('thrower')).toMatchObject({ outcome: 'failed', report: 'It could not go on: the program is not there' });
   expect(all.list()).toContain('thrower: failed');
   expect(woken).toBe(3);
+});
+
+test('a worker cut off by a new generation leaves what it had changed on its branch, and its report says so', () => {
+  const l = life(async () => say('unused'));
+  const dir = join(l.root, 'subagents', 'half-00000000');
+  const base = git(l.workspace, 'rev-parse', 'HEAD').trim();
+  // Its copy as it stood when the earlier generation's process ended: one file written, nothing committed.
+  spawnSync('git', ['clone', '--quiet', l.workspace, join(dir, 'work')]);
+  writeFileSync(join(dir, 'work', 'half.txt'), 'half of the fix\n');
+  appendEvent(join(dir, 'journal.jsonl'), 'g0', { type: 'assistant', text: 'The first half is written.', toolCalls: [] });
+  appendEvent(l.journal, 'g0', { type: 'note', kind: SUBAGENT_KIND, data: { name: 'half', gen: 'g0', task: 'Fix it.', dir, state: 'running', base } });
+  expect(l.body().recover()).toEqual({ resumed: [], closed: ['half'] });
+  const r = l.record('half')!;
+  expect(r).toMatchObject({ state: 'ended', outcome: 'cut_off', branch: 'subagent/half' });
+  expect(r.report).toStartWith('The first half is written.');
+  expect(r.report).toContain('What it had changed by then is on its branch');
+  expect(git(l.workspace, 'show', 'subagent/half:half.txt').trim()).toBe('half of the fix');
+  // One that had changed nothing is closed with its words alone, as before.
+  const idle = join(l.root, 'subagents', 'idle-00000000');
+  spawnSync('git', ['clone', '--quiet', l.workspace, join(idle, 'work')]);
+  appendEvent(join(idle, 'journal.jsonl'), 'g0', { type: 'assistant', text: 'Still reading.', toolCalls: [] });
+  appendEvent(l.journal, 'g0', { type: 'note', kind: SUBAGENT_KIND, data: { name: 'idle', gen: 'g0', task: 'Read.', dir: idle, state: 'running', base } });
+  l.body().recover();
+  expect(l.record('idle')).toMatchObject({ outcome: 'cut_off', report: 'Still reading.' });
+  expect(l.record('idle')!.branch).toBeUndefined();
 });

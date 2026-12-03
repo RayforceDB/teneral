@@ -1,5 +1,5 @@
 import { requestBudget } from './budget';
-import { WORKING_DAYS, WORKING_KIND, countedOf, workingText, type Counted } from './working';
+import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, WORKING_KIND, countedOf, workersOf, workingText, type Counted } from './working';
 import { appendEvent, type EventBody, type JournalEvent, type Usage } from './journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
 import { DECISION_KIND, formationAnswer, formationQuestion, type Evidence } from './formation';
@@ -335,7 +335,8 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   let tally: Counted | null = null;
   if (asked !== undefined) {
     try {
-      const w = { calls: asked.called(at - WORKING_DAYS * DAY_MS), tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held };
+      const w = { calls: asked.called(at - WORKING_DAYS * DAY_MS), tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held,
+        workers: workersOf(asked.notes([WORKER_NOTE]), at - WORKERS_DAYS * DAY_MS, asked.called(at - WORKERS_DAYS * DAY_MS).reduce((sum, c) => sum + c.n, 0)) };
       working = workingText(w);
       tally = countedOf(w);
     } catch (err) {

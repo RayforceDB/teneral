@@ -324,7 +324,7 @@ test('what is in every request whatever is said is watched: no one tool says too
   expect(TOOLS.filter((tool) => JSON.stringify(tool.spec).length > TOOL_MAX).map((tool) => tool.spec.name)).toEqual([]);
   // And the whole is not more than a twentieth over what it was when last looked at. When this fails, look at what was
   // added and whether it is needed in every request; then set down the size as it is now, and say in the commit what grew.
-  const SEEN = { prompt: 72_800, tools: 27_700 };
+  const SEEN = { prompt: 77_000, tools: 27_700 };
   const SLACK = 1.05;
   expect(prompt.length).toBeLessThanOrEqual(Math.floor(SEEN.prompt * SLACK));
   expect(JSON.stringify(TOOLS.map((tool) => tool.spec)).length).toBeLessThanOrEqual(Math.floor(SEEN.tools * SLACK));

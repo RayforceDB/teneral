@@ -429,8 +429,8 @@ Settings, in `.env`:
 | `TENERAL_RAYBOARD_AMBIENT` | `0`: talk in a Rayboard channel that does not mention the agent never wakes it. Unset: as on Zulip, it is woken once such talk has paused. |
 | `TENERAL_BACKGROUND` | `serial`: a memory being formed is cancelled when something arrives, and formed again later. Unset: it goes on beside the turn that answers, and is journaled when that turn is over. Set it for a provider that refuses two requests at once. |
 | `TENERAL_SUBAGENTS` | How many subagents the agent may have running at a time. Unset: 3. See [Subagents](#subagents). |
-| `TENERAL_SUBAGENT_STEPS` | Steps one subagent may take: a request to the model and the calls it asked for. Unset: 30. At the limit it is asked once more, with no tools, for what it has. |
-| `TENERAL_SUBAGENT_MINUTES` | How long one subagent may run. Unset: 15. |
+| `TENERAL_SUBAGENT_STEPS` | Steps one subagent may take: a request to the model and the calls it asked for. Unset: 80. At the limit it is asked once more, with no tools, for what it has. |
+| `TENERAL_SUBAGENT_MINUTES` | How long one subagent may run. Unset: 40. |
 | `TENERAL_SUBAGENT_TOKENS` | Tokens one subagent may be charged, in and out together. Unset: 2000000. |
 | `TENERAL_AGENT_MINUTES` | How long one turn of a worker of another kind (Codex, Claude Code, Kimi Code; see [Subagents](#subagents)) may last. Unset: 60. |
 | `TENERAL_SUBAGENT_MODEL` | A model for subagents other than the agent's own, at the same provider. Unset: the agent's model. |

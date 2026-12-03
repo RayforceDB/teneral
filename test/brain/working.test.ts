@@ -8,7 +8,7 @@ import { known } from '../../brain/known';
 import type { Lesson } from '../../brain/lessons';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
 import { openStore } from '../../brain/store';
-import { WORKING_DAYS, WORKING_KIND, countedOf, workingBadge, workingText } from '../../brain/working';
+import { WORKING_DAYS, WORKING_KIND, aloneText, countedOf, workersOf, workingBadge, workingText } from '../../brain/working';
 import { library, ray } from './rayforce';
 
 const DAY = 86_400_000;
@@ -90,3 +90,30 @@ test('the look ahead turns to the agent itself once a day and outward once a wee
   expect(both).toContain('names where an idea came from as its reason');
 });
 
+
+test('an agent that did nearly all of its work alone is told so and asked for two decisions; one that gave work away is not', () => {
+  const tools = ['bash', 'subagent'];
+  const at = Date.parse('2026-12-03T12:00:00Z');
+  const note = (name: string, ts: string, more: object = {}) => ({ id: name + ts, v: 1 as const, seq: 0, gen: 'g', ts, type: 'note' as const, kind: 'body.subagent.v1', data: { name, state: 'running', ...more } });
+  const notes = [
+    note('old', '2026-11-01T00:00:00Z'),
+    note('a', '2026-12-02T10:00:00Z'), note('a', '2026-12-02T11:00:00Z'),
+    note('r', '2026-12-02T12:00:00Z', { reader: true }), note('c', '2026-12-03T09:00:00Z', { who: 'codex' }),
+    { ...note('e', '2026-12-03T09:00:00Z'), data: { name: 'e', state: 'ended' } },
+  ];
+  // Each is counted once by its name, and only within the days looked back over.
+  const k = workersOf(notes as never, at - 7 * 86_400_000, 1500);
+  expect(k).toEqual({ calls: 1500, started: 3, readers: 1, other: 1 });
+  const said = aloneText({ calls: [], tools, lessons: [], workers: k });
+  expect(said).toStartWith('in the last 7 days you made 1500 tool calls yourself and started 3 workers (1 only to read, 1 of another kind). ');
+  expect(said).toContain('did not depend on each other');
+  expect(said).toContain('stood on your word alone');
+  expect(aloneText({ calls: [], tools, lessons: [], workers: { ...k, started: 0 } })).toContain('started no worker');
+  // Enough given away, too little done to judge by, or no tool for workers: nothing is said.
+  expect(aloneText({ calls: [], tools, lessons: [], workers: { ...k, started: 5 } })).toBe('');
+  expect(aloneText({ calls: [], tools, lessons: [], workers: { ...k, calls: 200 } })).toBe('');
+  expect(aloneText({ calls: [], tools: ['bash'], lessons: [], workers: k })).toBe('');
+  // It follows what is said of tools and lessons, and is in the note the count leaves.
+  expect(workingText({ calls: [{ name: 'bash', n: 12 }], tools: ['bash', 'subagent', 'lesson'], lessons: [], workers: k })).toStartWith('you hold no lesson. In the last 7 days you made 1500');
+  expect(countedOf({ calls: [{ name: 'bash', n: 12 }], tools, lessons: [], workers: k }).workers).toEqual(k);
+});

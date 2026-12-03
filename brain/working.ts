@@ -26,6 +26,39 @@ export interface Working {
   tools: string[];
   /** The lessons that stand. */
   lessons: Lesson[];
+  /** How much it did itself and how much it gave to workers, in the days of `WORKERS_DAYS`: counted where the journal's notes of workers could be asked. */
+  workers?: Workers;
+}
+
+/** The days looked back over for what was given to workers: a week, since how an agent divides its work changes faster than which tools it holds. */
+export const WORKERS_DAYS = 7;
+/** Fewer calls of its own than this in those days say nothing of how it divides its work. */
+const OWN_MIN = 300;
+/** Calls of its own for each worker started beyond which the agent is asked what it did alone. */
+const CALLS_A_WORKER = 300;
+/** The kind of the notes of workers (body/subagents.ts): the same word, kept here so that what thinks does not read what acts. */
+export const WORKER_NOTE = 'body.subagent.v1';
+
+export interface Workers {
+  /** Tool calls the agent made itself. */
+  calls: number;
+  /** Workers it started: all of them, those that only read, and those of another kind than its own. */
+  started: number;
+  readers: number;
+  other: number;
+}
+
+/** The workers started since a time, from the notes of them: each is counted once, by its name, however often it was started again. */
+export function workersOf(notes: JournalEvent[], since: number, calls: number): Workers {
+  const seen = new Map<string, { reader: boolean; other: boolean }>();
+  for (const e of notes) {
+    if (e.type !== 'note' || e.kind !== WORKER_NOTE || Date.parse(e.ts) < since) continue;
+    const d = e.data as { name?: unknown; state?: unknown; reader?: unknown; who?: unknown } | null;
+    if (typeof d !== 'object' || d === null || typeof d.name !== 'string' || d.state !== 'running') continue;
+    seen.set(d.name, { reader: d.reader === true, other: typeof d.who === 'string' });
+  }
+  const all = [...seen.values()];
+  return { calls, started: all.length, readers: all.filter((w) => w.reader).length, other: all.filter((w) => w.other).length };
 }
 
 /**
@@ -34,7 +67,7 @@ export interface Working {
  * for them. It is what the owner's status line reads: the keeper has no list of the agent's tools.
  */
 export const WORKING_KIND = 'working.counted.v1';
-export interface Counted { days: number; total: number; never?: string[]; kept?: number; waiting?: number }
+export interface Counted { days: number; total: number; never?: string[]; kept?: number; waiting?: number; workers?: Workers }
 
 export function countedOf(w: Working): Counted {
   const total = w.calls.reduce((sum, c) => sum + c.n, 0);
@@ -44,6 +77,7 @@ export function countedOf(w: Working): Counted {
     days: WORKING_DAYS, total,
     ...(total >= CALLS_MIN ? { never: w.tools.filter((name) => !called.has(name)).sort() } : {}),
     ...(w.tools.includes('lesson') ? { kept, waiting: w.lessons.length - kept } : {}),
+    ...(w.workers === undefined ? {} : { workers: w.workers }),
   };
 }
 
@@ -75,5 +109,23 @@ export function workingText(w: Working): string {
   const kept = w.lessons.filter((l) => l.accepted !== undefined).length;
   const waiting = w.lessons.length - kept;
   if (w.tools.includes('lesson')) parts.push(w.lessons.length === 0 ? 'you hold no lesson' : `of your lessons ${kept} ${kept === 1 ? 'is' : 'are'} kept and ${waiting} ${waiting === 1 ? 'waits' : 'wait'} to be`);
-  return parts.join('; ');
+  const said = parts.join('; ');
+  const alone = aloneText(w);
+  return alone === '' ? said : said === '' ? alone : `${said}. ${alone[0]!.toUpperCase()}${alone.slice(1)}`;
+}
+
+/**
+ * What the agent did itself against what it gave to workers, with a decision asked where it did
+ * nearly all of it alone; empty where it has no tool for workers, did too little to judge by, or
+ * gave enough away. A count alone is passed over: an agent shown for weeks that it never called a
+ * tool did nothing about it, so what is asked for here is two decisions, each to be recorded.
+ */
+export function aloneText(w: Working): string {
+  const k = w.workers;
+  if (k === undefined || !w.tools.includes('subagent') || k.calls < OWN_MIN || k.started * CALLS_A_WORKER >= k.calls) return '';
+  const kinds = [k.readers > 0 ? `${k.readers} only to read` : '', k.other > 0 ? `${k.other} of another kind` : ''].filter((part) => part !== '').join(', ');
+  return `in the last ${WORKERS_DAYS} days you made ${k.calls} tool calls yourself and started ${k.started === 0 ? 'no worker' : `${k.started} ${k.started === 1 ? 'worker' : 'workers'}${kinds === '' ? '' : ` (${kinds})`}`}. `
+    + 'Look back over those days for two things. Parts you did one after another that did not depend on each other: they could have gone side by side. '
+    + 'And judgements that stood on your word alone: a change offered that nobody else reviewed, a measurement reported or a setting recommended that nobody else read, a question researched by the one who already had an answer in mind. '
+    + 'For each of the two, name the last case and decide what a worker takes next time; record the decision as a lesson or a commitment, or say why working alone was right there';
 }
