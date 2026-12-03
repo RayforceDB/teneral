@@ -50,7 +50,7 @@ import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type ToolContext } from './tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
-import { JOB_KIND, endedJob, jobNotesFrom, stopCurrentJobs, stopPreviousJobs } from './jobs';
+import { JOB_KIND, endedJob, jobNotesFrom, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
 import { foregroundPrompt } from './prompt';
 import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce, enter, meet, supposeAll, whoLines } from './participants';
 import type { ChatMessage, Mode, Speaker } from './chat';
@@ -226,6 +226,18 @@ try { const again = keepVerified(ctx); if (again > 0) say(`[skills] verified ${a
 // Same-generation restarts keep their registry so `jobs` can list and stop them deliberately.
 const stoppedJobs = stopPreviousJobs(journal, gen);
 if (stoppedJobs.length > 0) say(`[jobs] stopped previous-generation groups: ${stoppedJobs.join(', ')}`);
+// What was stopped under the agent, by this start or as the process before it ended, is told to it once, with its other
+// work: such a job is closed in the journal as it is killed, so nothing else would ever say that it had ended.
+let stoppedLooked = false;
+function stoppedJobsTold(): ReturnType<typeof tellStopped> {
+  if (stoppedLooked) return null;
+  stoppedLooked = true;
+  try {
+    const told = tellStopped(journal, gen, stoppedUnder(past.states('job', { state: 'stopped' }).map((row) => row.event)));
+    if (told !== null) say('[jobs] the agent is told of jobs that were stopped under it');
+    return told;
+  } catch (err) { say(`[jobs] jobs stopped under the agent could not be looked for: ${err instanceof Error ? err.message : String(err)}`); return null; }
+}
 // Told to stop by whoever started this body: the stem, for a change of model, the owner's `back` or `down`, or a
 // terminal that closed. A signal that is not handled ends the process where it stands, and nothing registered for
 // its exit runs: a command in the middle of its two minutes went on with nobody to limit it, and what the store had
@@ -787,7 +799,7 @@ const heart = new Heart({
     if (quitting) return null;
     const now = Date.now();
     // Each asks for what it reads: an interruption lies after the latest thing said, a job and a subagent are notes of their own, and work is what is known.
-    const own = heldByInterrupt(sinceSaid()) ? null : endedJob(journal, gen, past.states('job', { state: 'running', gen }).map((row) => row.event)) ?? endedSubagent(journal, gen, past.states('subagent', { state: 'ended' }).map((row) => row.event)) ?? dueWorkOf(journal, gen, now, past.known()) ?? dueSchedule(journal, gen, now, past);
+    const own = heldByInterrupt(sinceSaid()) ? null : stoppedJobsTold() ?? endedJob(journal, gen, past.states('job', { state: 'running', gen }).map((row) => row.event)) ?? endedSubagent(journal, gen, past.states('subagent', { state: 'ended' }).map((row) => row.event)) ?? dueWorkOf(journal, gen, now, past.known()) ?? dueSchedule(journal, gen, now, past);
     // And the species, heard from now and then: an offer it has moved past is retired, and the agent told.
     return own ?? staleOffers(now);
   },

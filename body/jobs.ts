@@ -22,6 +22,8 @@ export interface JobRecord {
   members: JobMember[];
   state: 'running' | 'stopped';
   reason?: string;
+  /** Set once the agent was told that this job was stopped under it (`stoppedUnder`). */
+  told?: boolean;
 }
 
 export function jobName(value: string | undefined): string {
@@ -69,7 +71,7 @@ function record(value: unknown): JobRecord | null {
   const members = j.members.filter((m): m is JobMember => typeof m === 'object' && m !== null
     && Number.isSafeInteger((m as JobMember).pid) && (m as JobMember).pid > 0
     && typeof (m as JobMember).started === 'string' && /^\d+$/.test((m as JobMember).started));
-  return { name: j.name, gen: j.gen, pgid: j.pgid!, cwd: j.cwd, command: j.command, members, state: j.state, ...(typeof j.reason === 'string' ? { reason: j.reason } : {}) };
+  return { name: j.name, gen: j.gen, pgid: j.pgid!, cwd: j.cwd, command: j.command, members, state: j.state, ...(typeof j.reason === 'string' ? { reason: j.reason } : {}), ...(j.told === true ? { told: true } : {}) };
 }
 
 // How a job stands is the last said of its name (brain/states-table.ts): the database is asked which are running.
@@ -201,4 +203,40 @@ export function endedJob(journal: string, gen: string, events: JournalEvent[]): 
     return { source: 'work', text: endedText(job) };
   }
   return null;
+}
+
+/** How long after it was stopped a job is still worth telling of: an older one the agent has long since passed. */
+const STOPPED_TOLD_MS = 24 * 60 * 60_000;
+
+/**
+ * Jobs that were stopped under the agent and of which it was never told: those its own process
+ * killed as it ended, and those a new generation killed before it worked. A job that ends by
+ * itself is told by `endedJob`; one that is killed is closed in the journal at once, so `endedJob`
+ * never sees it, and nothing said a word. An agent that had written "when the job ends, verify
+ * it" then waited for an ending that had already happened, with nothing set to look again: after
+ * an installation that stopped at the owner's approval the same generation started again, two
+ * full checks were dead, and the commitments that waited for them stood for twelve hours.
+ */
+export function stoppedUnder(events: JournalEvent[], now = Date.now()): JobRecord[] {
+  const last = new Map<string, { job: JobRecord; at: number }>();
+  for (const e of events) {
+    if (e.type !== 'note' || e.kind !== JOB_KIND) continue;
+    const j = record(e.data);
+    if (j !== null) last.set(j.name, { job: j, at: Date.parse(e.ts) });
+  }
+  return [...last.values()]
+    .filter(({ job, at }) => job.state === 'stopped' && !job.told && (job.reason === 'process-exit' || job.reason === 'generation-exit') && now - at < STOPPED_TOLD_MS)
+    .map(({ job }) => job);
+}
+
+/** What the agent is told of them, once: each is marked as told in the journal first, as `endedJob` closes a record before it tells. */
+export function tellStopped(journal: string, gen: string, jobs: JobRecord[]): Stimulus | null {
+  if (jobs.length === 0) return null;
+  for (const job of jobs) appendEvent(journal, gen, { type: 'note', kind: JOB_KIND, data: { ...job, told: true } });
+  const rows = jobs.map((j) => `${j.name}: ${j.command}`).join('\n');
+  return {
+    source: 'work',
+    text: `${jobs.length === 1 ? 'A background job you left running was' : `${jobs.length} background jobs you left running were`} stopped when your body was started again, before ${jobs.length === 1 ? 'it' : 'they'} had ended:\n${rows}\n`
+      + 'Nothing they were to produce can be relied on, and no word of their ending will come. For each, look at what waits for it among your commitments: start it again if its result is still needed, and record with `work` what now holds, so that nothing is left waiting for an ending that has already happened.',
+  };
 }

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOLS } from '../../body/tools';
-import { endedJob, jobHistory, jobNotesFrom, jobsLeftRunning, stopCurrentJobs, stopPreviousJobs } from '../../body/jobs';
+import { endedJob, jobHistory, jobNotesFrom, jobsLeftRunning, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
 import { readEvents } from '../../brain/journal';
 
 function tool(name: string) {
@@ -173,4 +173,26 @@ test('as the process ends its jobs are stopped from the journal: nothing is aske
   } finally {
     jobNotesFrom(null);
   }
+});
+
+test('a job killed as the process ended is told once at the next start, and one the agent stopped itself is not', async () => {
+  const { ctx } = setup();
+  await tool('bash').run({ name: 'suite', command: 'sleep 300 >/dev/null 2>&1 &' }, ctx);
+  await tool('bash').run({ name: 'halted', command: 'sleep 300 >/dev/null 2>&1 &' }, ctx);
+  await tool('jobs').run({ action: 'stop', name: 'halted' }, ctx);
+  // The process ends without having been told to: what it left running is killed and closed, and endedJob has nothing to say of it.
+  stopCurrentJobs(ctx.journal, ctx.gen);
+  expect(jobHistory(readEvents(ctx.journal)).get('suite')).toMatchObject({ state: 'stopped', reason: 'process-exit' });
+  expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))).toBeNull();
+  // The next start tells it, once, and only of the one that was stopped under the agent.
+  const under = stoppedUnder(readEvents(ctx.journal));
+  expect(under.map((j) => j.name)).toEqual(['suite']);
+  const told = tellStopped(ctx.journal, ctx.gen, under);
+  expect(told?.source).toBe('work');
+  expect(told?.text).toContain('suite: sleep 300');
+  expect(told?.text).toContain('no word of their ending will come');
+  expect(stoppedUnder(readEvents(ctx.journal))).toEqual([]);
+  expect(tellStopped(ctx.journal, ctx.gen, [])).toBeNull();
+  // One stopped more than a day ago is passed over: the agent has long since gone on.
+  expect(stoppedUnder(readEvents(ctx.journal).map((e) => (e.type === 'note' && (e.data as { told?: boolean }).told ? { ...e, data: { ...(e.data as object), told: false } } : e)), Date.now() + 25 * 60 * 60_000)).toEqual([]);
 });
