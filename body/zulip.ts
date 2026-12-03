@@ -128,7 +128,7 @@ async function attachments(c: Credentials, content: string, keep: Options['keepI
   return result;
 }
 export function zulipPoller(o: Options, emit: (s: Stimulus) => void) {
-  let identity: { key: string; id: number; name: string } | undefined;
+  let identity: { key: string; id: number; name: string; bot: boolean } | undefined;
   let cursor = 0, stopped = false, busy = false, failed = false, again = false;
   // How far the messages were taken as the journal's notes hold it, for the account they were taken with; and when each place was reached.
   let noted = 0, notedFor = '', notedAt = 0;
@@ -311,7 +311,7 @@ export function zulipPoller(o: Options, emit: (s: Stimulus) => void) {
         if (!me.ok) throw new Error("Identity lookup failed");
         const profile = await me.json();
         if (!Number.isSafeInteger(profile.user_id) || profile.user_id <= 0) throw new Error("Invalid identity");
-        identity = { key, id: profile.user_id, name: typeof profile.full_name === 'string' ? profile.full_name.slice(0, 100) : '' };
+        identity = { key, id: profile.user_id, name: typeof profile.full_name === 'string' ? profile.full_name.slice(0, 100) : '', bot: profile.is_bot === true };
       }
       reach = c;
       if (notedFor !== key) {
@@ -399,7 +399,9 @@ export function zulipPoller(o: Options, emit: (s: Stimulus) => void) {
       }
       attention.paused();
       if (!current()) return;
-      if (o.conversations && !stopped) {
+      // An account that is a bot has no presence: the service refuses the mark, and a poll that brought everything
+      // said must not be counted as failed for it. Only a person's account says that it is there.
+      if (o.conversations && !stopped && identity?.bot !== true) {
         const presence = await (o.send ?? fetch)(new URL('/api/v1/users/me/presence', c.site), { method: 'POST',
           headers: { Authorization: 'Basic ' + Buffer.from(c.email + ':' + c.api_key).toString('base64') },
           body: new URLSearchParams({ status: 'active', ping_only: 'true' }), redirect: 'error', signal: AbortSignal.timeout(10_000) });

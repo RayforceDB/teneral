@@ -57,6 +57,22 @@ test('conversation mode fetches streams as well as DMs and publishes presence af
   expect(urls[1]).toEndWith('/users/me/presence');
 });
 
+test('an account that is a bot says nothing of its presence, and its poll is not counted as failed for that', async () => {
+  const urls: string[] = [];
+  const send = (async (url: URL) => {
+    if (url.pathname === '/api/v1/users/me') return new Response(JSON.stringify({ user_id: 99, is_bot: true }));
+    urls.push(url.pathname);
+    // The service refuses a bot's presence: asked, it would fail the poll.
+    if (url.pathname === '/api/v1/users/me/presence') return new Response(JSON.stringify({ result: 'error', msg: 'Presence is not supported for bot users.' }), { status: 400 });
+    return new Response(JSON.stringify({ messages: [] }));
+  }) as unknown as typeof fetch;
+  const poller = zulipPoller({ baseline: false, credentials, events: () => [], send, conversations: true }, () => {});
+  await poller.poll();
+  await poller.poll();
+  expect(urls.filter((path) => path.endsWith('/presence'))).toEqual([]);
+  expect(urls.filter((path) => path === '/api/v1/messages').length).toBeGreaterThanOrEqual(2);
+});
+
 test('own echoes are silent; private wakes, plain stream is held, mention wakes', async () => {
   const notices: Stimulus[] = [];
   const anchors: string[] = [];

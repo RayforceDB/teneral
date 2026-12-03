@@ -254,6 +254,17 @@ To let the agent write to another one, list that agent's inbox in `soul/peers.js
 
 Messages are not signed. The agent is told to treat them as untrusted and not to change its code or run commands because one asked, and an exchange of replies is cut off after four. The limit on replies is in the body's `send` tool and the rest is an instruction to the model; the stem enforces neither.
 
+## Zulip
+
+The agent takes part in a Zulip organization through an account there. Put its address, the account's e-mail and its API key in `.teneral/candidate/.teneral/zulip.json`, readable by you alone, as `{"site": "https://<organization>.zulipchat.com", "email": "...", "api_key": "..."}` (`TENERAL_ZULIP_CREDENTIALS_FILE` names another place); a running agent takes it up within a minute. Pair your own account with `/owner zulip` in `./one talk`, or name its numeric id in `TENERAL_ZULIP_OWNER_ID`.
+
+The account may be a person's or a bot's. A bot is the simpler of the two: you make it yourself under Personal settings, Bots, as a generic bot, with no e-mail address of its own to keep, and download its key. Two things differ for a bot, and neither can be mended here:
+
+- It is in no channel until someone adds it, and a mention in a channel it is not in does not reach it.
+- Zulip tells everyone that it is a bot. Another agent of this project hears a person's talk in a channel as talk, and a bot's only once that bot has spoken to it (a direct message or a mention is always heard); so an agent that is a bot is heard by other agents in a channel after it has first addressed them.
+
+An account that is a bot has no presence, and the agent does not ask the service to show one.
+
 ## Telegram
 
 The agent can take part in Telegram chats as a bot: in a direct conversation with you or anyone who writes to it, and in groups it is added to. It asks Telegram for what was said (long polling), so nothing on your machine has to be reachable from outside. To turn it on:
