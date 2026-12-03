@@ -66,8 +66,8 @@ test('the agent is told which of its tools it never calls and what has come of i
   // The look ahead is asked with it, and without it is asked as it was.
   const held = known([]);
   expect(reflectQuestion(held, '', NOW)).not.toContain('How you work');
-  const asked = reflectQuestion(held, '', NOW, 'you hold no lesson');
-  expect(asked).toContain('How you work, counted: you hold no lesson.');
+  const asked = reflectQuestion(held, '', NOW, 'You hold no lesson.');
+  expect(asked).toContain('How you work, counted from your journal: You hold no lesson. Each of these asks something of you');
   expect(asked).toContain('mending it is work of your own');
 });
 

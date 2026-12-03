@@ -5,6 +5,8 @@
 import { episodes, type Episode } from '../brain/episodes';
 import type { JournalEvent } from '../brain/journal';
 import { initiative, initiativeText } from '../brain/agenda';
+import { ownerLines } from '../brain/measures';
+import { WORKING_KIND } from '../brain/working';
 import { affected, agenda, known } from '../brain/known';
 import { PIN_SHARE, pinnedAmong } from '../brain/logbook';
 import { configuredBudget } from '../body/adaptive-budget';
@@ -69,6 +71,10 @@ function page(events: JournalEvent[], now: number): string[] {
   }
   const measured = initiativeText(initiative(events));
   if (measured !== '') lines.push('', `What has come of the agent's initiative (said as it is said to the agent): ${measured}.`);
+  // How it works, as it was last counted for the agent itself: the same counts, from the same list (brain/measures.ts).
+  const counted = events.findLast((e) => e.type === 'note' && e.kind === WORKING_KIND);
+  const shown = counted === undefined || counted.type !== 'note' ? [] : ownerLines(counted.data);
+  if (shown.length > 0) lines.push('', `How it works, as last counted for the agent itself (${when(counted!.ts)}); it is asked to decide about each:`, ...shown.map((m) => `  ${m.what}: ${m.text}`));
   return [...lines, '', ...HOW];
 }
 

@@ -1,0 +1,289 @@
+import type { JournalEvent } from './journal';
+import type { Lesson } from './lessons';
+import { QUIET_REPLY } from './quiet';
+import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, countedOf, wokeOf, wokeText, workersOf, workingText, type Woke, type Workers, type Working } from './working';
+
+// The measures of how the agent works, in one list. Each says three things: how it is counted from
+// the journal, what the agent is told of it with the decision that is asked, and what its owner is
+// shown. The look ahead reads the list for the agent (brain/agenda.ts) and the keeper reads the
+// note it leaves for the owner (keeper/memory.ts), so that there is no place to add a measure to
+// one and forget the other.
+//
+// That was forgotten again and again. A count was made from outside, shown to the owner, and
+// never to the one who could act on it: the agent writes its own body, and a number only its owner
+// sees mends nothing. And a count shown without a decision asked was passed over for weeks. So a
+// measure is not whole until it has all three, and the test of this file holds every one to that.
+
+const DAY_MS = 86_400_000;
+
+/** What a measure is counted from: the journal's last stretch, read once, and what the past answers without reading it. */
+export interface Source {
+  /** The moment the look is taken at, in ms. */
+  at: number;
+  /** The journal's last events, oldest first: at least the last day of them. */
+  recent: JournalEvent[];
+  /** The tools the agent has. */
+  tools: string[];
+  lessons: Lesson[];
+  /** How often each tool was called since a time, and the notes of some kinds: asked of the past, which has them without a reading. */
+  called(since: number): { name: string; n: number }[];
+  notes(kinds: readonly string[]): JournalEvent[];
+}
+
+export interface Measure<T = unknown> {
+  /** The key its count has in the note the look ahead leaves. */
+  id: string;
+  /** What it measures, in a few words: shown to the owner before the number. */
+  what: string;
+  /** The count; null when there is nothing to count by. */
+  count(src: Source): T | null;
+  /** What the agent is told, with the decision asked of it: '' when the count gives nothing to decide. A sentence without its capital and its full stop. */
+  agent(value: T, src: Pick<Source, 'tools'>): string;
+  /** What the owner is shown: '' when there is nothing to remark. */
+  owner(value: T): string;
+}
+
+const percent = (part: number, whole: number): number => (whole <= 0 ? 0 : Math.round((100 * part) / whole));
+const median = (values: number[]): number => { const s = [...values].sort((a, b) => a - b); return s.length === 0 ? 0 : s[Math.floor((s.length - 1) / 2)]!; };
+const p90 = (values: number[]): number => { const s = [...values].sort((a, b) => a - b); return s.length === 0 ? 0 : s[Math.min(s.length - 1, Math.floor(s.length * 0.9))]!; };
+const mins = (ms: number): string => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`);
+
+// --- the tools it never calls, and its lessons (counted in brain/working.ts) ---
+
+interface Tools { total: number; never: string[] }
+const tools: Measure<Tools> = {
+  id: 'tools', what: 'tools it has and never calls',
+  count: (src) => { const c = countedOf({ calls: src.called(src.at - WORKING_DAYS * DAY_MS), tools: src.tools, lessons: [] }); return c.never === undefined ? null : { total: c.total, never: c.never }; },
+  agent: (v) => (v.never.length === 0 ? '' : `in the last ${WORKING_DAYS} days you called your tools ${v.total} times and never called ${v.never.slice(0, 12).map((name) => `\`${name}\``).join(', ')}${v.never.length > 12 ? ` and ${v.never.length - 12} more` : ''}. For each, decide whether you do not need it or were not told of it well enough to reach for it, and record the decision`),
+  owner: (v) => (v.never.length === 0 ? '' : `${v.never.length} never called in ${WORKING_DAYS} days: ${v.never.slice(0, 8).join(', ')}`),
+};
+
+interface Lessons { kept: number; waiting: number }
+const lessonsHeld: Measure<Lessons> = {
+  id: 'lessons', what: 'lessons it holds',
+  count: (src) => { if (!src.tools.includes('lesson')) return null; const kept = src.lessons.filter((l) => l.accepted !== undefined).length; return { kept, waiting: src.lessons.length - kept }; },
+  agent: (v) => (v.kept + v.waiting === 0 ? 'you hold no lesson: weeks of work with nothing set down means that nothing taught you anything, or that what did was lost. Say which, and if it was lost, what the last such thing was'
+    : v.waiting > 20 ? `of your lessons ${v.kept} are kept and ${v.waiting} wait to be confirmed: decide which of those that wait are still worth confirming, and let the rest go` : ''),
+  owner: (v) => (v.kept + v.waiting === 0 ? 'none' : `${v.kept} kept, ${v.waiting} waiting`),
+};
+
+// --- what it does alone, and what wakes it (counted in brain/working.ts) ---
+
+const alone: Measure<Workers> = {
+  id: 'workers', what: 'work done alone and given to workers',
+  count: (src) => workersOf(src.notes([WORKER_NOTE]), src.at - WORKERS_DAYS * DAY_MS, src.called(src.at - WORKERS_DAYS * DAY_MS).reduce((sum, c) => sum + c.n, 0)),
+  agent: (v, src) => aloneText({ calls: [], tools: src.tools, lessons: [], workers: v }),
+  owner: (v) => `${v.calls} calls of its own, ${v.started} workers started in ${WORKERS_DAYS} days`,
+};
+
+const woke: Measure<Woke[]> = {
+  id: 'woke', what: 'what woke it in the last day',
+  count: (src) => { const w = wokeOf(src.recent, src.at - DAY_MS); return w.length === 0 ? null : w; },
+  agent: (v) => wokeText(v),
+  owner: (v) => { const all = v.reduce((sum, w) => sum + w.input, 0); return v.slice(0, 4).map((w) => `${w.what} ${w.turns} (${percent(w.input, all)}%)`).join(', '); },
+};
+
+// --- the same failure, again and again ---
+
+/** One failure of a call that came more than once: the tool, what it said, how often. */
+export interface Again { tool: string; said: string; times: number }
+interface Failures { calls: number; failed: number; again: Again[] }
+/** A failure is remarked on when it came at least this often in the day. */
+const AGAIN_MIN = 4;
+
+/**
+ * The calls of the last day that failed, and of those the ones that failed the same way more than
+ * once: a call the tool refused, and a command the shell did not find or could not run (exit 127,
+ * 126). A command that ran and ended otherwise is not counted: a failing test is the answer that
+ * was asked for.
+ */
+export function failuresOf(events: JournalEvent[], since: number): Failures {
+  const named = new Map<string, string>();
+  const by = new Map<string, Again>();
+  let calls = 0, failed = 0;
+  for (const e of events) {
+    if (Date.parse(e.ts) < since) continue;
+    if (e.type === 'tool.intent') { named.set(e.callId, e.name); calls += 1; continue; }
+    if (e.type !== 'tool.result') continue;
+    const tool = named.get(e.callId) ?? 'a tool';
+    const lines = e.output.split('\n').map((l) => l.trim()).filter((l) => l !== '');
+    const shell = tool === 'bash' && /^exit 12[67]$/.test(lines[0] ?? '');
+    if (e.ok && !shell) continue;
+    failed += 1;
+    // The same failure with another number, path or id in it is the same failure.
+    const said = (shell ? lines[1] ?? lines[0]! : lines[0] ?? '(it said nothing)').replace(/\/[\w./-]{12,}/g, '<path>').replace(/\b[A-Z]?[0-9a-f]{7,}\b|(?<![A-Za-z])\d+/g, '#').slice(0, 110);
+    const key = `${tool}\n${said}`;
+    const old = by.get(key);
+    if (old === undefined) by.set(key, { tool, said, times: 1 }); else old.times += 1;
+  }
+  return { calls, failed, again: [...by.values()].filter((a) => a.times >= AGAIN_MIN).sort((a, b) => b.times - a.times).slice(0, 6) };
+}
+
+const failures: Measure<Failures> = {
+  id: 'failures', what: 'calls that failed the same way again',
+  count: (src) => { const f = failuresOf(src.recent, src.at - DAY_MS); return f.calls === 0 ? null : f; },
+  agent: (v) => (v.again.length === 0 ? '' : `in the last day ${v.failed} of your ${v.calls} calls failed, and these failed the same way again: ${v.again.map((a) => `\`${a.tool}\` ${a.times} times with "${a.said}"`).join('; ')}. `
+    + 'A failure that comes again is not bad luck, it is something in you: a program your body does not have (a package of your own to add), an argument a tool describes badly, a habit of another system. For each, mend what causes it, or record why it is to be left'),
+  owner: (v) => (v.again.length === 0 ? `${v.failed} of ${v.calls} calls failed, none of them the same way again` : `${v.failed} of ${v.calls} calls failed; again: ${v.again.slice(0, 3).map((a) => `${a.tool} ×${a.times} "${a.said.slice(0, 50)}"`).join(', ')}`),
+};
+
+// --- what became of what it asked to become and what it sent out ---
+
+interface Changes { asked: number; installed: number; back: number; offered: number; refused: { gate: string; times: number }[] }
+const CHANGES_DAYS = 7;
+
+/** The mutations asked for since a time and what became of them, with the offers sent: a refusal for want of the owner's approval is no fault of a check and is not counted as one. */
+export function changesOf(events: JournalEvent[], since: number): Changes {
+  const refused = new Map<string, number>();
+  const c: Changes = { asked: 0, installed: 0, back: 0, offered: 0, refused: [] };
+  for (const e of events) {
+    if (Date.parse(e.ts) < since) continue;
+    const f = e as unknown as { type: string; gate?: unknown };
+    if (f.type === 'mutation.requested') c.asked += 1;
+    else if (f.type === 'generation.promoted') c.installed += 1;
+    else if (f.type === 'generation.rolledback') c.back += 1;
+    else if (f.type === 'offer.published') c.offered += 1;
+    else if (f.type === 'mutation.rejected' && f.gate !== 'approval') { const gate = typeof f.gate === 'string' ? f.gate.slice(0, 40) : 'a gate'; refused.set(gate, (refused.get(gate) ?? 0) + 1); }
+  }
+  c.refused = [...refused.entries()].map(([gate, times]) => ({ gate, times })).sort((a, b) => b.times - a.times);
+  return c;
+}
+
+const changes: Measure<Changes> = {
+  id: 'changes', what: 'mutations asked for and what became of them',
+  count: (src) => { const c = changesOf(src.recent, src.at - CHANGES_DAYS * DAY_MS); return c.asked + c.installed + c.offered + c.back === 0 ? null : c; },
+  agent: (v) => {
+    const lost = v.refused.reduce((sum, r) => sum + r.times, 0);
+    if (v.back === 0 && (lost < 3 || lost * 4 < v.asked)) return '';
+    return `in the days your journal's end covers you asked to mutate ${v.asked} times: ${v.installed} became a generation${lost === 0 ? '' : `, ${lost} were refused by a check (${v.refused.map((r) => `${r.gate} ${r.times}`).join(', ')})`}${v.back === 0 ? '' : `, and ${v.back} ${v.back === 1 ? 'was' : 'were'} rolled back after it ran`}. `
+      + 'Each refusal is a whole run of the checks spent, and everything you had running is stopped when you ask. Name what you could have run yourself before asking that would have caught the commonest refusal, and decide whether it becomes a step of your own before every request';
+  },
+  owner: (v) => `${v.asked} asked, ${v.installed} installed, ${v.refused.reduce((sum, r) => sum + r.times, 0)} refused by a check, ${v.back} rolled back, ${v.offered} offers sent`,
+};
+
+// --- how much of its window a request uses, and how much of it was read before ---
+
+interface Requests { n: number; input: number; window: number; cached: number }
+const SENT_NOTE = 'budget.sent.v1';
+
+/** The requests of the last day as the body noted each when it was sent: the median read, the window, and the share that the provider had read before. */
+export function requestsOf(events: JournalEvent[], since: number): Requests | null {
+  const inputs: number[] = [];
+  let window = 0, all = 0, cached = 0;
+  for (const e of events) {
+    if (e.type !== 'note' || e.kind !== SENT_NOTE || Date.parse(e.ts) < since) continue;
+    const d = e.data as { input?: unknown; cached?: unknown; windowTokens?: unknown } | null;
+    if (typeof d !== 'object' || d === null || typeof d.input !== 'number' || d.input <= 0) continue;
+    inputs.push(d.input); all += d.input;
+    if (typeof d.cached === 'number') cached += Math.min(d.cached, d.input);
+    if (typeof d.windowTokens === 'number' && d.windowTokens > 0) window = d.windowTokens;
+  }
+  return inputs.length === 0 ? null : { n: inputs.length, input: median(inputs), window, cached: all === 0 ? 0 : cached / all };
+}
+
+const requests: Measure<Requests> = {
+  id: 'requests', what: 'how full a request is, and how much of it was read before',
+  count: (src) => requestsOf(src.recent, src.at - DAY_MS),
+  agent: (v) => {
+    const use = v.window > 0 ? v.input / v.window : 1;
+    const parts: string[] = [];
+    if (v.n < 50) return '';
+    if (use < 0.4) parts.push(`the median one read ${v.input} tokens of a window of ${v.window}, ${percent(v.input, v.window)}%: more than half of what you could hold in mind stood empty while episodes were told as memories and memories merged. Decide whether what sends them there is how full the request is or a share fixed in your code, and which it should be`);
+    if (v.cached < 0.6) parts.push(`${percent(v.cached, 1)}% of what you read your provider had read before; the rest was read anew at full cost. Find what changes near the front of a request between one and the next, and decide what is to hold still`);
+    return parts.length === 0 ? '' : `of your ${v.n} requests in the last day, ${parts.join('; and ')}`;
+  },
+  owner: (v) => `median ${Math.round(v.input / 1000)}k tokens${v.window > 0 ? ` of ${Math.round(v.window / 1000)}k (${percent(v.input, v.window)}%)` : ''}, ${percent(v.cached, 1)}% from cache, ${v.n} requests`,
+};
+
+// --- how long its owner waits for a word, and how often no word comes ---
+
+/** The tools that say something to somebody in a chat (as `REPLIES` in brain/wakes-table.ts). */
+const REPLIES = /^chat_(reply|send)$|_reply$/;
+interface Waits { lines: number; median: number; p90: number; longest: number; wordless: number }
+const WAITS_DAYS = 7;
+
+/**
+ * What the owner said to the agent since a time, and what came back: how long until the first
+ * words of the turn it began, and how many such turns ended with no words at all (the agent went
+ * on calling tools until its rounds ran out, or said nothing). The owner's word is what begins a
+ * turn from the terminal or from a channel where they were told from everyone else.
+ */
+export function waitsOf(events: JournalEvent[], since: number): Waits | null {
+  const delays: number[] = [];
+  /** The owner's lines that no word has answered yet, by when each was said. */
+  let open: number[] = [];
+  let lines = 0, wordless = 0;
+  for (const e of events) {
+    const at = Date.parse(e.ts);
+    if (at < since) continue;
+    if (e.type === 'stimulus') {
+      // A line of the owner's that begins with a slash is a command to the keeper, not something said to the agent.
+      // Whatever else arrives meanwhile does not answer the owner and does not end their wait.
+      if ((e.source === 'terminal' || e.source.startsWith('owner')) && !e.text.startsWith('/')) { open.push(at); lines += 1; }
+    } else if (e.type === 'assistant' && open.length > 0) {
+      const words = e.text.trim();
+      // Words answer everything said until then, and so does a call of a tool that replies where the owner spoke (a chat).
+      // A turn that ends in silence, or because its rounds ran out, leaves what was said without a word.
+      const replied = (e.toolCalls ?? []).some((c) => REPLIES.test(c.name));
+      if ((words !== '' && !words.startsWith('[')) || replied) { for (const said of open) delays.push(at - said); open = []; }
+      else if (words === QUIET_REPLY || words.startsWith('[round limit')) { wordless += open.length; open = []; }
+    }
+  }
+  return lines === 0 ? null : { lines, median: median(delays), p90: p90(delays), longest: delays.length === 0 ? 0 : Math.max(...delays), wordless };
+}
+
+const waits: Measure<Waits> = {
+  id: 'waits', what: 'how long its owner waits for a word',
+  count: (src) => waitsOf(src.recent, src.at - WAITS_DAYS * DAY_MS),
+  agent: (v) => {
+    if (v.lines < 5 || (v.wordless < 2 && v.p90 < 10 * 60_000)) return '';
+    return `of the ${v.lines} things your owner said to you in the days your journal's end covers, the first word back came after ${mins(v.median)} at the median and ${mins(v.p90)} for the slowest tenth${v.wordless === 0 ? '' : `, and ${v.wordless} got no word at all: the turn went on in calls until it ended, or ended in silence`}. `
+      + 'Your owner cannot tell work from a hang. Decide what you say first, before the work, when something is asked of you that will take long, and whether a turn of yours may end without a word to the one who began it';
+  },
+  owner: (v) => `${v.lines} lines from you: first word after ${mins(v.median)} (median), ${mins(v.p90)} (slowest tenth)${v.wordless === 0 ? '' : `, ${v.wordless} got no word`}`,
+};
+
+/** Every measure there is. A new one is added here and nowhere else. */
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits] as unknown as readonly Measure<never>[];
+
+/** What was counted, by the measure's key: what the look ahead leaves in its note, beside what the status line reads there. */
+export type Measured = Record<string, unknown>;
+
+/**
+ * Every measure counted and put in words for the agent. A measure that cannot be counted is left
+ * out and said so on the error stream; the others are not lost for it.
+ */
+export function measure(src: Source, list: readonly Measure<never>[] = MEASURES): { counted: Measured; text: string } {
+  const counted: Measured = {};
+  const said: string[] = [];
+  for (const m of list as unknown as readonly Measure[]) {
+    try {
+      const value = m.count(src);
+      if (value === null) continue;
+      counted[m.id] = value;
+      const text = m.agent(value, src).trim();
+      if (text !== '') said.push(`${text[0]!.toUpperCase()}${text.slice(1).replace(/\.$/, '')}.`);
+    } catch (err) {
+      console.error(`[memory] the measure ${m.id} was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return { counted, text: said.join(' ') };
+}
+
+/** The same counts as the owner is shown them, one line a measure, from the note the look ahead left: empty for a note that holds none. */
+export function ownerLines(counted: unknown, list: readonly Measure<never>[] = MEASURES): { id: string; what: string; text: string }[] {
+  if (typeof counted !== 'object' || counted === null) return [];
+  const lines: { id: string; what: string; text: string }[] = [];
+  for (const m of list as unknown as readonly Measure[]) {
+    const value = (counted as Measured)[m.id];
+    if (value === undefined || value === null) continue;
+    try { const text = m.owner(value); if (text !== '') lines.push({ id: m.id, what: m.what, text }); } catch { /* a note of an older shape: passed over */ }
+  }
+  return lines;
+}
+
+/** What `brain/working.ts` counts, for the note's older fields: the status line of the owner's terminal reads them (`workingBadge`). */
+export function workingOf(src: Source): Working {
+  return { calls: src.called(src.at - WORKING_DAYS * DAY_MS), tools: src.tools, lessons: src.lessons };
+}
+export { workingText };

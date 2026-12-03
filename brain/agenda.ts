@@ -1,5 +1,6 @@
 import { requestBudget } from './budget';
-import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, WORKING_KIND, countedOf, wokeOf, workersOf, workingText, type Counted } from './working';
+import { WORKING_KIND, countedOf, type Counted } from './working';
+import { measure, workingOf, type Source } from './measures';
 import { appendEvent, type EventBody, type JournalEvent, type Usage } from './journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
 import { DECISION_KIND, formationAnswer, formationQuestion, type Evidence } from './formation';
@@ -232,9 +233,9 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
     + (own >= OWN_OPEN_MANY ? ` You already hold ${own} ideas of your own that are open: before adding to them, close under Done those that no longer matter.` : ''),
     ...(stale.length === 0 ? [] : [`These have waited ${STALE_DAYS} days or more with nothing recorded: ${stale.slice(0, LISTED_STALE).map((i) => i.mark).join(', ')}. `
       + 'A list of things that only wait is no agenda. Of each, say under Done whether it is settled or given up; what still stands and needs your owner\'s word, put to them again under Ask, naming its mark.']),
-    ...(working === '' ? [] : [`How you work, counted: ${working}. A tool you never call is one you do not need, or one you were not told of well enough to reach for; `
-      + 'no lesson in weeks of work means that nothing taught you anything, or that what did was not set down. Which it is, you can tell and nobody else can. '
-      + 'Where the fault is in how you are made, the description of a tool, a word of your prompt, mending it is work of your own, and belongs on your agenda like any other.']),
+    ...(working === '' ? [] : [`How you work, counted from your journal: ${working} `
+      + 'Each of these asks something of you, and a count you read and pass over mends nothing: answer each here, by a decision you record or by work you put on your agenda. '
+      + 'Where the fault is in how you are made, the description of a tool, a word of your prompt, a share fixed in your code, mending it is work of your own and belongs on your agenda like any other.']),
     // An agent mends what its measures show it, and for weeks they showed one nothing: every fault that was found in it
     // was found by somebody measuring from outside. So the look ahead turns to the agent itself, on days of its own.
     ...(!turned.review ? [] : ['Today this look begins with yourself, before anything that waits. Look at how you work, by what you can count and not by how it feels: '
@@ -310,8 +311,8 @@ export function parseLook(reply: string): Looked | { problem: string } {
   return headed ? found : { problem: 'it had none of the lists "Agenda:", "Unsure:", "Ask:", "Done:" and was not the one word "Nothing"' };
 }
 
-/** How many of the journal's last events are read for what woke the agent in a day: a busy day is some ten thousand. */
-const WOKE_EVENTS = 30_000;
+/** How many of the journal's last events the measures are counted from: a busy day is some ten thousand, and a measure that looks back a week says of how many days it speaks. */
+const RECENT_EVENTS = 60_000;
 
 /**
  * Looks ahead once, when it is time: asks the agent what follows from what it remembers, and
@@ -338,12 +339,17 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   let tally: Counted | null = null;
   if (asked !== undefined) {
     try {
-      const w = { calls: asked.called(at - WORKING_DAYS * DAY_MS), tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held,
-        workers: workersOf(asked.notes([WORKER_NOTE]), at - WORKERS_DAYS * DAY_MS, asked.called(at - WORKERS_DAYS * DAY_MS).reduce((sum, c) => sum + c.n, 0)),
-        // The last day is at the journal's end: its last events are asked for, not the whole of it.
-        woke: wokeOf(asked.standingFrom(Math.max(0, asked.count() - WOKE_EVENTS)), at - DAY_MS) };
-      working = workingText(w);
-      tally = countedOf(w);
+      // Every measure there is, from one list (brain/measures.ts): what the agent is told here is what its owner is shown from the note.
+      const src: Source = {
+        at, tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held,
+        // The last days are at the journal's end: its last events are asked for, not the whole of it.
+        recent: asked.standingFrom(Math.max(0, asked.count() - RECENT_EVENTS)),
+        called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
+      };
+      const all = measure(src);
+      working = all.text;
+      // The older fields stay beside the measures: the status line of the owner's terminal reads them.
+      tally = { ...countedOf(workingOf(src)), ...all.counted };
     } catch (err) {
       console.error(`[memory] how the agent works was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
     }
