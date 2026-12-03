@@ -486,7 +486,7 @@ test('its name written out, its owner, and an answer to what it just said do not
 test('unasked, it speaks a few times in a topic and then only listens, so that two agents cannot keep each other talking', async () => {
   const c = channel({ users: people, peer: sender => sender.id === '50' });
   let woken = 0;
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < 9; round++) {
     await c.poll([c.say(50, `mica, and what about case ${round}?`)]);
     if (c.got.length > woken) {
       woken = c.got.length;
@@ -494,14 +494,15 @@ test('unasked, it speaks a few times in a topic and then only listens, so that t
       await c.poll([c.say(99, `About case ${round}: yes.`)]);
     }
   }
-  expect(c.got).toHaveLength(3);
+  // Six replies in an hour is the pace of an exchange nobody else has a part in.
+  expect(c.got).toHaveLength(6);
   // What it then only listened to goes with the next message that really addresses it.
   await c.poll([c.say(50, '@**Mica Teneral** please answer', { flags: ['mentioned'] })]);
-  expect(c.got).toHaveLength(4);
-  expect(c.got[3]!.text).toContain('what about case 3?');
+  expect(c.got).toHaveLength(7);
+  expect(c.got[6]!.text).toContain('what about case 6?');
   // An hour later it may speak there again.
   await c.poll([c.say(50, 'mica, one more thing')], 3_600_000);
-  expect(c.got).toHaveLength(5);
+  expect(c.got).toHaveLength(8);
 });
 
 test('a partial roster classifies only explicit booleans, without losing the verified owner path', async () => {

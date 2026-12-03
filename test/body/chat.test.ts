@@ -79,18 +79,46 @@ test('an agent it has dealings with is heard like anyone, a bounded number of ti
   expect(r.got).toHaveLength(0);
   r.after(30_000);
   expect(r.got).toHaveLength(1);
-  expect(r.got[0]!.text).toContain('No person has a part in it: only other agents spoke. You are shown such talk 4 times running at most');
-  // Four times running; after that such talk is context until a person speaks.
+  expect(r.got[0]!.text).toContain('No person has a part in it: only other agents spoke. Such talk reaches you for as long as it is worth your while');
+  expect(r.got[0]!.text).toContain('After 3 such wakes running in one place to which you say nothing, you are woken for it no more');
+  expect(r.got[0]!.text).toContain('39 such wakes are left of today\'s');
+  // Three wakes running to which it said nothing there; after that such talk is context until a person speaks.
   for (let i = 0; i < 5; i++) { await r.c.take(r.said(`and more ${i}`, morrow)); r.after(120_000); }
-  expect(r.got).toHaveLength(4);
+  expect(r.got).toHaveLength(3);
   await r.c.take(r.said('what did you two decide?'));
   r.after(60_000);
-  expect(r.got).toHaveLength(5);
-  expect(r.got[4]!.text).not.toContain('No person has a part in it');
+  expect(r.got).toHaveLength(4);
+  expect(r.got[3]!.text).not.toContain('No person has a part in it');
   // What the agents said meanwhile was kept as context and is not lost.
   await r.c.take(r.said('we chose revision 3', morrow));
   r.after(60_000);
-  expect(r.got).toHaveLength(6);
+  expect(r.got).toHaveLength(5);
+});
+
+test('talk among agents goes on while the agent has something to say there, and a day holds only so much of it', async () => {
+  const morrow = { sender: { id: 'a_1', name: 'morrow' }, bot: true as const };
+  const r = room({ peer: (sender) => sender.id === 'a_1', attention: { unpeopledDay: 12, unaskedMax: 100 } });
+  // A working exchange: each time it is woken it answers there. It is not cut off after any count of exchanges.
+  for (let i = 0; i < 8; i++) {
+    const m = r.said(`step ${i}: which of the two merges loses less?`, morrow);
+    await r.c.take(m);
+    r.after(120_000);
+    expect(r.got).toHaveLength(i + 1);
+    r.c.said(m.id, `the second, by ${i} details`);
+  }
+  // It falls silent: three more wakes, and then no more for such talk in this place.
+  for (let i = 0; i < 6; i++) { await r.c.take(r.said(`idle ${i}`, morrow)); r.after(120_000); }
+  expect(r.got).toHaveLength(11);
+  // It speaks there again, of its own accord: the place is listened to afresh, until the day's allowance is spent.
+  r.c.said('lobby/plans', 'one more thing about the merges');
+  for (let i = 0; i < 4; i++) { const m = r.said(`again ${i}`, morrow); await r.c.take(m); r.after(120_000); r.c.said(m.id, 'yes'); }
+  expect(r.got).toHaveLength(12);
+  expect(r.got[11]!.text).toContain('0 such wakes are left of today\'s');
+  // The next day there is an allowance again.
+  r.after(24 * 3_600_000);
+  await r.c.take(r.said('good morning', morrow));
+  r.after(120_000);
+  expect(r.got).toHaveLength(13);
 });
 
 test('what follows something the agent said to its sender by name is heard at once, also from an agent it has had no dealings with', async () => {
@@ -112,7 +140,8 @@ test('what follows something the agent said to its sender by name is heard at on
 });
 
 for (const echo of [false, true]) test('peer-only wakes stop after three replies, own echo: ' + echo, async () => {
-  const r = room({ peer: () => true });
+  // The pace of an exchange, apart from how long it may go on: so many replies in an hour, here three.
+  const r = room({ peer: () => true, attention: { unaskedMax: 3 } });
   const peer = { bot: true, sender: { id: 'a', name: 'peer' } };
   for (let i = 0; i < 3; i++) {
     const msg = r.said('mica, another case?', peer);
