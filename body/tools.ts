@@ -357,8 +357,11 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
 export function startJob(command: string, cwd: string, track: { journal: string; gen: string; name: string }): string {
   const dir = mkdtempSync(join(tmpdir(), `teneral-job-${track.name}-`));
   const kept = { log: join(dir, 'output.log'), exit: join(dir, 'exit') };
-  const p = Bun.spawn(['bash', '-c', 'bash -c "$1" >"$TENERAL_JOB_LOG" 2>&1; echo $? >"$TENERAL_JOB_EXIT"', 'job', command], {
-    cwd, env: { ...withCommands(bashEnv(process.env)), TENERAL_JOB_LOG: kept.log, TENERAL_JOB_EXIT: kept.exit }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true,
+  // The two files are named to the shell that records, as its arguments, and not through the environment: the command
+  // would inherit them there, and a command that looks at its environment (a test of what a process is given) saw two
+  // variables no other way of running it has.
+  const p = Bun.spawn(['bash', '-c', 'bash -c "$1" >"$2" 2>&1; echo $? >"$3"', 'job', command, kept.log, kept.exit], {
+    cwd, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true,
   });
   p.unref();
   const tracked = trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command, kept);

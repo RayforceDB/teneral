@@ -229,3 +229,15 @@ test('a command started as a job returns at once, and its ending tells the agent
   // A job left the old way keeps nothing, and is told as before.
   expect(resultOf({})).toBeNull();
 });
+
+test('a command started as a job is given the environment any other command is given, and nothing of the job itself', async () => {
+  const { ctx } = setup();
+  const names = 'env | cut -d= -f1 | sort | grep -v -e "^_$" -e "^SHLVL$" -e "^PWD$" -e "^OLDPWD$"';
+  const direct = await tool('bash').run({ command: names }, ctx);
+  await tool('bash').run({ name: 'envs', background: true, command: `${names}; sleep 0.3` }, ctx);
+  await Bun.sleep(900);
+  const { resultOf } = await import('../../body/jobs');
+  const printed = resultOf(jobHistory(readEvents(ctx.journal)).get('envs')!)!.tail;
+  expect(printed).not.toContain('TENERAL_JOB');
+  expect(printed.split('\n')).toEqual(direct.split('\n').slice(1).filter((l) => l !== ''));
+});
