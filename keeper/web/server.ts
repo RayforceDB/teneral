@@ -1,10 +1,15 @@
+import { spawnSync } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { SUBAGENT_KIND, subagents } from '../../body/subagents';
-import { readEvents } from '../../brain/journal';
+import { readEvents, type JournalEvent } from '../../brain/journal';
 import { readState } from '../../stem/supervisor';
-import { ownerCommand } from '../../species/offer';
+import { install, ownerCommand, publishing, reports } from '../../species/offer';
+import { reportOf } from './report';
+import { rate } from '../../brain/exam';
+import { health } from '../../brain/health';
+import { known } from '../../brain/known';
 import { installRoot } from '../../stem/supervisor';
 import { formatList, generations } from '../back';
 import { memoryCommand } from '../memory';
@@ -13,7 +18,7 @@ import { interrupt, leaveWord, tell } from '../owner';
 import { IMAGES_PER_MESSAGE, IMAGE_MAX_BYTES, NotKept, describe, keepFitted, look, withMarkers } from '../tui/images';
 import { clean } from '../tui/text';
 import { formatUsage, usageReport } from '../usage';
-import { PAGE, STYLE } from './page';
+import { MARK, PAGE, STYLE, initial } from './page';
 import { Session } from './state';
 
 // The agent's page: `./one web` (docs/plans/2026-12-01-web-page-design.md).
@@ -31,7 +36,11 @@ import { Session } from './state';
 // the host this server was told is its own, and, to change anything, has to be the page itself.
 
 const COOKIE = 'teneral_web';
+/** The most of a change that is sent to a browser: the rest is read with git. */
+const CHANGE_LINES = 3000;
 const STEPS = 40;
+/** What a kept picture is served as, by how its name ends. No SVG: one opened by itself would be a page of this origin. */
+const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
 
 export interface WebOptions {
   root: string;
@@ -83,6 +92,53 @@ function stepsOf(root: string, journal: string, name: string): { lines: { kind: 
 }
 
 /**
+ * What a tab of the page shows, as what it is: the numbers and the lists the terminal's commands are
+ * made of, for the page to draw. The words of those commands stay what the terminal says; a page
+ * has room for a bar and a card where a terminal has a line.
+ */
+function viewOf(root: string, session: Session, what: string, events: JournalEvent[], env: Record<string, string | undefined>): unknown {
+  const now = Date.now();
+  let current = '';
+  try { current = readState(session.p).current; } catch { /* never started here */ }
+  switch (what) {
+    case 'usage': {
+      const r = usageReport(events, now, current || null);
+      return { spans: r.spans.map((x) => ({ name: clean(x.name), ...x.spent })), sources: r.sources.map((x) => ({ name: clean(x.name), ...x.spent })) };
+    }
+    case 'generations':
+      return { list: generations(events, current).map((g) => ({ commit: clean(g.commit).slice(0, 40), readyAt: g.readyAt === null ? null : Date.parse(g.readyAt), replies: g.replies, current: g.current })).reverse().slice(0, 200) };
+    case 'memory': {
+      const held = known(events), h = health(events, now, held);
+      const part = (x: { questions: number } | undefined): { questions: number; share: number } | null => (x === undefined || x.questions === 0 ? null : { questions: x.questions, share: rate(x as Parameters<typeof rate>[0]) });
+      const chars = Number(env.TENERAL_CONTEXT_CHARS);
+      return {
+        state: h.state, reasons: h.reasons.map(clean), remembered: h.remembered, waiting: h.waiting, quarantined: h.quarantined, overdue: h.overdue,
+        oldest: h.oldest === null ? null : Date.parse(h.oldest), facts: held.facts.length, intentions: held.intentions.length,
+        exam: h.exam === null ? null : { at: Date.parse(h.exam.at), recall: part(h.exam.recall), plain: part(h.exam.plain), told: part(h.exam.told) },
+        lines: clean(memoryCommand(events, '', now, env).lines.join('\n')).split('\n'),
+      };
+    }
+    case 'offers': {
+      // How each stands is what the terminal's /publish says of it (species/offer.ts), and nothing worked out here.
+      // Nobody is asked before an offer goes out: one that passed its check and is not sent yet is the agent's to send.
+      let standing: ReturnType<typeof publishing> = { unsent: [], stale: [], sent: [], failed: 0 };
+      try { standing = publishing(install(root)); } catch { /* an install that cannot be read: nothing is listed as unsent */ }
+      const of = (rs: { commit: string }[]): Set<string> => new Set(rs.map((r) => r.commit));
+      const unsent = of(standing.unsent), stale = of(standing.stale);
+      const state = (r: ReturnType<typeof reports>[number]): string => (r.published !== undefined ? 'sent' : r.withdrawn !== undefined ? (r.withdrawn.why === 'stale' ? 'retired' : 'withdrawn')
+        : r.what !== 'publish' ? (r.ok ? 'witnessed' : 'failed') : !r.ok ? 'failed' : unsent.has(r.commit) ? 'unsent' : stale.has(r.commit) ? 'stale' : 'replaced');
+      return { unsent: standing.unsent.length, stale: standing.stale.length, list: reports(root).reverse().slice(0, 100).map((r) => ({
+        state: state(r), what: r.what, ok: r.ok, commit: clean(r.commit).slice(0, 40), title: clean(r.title).slice(0, 300), at: Date.parse(r.at),
+        ...(r.branch === undefined ? {} : { branch: clean(r.branch) }), ...(r.pr === undefined ? {} : { pr: r.pr }),
+        files: r.files.length, outside: r.outside.length,
+        ...(r.published === undefined ? {} : { url: /^https:\/\//.test(r.published.url) ? clean(r.published.url) : '' }), ...(r.withdrawn === undefined ? {} : { withdrawn: r.withdrawn.why ?? 'by you' }),
+      })) };
+    }
+    default: return null;
+  }
+}
+
+/**
  * A command of the terminal, run as the terminal runs it: the lines to show, or null for a line
  * that is none. What changes the agent goes where it goes from the terminal: a word on its memory
  * and a pulse to the owner's files, a model to `.env` after it was tried.
@@ -98,6 +154,7 @@ async function command(root: string, session: Session, line: string, env: Record
       tell(session.p.owner, '/heart');
       return { title: 'a pulse', lines: ['Asked for one pulse now: the agent looks at what is its own to do.'] };
     case '/memory': {
+      const chars = Number(env.TENERAL_CONTEXT_CHARS);
       const answer = memoryCommand(events(), arg, Date.now(), env);
       // The word goes to the body, which journals it between turns; this only says what was asked.
       if (answer.word !== undefined) leaveWord(session.p.owner, answer.word);
@@ -120,6 +177,8 @@ export async function web(o: WebOptions): Promise<Web> {
   const js = await script();
   const encoder = new TextEncoder();
   const streams = new Set<{ send: () => void }>();
+  /** The whole journal as it was last read for a tab, and when: held a few seconds, never kept. */
+  let whole: { at: number; events: JournalEvent[] } | null = null;
   const timer = setInterval(() => { if (session.poll()) for (const s of streams) s.send(); }, o.pollMs ?? 250);
   // Where the agent stands can change with no line added: its supervisor went away, a generation was promoted.
   const slow = setInterval(() => { session.version += 1; for (const s of streams) s.send(); }, 2000);
@@ -187,10 +246,46 @@ export async function web(o: WebOptions): Promise<Web> {
     }
     if (url.pathname === '/') return new Response(PAGE, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' } });
     if (url.pathname === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' } });
+    if (url.pathname === '/mark.svg') return new Response(MARK, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'no-store' } });
+    // The tab's own picture: the agent's, where it keeps one, else its initial on the mark's ground.
+    if (url.pathname === '/icon.svg') return new Response(initial(session.name()), { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'no-store' } });
+    if (url.pathname === '/avatar') {
+      const file = session.avatarFile();
+      if (file === null) return refused(404, 'the agent keeps no picture of itself');
+      return new Response(Bun.file(file), { headers: { 'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
+    }
+    if (url.pathname === '/kept') {
+      // An image of the conversation: only one the terminal would show, by the name it was kept under.
+      const path = url.searchParams.get('path') ?? '';
+      if (look(o.root, path) === null) return refused(404, 'no image is kept under that name');
+      return new Response(Bun.file(join(o.root, path)), { headers: { 'content-type': TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
+    }
     if (url.pathname === '/app.css') return new Response(STYLE, { headers: { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'no-store' } });
+    if (url.pathname === '/view' && url.searchParams.get('what') === 'report') {
+      // A stretch of the journal, found where it begins: the whole is not read for a day of it.
+      const now = Date.now();
+      const from = Number(url.searchParams.get('from')), to = Number(url.searchParams.get('to'));
+      const since = Number.isFinite(from) && from > 0 ? Math.max(from, now - 31 * 86_400_000) : now - 86_400_000;
+      try { return json(reportOf(session.p.journal, o.root, since, Number.isFinite(to) && to > since ? Math.min(to, now) : now)); } catch (err) { return json({ why: `It could not be worked out: ${err instanceof Error ? clean(err.message) : 'no reason was given'}` }, 500); }
+    }
+    if (url.pathname === '/view') {
+      // The journal is read whole for these, as the terminal's commands read it; a second tab within a few seconds reads what the first did.
+      const now = Date.now();
+      if (whole === null || now - whole.at > 15_000) {
+        whole = { at: now, events: readEvents(session.p.journal) };
+        const read = whole;
+        setTimeout(() => { if (whole === read) whole = null; }, 20_000);
+      }
+      let view: unknown;
+      try { view = viewOf(o.root, session, url.searchParams.get('what') ?? '', whole.events, o.env ?? process.env); } catch (err) { return json({ why: `It could not be worked out: ${err instanceof Error ? clean(err.message) : 'no reason was given'}` }, 500); }
+      return view === null ? refused(404, 'nothing is here') : json(view);
+    }
+    if (url.pathname === '/call') {
+      const call = session.call(url.searchParams.get('id') ?? '');
+      return call === null ? json({ why: 'that call is no longer kept here: the journal has it' }, 404) : json(call);
+    }
     if (url.pathname === '/steps') return json(stepsOf(o.root, session.p.journal, url.searchParams.get('name') ?? ''));
     if (url.pathname === '/events') {
-      const cols = Math.max(20, Math.min(400, Math.floor(Number(url.searchParams.get('cols')) || 100)));
       const sent = new Map<number, number>();
       let last = -1;
       let self: { send: () => void } | null = null;
@@ -198,8 +293,9 @@ export async function web(o: WebOptions): Promise<Web> {
         start(controller) {
           self = { send: () => {
             if (session.version === last) return;
+            const reset = last === -1;
             last = session.version;
-            try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(session.frame(cols, sent))}\n\n`)); } catch { if (self !== null) streams.delete(self); }
+            try { controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ...session.frame(sent), ...(reset ? { reset } : {}) })}\n\n`)); } catch { if (self !== null) streams.delete(self); }
           } };
           streams.add(self);
           self.send();

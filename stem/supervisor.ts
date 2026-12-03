@@ -441,6 +441,18 @@ export function holder(lock: string): number | null {
   return Number.isInteger(pid) && pid > 0 && isProgram(pid, cmd) ? pid : null;
 }
 
+/**
+ * Whether the body the record at `child` names is running: the record alone does not say so, since a body that was
+ * killed leaves it behind. Asked by the owner's clients, which show a body that is gone as gone.
+ */
+export function bodyRunning(child: string): boolean {
+  try {
+    const record = JSON.parse(readFileSync(child, 'utf8')) as Partial<ChildRecord> | null;
+    return typeof record?.pid === 'number' && Number.isInteger(record.pid) && record.pid > 1
+      && isProgram(record.pid, Array.isArray(record.cmd) ? record.cmd : null);
+  } catch { return false; }
+}
+
 /** Takes the lock and returns null, or returns the pid of the live supervisor that holds it. */
 export function takeLock(lock: string): number | null {
   mkdirSync(dirname(lock), { recursive: true });
