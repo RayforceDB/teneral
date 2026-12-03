@@ -65,9 +65,13 @@ export function usesProjection(): Projection {
 
 /** How many times each event was opened: counted by the database. */
 export function usedFrom(ray: Ray): Map<string, number> {
-  const t = ray.table(`(select {from: ${boundAs(USES, 'opened')} by: target n: (count seq)})`);
+  try {
+    const t = ray.table(`(select {from: ${boundAs(USES, 'opened')} by: target n: (count seq)})`);
   const n = t.columns.n as ArrayLike<bigint | number> | undefined ?? [];
   return new Map((t.columns.target as string[] | undefined ?? []).map((target, i) => [target, Number(n[i] ?? 0)]));
+  } catch {
+    return new Map();
+  }
 }
 
 /** The same from events held here, as a journal read through gives them. */
