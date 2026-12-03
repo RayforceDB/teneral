@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { MEASURES, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source } from '../../brain/measures';
+import { MEASURES, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source } from '../../brain/measures';
 import type { JournalEvent } from '../../brain/journal';
 
 const at = Date.parse('2026-12-03T12:00:00Z');
@@ -82,4 +82,19 @@ test('mutations, requests and what the owner waited for are counted from the eve
     timed({ type: 'stimulus', source: 'terminal', text: 'Three?' }, 100_000), timed({ type: 'stimulus', source: 'agent:github', text: 'x' }, 101_000), timed({ type: 'assistant', text: 'Three.', toolCalls: [] }, 130_000),
   ], 0)!;
   expect(w).toEqual({ lines: 3, median: 30_000, p90: 60_000, longest: 60_000, wordless: 1 });
+});
+
+test('the questions it puts are counted by whom they are for, and an agent that asks nobody but its owner is told so', () => {
+  const ask = (to?: string): JournalEvent => ev({ type: 'note', kind: 'memory.intention.v1', data: { text: 'How do you keep a merge honest?', origin: 'ask', ...(to === undefined ? {} : { to }) } });
+  const a = ask('Wren, in the channel'), b = ask('a person I met'), mine = ask();
+  const events = [a, b, mine, ev({ type: 'note', kind: 'memory.intention.v1', data: { text: 'Mend it.', origin: 'own' } }),
+    ev({ type: 'note', kind: 'memory.intention.done.v1', data: { intention: a.id, how: 'They count by item.' } }),
+    ev({ type: 'note', kind: 'memory.intention.done.v1', data: { intention: mine.id, how: 'Yes.' } })];
+  expect(askedOf(events, 0)).toEqual({ others: 2, answered: 1, owner: 1 });
+  const m = (MEASURES as unknown as Measure[]).find((x) => x.id === 'asked')!;
+  // It asks others: nothing to decide. It asks only its owner, or nobody: asked whom it could ask.
+  expect(m.agent({ others: 2, answered: 1, owner: 1 }, { tools: [] })).toBe('');
+  expect(m.agent({ others: 0, answered: 0, owner: 3 }, { tools: [] })).toContain('you asked your owner 3 things and nobody else anything');
+  expect(m.agent({ others: 0, answered: 0, owner: 0 }, { tools: [] })).toContain('you asked nobody anything');
+  expect(m.owner({ others: 2, answered: 1, owner: 1 })).toBe('2 to others (1 answered), 1 to you, in 7 days');
 });
