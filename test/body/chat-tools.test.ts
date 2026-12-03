@@ -253,3 +253,15 @@ test('"is writing" is taken back once the agent has answered on that service, an
   await Bun.sleep(5);
   expect(said.length).toBe(after);
 });
+
+test('arguments a model sends empty are arguments left out: a message with an empty list of choices and an empty file is an ordinary message, on a service that carries neither too', async () => {
+  const sent: string[] = [];
+  const plain = parley({ reply: async (_ctx, _id, content, _everyone, _signal, more) => { expect(more).toBeUndefined(); sent.push(content); return String(sent.length); } });
+  for (const choices of [[], [''], ['', '  '], '', null, undefined]) {
+    await chatReply.run({ message: 'parley:1', content: 'as it stands', choices, file: '' } as never, plain.ctx);
+  }
+  expect(sent).toEqual(Array(6).fill('as it stands'));
+  // Something that is given and is not choices is still refused, and real choices where there is no form for them too.
+  await expect(chatReply.run({ message: 'parley:1', content: 'x', choices: ['Yes', ''] } as never, plain.ctx)).rejects.toThrow('choices is a list of 1 to 8');
+  await expect(chatReply.run({ message: 'parley:1', content: 'x', choices: ['Yes', 'No'] }, plain.ctx)).rejects.toThrow('shows no choices under a message');
+});

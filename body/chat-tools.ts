@@ -232,7 +232,11 @@ const CHOICE_CHARS = 40;
 function carried(service: ChatService, args: unknown, content: unknown): Carried | undefined {
   const a = args as Record<string, unknown>;
   const more: Carried = {};
-  if (a.choices !== undefined && a.choices !== null) {
+  // A model that fills every argument of a call sends the ones it has nothing for as empty: an empty list, an empty
+  // text, a list of empty texts. Those are no choices, as an argument left out is none. Taken for choices, they were
+  // refused, and an agent could send nothing at all on any service: every message carried an empty list.
+  const empty = (v: unknown): boolean => v === undefined || v === null || v === '' || (Array.isArray(v) && v.every((c) => typeof c === 'string' && c.trim() === ''));
+  if (!empty(a.choices)) {
     if (!Array.isArray(a.choices) || a.choices.length < 1 || a.choices.length > CHOICES_MAX || !a.choices.every((c) => typeof c === 'string' && c.trim() !== '' && c.trim().length <= CHOICE_CHARS)) {
       throw new Error(`choices is a list of 1 to ${CHOICES_MAX} short answers, each at most ${CHOICE_CHARS} characters`);
     }

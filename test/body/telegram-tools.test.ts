@@ -140,7 +140,8 @@ test('a reply may carry choices, shown as buttons and set down with whom the que
   expect(t.notes(TELEGRAM_CHOICES_KIND)).toEqual([
     { chat: 7, message: 501, choices: ['5000', '5001'], to: ['7'] }, { chat: -1001234, message: 502, choices: ['5000', '5001'], to: ['7'] }, { chat: -1001234, message: 503, choices: ['Yes', 'No'], to: null },
   ]);
-  await expect(chatReply.run({ message: 'telegram:100', content: 'x', choices: [] }, t.ctx)).rejects.toThrow('choices is a list of 1 to 8 short answers');
+  // An empty list is no choices (body/chat-tools.ts); a list that holds an empty answer is not a list of answers.
+  await expect(chatReply.run({ message: 'telegram:100', content: 'x', choices: ['Yes', ''] }, t.ctx)).rejects.toThrow('choices is a list of 1 to 8 short answers');
   await expect(chatReply.run({ message: 'telegram:100', content: 'x', choices: ['a', 'a'] }, t.ctx)).rejects.toThrow('two of the choices read the same');
   await expect(chatReply.run({ message: 'telegram:100', content: 'x', choices: ['x'.repeat(41)] }, t.ctx)).rejects.toThrow('at most 40 characters');
 
