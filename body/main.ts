@@ -48,6 +48,7 @@ import { memoryHealth, sleep, waitingOf } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
 import { mail, mailKey, MAIL_BASELINE_KIND, MAIL_READS } from './mail';
 import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, ZULIP_MESSAGE_CURSOR_KIND, type ZulipQueueCursor, ZULIP_READS } from './zulip';
+import { telegram, telegramCredentials, TELEGRAM_CHOICES_KIND, TELEGRAM_CURSOR_KIND, TELEGRAM_READS } from './telegram';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type ToolContext } from './tools';
 import { scriptTool } from './script';
@@ -139,10 +140,10 @@ const logbookChars = logbookSet > 0 ? Math.floor(logbookSet) : shares(budgetChoi
 const imagesSet = process.env.TENERAL_IMAGES_PER_REQUEST?.trim() ?? '';
 // The image store is `memory/images` in the directory that holds `memory/`, which the journal's own path gives.
 const sight = { load: imageStore(rootOf(journal)), max: /^\d+$/.test(imagesSet) ? Number(imagesSet) : DEFAULT_IMAGES };
-// Authenticated Zulip owner uploads enter the same content-addressed store as terminal images.
+// What the owner sends in a chat, once the service has said it is theirs, enters the same content-addressed store as terminal images.
 // A temporary file is required only because keepImage performs the byte-level image validation.
-async function keepZulipImage(bytes: Buffer): Promise<string> {
-  const dir = mkdtempSync(join(tmpdir(), 'mica-zulip-image-'));
+async function keepChatImage(bytes: Buffer): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), 'teneral-chat-image-'));
   const file = join(dir, 'upload');
   try { writeFileSync(file, bytes); return (await keepImage(rootOf(journal), file)).marker; }
   finally { rmSync(dir, { recursive: true, force: true }); }
@@ -165,12 +166,19 @@ const mailConfigPath = process.env.TENERAL_MAIL_CONFIG_FILE ?? join(workspace, '
 const zulipOwnerSetting = process.env.TENERAL_ZULIP_OWNER_ID?.trim() ?? '';
 const zulipOwnerNumber = /^\d+$/.test(zulipOwnerSetting) ? Number(zulipOwnerSetting) : 0;
 const zulipOwnerId = Number.isSafeInteger(zulipOwnerNumber) && zulipOwnerNumber > 0 ? zulipOwnerNumber : undefined;
+// Telegram: the bot's token in a file of this workspace, and the owner's own numeric id there when they name it.
+// Absent, an account becomes theirs by pairing (body/pairing.ts); what a message says never makes it so.
+const telegramCredentialPath = process.env.TENERAL_TELEGRAM_CREDENTIALS_FILE ?? join(workspace, '.teneral', 'telegram.json');
+const telegramOwnerSetting = process.env.TENERAL_TELEGRAM_OWNER_ID?.trim() ?? '';
+const telegramOwnerNumber = /^\d+$/.test(telegramOwnerSetting) ? Number(telegramOwnerSetting) : 0;
+const telegramOwnerId = Number.isSafeInteger(telegramOwnerNumber) && telegramOwnerNumber > 0 ? telegramOwnerNumber : undefined;
 // The owner's accounts in every chat service: what the settings name, what they typed, and what they paired (body/pairing.ts).
 // What is known is also written beside the owner's directory, for `/owner` in their terminal to show.
 const owners = new Owners({
   events: [...ownerTyped(), ...noted(SPENT_KIND)], emit: (s) => emit(s), note: (data) => { appendEvent(journal, gen, { type: 'note', kind: SPENT_KIND, data }); }, status: join(ownerDir, '..', 'owners.json'), log: say,
   settled: {
     ...(zulipOwnerId === undefined ? {} : { zulip: [String(zulipOwnerId)] }),
+    ...(telegramOwnerId === undefined ? {} : { telegram: [String(telegramOwnerId)] }),
     ...(rayboardOwnerId(process.env.TENERAL_RAYBOARD_OWNER_ID) === undefined ? {} : { rayboard: [rayboardOwnerId(process.env.TENERAL_RAYBOARD_OWNER_ID)!] }),
   },
 });
@@ -553,7 +561,7 @@ const sensors: Sensor[] = [
   zulipLive({
     conversations: true, ambient: process.env.TENERAL_ZULIP_AMBIENT !== '0', credentials: () => zulipCredentials(zulipCredentialPath), events: read(ZULIP_READS),
     // Only the account the settings name is fixed here. One the owner typed or paired is asked of `owners` at each message, so that taking it back holds at once.
-    ownerId: zulipOwnerId, owners: ownersOn('zulip'), keepImage: keepZulipImage,
+    ownerId: zulipOwnerId, owners: ownersOn('zulip'), keepImage: keepChatImage,
     who: (speakers) => whoSpeaks('zulip', speakers),
     mode: (stream) => listening('zulip', stream), heard: heardOn('zulip'), peer: peerOn('zulip'),
     entered: (stream, members) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), 'zulip', stream, members === null ? null : members.map((m) => ({ service: 'zulip', ...m }))),
@@ -565,6 +573,21 @@ const sensors: Sensor[] = [
       if (pending?.type === 'note' && JSON.stringify(pending.data) === JSON.stringify(cursor)) return;
       appendEvent(journal, gen, { type: 'note', kind: ZULIP_QUEUE_CURSOR_KIND, data: cursor });
     },
+  }),
+  // Telegram, by long polling. Without the credentials file it asks nobody anything.
+  // TENERAL_TELEGRAM_AMBIENT=0: talk in a group that does not address the agent never wakes it. The service sends a bot such talk only with privacy mode off.
+  telegram({
+    ambient: process.env.TENERAL_TELEGRAM_AMBIENT !== '0', credentials: () => telegramCredentials(telegramCredentialPath), events: read(TELEGRAM_READS),
+    ownerId: telegramOwnerId, owners: ownersOn('telegram'), keepImage: keepChatImage,
+    who: (speakers) => whoSpeaks('telegram', speakers),
+    mode: (group) => listening('telegram', group), heard: heardOn('telegram'), peer: peerOn('telegram'),
+    // The Bot API does not say who is in a group: the agent learns of them as they speak.
+    entered: (group) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), 'telegram', group, null),
+    // How far the updates were taken, set down before the service is told they were: a restart goes on from there.
+    reached: (cursor) => { appendEvent(journal, gen, { type: 'note', kind: TELEGRAM_CURSOR_KIND, data: cursor }); },
+    chose: (data) => { appendEvent(journal, gen, { type: 'note', kind: TELEGRAM_CHOICES_KIND, data }); },
+    // That another process holds the bot, or that the service cannot be reached, is a trouble the owner is shown.
+    log: say,
   }),
   mail({
     key: () => mailKey(process.env, mailConfigPath),

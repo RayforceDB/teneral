@@ -38,6 +38,8 @@ const ENDS: { where: string; says: RegExp; was: string[] }[] = [
     where: 'memory', says: /^the database (answers\b|runs again, and is asked\b)/,
     was: ['the database failed, the journal is read through', 'the database is gone, the journal is read through', 'the database could not be used, the journal is read through'],
   },
+  // A chat service that could not be reached is reached again: what was said meanwhile was fetched from where listening stood.
+  { where: 'telegram', says: /^connected again\b/, was: ['the service could not be reached'] },
 ];
 
 /** What a line the body says ends, when it says that something is well again. */

@@ -112,7 +112,7 @@ export function clockTick(now: number, at: number | undefined, mayTick: () => bo
 }
 
 /** What the body's own sensors are called in the sources they journal under (`agent:<name>`): no message from the inbox arrives under one of these. */
-const SENSOR_NAMES = new Set(['zulip', 'zulip-reaction', 'rayboard', 'email', 'github', 'workspace']);
+const SENSOR_NAMES = new Set(['zulip', 'zulip-reaction', 'telegram', 'rayboard', 'email', 'github', 'workspace']);
 
 /** Messages other agents and programs dropped into this agent's inbox directory. */
 export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: string): Sensor {

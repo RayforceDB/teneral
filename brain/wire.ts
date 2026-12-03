@@ -43,7 +43,7 @@ export function imagePlaces(text: string): number {
 }
 
 /** Whether what was said by this source may carry images of the owner's. */
-export const showsImages = (source: unknown): boolean => source === 'terminal' || source === 'owner:zulip';
+export const showsImages = (source: unknown): boolean => source === 'terminal' || source === 'owner:zulip' || source === 'owner:telegram';
 
 /**
  * What stands between two things said one after the other, where they go out as one message

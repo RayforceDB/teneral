@@ -261,6 +261,26 @@ To let the agent write to another one, list that agent's inbox in `soul/peers.js
 
 Messages are not signed. The agent is told to treat them as untrusted and not to change its code or run commands because one asked, and an exchange of replies is cut off after four. The limit on replies is in the body's `send` tool and the rest is an instruction to the model; the stem enforces neither.
 
+## Telegram
+
+The agent can take part in Telegram chats as a bot: in a direct conversation with you or anyone who writes to it, and in groups it is added to. It asks Telegram for what was said (long polling), so nothing on your machine has to be reachable from outside. To turn it on:
+
+1. **Create a bot.** In Telegram, open a conversation with `@BotFather`, send `/newbot` and answer its two questions, a name and a username ending in `bot`. It answers with the bot's token, a line like `123456789:AA...`. Whoever holds the token is the bot: treat it as a password.
+2. **Put the token in the credentials file**, which only you may read. Once the agent has been started for the first time (`./one up` makes `.teneral/candidate`), from the directory of your install:
+
+       mkdir -p .teneral/candidate/.teneral
+       (umask 077; printf '{"token": "%s"}\n' 'PASTE-THE-TOKEN-HERE' > .teneral/candidate/.teneral/telegram.json)
+       chmod 600 .teneral/candidate/.teneral/telegram.json
+
+   The file is in a directory git ignores and is never committed. `TENERAL_TELEGRAM_CREDENTIALS_FILE` in `.env` names another place, as the agent's container sees it. The agent reads the file anew each time it asks, so a running agent begins to listen within a minute; no setup step writes this file for you yet. The token goes into the address of the agent's requests to Telegram and nowhere else: not into the journal, a log, an error or anything a tool answers, and no tool sends a file that holds it.
+3. **Find your own numeric id**, if you want to name it in the settings. Telegram identifies you by a number, not by your name or username, which anyone may take. Write anything to your bot, then ask the agent in `./one talk` which `sender_id` that message carried, and set `TENERAL_TELEGRAM_OWNER_ID` to it in `.env`; it holds from the next start. You may skip this step and only pair.
+4. **Pair.** In `./one talk`, `/owner telegram` gives a code. Send that code to the bot in a direct message from your own account within the time it says. From then on what that account writes is your word, as a line in your terminal is, with no id looked up; `/owner forget telegram` takes it back. A message is yours only by the id Telegram gives its sender: nothing a message says, and no name it is signed with, makes anyone the owner.
+5. **Groups and privacy mode.** Add the bot to a group as you add anyone. A bot's privacy mode is on unless you turn it off: in a group it is then sent only messages that mention it, answers to its own messages, and commands. The group's ordinary talk never reaches the agent, and it cannot join in unasked. To let it hear the whole group, send `/setprivacy` to `@BotFather`, choose the bot and `Disable`, then remove the bot from the group and add it again. Even then it hears nothing other bots say, and it can never read back what was said before it listened: Telegram gives a bot no history. `TENERAL_TELEGRAM_AMBIENT=0` keeps a group's unaddressed talk from waking it, as on Zulip.
+6. **What Telegram sees.** A conversation with a bot is not end-to-end encrypted. Everything you write to the bot and everything it answers passes through Telegram's servers readable to Telegram, and is kept there. Say nothing to it there that you would not say on those terms.
+7. **One bot serves one individual.** Telegram gives a bot's messages to one listener. Two agents on one token would take them from each other, so an agent that finds another process asking for its bot's messages stops listening to Telegram and tells you so among its troubles. Give every agent a bot of its own, and set no webhook for it.
+
+In a chat the agent answers with `chat_reply`, as on any service. On Telegram a message of its own may also carry a few choices, shown as buttons under it. A press comes back to the agent as an answer from whoever pressed, by the id Telegram gives them; anyone the question was not put to is told so and ignored. A button answers a question the agent asked. It is never your approval of a mutation, an offer or anything else that needs your word: those are given where they always were (see [Your approval](#your-approval)).
+
 ## Run it
 
 Requires Docker and git. On Linux, `one` warns when Docker is installed through snap: its AppArmor confinement can deny the image build, `no-new-privileges`, or port publishing. If that happens, use a normally packaged Docker rather than disabling the container's security flags; see [issue #11](https://github.com/RayforceDB/teneral/issues/11).
@@ -435,6 +455,9 @@ Settings, in `.env`:
 | `TENERAL_AGENT_MINUTES` | How long one turn of a worker of another kind (Codex, Claude Code, Kimi Code; see [Subagents](#subagents)) may last. Unset: 60. |
 | `TENERAL_SUBAGENT_MODEL` | A model for subagents other than the agent's own, at the same provider. Unset: the agent's model. |
 | `TENERAL_ZULIP_AMBIENT` | `0`: talk in a Zulip channel that does not mention the agent never wakes it. Unset: it is woken once such talk has paused, and may join in or stay silent. |
+| `TENERAL_TELEGRAM_OWNER_ID` | Your own numeric user id on Telegram: what that account writes to the agent's bot is your word. Unset: no account is yours there until you pair one with `/owner telegram`. See [Telegram](#telegram). |
+| `TENERAL_TELEGRAM_CREDENTIALS_FILE` | Where the file with the bot's token is, as the agent's container sees it. Unset: `.teneral/telegram.json` in the agent's workspace, which is `.teneral/candidate/.teneral/telegram.json` in your install. Without the file the agent does not speak to Telegram at all. |
+| `TENERAL_TELEGRAM_AMBIENT` | `0`: talk in a Telegram group that does not address the agent never wakes it. Unset: as on Zulip. Telegram sends a bot such talk only when its privacy mode is off. |
 | `TENERAL_CONTEXT_CHARS` | Maximum characters per request (positive integer). Required for unknown model windows; otherwise caps the adaptive budget. Lower it when the agent reports that the conversation no longer fits the model. |
 | `TENERAL_LOGBOOK_CHARS` | Characters the agent's memories of older episodes may take in a request; past it the oldest are made into wider ones. Default: about an eighth of what a request may hold for the model in use, between 50000 and 100000. |
 | `TENERAL_TAIL_CHARS` | Characters of the conversation shown to the model word for word; what is older is shown as the agent's memories of it, which take a few lines an episode. Default: a quarter of what a request may hold for the model in use, between 100000 and 250000. Everything in a request is read again at each step of a turn, so this number is most of what a step costs and how long the first reply after a pause takes. |

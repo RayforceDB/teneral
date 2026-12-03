@@ -205,3 +205,51 @@ for (const outcome of ['error', 'partial', 'unknown', 'empty receipt']) {
     expect(known(readEvents(ctx.journal)).intentions[0]).toMatchObject({ put: false, puts: 0 });
   });
 }
+
+// --- what a message may carry beyond its words, and "is writing" once the agent has answered ---
+
+import { typingFor, type Carried } from '../../body/chat-tools';
+
+test('choices and a file go to a service that says it carries them, with the last part of a long answer; one that does not is sent nothing', async () => {
+  const got: (Carried | undefined)[] = [];
+  const able = parley({ carries: { choices: true, file: { caption: 30 } }, reply: async (_ctx, _id, _content, _everyone, _signal, more) => { got.push(more); return String(got.length); } });
+  await chatReply.run({ message: 'parley:1', content: `${'a'.repeat(30)}\n\n${'b'.repeat(30)}`, choices: ['Yes', 'No'] }, able.ctx);
+  expect(got).toEqual([undefined, { choices: ['Yes', 'No'] }]);
+  await chatReply.run({ message: 'parley:1', content: 'the plot', file: 'plot.png' }, able.ctx);
+  expect(got.at(-1)).toEqual({ file: 'plot.png' });
+  await expect(chatReply.run({ message: 'parley:1', content: 'x'.repeat(31), file: 'plot.png' }, able.ctx)).rejects.toThrow('at most 30 characters on parley');
+  await expect(chatReply.run({ message: 'parley:1', content: 'x', choices: 'Yes' }, able.ctx)).rejects.toThrow('choices is a list');
+  await expect(chatReply.run({ message: 'parley:1', content: 'x', choices: Array.from({ length: 9 }, (_, n) => String(n)) }, able.ctx)).rejects.toThrow('1 to 8 short answers');
+
+  const plain = parley();
+  await expect(chatReply.run({ message: 'parley:1', content: 'Which?', choices: ['Yes', 'No'] }, plain.ctx)).rejects.toThrow('parley shows no choices under a message: write them into the text and ask for the answer in words');
+  await expect(chatSend.run({ service: 'parley', user: 'u7', content: 'See.', file: 'plot.png' }, plain.ctx)).rejects.toThrow('parley takes no file through this tool');
+  expect(plain.sent).toEqual([]);
+});
+
+test('a cut that would fall inside a code block is made before the block, when that leaves a part worth sending', () => {
+  const text = `${'word '.repeat(10)}\n\n\`\`\`\n${'x = 1\n\n'.repeat(6)}\`\`\`\nend`;
+  const cut = parts(text, 80);
+  expect(cut[0]).toBe('word '.repeat(10).trim());
+  expect(cut[1]).toStartWith('```\nx = 1');
+  expect(cut[1]).toEndWith('```\nend');
+});
+
+test('"is writing" is taken back once the agent has answered on that service, and is not shown again for the rest of the turn', async () => {
+  const said: boolean[] = [];
+  const p = parley({ typing: () => ({ refreshMs: 10, say: async (writing) => { said.push(writing); } }) });
+  const typing = typingFor(p.ctx.workspace)({ source: 'agent:parley', text: 'Parley private 1' });
+  typing(true);
+  await Bun.sleep(35);
+  expect(said.length).toBeGreaterThan(1);
+  expect(said.every((writing) => writing)).toBe(true);
+  await chatReply.run({ message: 'parley:1', content: 'Here it is.' }, p.ctx);
+  await Bun.sleep(5);
+  const after = said.length;
+  expect(said.at(-1)).toBe(false);
+  await Bun.sleep(35);
+  // The turn goes on, and ends: nothing more is said either way.
+  typing(false);
+  await Bun.sleep(5);
+  expect(said.length).toBe(after);
+});

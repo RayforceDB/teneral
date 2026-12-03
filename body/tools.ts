@@ -6,6 +6,8 @@ import { zulipReply, zulipHistory } from './zulip-tools';
 import { CHAT_TOOLS } from './chat-tools';
 import type { Community } from './community';
 import { rayboardReply } from './rayboard-tools';
+// Telegram has no tool of its own: importing its adapter makes it known to the chat tools.
+import './telegram-tools';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { readPeers } from './peers';
