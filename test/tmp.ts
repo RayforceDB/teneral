@@ -1,22 +1,10 @@
 import { afterAll } from 'bun:test';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkValidationSpace } from '../immune/validation-space';
+import { checkValidationSpace, validationMinimum } from '../immune/validation-space';
+import { beginValidation, removeTree } from '../immune/validation';
 
-// Where a run of the tests keeps what it makes, and the end of it.
-//
-// The tests make a few thousand directories with `mkdtemp` under the temporary directory: a
-// repository here, an install there, some with the packages of a body in them, a gigabyte and more.
-// None of them removes its own, and nothing else did: three days of runs on one machine left 136 GB
-// in /tmp, the disk filled, and an agent living on it died in the middle of a line of its journal.
-//
-// So a run is given one directory of its own, which everything it makes lands in, also what the
-// programs it starts make, since they take the same variables; and the directory goes when the run
-// ends, however it ends. The stem's gates already give each run such a place (immune/gates.ts);
-// this is for a run by hand. A run that is killed outright leaves its one directory behind, by a
-// name that says what it is.
 // Bun rewrites process.argv during discovery. Only exempt a single named test
 // file, never a directory scan. If the original argv is unavailable, check.
 function focused(): boolean {
@@ -26,20 +14,18 @@ function focused(): boolean {
       && statSync(file).isFile() && (!rest.length || (rest.length === 2 && ['-t', '--test-name-pattern'].includes(rest[0]!)));
   } catch { return false; }
 }
-// Consume the receipt before test code spawns another process. A stale value
-// or a gate-shaped directory alone must not exempt a manual run.
-const admitted = process.env.TENERAL_ADMITTED_TEST_TMP === join(process.cwd(), '.tmp')
-  && process.env.TENERAL_ADMITTED_TEST_TMP === tmpdir();
+// Old gates pass a path hint. It is not proof of admission.
 delete process.env.TENERAL_ADMITTED_TEST_TMP;
-if (!admitted && !focused()) checkValidationSpace(tmpdir());
-const dir = mkdtempSync(join(tmpdir(), 'teneral-test-'));
-for (const name of ['TMPDIR', 'TMP', 'TEMP']) process.env[name] = dir;
-
-// Set down here, before any test, this runs once, after the last test of the last file. (Bun's test
-// runner does not raise `exit` on the process, so nothing can be hung on that.) The removing is
-// handed to a program of its own that outlives the run: a hook has five seconds, and gigabytes of
-// packages are not removed in five seconds on a slow disk. Some of what the tests make is made
-// unwritable on purpose, and is not removed until it is writable again.
-afterAll(() => {
-  spawn('sh', ['-c', 'chmod -R u+rwX "$1" 2>/dev/null; rm -rf "$1"', 'sh', dir], { detached: true, stdio: 'ignore' }).unref();
-});
+const configured = process.env.TENERAL_VALIDATION_MIN_BYTES;
+const run = focused() ? (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'teneral-test-'));
+  const id = statSync(dir, { bigint: true });
+  return { dir, finish() {
+    const now = lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+    if (!now) return;
+    if (now.dev !== id.dev || now.ino !== id.ino) throw Error(`test scratch replaced: ${dir}`);
+    removeTree(dir, `${id.dev}:${id.ino}`);
+  } };
+})() : beginValidation(tmpdir(), { minimum: validationMinimum(configured), admit: parent => checkValidationSpace(parent, configured) });
+for (const name of ['TMPDIR', 'TMP', 'TEMP']) process.env[name] = run.dir;
+afterAll(run.finish);

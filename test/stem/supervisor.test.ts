@@ -630,11 +630,11 @@ test('the record of the running child exists while it runs and is gone when it h
   expect(existsSync(p.child)).toBe(false);
 });
 
-test('gate checkouts left by a gate run that was killed are removed before anything starts', async () => {
-  // The body exits 0 only if no gate checkout is left next to its own worktree.
+test('start leaves foreign gate directories and registrations alone', async () => {
+  // The body exits 0 only if the foreign directories remain next to its own worktree.
   const { dir, seed } = makeRepo({ 'body/main.ts': `
 import { readdirSync } from 'node:fs';
-process.exit(readdirSync('..').some((name) => name.startsWith('gate-')) ? 9 : 0);
+process.exit(readdirSync('..').filter((name) => name.startsWith('gate-')).length === 2 ? 0 : 9);
 ` });
   init(dir);
   git(dir, 'worktree', 'add', '--detach', join(dir, '.teneral', 'gate-0123456789ab'), seed);
@@ -642,7 +642,7 @@ process.exit(readdirSync('..').some((name) => name.startsWith('gate-')) ? 9 : 0)
 
   expect(await supervise({ root: dir, ...QUIET })).toBe('stopped');
   const worktrees = git(dir, 'worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree '));
-  expect(worktrees).toHaveLength(3);
+  expect(worktrees).toHaveLength(4);
 });
 
 // --- living in the background ---

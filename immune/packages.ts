@@ -1,5 +1,6 @@
+import { removeChildTree, removeTree } from './validation';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
 // Packages are what the body takes from the npm registry: tools it runs and modules it imports.
@@ -109,6 +110,28 @@ export const install: Installer = async (dir, o) => {
   }
 };
 
+/** Seal the private staging tree before publishing it. Never follow a symlink or
+ * change permissions through a hardlink to another package file. */
+function seal(path: string): void {
+  const st = lstatSync(path);
+  if (st.isSymbolicLink()) return;
+  if (st.isDirectory()) {
+    for (const name of readdirSync(path)) seal(join(path, name));
+  } else if (!st.isFile()) throw new Error('unexpected package entry: ' + path);
+  else if (st.nlink > 1 && (st.mode & 0o222)) {
+    const copy = join(dirname(path), '.' + randomUUID());
+    copyFileSync(path, copy);
+    renameSync(copy, path);
+  }
+  if (st.mode & 0o222) chmodSync(path, st.mode & ~0o222);
+}
+
+/** Verify the installer path still names the allocation held open across install. */
+export function assertStagingIdentity(path: string, expected: string): void {
+  const st = lstatSync(path, { bigint: true });
+  if (!st.isDirectory() || `${st.dev}:${st.ino}` !== expected) throw Error(`package staging replaced: ${path}`);
+}
+
 /** `unreachable`: the install failed for want of the registry, which says nothing of the two files. */
 export type ProvidedPackages = { dir: string | null; problem?: undefined } | { problem: string; interrupted?: boolean; unreachable?: boolean };
 
@@ -131,10 +154,17 @@ export async function providePackages(
   const dir = join(cache, packagesId(packages));
   if (existsSync(join(dir, 'node_modules'))) return { dir };
   const tmp = join(cache, `.${randomUUID()}`);
+  let fd: number | undefined;
+  let stagingId: string | undefined;
   try {
-    mkdirSync(tmp, { recursive: true });
-    writeFileSync(join(tmp, 'package.json'), packages.manifest);
-    writeFileSync(join(tmp, 'bun.lock'), packages.lock);
+    mkdirSync(cache, { recursive: true });
+    mkdirSync(tmp, { mode: 0o700 });
+    fd = openSync(tmp, constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    const st = fstatSync(fd, { bigint: true });
+    const held = `/proc/self/fd/${fd}`;
+    stagingId = `${st.dev}:${st.ino}`;
+    writeFileSync(join(held, 'package.json'), packages.manifest);
+    writeFileSync(join(held, 'bun.lock'), packages.lock);
     const ran = await (o.install ?? install)(tmp, { timeoutMs: o.timeoutMs ?? INSTALL_TIMEOUT_MS, signal: o.signal });
     if (o.signal?.aborted) return { problem: 'the install was stopped before it finished', interrupted: true };
     if (ran.code !== 0) {
@@ -147,25 +177,35 @@ export async function providePackages(
         ...(unreachable ? { unreachable: true } : {}),
       };
     }
-    if (!existsSync(join(tmp, 'node_modules'))) mkdirSync(join(tmp, 'node_modules'));
-    rmSync(join(tmp, '.cache'), { recursive: true, force: true });
+    assertStagingIdentity(tmp, stagingId);
+    const modules = join(held, 'node_modules');
+    const entry = lstatSync(modules, { throwIfNoEntry: false });
+    if (!entry) mkdirSync(modules);
+    else if (!entry.isDirectory()) throw Error('installed node_modules is not a directory');
+    removeChildTree(fd, '.cache');
+    seal(modules);
+    // rename needs a name, not a descriptor. An identity failure is not a cache hit.
+    assertStagingIdentity(tmp, stagingId);
     try {
       renameSync(tmp, dir);
     } catch (err) {
       // Another run installed the same pair meanwhile; its tree is as good.
+      assertStagingIdentity(tmp, stagingId);
       if (!existsSync(join(dir, 'node_modules'))) throw err;
+      return { dir };
     }
-    // Every generation that pins this pair shares the tree, so it is closed to writing: an install
-    // run through the link in a worktree fails instead of changing what an older generation was gated with.
-    Bun.spawnSync(['chmod', '-R', 'a-w', join(dir, 'node_modules')]);
+    // A competing winner is accepted only in the rename-error branch.
+    assertStagingIdentity(dir, stagingId);
+    stagingId = undefined;
     return { dir };
   } catch (err) {
     return { problem: `the packages could not be prepared: ${reasonOf(err)}` };
   } finally {
-    if (existsSync(tmp)) {
-      Bun.spawnSync(['chmod', '-R', 'u+w', tmp]);
-      rmSync(tmp, { recursive: true, force: true });
+    if (stagingId) {
+      try { removeTree(tmp, stagingId); }
+      catch (err) { console.warn(`package staging cleanup incomplete at ${tmp}: ${reasonOf(err)}`); }
     }
+    if (fd !== undefined) closeSync(fd);
   }
 }
 

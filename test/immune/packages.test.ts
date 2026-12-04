@@ -4,7 +4,7 @@ import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, r
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { packagesAt, runGates, type Check } from '../../immune/gates';
-import { PACKAGES_FILE, PACKAGES_LOCK, linkPackages, packagesCache, packagesId, packagesProblem, providePackages, type Installer, type Packages } from '../../immune/packages';
+import { assertStagingIdentity, PACKAGES_FILE, PACKAGES_LOCK, linkPackages, packagesCache, packagesId, packagesProblem, providePackages, type Installer, type Packages } from '../../immune/packages';
 import { commitAll, makeRepo, writeFiles } from '../helpers';
 
 const dir = (name: string): string => mkdtempSync(join(tmpdir(), `teneral-packages-${name}-`));
@@ -96,6 +96,13 @@ test('every package in the lock must carry the hash of its archive: a path, a re
   for (const entry of ['["tool@file:../tool", {}]', '["tool@github:someone/tool#abc", {}, "someone-tool-abc"]', '["tool@https://example.com/tool.tgz", {}]', '"tool"']) {
     expect(packagesProblem({ manifest, lock: lock(entry) }).problem).toContain('package tool has no hash of its archive');
   }
+});
+
+test("staging identity accepts the allocated directory and rejects another identity", () => {
+  const at = dir("identity");
+  const st = lstatSync(at, { bigint: true });
+  expect(() => assertStagingIdentity(at, `${st.dev}:${st.ino}`)).not.toThrow();
+  expect(() => assertStagingIdentity(at, `${st.dev}:${st.ino + 1n}`)).toThrow("package staging replaced");
 });
 
 test('the two files have one id together, and either changing changes it', () => {

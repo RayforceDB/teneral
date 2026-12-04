@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import * as validation from '../../immune/validation-space';
+import * as leases from '../../immune/validation';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -168,7 +169,7 @@ test('the checkout the checks ran in is gone afterwards, whether they passed or 
   expect(leftovers(dir)).toEqual({ trees: [], worktrees: 1 });
 });
 
-test('a checkout left behind by a gate run that was killed does not block the next one', async () => {
+test('an unowned legacy checkout is neither reused nor swept', async () => {
   const { dir, seed } = makeRepo({ 'body/a.ts': 'a\n' });
   writeFiles(dir, { 'body/a.ts': 'b\n' });
   const next = commitAll(dir, 'change');
@@ -177,7 +178,7 @@ test('a checkout left behind by a gate run that was killed does not block the ne
   writeFiles(stale, { 'junk.txt': 'x\n' });
 
   expect(await runGates(dir, seed, next, [{ gate: 'content', cmd: ['bash', '-c', 'grep -q b body/a.ts && test ! -e junk.txt'] }])).toEqual(OK);
-  expect(leftovers(dir)).toEqual({ trees: [], worktrees: 1 });
+  expect(leftovers(dir)).toEqual({ trees: [`gate-${next.slice(0, 12)}`], worktrees: 2 });
 });
 
 test('a symlink committed under body/ is rejected and named', async () => {
@@ -431,9 +432,9 @@ test('git run from a check\'s temp directory does not find the repository around
 // --- the smoke gate ---
 
 /** Runs only the smoke gate on a candidate whose body/main.ts is `main`. */
-async function smoke(main: string, opts: GateOptions = {}) {
+async function smoke(main: string | ((root: string) => string), opts: GateOptions = {}) {
   const { dir, seed } = makeRepo({ 'body/main.ts': MINI_BODY });
-  writeFiles(dir, { 'body/main.ts': main });
+  writeFiles(dir, { 'body/main.ts': typeof main === 'string' ? main : main(dir) });
   const next = commitAll(dir, 'candidate');
   const t = Date.now();
   const result = await runGates(dir, seed, next, [], { smoke: true, smokeTimeoutMs: 20_000, killGraceMs: 200, ...opts });
@@ -494,27 +495,32 @@ test('smoke: a healthy body that ignores SIGTERM still passes and is still kille
 }, SLOW);
 
 test('smoke: the body sees a throwaway install and a stub endpoint, not the real ones, and the stub is gone afterwards', async () => {
-  const r = await smoke("console.error('ENV=' + JSON.stringify(process.env));\nprocess.exit(1);\n");
-  const line = r.result.output.split('\n').find((l) => l.startsWith('ENV='));
-  expect(line).toBeDefined();
-  const env = JSON.parse(line!.slice(4)) as Record<string, string>;
   const passed = ['PATH', 'HOME', 'LANG', 'BUN_INSTALL', 'TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES', 'RAYFORCE_NO_FSYNC'];
   const set = [
     'TENERAL_GEN', 'TENERAL_JOURNAL', 'TENERAL_WORKSPACE', 'TENERAL_ID', 'TENERAL_INBOX', 'TENERAL_PEERS', 'TENERAL_SOUL',
     'TENERAL_OWNER', 'TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL', 'TENERAL_HEARTBEAT_MINUTES', 'TENERAL_CONTEXT_CHARS',
   ];
-  expect(Object.keys(env).filter((name) => !passed.includes(name) && !set.includes(name))).toEqual([]);
-  expect(Object.keys(env)).toEqual(expect.arrayContaining(set));
-  expect(env.TENERAL_HEARTBEAT_MINUTES).toBe('0');
-  expect(env.TENERAL_CONTEXT_CHARS).toBe('100000');
-  expect(env.TENERAL_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
-  expect(env.TENERAL_API_KEY).toBe('smoke');
-  // Everything the body is pointed at lies inside the gate checkout, which no longer exists.
-  for (const name of ['TENERAL_JOURNAL', 'TENERAL_WORKSPACE', 'TENERAL_INBOX', 'TENERAL_PEERS', 'TENERAL_SOUL', 'TENERAL_OWNER']) {
-    expect(env[name]).toContain(join('.teneral', 'gate-'));
-    expect(existsSync(env[name]!)).toBe(false);
-  }
-  await expect(fetch(`${env.TENERAL_BASE_URL}/chat/completions`, { method: 'POST', body: '{}' })).rejects.toThrow();
+  // Check values in the disposable process. Report only predicates and validated local identifiers.
+  const r = await smoke(root => `const e = process.env, cwd = process.cwd();
+    const names = Object.keys(e);
+    const paths = { WORKSPACE: '', JOURNAL: '/.smoke/memory/journal.jsonl', INBOX: '/.smoke/inbox',
+      PEERS: '/.smoke/soul/peers.json', SOUL: '/.smoke/soul', OWNER: '/.smoke/owner' };
+    const tail = cwd.split('/').at(-1);
+    console.error('CHECK=' + JSON.stringify({
+      keys: names.every(k => ${JSON.stringify([...passed, ...set])}.includes(k)) && ${JSON.stringify(set)}.every(k => k in e),
+      heartbeat: e.TENERAL_HEARTBEAT_MINUTES === '0', context: e.TENERAL_CONTEXT_CHARS === '100000',
+      dummy: e.TENERAL_API_KEY === 'smoke', paths: cwd === ${JSON.stringify(join(root, '.teneral'))}+'/'+tail && Object.entries(paths).every(([k,v]) => e['TENERAL_'+k] === cwd+v),
+      tree: /^gate-validation-[a-zA-Z0-9]{6}$/.test(tail) ? tail : null,
+      port: /^http:\\/\\/127\\.0\\.0\\.1:(\\d+)\\/v1$/.exec(e.TENERAL_BASE_URL)?.[1] }));
+    process.exit(1);`);
+  const line = r.result.output.split('\n').find(l => l.startsWith('CHECK='));
+  expect(line).toBeDefined();
+  const { tree, port, ...checks } = JSON.parse(line!.slice(6));
+  expect(checks).toEqual({ keys: true, heartbeat: true, context: true, dummy: true, paths: true });
+  expect(typeof tree).toBe('string');
+  expect(existsSync(join(r.dir, '.teneral', tree))).toBe(false);
+  expect(port).toMatch(/^\d+$/);
+  await expect(fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: 'POST', body: '{}' })).rejects.toThrow();
 }, SLOW);
 
 test('smoke: an interrupted smoke run stops the body and reports the interruption', async () => {
@@ -616,13 +622,12 @@ test('the stub endpoint answers a Responses request as an event stream that ends
 });
 
 test('smoke: run for a sign-in provider, the body is told the provider, handed a dummy token, and not told where sign-ins are kept', async () => {
-  const r = await smoke("console.error('ENV=' + JSON.stringify(process.env));\nprocess.exit(1);\n", { provider: 'chatgpt' });
-  const env = JSON.parse(r.result.output.split('\n').find((l) => l.startsWith('ENV='))!.slice(4)) as Record<string, string>;
-  expect(env.TENERAL_PROVIDER).toBe('chatgpt');
-  expect(env.TENERAL_API_KEY).toBe('smoke');
-  expect(env.TENERAL_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
-  expect('TENERAL_AUTH' in env).toBe(false);
-  expect(JSON.stringify(env)).not.toContain(join('.teneral', 'auth'));
+  const r = await smoke(`const e = process.env;
+    console.error('CHECK=' + JSON.stringify({ provider: e.TENERAL_PROVIDER === 'chatgpt', dummy: e.TENERAL_API_KEY === 'smoke',
+      local: /^http:\\/\\/127\\.0\\.0\\.1:\\d+\\/v1$/.test(e.TENERAL_BASE_URL),
+      noAuth: !('TENERAL_AUTH' in e) && !JSON.stringify(e).includes('.teneral/auth') }));
+    process.exit(1);`, { provider: 'chatgpt' });
+  expect(r.result.output.split('\n')).toContain('CHECK={"provider":true,"dummy":true,"local":true,"noAuth":true}');
 }, SLOW);
 
 /** A repository holding this project's own stem and body, as a candidate's checkout would. */
@@ -657,9 +662,10 @@ async function smokeOwn(provider: string | undefined, change?: (dir: string) => 
 }
 
 test('smoke: this project\'s own body passes under every provider in the table, and with none set', async () => {
-  // Side by side: each is a body of its own in a checkout of its own, with a stand-in for the model of its own.
+  // Standalone focused runs also serialize gate checkouts.
   const all = [undefined, ...PROVIDERS.map((p) => p.id)];
-  const results = await Promise.all(all.map(async (provider) => ({ provider, result: await smokeOwn(provider) })));
+  const results = [];
+  for (const provider of all) results.push({ provider, result: await smokeOwn(provider) });
   expect(results).toEqual(all.map((provider) => ({ provider, result: OK })));
 }, 4 * SLOW);
 
@@ -959,20 +965,26 @@ test('an admitted default gate does not repeat the floor in either test preload'
   writeFiles(dir, {
     'bunfig.toml': readFileSync(join(PROJECT, 'bunfig.toml'), 'utf8'),
     'test/tmp.ts': readFileSync(join(PROJECT, 'test/tmp.ts'), 'utf8'),
+    'immune/lease.ts': readFileSync(join(PROJECT, 'immune/validation.ts'), 'utf8'),
+    'immune/validation.ts': `import { beginValidation as begin } from "./lease"; export { removeTree } from "./lease";
+      export const beginValidation: typeof begin = (at, opts) => begin(at, { ...opts, lock: ${JSON.stringify(join(dir, ".teneral/fixture-lock"))} });`,
     'immune/arithmetic.ts': readFileSync(join(PROJECT, 'immune/validation-space.ts'), 'utf8'),
-    'immune/validation-space.ts': `import { requireValidationSpace } from './arithmetic';
-      export function checkValidationSpace(_: string) { requireValidationSpace(19_999_999_999n, undefined); }`,
+    'immune/validation-space.ts': `export { validationMinimum } from './arithmetic'; import { requireValidationSpace } from './arithmetic';
+      export function checkValidationSpace(_: string, _configured?: string) { requireValidationSpace(19_999_999_999n, undefined); }`,
   });
   const head = commitAll(dir, 'fixture preload');
+  // This fixture models a top-level admission even when the suite itself holds a lease.
+  const begin = leases.beginValidation;
+  const isolated = spyOn(leases, "beginValidation").mockImplementation((at, options) => begin(at, { ...options, lock: join(dir, ".teneral/fixture-lock") }));
   const probe = spyOn(validation, 'checkValidationSpace').mockImplementation(() => {
     validation.requireValidationSpace(20_000_000_000n, undefined);
   });
   try {
     expect(await runGates(dir, head, head, DEFAULT_CHECKS, { smoke: false })).toEqual(OK);
-    expect(probe.mock.calls).toEqual([[join(dir, '.teneral')]]);
+    expect(probe.mock.calls).toEqual([[join(dir, '.teneral'), process.env.TENERAL_VALIDATION_MIN_BYTES]]);
     probe.mockImplementation(() => validation.requireValidationSpace(19_999_999_999n, undefined));
     expect(await runGates(dir, head, head, DEFAULT_CHECKS, { smoke: false })).toMatchObject({
       ok: false, gate: 'space', fault: true,
     });
-  } finally { probe.mockRestore(); }
+  } finally { probe.mockRestore(); isolated.mockRestore(); }
 }, SLOW);

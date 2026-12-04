@@ -1,10 +1,11 @@
+import { removeTree } from '../immune/validation';
 import {
   chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { identity } from '../body/envelope';
 import {
-  BODY_CMD, DEFAULT_CHECKS, bodyEnv, dropLeftoverGateTrees, git, linkModules, packagesAt, pinsAt, protectedDiff, runGates, sh, stemDiff, strayModules, type GateResult,
+  BODY_CMD, DEFAULT_CHECKS, bodyEnv, git, linkModules, packagesAt, pinsAt, protectedDiff, runGates, sh, stemDiff, strayModules, type GateResult,
 } from '../immune/gates';
 import {
   appendEvent, isMutationRejection, isMutationRequest, journalSize, readEvents, readEventsFrom, rejectionFor, type JournalEvent,
@@ -259,8 +260,7 @@ function linkLive(p: Paths, dir: string | null, log: (line: string) => void): vo
   if (linkPackages(p.live, dir)) return;
   const stray = join(p.live, 'body', 'node_modules');
   log(`${stray} is a directory nobody pinned, where the stem links this generation's packages; removed it`);
-  sh(['chmod', '-R', 'u+rwX', stray], p.root);
-  rmSync(stray, { recursive: true, force: true });
+  removeTree(stray);
   if (!linkPackages(p.live, dir)) throw new Error(`${stray} could not be replaced by the link to the generation's packages`);
 }
 
@@ -680,8 +680,6 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       log(`cannot start: ${reasonOf(err)}`);
       return 'halted';
     }
-    const leftover = dropLeftoverGateTrees(p.root);
-    if (leftover.length > 0) log(`removed gate checkouts left by an earlier run: ${leftover.join(', ')}`);
     // The cage is the owner's and stays as it is, whatever the generation's commit holds; the owner is only told.
     const cage = cageNotice(p.root, dirname(import.meta.dir));
     if (cage !== null) log(cage);

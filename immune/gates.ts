@@ -1,9 +1,10 @@
+import { beginValidation } from './validation';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { appendEvent, readEvents } from '../brain/journal';
 import { ENGINES_FILE, ORGANS_FILE, ORGAN_CHECK_TIMEOUT_MS, organRoot, parsePins, provideOrgans, type Organ, type Pins } from './organs';
 import { PACKAGES_FILE, PACKAGES_LOCK, linkPackages, providePackages, type Installer, type Packages } from './packages';
@@ -11,7 +12,7 @@ import { protectedChanges } from './protected';
 import { judgeCopies, judgeOutside, type OutsideOptions } from './species-rule';
 import { QUESTIONS_MIN, cloze, examine, lastResult, questionsOf, rate } from '../brain/exam';
 import { importClosure } from './closure';
-import { checkValidationSpace } from './validation-space';
+import { checkValidationSpace, validationMinimum } from './validation-space';
 
 export interface GateResult {
   ok: boolean;
@@ -285,55 +286,9 @@ export function repoRoot(dir: string): string {
   return dirname(git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
 }
 
-/** Removes every gate checkout a killed gate run left under the repo's .teneral/. Never throws. */
-export function dropLeftoverGateTrees(root: string): string[] {
-  const home = join(root, '.teneral');
-  let names: string[] = [];
-  try {
-    names = readdirSync(home).filter((name) => name.startsWith('gate-'));
-  } catch {
-    return [];
-  }
-  for (const name of names) dropGateTree(root, join(home, name));
-  return names;
-}
-
-/** Never throws: whatever is at `tree` is gone afterwards, or was never there. */
-function dropGateTree(root: string, tree: string): void {
-  // What a check left closed to writing would stay, and the checkout with it, and the next gate run
-  // on this commit would find its place taken: a test of a tree that is closed on purpose
-  // (immune/packages.ts) leaves just that. So everything here is opened first. Links are not followed.
-  if (existsSync(tree)) sh(['chmod', '-R', 'u+rwX', tree], root);
-  // The checks' temp files first: they can hold whole repositories, which git would not remove.
-  for (const inner of [GATE_TMP, GATE_SMOKE]) {
-    try { rmSync(join(tree, inner), { recursive: true, force: true }); } catch { /* the removal below says more */ }
-  }
-  if (existsSync(tree)) sh(['git', 'worktree', 'remove', '--force', tree], root);
-  try { rmSync(tree, { recursive: true, force: true }); } catch { /* left for the owner; the next gate run will say why it cannot start */ }
-  // Only this gate's registration: a repository-wide prune can forget candidate/live
-  // when their back-pointer is temporarily missing during recovery.
-  rmSync(join(root, '.git', 'worktrees', basename(tree)), { recursive: true, force: true });
-}
-
 /** Inside a gate checkout: the checks' temp directory, and the throwaway install the smoke run lives in. Both dot-named, so bun's test scan skips them. */
 const GATE_TMP = '.tmp';
 const GATE_SMOKE = '.smoke';
-
-/**
- * A fresh, stem-owned checkout of exactly `commit`. Checks run here, so nothing
- * that exists only in the agent's worktree (ignored files, edits git was told to
- * overlook) can make them pass.
- */
-function makeGateTree(root: string, commit: string): string {
-  const tree = join(root, '.teneral', `gate-${commit.slice(0, 12)}`);
-  mkdirSync(dirname(tree), { recursive: true });
-  // A gate run that was killed may have left its checkout behind.
-  dropGateTree(root, tree);
-  git(root, 'worktree', 'add', '--detach', tree, commit);
-  linkModules(root, tree);
-  mkdirSync(join(tree, GATE_TMP), { recursive: true });
-  return tree;
-}
 
 /** The last `max` bytes of a stream. */
 class Tail {
@@ -824,6 +779,16 @@ export function protectedDiff(dir: string, a: string, b: string): string[] {
 export async function runGates(
   dir: string, from: string, to: string, checks: readonly Check[] = DEFAULT_CHECKS, opts: GateOptions = {},
 ): Promise<GateResult> {
+  return evaluate(dir, from, to, checks, opts, true);
+}
+
+/** An offer names a commit, not a candidate workspace. Use the same guarded
+ * checkout without first materializing the commit just to check its HEAD. */
+export function runSeedGates(dir: string, commit: string, checks: readonly Check[], opts: GateOptions) {
+  return evaluate(dir, commit, commit, checks, opts, false);
+}
+
+async function evaluate(dir: string, from: string, to: string, checks: readonly Check[], opts: GateOptions, candidate: boolean): Promise<GateResult> {
   const fail = (gate: string, output: string): GateResult => ({ ok: false, gate, output: output.slice(-4000) });
   /** The run could not be made: said as a rejection, and not held against the commit. */
   const fault = (gate: string, output: string): GateResult => ({ ...fail(gate, output), fault: true });
@@ -835,8 +800,8 @@ export async function runGates(
   let packages: Packages | null;
   try {
     // These two say early, in the agent's own terms, why its worktree is not what it asked for.
-    if (git(dir, 'rev-parse', 'HEAD') !== to) return fail('head', `the candidate is not at ${to}`);
-    if (git(dir, 'status', '--porcelain') !== '') return fail('head', 'the candidate has uncommitted changes');
+    if (candidate && git(dir, 'rev-parse', 'HEAD') !== to) return fail('head', `the candidate is not at ${to}`);
+    if (candidate && git(dir, 'status', '--porcelain') !== '') return fail('head', 'the candidate has uncommitted changes');
     root = repoRoot(dir);
     const outside = protectedDiff(dir, from, to);
     if (outside.length > 0) {
@@ -866,22 +831,33 @@ export async function runGates(
   if (checks.length === 0 && !smoke && !(opts.stemCheck ?? smoke) && organs.length === 0 && packages === null && opts.journal === undefined) return { ok: true, gate: 'all', output: '' };
   if (opts.signal?.aborted) return interrupted();
 
-  if (checks === DEFAULT_CHECKS) {
-    try {
-      const parent = join(root, '.teneral');
-      mkdirSync(parent, { recursive: true });
-      checkValidationSpace(parent);
-    } catch (err) {
-      return fault('space', err instanceof Error ? err.message : String(err));
+  let run: ReturnType<typeof beginValidation>;
+  const configured = process.env.TENERAL_VALIDATION_MIN_BYTES;
+  let admission = "validation";
+  try {
+    const parent = join(root, '.teneral');
+    mkdirSync(parent, { recursive: true });
+    let minimum: bigint | undefined;
+    if (checks === DEFAULT_CHECKS) {
+      try { minimum = validationMinimum(configured); }
+      catch (e) { return fault("space", String(e)); }
     }
-  }
-  let tree: string;
+    run = beginValidation(parent, { gate: true, minimum, admit: checks === DEFAULT_CHECKS ? path => {
+      try { checkValidationSpace(path, configured); } catch (e) { admission = "space"; throw e; }
+    } : undefined });
+  } catch (err) { return fault(admission, String(err)); }
+  const tree = run.dir;
+  // The supervisor supplies its own shutdown signal. A standalone offer check
+  // may have none: drain its current check and reclaim scratch on TERM/INT/HUP.
+  const stop = new AbortController();
+  const onSignal = () => stop.abort();
+  const signals = opts.signal ? [] : ['SIGTERM', 'SIGINT', 'SIGHUP'] as const;
+  for (const signal of signals) process.on(signal, onSignal);
+  opts = { ...opts, signal: opts.signal ?? stop.signal };
   try {
-    tree = makeGateTree(root, to);
-  } catch (err) {
-    return fault('git', err instanceof Error ? err.message : String(err));
-  }
-  try {
+    git(root, 'worktree', 'add', '--detach', tree, to);
+    linkModules(root, tree);
+    mkdirSync(join(tree, GATE_TMP));
     let env = checkEnv(join(tree, GATE_TMP));
     // Before anything of the candidate's runs, so its tests and its smoke run find the organs it pins.
     // No network: an archive the agent did not put in the cache is a rejection, not a download.
@@ -895,9 +871,10 @@ export async function runGates(
     if (provided.problem !== undefined) return provided.interrupted ? interrupted() : (provided.unreachable ? fault : fail)('packages', provided.problem);
     if (!linkPackages(tree, provided.dir)) return fail('packages', 'body/node_modules is in the commit; it must be a directory the stem links, never a tracked one');
     for (const check of checks) {
-      // Bind admission to this checkout and only its default test commands.
+      // Older preloads need the path hint. New ones verify the live lease
+      // against the same minimum the gate requested.
       const checkVars = checks === DEFAULT_CHECKS && check.bunSummary
-        ? { ...env, TENERAL_ADMITTED_TEST_TMP: env.TMPDIR! } : env;
+        ? { ...env, TENERAL_ADMITTED_TEST_TMP: env.TMPDIR!, ...(configured === undefined ? {} : { TENERAL_VALIDATION_MIN_BYTES: configured }) } : env;
       const r = await runCheck(check.cmd, tree, checkVars, { signal: opts.signal, graceMs, timeoutMs: opts.checkTimeoutMs ?? 600_000 });
       if (r.interrupted) return interrupted();
       if (r.code !== 0) return fail(check.gate, r.output);
@@ -925,6 +902,7 @@ export async function runGates(
   } catch (err) {
     return fault('immune', `the gate run itself failed: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
-    dropGateTree(root, tree);
+    for (const signal of signals) process.off(signal, onSignal);
+    try { run.finish(); } catch (err) { console.warn(`validation cleanup incomplete at ${tree}: ${err}`); }
   }
 }

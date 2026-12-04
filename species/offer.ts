@@ -1,13 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { identity } from '../body/envelope';
-import { DEFAULT_CHECKS, dropLeftoverGateTrees, repoRoot, runGates, type Check, type GateResult } from '../immune/gates';
+import { DEFAULT_CHECKS, repoRoot, runSeedGates, type Check, type GateResult } from '../immune/gates';
 import { DEFAULT_API, GitHubError, ACCOUNT_NEEDS, api, gitRemote, githubRemote, hasToken, remoteFailure, type Hub } from './github';
 import { appendEvent } from '../brain/journal';
 import { GIT_NAMESPACE, KEY_FILE, WITNESS_NAMESPACE, commitSigner, ensureKey, run, signCommits, signText, signerOf, type Key } from './offerkey';
 import { approve, approved, tell, useApproval } from '../keeper/owner';
 import { isProtected } from '../immune/protected';
-import { checkValidationSpace } from '../immune/validation-space';
 import { speciesRef as resolveSpecies } from './species';
 import { authDir, userAgent } from '../brain/providers';
 
@@ -359,29 +358,7 @@ const GATES = ['body', 'organs', 'packages', 'types', 'tests-stem', 'tests-body'
  * stem, and it is the human who decides about that.
  */
 async function seedGates(root: string, commit: string, o: { provider?: string; signal?: AbortSignal; checks?: readonly Check[]; smoke?: boolean }): Promise<GateResult> {
-  // Named like a gate checkout, so one left behind by a kill is cleared with those at the next start.
-  const tree = join(root, '.teneral', `gate-offer-${short(commit)}`);
-  const drop = () => {
-    if (existsSync(tree)) run(['git', 'worktree', 'remove', '--force', tree], { cwd: root });
-    rmSync(tree, { recursive: true, force: true });
-    // Remove only this offer's registration; never prune the repository's other worktrees.
-    dropLeftoverGateTrees(root);
-  };
-  mkdirSync(join(root, '.teneral'), { recursive: true });
-  if ((o.checks ?? DEFAULT_CHECKS) === DEFAULT_CHECKS) {
-    try { checkValidationSpace(join(root, '.teneral')); } catch (err) {
-      return { ok: false, gate: 'space', fault: true, output: reasonOf(err) };
-    }
-  }
-  drop();
-  try {
-    git(root, 'worktree', 'add', '--detach', tree, commit);
-    return await runGates(tree, commit, commit, o.checks ?? DEFAULT_CHECKS, { signal: o.signal, provider: o.provider, ...(o.smoke === undefined ? {} : { smoke: o.smoke }) });
-  } catch (err) {
-    return { ok: false, gate: 'immune', output: reasonOf(err) };
-  } finally {
-    drop();
-  }
+  return runSeedGates(root, commit, o.checks ?? DEFAULT_CHECKS, { signal: o.signal, provider: o.provider, ...(o.smoke === undefined ? {} : { smoke: o.smoke }) });
 }
 
 /** What `commit` holds beyond `species`, read from git alone: nothing is run. */
