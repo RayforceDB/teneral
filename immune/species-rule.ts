@@ -200,6 +200,50 @@ export function judgeOutside(root: string, from: string, to: string, changed: st
   return { ok: true };
 }
 
+// --- the species is taken whole ---
+
+/** The patches of the commits in a range that are no merges, each by the id git gives its change, with the commit that holds it. */
+function patches(root: string, range: string): Map<string, string> {
+  const found = new Map<string, string>();
+  // `range` is made here of commit ids alone. Each line of the answer is `<patch id> <commit>`.
+  const r = sh(['sh', '-c', `git log -p --no-merges --no-ext-diff --no-textconv --format='commit %H' ${range} -- | git patch-id --stable`], root, 120_000);
+  if (r.code !== 0) throw new Error(`the patches of ${range} could not be read: ${r.output.trim().slice(0, 300)}`);
+  for (const line of r.stdout.split('\n')) {
+    const [id, commit] = line.split(' ');
+    if (id && commit && !found.has(id)) found.set(id, commit);
+  }
+  return found;
+}
+
+/**
+ * The species is taken whole, by a merge of its head: never a commit of it copied onto the
+ * lineage. A copy holds the species' change and is not the species' commit, so nothing can say
+ * afterwards which of the species an individual runs, and a change taken alone is taken without
+ * what the species put before it. This looks at every candidate, whatever paths it changes: the
+ * commits it adds to the running generation, against the commits the species has that it has not
+ * taken. A commit of its own that makes the same change as one of those is a copy. The species is
+ * read as this install has it, with nothing fetched: a commit cannot be copied that is not here.
+ * Nothing is refused where no ref says which is the species.
+ */
+export function judgeCopies(root: string, from: string, to: string, o: OutsideOptions = {}): OutsideVerdict {
+  const species = speciesRef(root, o.upstream);
+  if ('problem' in species) return { ok: true };
+  const head = out(root, 'rev-parse', '--verify', '--quiet', `${species.ref}^{commit}`);
+  if (head === null || !/^[0-9a-f]{40,64}$/.test(head) || !/^[0-9a-f]{40,64}$/.test(from) || !/^[0-9a-f]{40,64}$/.test(to)) return { ok: true };
+  // Everything of the species is in the candidate already: there is nothing left that could have been copied.
+  if (run(root, 'merge-base', '--is-ancestor', head, to).code === 0) return { ok: true };
+  const untaken = patches(root, `${to}..${head}`);
+  if (untaken.size === 0) return { ok: true };
+  const copies = [...patches(root, `${from}..${to}`)].filter(([id]) => untaken.has(id)).map(([id, own]) => `${short(own)} copies ${short(untaken.get(id)!)}`);
+  if (copies.length === 0) return { ok: true };
+  return {
+    ok: false, gate: SPECIES_GATE,
+    output: `this commit takes ${copies.length === 1 ? 'a commit' : `${copies.length} commits`} of the species by copying, not by merging it: ${someOf(copies)}\n`
+      + `The species is taken whole: merge ${species.name} as it stands (at ${short(head)}) into your lineage, never cherry-pick or re-apply a commit of it. `
+      + 'Go back to the running generation, merge the species there, put your own changes on top, test and ask again.',
+  };
+}
+
 // --- the cage ---
 
 /**

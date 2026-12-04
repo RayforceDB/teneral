@@ -51,6 +51,43 @@ const PASSED = { ok: true, gate: 'all', output: '' };
 
 // --- the rule ---
 
+test('the species is taken whole: a commit of it copied onto the lineage is refused, in the body as outside it, and the same change taken by a merge passes', async () => {
+  const { root, work, seed } = local();
+  const first = species(root, { 'body/a.ts': 'export const a = 2;\n' }, 'the species mends the body');
+  const second = species(root, { 'keeper/talk.ts': 'export const talk = 2;\n' }, 'the species mends the keeper');
+  // The lineage has a commit of its own, so that a commit of the species put on top of it is a copy and not that commit itself.
+  const mine = change(work, { 'body/b.ts': 'export const b = 1;\n' });
+  // One commit of the species, copied: the body alone changes, so the rule for paths outside it has nothing to say.
+  git(work, ...ID, 'cherry-pick', first);
+  const copy = git(work, 'rev-parse', 'HEAD');
+  expect(copy).not.toBe(first);
+  const refused = await gate(work, mine, copy);
+  expect(refused).toMatchObject({ ok: false, gate: 'species' });
+  expect(refused.output).toContain(`${copy.slice(0, 12)} copies ${first.slice(0, 12)}`);
+  expect(refused.output).toContain('merge main as it stands');
+  expect(refused.output).toContain('never cherry-pick');
+  // The same change written again by hand, with other words, is the same copy.
+  git(work, 'reset', '-q', '--hard', mine);
+  const again = change(work, { 'body/a.ts': 'export const a = 2;\n' }, 'my own words for it');
+  expect(await gate(work, mine, again)).toMatchObject({ ok: false, gate: 'species' });
+  // Taken by a merge, with the agent's own change on top, it passes.
+  git(work, 'reset', '-q', '--hard', mine);
+  const merged = take(work);
+  expect(git(work, 'merge-base', '--is-ancestor', second, merged)).toBe('');
+  expect(await gate(work, mine, merged)).toEqual(PASSED);
+  const own = change(work, { 'body/a.ts': 'export const a = 3;\n' });
+  expect(await gate(work, merged, own)).toEqual(PASSED);
+});
+
+test('a change of the agent\'s own that the species does not hold is no copy, and with no species ref nothing is asked', async () => {
+  const { root, work, seed } = local();
+  species(root, { 'keeper/talk.ts': 'export const talk = 2;\n' });
+  const own = change(work, { 'body/a.ts': 'export const a = 5;\n' });
+  expect(await gate(work, seed, own)).toEqual(PASSED);
+  expect(await gate(work, seed, own, { upstream: 'no/such' })).toEqual(PASSED);
+});
+
+
 test('a change to the body alone passes with no species ref at all, and with no launcher', async () => {
   const { root, work, seed } = local();
   // The owner's checkout on no branch and no remote: nothing says which ref is the species.

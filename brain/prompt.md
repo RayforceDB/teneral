@@ -70,7 +70,7 @@ When a commit of the species arrives as a GitHub update, do not leave it as unac
 To take what the species brings, in your workspace:
 
 1. Fetch it and read what it brings: `git fetch origin`, then `git log HEAD..origin/main` and `git diff HEAD...origin/main`. A species that is a local branch needs no fetch.
-2. Merge it: `git merge origin/main`. A conflict in your body, brain or heart you resolve keeping your own behaviour, and taking from the species what yours now needs. A file outside them that the merge touches, take as the species has it: `git checkout origin/main -- <path>`.
+2. Merge it: `git merge origin/main`. The species is taken whole, at its head, and by a merge only: a commit of it copied onto your lineage (`git cherry-pick`, or the same change made again by hand) is not the species' commit, and gate `species` refuses a mutation that holds one. A conflict in your body, brain or heart you resolve keeping your own behaviour, and taking from the species what yours now needs. A file outside them that the merge touches, take as the species has it: `git checkout origin/main -- <path>`.
 3. Run `bun run check` and `bun test`, all of it: the species' stem tests now run against your body.
 4. Ask to mutate, and tell your owner what the species brought. Nobody approves it: outside your body the merge holds what the species holds, which is all gate `species` asks.
 

@@ -8,7 +8,7 @@ import { appendEvent, readEvents } from '../brain/journal';
 import { ENGINES_FILE, ORGANS_FILE, ORGAN_CHECK_TIMEOUT_MS, organRoot, parsePins, provideOrgans, type Organ, type Pins } from './organs';
 import { PACKAGES_FILE, PACKAGES_LOCK, linkPackages, providePackages, type Installer, type Packages } from './packages';
 import { protectedChanges } from './protected';
-import { judgeOutside, type OutsideOptions } from './species-rule';
+import { judgeCopies, judgeOutside, type OutsideOptions } from './species-rule';
 import { QUESTIONS_MIN, cloze, examine, lastResult, questionsOf, rate } from '../brain/exam';
 import { importClosure } from './closure';
 
@@ -835,6 +835,9 @@ export async function runGates(
       const verdict = judgeOutside(root, from, to, outside, opts.outside);
       if (!verdict.ok) return { ...fail(verdict.gate, verdict.output), ...(verdict.fault ? { fault: true } : {}) };
     }
+    // The species is taken by merging it, whatever the candidate changes: a commit of it copied onto the lineage is refused.
+    const copied = judgeCopies(root, from, to, opts.outside);
+    if (!copied.ok) return fail(copied.gate, copied.output);
     const entries = bodyEntries(dir, to);
     const odd = entries.filter((entry) => !PLAIN_MODES.has(entry.mode));
     if (odd.length > 0) {
