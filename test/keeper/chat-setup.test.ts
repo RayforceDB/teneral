@@ -102,3 +102,11 @@ test('nothing is written for an agent that never started, for an owner who leave
   await connectChat({ root, io: other, only: 'zulip', env: { TENERAL_ZULIP_CREDENTIALS_FILE: '/elsewhere/zulip.json' } });
   expect(other.said.join('\n')).toContain('TENERAL_ZULIP_CREDENTIALS_FILE in .env names another file');
 });
+
+test('a word that names no step of the setup is refused with the steps there are, and nothing is run', async () => {
+  const child = Bun.spawn(['bun', join(import.meta.dir, '..', '..', 'keeper', 'setup.ts'), 'telegrams'], { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
+  const [code, err] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  expect(code).toBe(2);
+  expect(err).toContain('no step named telegrams');
+  for (const step of ['github', 'agents', 'chat', 'zulip', 'telegram']) expect(err).toContain(step);
+});

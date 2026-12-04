@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import { installRoot } from '../stem/supervisor';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { CHATGPT_USAGE_URL, PROVIDERS, authDir, findProvider, userAgent, type ProviderEntry } from '../brain/providers';
 import { MANAGED } from '../stem/configuration';
@@ -649,8 +650,19 @@ export function terminalIo(input: NodeJS.ReadStream = process.stdin, output: Nod
   };
 }
 
+/** The steps of the setup that can be run alone, as `./one setup <step>`. */
+export const STEPS: readonly string[] = ['github', 'agents', 'chat', 'zulip', 'telegram'];
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
+  // The install this setup writes to: its own checkout's, or, run from a generation's, the install that generation belongs to.
+  const root = installRoot(import.meta.dir);
+  // A word that names no step is refused, not taken for the whole setup: an older setup that did so ran everything for a step it did not have.
+  const unknown = args.find((arg) => !arg.startsWith('--') && !STEPS.includes(arg));
+  if (unknown !== undefined) {
+    console.error(`The setup has no step named ${unknown}. Its steps: ${STEPS.join(', ')}; with none, the whole setup.`);
+    process.exit(2);
+  }
   if (!process.stdin.isTTY) {
     console.error('The setup asks questions and needs a terminal. Run ./one setup from one.');
     process.exit(1);
@@ -659,17 +671,17 @@ if (import.meta.main) {
   // program's own sign-in, which writes to this terminal itself.
   if (args.includes('agents')) {
     const { signInAgents } = await import('./agents');
-    process.exit(await signInAgents({ root: join(import.meta.dir, '..'), io: terminalIo() }));
+    process.exit(await signInAgents({ root, io: terminalIo() }));
   }
   // A chat the agent takes part in is a step of its own too: what the service gave the owner is asked for, tried and written.
   const chat = args.find((arg) => arg === 'chat' || arg === 'zulip' || arg === 'telegram');
   if (chat !== undefined) {
     const { connectChat } = await import('./chat-setup');
-    process.exit(await connectChat({ root: join(import.meta.dir, '..'), io: terminalIo(), env: process.env, ...(chat === 'chat' ? {} : { only: chat as 'zulip' | 'telegram' }) }));
+    process.exit(await connectChat({ root, io: terminalIo(), env: process.env, ...(chat === 'chat' ? {} : { only: chat as 'zulip' | 'telegram' }) }));
   }
   const { realGithub } = await import('./github');
   const options = {
-    root: join(import.meta.dir, '..'), env: process.env, callback: !args.includes('--no-callback'), resume: args.includes('--resume'),
+    root, env: process.env, callback: !args.includes('--no-callback'), resume: args.includes('--resume'),
     github: realGithub(), ...(args.includes('github') ? { only: 'github' as const } : {}),
   };
   // The screens, at a terminal that can show them; --plain keeps the dialogue as lines of text.

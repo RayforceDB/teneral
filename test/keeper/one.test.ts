@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const bash = Bun.which('bash');
 const one = join(import.meta.dir, '..', '..', 'one');
@@ -9,9 +9,10 @@ const one = join(import.meta.dir, '..', '..', 'one');
 /**
  * Run the real install script with only its host probes and Docker replaced. `snap`: the docker on the
  * PATH is a link to a program named snap, as a snap's command is. `state`: what the stand-in says the
- * agent's container is doing; with none there is no container.
+ * agent's container is doing; with none there is no container. `files`: files the directory holds besides,
+ * as a generation's checkout would.
  */
-async function run(docker: string, o: { tty?: boolean; snap?: boolean; args?: string[]; env?: Record<string, string>; state?: string } = {}): Promise<{ code: number; out: string; calls: string }> {
+async function run(docker: string, o: { tty?: boolean; snap?: boolean; args?: string[]; env?: Record<string, string>; state?: string; files?: string[] } = {}): Promise<{ code: number; out: string; calls: string }> {
   const dir = mkdtempSync(join(tmpdir(), 'teneral-one-'));
   const script = join(dir, 'one');
   await Bun.write(script, await Bun.file(one).text());
@@ -20,6 +21,10 @@ async function run(docker: string, o: { tty?: boolean; snap?: boolean; args?: st
   const calls = join(dir, 'calls');
   await Bun.$`mkdir -p ${bin}`.quiet();
   writeFileSync(join(dir, '.env'), 'TENERAL_MODEL=test\n');
+  for (const file of o.files ?? []) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), '');
+  }
   const inspect = o.state === undefined ? 'exit 1' : `case "$*" in *Status*) echo ${o.state} ;; *) echo 0 ;; esac; exit 0`;
   const stand = `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >>'${calls}'\ncase "$1 $2" in "container inspect") ${inspect} ;; esac\n${docker}\n`;
   if (o.snap) {
@@ -33,7 +38,7 @@ async function run(docker: string, o: { tty?: boolean; snap?: boolean; args?: st
   writeFileSync(join(bin, 'uname'), `#!/usr/bin/env bash\nprintf '%s\\n' '${o.snap ? 'Linux' : 'Darwin'}'\n`, { mode: 0o755 });
   writeFileSync(join(bin, 'mktemp'), `#!/usr/bin/env bash\nprintf '%s\\n' '${dir}/build-output'\n`, { mode: 0o755 });
   // Linux util-linux script supplies a terminal to exercise interactive setup.
-  const command = o.tty ? ['script', '-qec', './one setup', '/dev/null'] : [bash!, script, ...(o.args ?? ['run', 'true'])];
+  const command = o.tty ? ['script', '-qec', ['./one setup', ...(o.args ?? [])].join(' '), '/dev/null'] : [bash!, script, ...(o.args ?? ['run', 'true'])];
   const child = Bun.spawn(command, {
     cwd: dir,
     env: { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: dir, ...o.env },
@@ -289,4 +294,36 @@ test.skipIf(process.platform !== 'linux' || !Bun.which('script') || !bash)('inte
   expect(r.code).not.toBe(0);
   expect(r.calls).toContain('build --quiet');
   expect(r.out).toMatch(/Snap Docker[\s\S]*BUILD_FAILED/);
+});
+
+// What the launcher answers when the current generation has a stem of its own.
+const LIVE = 'case "$*" in *"stem/launcher.ts home"*) echo .teneral/live ;; esac; exit 0';
+const canAsk = process.platform === 'linux' && Bun.which('script') !== null && bash !== null;
+
+test.skipIf(!canAsk)('a step of the setup is the current generation\'s, so one the species gained since this checkout was taken is there', async () => {
+  const r = await run(LIVE, { tty: true, args: ['telegram'], files: ['.teneral/live/keeper/setup.ts'] });
+  expect(r.code).toBe(0);
+  const setup = r.calls.split('\n').find((c) => c.includes('keeper/setup.ts'))!;
+  expect(setup).toContain(' bun .teneral/live/keeper/setup.ts --no-callback');
+  expect(setup).toContain(' telegram');
+  // The setup writes the configuration and is not given it: asking the launcher is another container's.
+  expect(setup).not.toContain('--env-file');
+});
+
+test.skipIf(!canAsk)('before a first generation the setup is this checkout\'s, and the launcher is not asked', async () => {
+  const r = await run(LIVE, { tty: true });
+  expect(r.code).toBe(0);
+  expect(r.calls.split('\n').find((c) => c.includes('keeper/setup.ts'))).toContain(' bun keeper/setup.ts --no-callback');
+  expect(r.calls).not.toContain('stem/launcher.ts home');
+});
+
+test.skipIf(!canAsk)('a generation from before the setup was its own leaves the setup to this checkout', async () => {
+  const r = await run(LIVE, { tty: true, files: ['.teneral/live/stem/launcher.ts'] });
+  expect(r.calls.split('\n').find((c) => c.includes('keeper/setup.ts'))).toContain(' bun keeper/setup.ts --no-callback');
+});
+
+test.skipIf(bash === null)('the offers are the current generation\'s too', async () => {
+  const r = await run(LIVE, { args: ['offer', 'list'], files: ['.teneral/live/species/offer.ts'] });
+  expect(r.code).toBe(0);
+  expect(r.calls.split('\n').find((c) => c.includes('species/offer.ts'))).toContain(' bun .teneral/live/species/offer.ts list');
 });

@@ -535,13 +535,15 @@ setup() {
   snap_docker
   build
   terminal_env
-  local port="${TENERAL_CALLBACK_PORT:-1455}" status=0 full=1 plain=()
+  local port="${TENERAL_CALLBACK_PORT:-1455}" status=0 full=1 plain=() file
+  # The current generation's setup, where there is one: what it gained since this checkout was taken is asked here too.
+  file="$(owner_file keeper/setup.ts)"
   if ! screens "$@"; then
     full=0
     plain=(--plain)
   fi
   docker run --rm --interactive --tty "${bare[@]}" "${term_env[@]}" ${extra[@]+"${extra[@]}"} \
-    "$image" bun keeper/setup.ts --no-callback ${plain[@]+"${plain[@]}"} "$@" || status=$?
+    "$image" bun "$file" --no-callback ${plain[@]+"${plain[@]}"} "$@" || status=$?
   if [ "$status" -eq 76 ]; then
     status=0
     # What docker itself says, should it fail to start this one (the port is taken, say), would be
@@ -549,7 +551,7 @@ setup() {
     tmp="$(mktemp)"
     docker run --rm --interactive --tty "${bare[@]}" "${term_env[@]}" ${extra[@]+"${extra[@]}"} \
       --publish "127.0.0.1:$port:$port" --env TENERAL_CALLBACK_HOST=0.0.0.0 --env "TENERAL_CALLBACK_PORT=$port" \
-      "$image" bun keeper/setup.ts --resume ${plain[@]+"${plain[@]}"} "$@" 2>"$tmp" || status=$?
+      "$image" bun "$file" --resume ${plain[@]+"${plain[@]}"} "$@" 2>"$tmp" || status=$?
     if [ "$full" -eq 1 ] && [ "$status" -ge 125 ]; then restore_terminal; fi
     cat "$tmp" >&2
     rm -f "$tmp"
@@ -633,6 +635,17 @@ owner_tool() {
   local home
   home="$(stem_home)"
   if [ -f "$home/keeper/$1.ts" ]; then echo "$home/keeper/$1.ts"; else echo "$home/kernel/$1.ts"; fi
+}
+
+# The file of a command of the owner's that this checkout holds too (the setup, the offers), relative
+# to this directory: the current generation's own, once there is one and it has the file, else this
+# checkout's. So a step the species gained reaches the owner with the update the agent took, as its
+# page and its conversation do, and not only with a pull here. Before a first generation, and before
+# there is a configuration to ask the launcher with, there is only this checkout's.
+owner_file() {
+  local home=.
+  if [ -d .teneral/live ] && [ -f .env ]; then home="$(stem_home)"; fi
+  if [ "$home" != . ] && [ -f "$home/$1" ]; then echo "$home/$1"; else echo "$1"; fi
 }
 
 command="${1:-}"
@@ -762,8 +775,9 @@ case "$command" in
     # The command for offers (species/offer.ts), beside the agent. `approve` and
     # `token` ask at the terminal and refuse without one; the rest only read and print.
     prepare
+    # The current generation's own, like the rest of the owner's commands.
     exec docker run --rm --interactive ${tty[@]+"${tty[@]}"} \
-      "${cage[@]}" ${extra[@]+"${extra[@]}"} "$image" bun species/offer.ts "$@"
+      "${cage[@]}" ${extra[@]+"${extra[@]}"} "$image" bun "$(owner_file species/offer.ts)" "$@"
     ;;
 
   reset)
