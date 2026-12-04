@@ -8,6 +8,7 @@
 // little room), so a line being typed and where the conversation was read to stay as they were.
 
 import { modelEditor } from "./model-editor";
+import { pastBrowser } from "./past-browser";
 import { renderRichText } from './rich-text';
 import type { IconName } from './icons';
 import type { Segment } from "./state";
@@ -469,6 +470,8 @@ function viewParts(which: Tab, got: Record<string, unknown>, now: number): [stri
       ['state', () => el('div', `statecard ${tone}`, el('span', 'badge', ic('memory')), el('div', 'main', el('div', 'title', `Memory is ${m.state}`), el('div', 'detail', m.reasons.length === 0 ? 'Every finished episode is remembered.' : sentence(m.reasons.join('; ')))))],
       ['tiles', () => el('div', 'tiles', tile(count(m.remembered), 'episodes remembered', 'memory', 'pink'), tile(count(m.waiting), 'waiting to be', 'waiting', 'blue', m.waiting > 0 ? 'amber' : ''), tile(count(m.quarantined), 'could not be formed', 'alert', 'red', m.quarantined > 0 ? 'bad' : ''), tile(count(m.facts), 'facts held', 'file', 'cyan'), tile(count(m.intentions), 'intentions open', 'agenda', 'green'), tile(count(m.overdue), 'overdue', 'clock', 'amber', m.overdue > 0 ? 'amber' : ''))],
       ...(m.exam === null ? [] : [['exam', () => section(`Its last exam, ${ago(m.exam!.at, now)}`, null, ...sat('Found by recall', m.exam!.recall), ...sat('Found by the words as they stand', m.exam!.plain), ...sat('Told by the memories themselves', m.exam!.told))] as [string, () => HTMLElement]]),
+      // Its past as it is shown to the agent itself, asked of the running body.
+      ['past', () => pastBrowser()],
       ['lines', () => section('As the terminal says it', null, el('div', 'text', m.lines.join('\n')))],
     ];
   }

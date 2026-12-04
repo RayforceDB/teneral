@@ -40,6 +40,7 @@ import { clockText } from './sensors';
 import { followUps, lookedAt, offered, reportAsk, settle, tickDueOf, worthATick } from '../brain/agenda';
 import { WORK_KIND, known } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
+import { openDoor } from './door';
 import { bringModel, modelPin, modelState } from '../brain/model';
 import { OVER_KIND, TROUBLE_KIND, ender, teller } from '../brain/trouble';
 import { REMINDED_KIND, chooseReminder, lately, lookedBy } from '../brain/reminded';
@@ -87,6 +88,9 @@ const ended = ender((data) => { appendEvent(journal, gen, { type: 'note', kind: 
 const say = teller((data) => { appendEvent(journal, gen, { type: 'note', kind: TROUBLE_KIND, data }); }, undefined, undefined, ended.over);
 const past = await openServedPast(journal, organs === '' ? null : organs, say);
 ended.from(() => past.notes([TROUBLE_KIND, OVER_KIND]));
+// The owner's page and terminal ask the past here, by the functions the agent asks it with (body/door.ts).
+const door = openDoor(journal, past, say);
+process.once('exit', () => door.close());
 // What the body reads of the journal, asked of the past: the notes of some kinds, what the owner typed, and the end of the
 // journal from the latest thing said to the agent on. None of it is the journal held whole.
 const noted = (...kinds: string[]): JournalEvent[] => past.notes(kinds);

@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { JOB_KIND } from '../../body/jobs';
 import { SUBAGENT_KIND } from '../../body/subagents';
 import { appendEvent } from '../../brain/journal';
+import { journalPast } from '../../brain/past';
+import { openDoor } from '../../body/door';
 import { QUIET_REPLY } from '../../brain/quiet';
 import { web, type Web } from '../../keeper/web/server';
 import type { Frame } from '../../keeper/web/state';
@@ -228,6 +230,19 @@ test('a tab is sent what it shows as numbers and lists, and the agent on GitHub 
     expect(await (await s.ask('/view?what=offers')).json()).toEqual({ unsent: 0, stale: 0, list: [] });
     expect((await s.ask('/view?what=anything')).status).toBe(404);
     expect((await s.ask('/view?what=usage', { cookie: null })).status).toBe(403);
+    // The agent's past is asked of the running body: with none running that is said, and with one it answers what the agent itself is told.
+    const none = await (await s.ask('/past?ask=known')).json() as { why?: string };
+    expect(none.why).toContain('the agent is not running');
+    const door = openDoor(s.journal, journalPast(s.journal));
+    try {
+      const stands = await (await s.ask('/past?ask=stands')).json() as { by: string; events: number };
+      expect(stands.by).toBe('journal');
+      expect(stands.events).toBeGreaterThan(0);
+      const tallied = await (await s.ask(`/past?ask=tallied&args=${encodeURIComponent(JSON.stringify({ q: { type: 'stimulus' }, by: 'source' }))}`)).json() as { rows: { key: string; n: number }[] };
+      expect(tallied.rows.some((row) => row.key === 'agent:github')).toBe(true);
+      expect((await s.ask('/past?ask=forget')).status).toBe(404);
+      expect((await s.ask('/past?ask=known', { cookie: null })).status).toBe(403);
+    } finally { door.close(); }
   } finally { s.page.stop(); rmSync(s.root, { recursive: true, force: true }); }
 });
 

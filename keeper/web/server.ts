@@ -6,6 +6,10 @@ import { SUBAGENT_KIND, subagents } from '../../body/subagents';
 import { readEvents, type JournalEvent } from '../../brain/journal';
 import { readState } from '../../stem/supervisor';
 import { install, ownerCommand, publishing, reports } from '../../species/offer';
+import { askBody } from '../door';
+
+/** What the page may ask the body about its past. */
+const PAST_ASKS = new Set(['episodes', 'merges', 'episode', 'around', 'known', 'lessons', 'find', 'chosen', 'tallied', 'stands']);
 import { reportOf } from './report';
 import { rate } from '../../brain/exam';
 import { health } from '../../brain/health';
@@ -279,6 +283,14 @@ export async function web(o: WebOptions): Promise<Web> {
       let view: unknown;
       try { view = viewOf(o.root, session, url.searchParams.get('what') ?? '', whole.events, o.env ?? process.env); } catch (err) { return json({ why: `It could not be worked out: ${err instanceof Error ? clean(err.message) : 'no reason was given'}` }, 500); }
       return view === null ? refused(404, 'nothing is here') : json(view);
+    }
+    if (url.pathname === '/past') {
+      // The agent's past, asked of the running body by the functions it asks itself with (body/door.ts): nothing of it is read here.
+      const ask = url.searchParams.get('ask') ?? '';
+      if (!PAST_ASKS.has(ask)) return refused(404, 'nothing is asked that way');
+      let args: Record<string, unknown> = {};
+      try { const given = JSON.parse(url.searchParams.get('args') ?? '{}') as unknown; if (typeof given === 'object' && given !== null && !Array.isArray(given)) args = given as Record<string, unknown>; } catch { /* asked with nothing */ }
+      try { return json(await askBody(session.p.journal, ask, args)); } catch (err) { return json({ why: clean(err instanceof Error ? err.message : String(err)).slice(0, 300) }); }
     }
     if (url.pathname === '/call') {
       const call = session.call(url.searchParams.get('id') ?? '');
