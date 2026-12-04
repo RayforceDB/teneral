@@ -16,10 +16,10 @@
 
   The address is for you alone; do not pass it on.
 
-
-
-
-
+  A browser on another machine ends at an address on 127.0.0.1 that does not
+  open there. Copy that address from the browser and paste it here, then
+  Enter:
+  ›
 
 
 

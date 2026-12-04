@@ -451,10 +451,28 @@ export class SetupScreens implements Dialogue {
     return chosen === null ? null : chosen === 0;
   }
 
-  signIn(url: string, giveUp: () => void): void {
+  signIn(url: string, giveUp: () => void, handed: (address: string) => string | null): void {
     const since = this.now();
+    // The address a browser on another machine ended at, as the owner hands it over, and why the last one would not do.
+    let line: Edit = EMPTY;
+    let why = '';
     this.background = (key) => {
-      if (isCtrl(key, 'c') || isKey(key, 'escape')) giveUp();
+      if (isCtrl(key, 'c') || isKey(key, 'escape')) return giveUp();
+      if (isKey(key, 'enter')) {
+        if (line.text.trim() === '') return;
+        why = handed(line.text) ?? '';
+        line = EMPTY;
+        return;
+      }
+      line = edit(line, key.kind === 'paste' ? { kind: 'paste', text: key.text.replace(/\n/g, '') } : key) ?? line;
+    };
+    const other = (cols: number): Line[] => {
+      const laid = layout(line.text, line.cursor, Math.max(2, cols - 5), 1);
+      return [
+        ...this.para('A browser on another machine ends at an address on 127.0.0.1 that does not open there. Copy that address from the browser and paste it here, then Enter:', DIM),
+        [{ text: `  ${this.g.prompt} ` }, { text: laid.rows[0] ?? '' }],
+        ...(why ? this.para(`That would not do: ${why}.`) : []),
+      ];
     };
     const waiting = (): Line => [...this.spinner(), { text: 'waiting for you to come back from that page' }, { text: ` ${this.g.sep} ${elapsed(this.now() - since)}`, style: DIM }];
     this.show(() => {
@@ -468,7 +486,8 @@ export class SetupScreens implements Dialogue {
             ...this.top('Continue with ChatGPT'),
             ...this.para(`The address to open is too long for a window this small: it takes ${needed} rows. Make the window larger and it is shown whole, to select and copy.`), [],
             ...(this.term.caps.links ? [{ flow: 'Or follow this link: the sign-in page at OpenAI', link: url }, [] as Line] : []),
-            waiting(),
+            waiting(), [],
+            ...other(cols),
           ],
           hint: ['Esc gives up'],
         };
@@ -482,7 +501,8 @@ export class SetupScreens implements Dialogue {
           { flow: url, link: url }, [],
           waiting(), [],
           ...this.para('The page is OpenAI\'s: it asks you to sign in, then whether an app called teneral may use your ChatGPT plan. Your browser is then sent back to this machine and says "Signed in".', DIM), [],
-          ...this.para('The address is for you alone; do not pass it on.', DIM),
+          ...this.para('The address is for you alone; do not pass it on.', DIM), [],
+          ...other(cols),
         ],
         hint: ['Esc gives up'],
       };

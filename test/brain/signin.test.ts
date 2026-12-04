@@ -363,3 +363,30 @@ test('a refresh token that another process had already spent does not end the si
   expect(readCredentials(dir, 'chatgpt')).toEqual(stored);
   expect(signedIn(dir, 'chatgpt')).toBe(true);
 });
+
+test('a browser on another machine: the address it ended at, handed over, signs in, and one that is not this sign-in\'s is refused with why', async () => {
+  const port = freePort();
+  const said: (string | null)[] = [];
+  let shown = '';
+  const cred = await signIn({
+    dir, id: 'chatgpt', issuer: fake.url, apiBase: fake.api, port, fresh: true, timeoutMs: 5000,
+    show: (url, handed) => {
+      shown = url;
+      void (async () => {
+        // Where the browser is sent back to. Nothing is opened: on that machine the address leads nowhere.
+        const ended = await fake.consent(url);
+        said.push(handed('not an address'));
+        said.push(handed('https://example.org/auth/callback?code=x&state=y'));
+        said.push(handed(ended.replace(/state=[^&]+/, 'state=another')));
+        said.push(handed(`  ${ended}\n`));
+      })();
+    },
+  });
+  expect(new URL(shown).searchParams.get('redirect_uri')).toBe(`http://127.0.0.1:${port}/auth/callback`);
+  expect(said[0]).toBe('that is not an address');
+  expect(said[1]).toContain(`it begins with http://127.0.0.1:${port}/auth/callback`);
+  expect(said[2]).toContain('another sign-in');
+  expect(said[3]).toBeNull();
+  expect(cred.access_token).not.toBe('');
+  expect(readCredentials(dir, 'chatgpt')?.subject).toBe(cred.subject);
+});

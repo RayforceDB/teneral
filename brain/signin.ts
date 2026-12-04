@@ -315,6 +315,25 @@ export function listenForCallback(o: { port: number; hostname: string; state: st
   return { done, stop: () => { void server.stop(true); } };
 }
 
+/**
+ * What the browser was sent back with, read from the address it ended at. For a browser on another
+ * machine than this one: its way back, an address on its own loopback, opens nothing there, but the
+ * address in its bar holds everything the listener would have been told, and the owner can hand it
+ * over. Throws, saying why, when it is not the address of this sign-in.
+ */
+export function callbackOf(address: string, state: string, port = CALLBACK_PORT): Callback {
+  let url: URL;
+  try { url = new URL(address.trim()); } catch { throw new Error('that is not an address'); }
+  if (`${url.origin}${url.pathname}` !== redirectUri(port)) throw new Error(`that is not the address the sign-in ends at: it begins with ${redirectUri(port)}`);
+  const q = url.searchParams;
+  if (q.get('state') !== state) throw new Error('that address is of another sign-in than the one waiting here: open the address shown above and take the one it ends at');
+  const error = q.get('error');
+  if (error !== null) throw new Error(error === 'access_denied' ? 'the sign-in was declined at OpenAI (access_denied)' : `the sign-in failed at OpenAI: ${error.slice(0, 100)}`);
+  const code = q.get('code');
+  if (!code) throw new Error('that address holds no code');
+  return { code, clientId: q.get('client_id') };
+}
+
 export interface SignInOptions {
   /** The auth directory. */
   dir: string;
@@ -323,8 +342,12 @@ export interface SignInOptions {
   /** Where requests with the tokens will go. */
   apiBase: string;
   issuer?: string;
-  /** Shown the address to open. The only output of a sign-in. */
-  show: (url: string) => void;
+  /**
+   * Shown the address to open. The only output of a sign-in. `handed` takes the address the
+   * browser ended at, for a browser on another machine (`callbackOf`): it gives why that address
+   * will not do, or null when it was taken and the sign-in goes on with it.
+   */
+  show: (url: string, handed: (address: string) => string | null) => void;
   /** Register anew even when a client was registered before: for signing in with a different account. */
   fresh?: boolean;
   port?: number;
@@ -359,14 +382,20 @@ export async function signIn(o: SignInOptions): Promise<Credentials> {
   const listener = listenForCallback({ port, hostname: o.hostname ?? '127.0.0.1', state });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let callback: Callback;
+  let take: (c: Callback) => void = () => {};
+  const given = new Promise<Callback>((resolve) => { take = resolve; });
+  const handed = (address: string): string | null => {
+    try { take(callbackOf(address, state, port)); return null; } catch (err) { return err instanceof Error ? err.message : String(err); }
+  };
   try {
     o.show(authorizeUrl({
       issuer, clientId: saved?.client_id ?? REGISTRATION_CLIENT, redirectUri: redirect, resource: o.apiBase, hostId: host,
       state, nonce, challenge, idTokenHint: saved?.id_token || undefined,
-    }));
+    }), handed);
     const timeoutMs = o.timeoutMs ?? 600_000;
     callback = await Promise.race([
       listener.done,
+      given,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error(`nobody came back from the sign-in page within ${Math.round(timeoutMs / 60_000)} minutes`)), timeoutMs);
         o.signal?.addEventListener('abort', () => reject(new Error('you gave up waiting for the sign-in page; nothing was stored')), { once: true });

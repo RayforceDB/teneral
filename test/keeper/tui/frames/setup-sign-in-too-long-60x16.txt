@@ -1,15 +1,15 @@
  teneral  setup                          ● Model ── ○ Ready
 
   Continue with ChatGPT
-
   The address to open is too long for a window this small:
   it takes N rows. Make the window larger and it is shown
   whole, to select and copy.
-
 Or follow this link: the sign-in page at OpenAI
-
   ⠋ waiting for you to come back from that page · 0:00
-
+  A browser on another machine ends at an address on
+  127.0.0.1 that does not open there. Copy that address
+  from the browser and paste it here, then Enter:
+  ›
 
 
 

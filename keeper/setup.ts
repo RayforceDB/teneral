@@ -208,7 +208,8 @@ export interface Dialogue {
   /** Signed in here before: whether it is that account again. */
   sameAccount: (email: string) => Promise<boolean | null>;
   /** The address to open in a browser. The wait for the browser to come back follows; `giveUp` ends it. */
-  signIn: (url: string, giveUp: () => void) => void;
+  /** `handed`: given the address the owner's browser ended at, on another machine; says why it will not do, or null. */
+  signIn: (url: string, giveUp: () => void, handed: (address: string) => string | null) => void;
   /** `first`: this account was not signed in here before, so the notice about the plan is due. */
   signedIn: (email: string, file: string, first: boolean) => void;
   signInFailed: (why: string) => Promise<'choose' | 'quit' | null>;
@@ -322,6 +323,7 @@ export function plainDialogue(io: Io): Dialogue {
       io.say('\nContinue with ChatGPT: open this address in your browser, sign in at OpenAI and approve teneral there.\n');
       io.say(`  ${url}\n`);
       io.say('The address is for you alone; do not pass it on. Waiting for you to come back from that page (Ctrl-C gives up) ...');
+      io.say(`If your browser is on another machine than this one, its way back opens nothing there. Reach this one with that port passed on (ssh -L ${CALLBACK_PORT}:127.0.0.1:${CALLBACK_PORT} ...), or run ./one setup without --plain: its screen takes the address your browser ends at.`);
     },
     signedIn: (email, file, first) => {
       io.say(`\nSigned in${email ? ` as ${email}` : ''}. The sign-in is stored in ${file}, readable only by you and by the agent's own shell.`);
@@ -526,7 +528,7 @@ export async function setup(o: SetupOptions): Promise<number> {
             hostname: env.TENERAL_CALLBACK_HOST || '127.0.0.1',
             timeoutMs: o.signInTimeoutMs,
             signal: gaveUp.signal,
-            show: (url) => ui.signIn(url, () => gaveUp.abort()),
+            show: (url, handed) => ui.signIn(url, () => gaveUp.abort(), handed),
           });
           ui.signedIn(cred.email, join('.teneral', 'auth', `${entry.id}.json`), !known);
           bearer = await accessToken(auth, { id: entry.id, fetch: send });

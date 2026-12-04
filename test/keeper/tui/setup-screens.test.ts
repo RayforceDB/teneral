@@ -542,3 +542,20 @@ test('./one setup github alone: Esc gives up a code, a failure can be left for l
   expect(await r.status).toBe(0);
   expect(existsSync(join(root, '.env'))).toBe(false);
 });
+
+test('Continue with ChatGPT from a browser on another machine: the address it ended at is pasted on the screen, a wrong one is said why, and the right one signs in', async () => {
+  const r = run({ cols: 80, rows: 34 });
+  await r.see('Where does the model come from?');
+  r.press('\r');
+  const waiting = await r.see('waiting for you to come back from that page');
+  expect(flat(waiting)).toContain('A browser on another machine ends at an address on 127.0.0.1 that does not open there. Copy that address from the browser and paste it here, then Enter:');
+  // The browser is sent back; on its machine that address opens nothing, so nothing is fetched here.
+  const ended = await fake.consent(r.term.vt.links[0]!);
+  r.press('\x1b[200~https://example.org/elsewhere\x1b[201~');
+  r.press('\r');
+  expect(flat(await r.see('That would not do'))).toContain('That would not do: that is not the address the sign-in ends at');
+  r.press(`\x1b[200~${ended}\x1b[201~`);
+  r.press('\r');
+  const models = await r.see('Models this endpoint lists for you:');
+  expect(flat(models)).toContain('Signed in as owner@example.com.');
+});
