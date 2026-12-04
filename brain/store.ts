@@ -1,7 +1,7 @@
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { JournalEvent } from './journal';
-import { BACK_KIND, wasSaid } from './owned';
+import { BACK_KIND, SAID_TYPES, wasSaid } from './owned';
 import { eventChars, shownChars } from './episodes';
 import { dayName, toRayDay, toRayNs, type Column, type Ray, type Table } from './ray';
 import { CURRENT_NOTES, currentMemoryIds, documentOf, postings, type Index, type Kind, type Match } from './recall';
@@ -60,6 +60,12 @@ const BATCH = 'mem_batch';
 /** How a day is written: compressed. An event's whole line is in the table, and text takes a fraction of its length on disk; a column is decoded when it is first read. */
 const SAVED = '{compress: true}';
 const ASKED = 'mem_asked';
+/** The names a selection's sources, pieces of text and times are handed over under. */
+const CHOSEN_SOURCES = 'mem_chosen_sources';
+const CHOSEN_PIECES = 'mem_chosen_pieces';
+const CHOSEN_TIMES = 'mem_chosen_times';
+/** The most events one selection hands back. */
+export const CHOSEN_MOST = 500;
 /** Events handed over in one piece. A call into the database holds up everything else, and an event has a hundred terms, so a long journal is laid out in portions. */
 const PORTION = 1000;
 /** Bytes of the journal read in one piece when it is laid out: a journal of a year is hundreds of megabytes, and is never held whole. */
@@ -172,6 +178,16 @@ export interface Projection {
 /** The name a projection's table is bound under in the database. */
 export const boundAs = (projection: string, table: string): string => `mem_${projection}_${table}`;
 
+/**
+ * Which events are chosen: every part given must hold. `sources` are names in the events' column of
+ * that name: for a stimulus where it came from, for a note its kind, for a call of a tool its name.
+ * `has` are pieces of text of which one must stand in the event's line, whatever the case of its
+ * letters. `since` and `until` are times, the first included and the second not.
+ */
+export interface Chosen { type?: string; sources?: string[]; has?: string[]; since?: string; until?: string }
+/** What a count of chosen events is grouped by. */
+export type TalliedBy = 'type' | 'source' | 'day';
+
 export interface Store {
   /** Lays out what the journal has gained since the last call. Returns how many events that was. */
   sync(): number;
@@ -200,6 +216,10 @@ export interface Store {
   called(day: number): { name: string; n: number }[];
   /** Every event of this type, in the journal's order: for the few kinds of record that are rare (a generation rolled back). */
   ofType(type: string): JournalEvent[];
+  /** The events chosen, of the conversation as it stands, the newest first or the oldest, at most `limit`: chosen, ordered and cut by the database. */
+  chosen(q: Chosen, newest: boolean, limit: number): JournalEvent[];
+  /** How many events are chosen, of the conversation as it stands: in all (one row, its key empty), or by a column. Counted by the database. */
+  tallied(q: Chosen, by: TalliedBy | null): { key: string; n: number }[];
   /** Every source something was ever said from. */
   sources(): string[];
   /** The same of the conversation as it stands, after the event numbered `seq`. */
@@ -253,6 +273,42 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
   let currentCache: { notes: number; offsets: Set<number> } | null = null;
   /** The rows last fetched for a question's terms, and how many events were laid out then. */
   let matched: { key: string; rows: number; out: Match[] } | null = null;
+  /**
+   * The `where:` of a selection, with what it compares against bound under names of its own: nothing
+   * that was asked for is written into the statement. What the owner took back is left out, as
+   * everywhere the conversation is read as it stands.
+   */
+  const chosenWhere = (q: Chosen): string => {
+    const parts: string[] = [];
+    if (q.type !== undefined) {
+      ray.bind(ASKED, { w: { type: 'sym', data: [q.type.slice(0, 64)] } });
+      parts.push(`(== type (at (at ${ASKED} 'w) 0))`);
+    }
+    if (q.sources !== undefined && q.sources.length > 0) {
+      ray.bind(CHOSEN_SOURCES, { w: { type: 'sym', data: q.sources.map((name) => name.slice(0, 64)) } });
+      parts.push(`(in source (at ${CHOSEN_SOURCES} 'w))`);
+    }
+    if (q.has !== undefined && q.has.length > 0) {
+      // A pattern of the database's: any run of signs, the piece, any run of signs. The piece's own pattern signs stand for one sign each.
+      // The line is made small letters and matched with `like`: on the pinned build `ilike` beside another condition that
+      // compares with something bound is answered with "name: 'ilike' undefined" (RayforceDB/rayforce#1970).
+      ray.bind(CHOSEN_PIECES, { p: { type: 'str', data: q.has.map((piece) => `*${piece.toLowerCase().replace(/[*?[\]]/g, '?')}*`) } });
+      const one = (i: number): string => `(like (lower line) (at (at ${CHOSEN_PIECES} 'p) ${i}))`;
+      parts.push(q.has.length === 1 ? one(0) : `(or ${q.has.map((_, i) => one(i)).join(' ')})`);
+    }
+    const times = [q.since, q.until].map((iso) => (iso === undefined ? undefined : toRayNs(iso)));
+    if (times.some((ns) => ns !== undefined)) {
+      ray.bind(CHOSEN_TIMES, { t: { type: 'timestamp', data: BigInt64Array.from(times.map((ns) => ns ?? 0n)) } });
+      if (times[0] !== undefined) parts.push(`(>= ts (at (at ${CHOSEN_TIMES} 't) 0))`);
+      if (times[1] !== undefined) parts.push(`(< ts (at (at ${CHOSEN_TIMES} 't) 1))`);
+    }
+    // The numbers of the stretches set aside are this side's own.
+    if (aside.length > 0) {
+      const within = aside.map(([from, to]) => `(and (>= seq ${from}) (< seq ${to}))`);
+      parts.push(`(not (and (in type [${SAID_TYPES.map((type) => `'${type}`).join(' ')}]) ${within.length === 1 ? within[0] : `(or ${within.join(' ')})`}))`);
+    }
+    return parts.length === 0 ? '' : ` where: ${parts.length === 1 ? parts[0] : `(and ${parts.join(' ')})`}`;
+  };
   const noted = (kinds: readonly string[]): JournalEvent[] => {
     if (!mounted || kinds.length === 0) return [];
     return eventsOf(ray.table(`(select {from: ${BOUND} where: ${ofKinds(ray, kinds)} asc: off line: line})`));
@@ -660,6 +716,25 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
       const t = ray.table(`(select {from: ${BOUND} where: (and (>= date ${dayName(day)}) (== type 'tool.intent)) by: source n: (count seq)})`);
       const ns = t.columns.n as BigInt64Array | undefined ?? new BigInt64Array(0);
       return (t.columns.source as string[] | undefined ?? []).map((name, i) => ({ name, n: Number(ns[i]) }));
+    },
+    chosen(q, newest, limit) {
+      if (!mounted || limit <= 0) return [];
+      const where = chosenWhere(q);
+      const t = ray.table(`(select {from: ${BOUND}${where} ${newest ? 'desc' : 'asc'}: seq take: ${Math.min(CHOSEN_MOST, Math.trunc(limit))} line: line})`);
+      // The database matched a pattern; a piece of text that holds a pattern's own signs is held to the letter here.
+      const exact = (q.has ?? []).map((piece) => piece.toLowerCase());
+      return eventsOf(t).filter((e) => exact.length === 0 || exact.some((piece) => JSON.stringify(e).toLowerCase().includes(piece)));
+    },
+    tallied(q, by) {
+      if (!mounted) return by === null ? [{ key: '', n: 0 }] : [];
+      const where = chosenWhere(q);
+      const column = by === 'day' ? 'date' : by;
+      const t = ray.table(`(select {from: ${BOUND}${where}${column === null ? '' : ` by: ${column}`} n: (count seq)})`);
+      const ns = t.columns.n as BigInt64Array | undefined ?? new BigInt64Array(0);
+      if (column === null) return [{ key: '', n: ns.length === 0 ? 0 : Number(ns[0]) }];
+      const keys = t.columns[column] as ArrayLike<unknown> | undefined ?? [];
+      return Array.from(ns, (n, i) => ({ key: by === 'day' ? new Date(Date.UTC(2000, 0, 1) + Number(keys[i]) * 86_400_000).toISOString().slice(0, 10) : String(keys[i]), n: Number(n) }))
+        .sort((a, b) => (by === 'day' ? a.key.localeCompare(b.key) : b.n - a.n || a.key.localeCompare(b.key)));
     },
     ofType(type) {
       if (!mounted) return [];

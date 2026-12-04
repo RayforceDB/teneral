@@ -23,7 +23,7 @@ import { counted } from './wire';
 import { MEMORY, countedBefore, countsFrom, countsOf, episodesFrom, keptFrom, memoryProjection, rememberedFrom, type MemoryCounts, type Placed } from './memory-table';
 import { remembered, type Remembered } from './remembered';
 import { TIES, tiesProjection } from './ties-table';
-import { boundAs, openStore, readLine, scan, type Line, type Projection, type Store } from './store';
+import { CHOSEN_MOST, boundAs, openStore, readLine, scan, type Chosen, type Line, type Projection, type Store, type TalliedBy } from './store';
 import { clip } from '../body/text';
 
 // The past as the agent can ask for it: found by words, opened where something happened, and
@@ -55,6 +55,10 @@ export interface Past {
   called(since: number): { name: string; n: number }[];
   /** Every event of this type, in order: for the rare kinds of record. */
   ofType(type: string): JournalEvent[];
+  /** The events chosen (brain/store.ts), of the conversation as it stands, the newest first or the oldest, at most `limit`. Asked of the database where there is one. */
+  chosen(q: Chosen, newest: boolean, limit: number): JournalEvent[];
+  /** How many events are chosen: in all (one row, its key empty), or by type, by source or by day. */
+  tallied(q: Chosen, by: TalliedBy | null): { key: string; n: number }[];
   /** What the owner said after the event numbered `seq` (from the terminal or a source `owner:…`), in order, of the conversation as it stands. */
   ownerSaidSince(seq: number): JournalEvent[];
   /** The lessons as they stand (brain/lessons.ts), and the conversation being lived as the rules alone cut the journal: the first event of it. */
@@ -252,6 +256,21 @@ function finder(
 }
 
 /** The past of `journal`, asked of the journal itself. */
+/** What the events' column `source` holds of an event: for a stimulus where it came from, for a note its kind, for a call of a tool its name. */
+const columnSource = (e: JournalEvent): string => (e.type === 'stimulus' ? e.source : e.type === 'note' ? e.kind : e.type === 'tool.intent' ? e.name : '').slice(0, 64);
+/** Whether an event is one a selection chooses: the same rule the database is asked by, for a journal read through. */
+function chooses(q: Chosen, e: JournalEvent): boolean {
+  if (q.type !== undefined && e.type !== q.type) return false;
+  if (q.sources !== undefined && q.sources.length > 0 && !q.sources.includes(columnSource(e))) return false;
+  if (q.since !== undefined && e.ts < q.since) return false;
+  if (q.until !== undefined && e.ts >= q.until) return false;
+  if (q.has !== undefined && q.has.length > 0) {
+    const line = JSON.stringify(e).toLowerCase();
+    if (!q.has.some((piece) => line.includes(piece.toLowerCase()))) return false;
+  }
+  return true;
+}
+
 export function journalPast(journal: string): Past {
   const lines = reader(journal);
   let tied: { seen: number; ties: ReturnType<typeof tiesOf> } | null = null;
@@ -287,6 +306,18 @@ export function journalPast(journal: string): Past {
     },
     count: () => lines.all().length,
     ofType: (type) => lines.all().flatMap((line) => (line.event.type === type ? [line.event] : [])),
+    chosen(q, newest, limit) {
+      const found = lines().flatMap((line) => (chooses(q, line.event) ? [line.event] : []));
+      const most = Math.max(0, Math.min(CHOSEN_MOST, Math.trunc(limit)));
+      return newest ? found.slice(found.length - Math.min(most, found.length)).reverse() : found.slice(0, most);
+    },
+    tallied(q, by) {
+      const found = lines().flatMap((line) => (chooses(q, line.event) ? [line.event] : []));
+      if (by === null) return [{ key: '', n: found.length }];
+      const counts = new Map<string, number>();
+      for (const e of found) { const key = by === 'type' ? e.type : by === 'day' ? e.ts.slice(0, 10) : columnSource(e); counts.set(key, (counts.get(key) ?? 0) + 1); }
+      return [...counts].map(([key, n]) => ({ key, n })).sort((a, b) => (by === 'day' ? a.key.localeCompare(b.key) : b.n - a.n || a.key.localeCompare(b.key)));
+    },
     called(since) {
       const from = toRayDay(new Date(since).toISOString());
       const counts = new Map<string, number>();
@@ -484,6 +515,14 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
     standingFrom(seq, end) {
       store.sync();
       return store.standingFrom(seq, end);
+    },
+    chosen(q, newest, limit) {
+      store.sync();
+      return store.chosen(q, newest, limit);
+    },
+    tallied(q, by) {
+      store.sync();
+      return store.tallied(q, by);
     },
     count() {
       store.sync();
@@ -887,6 +926,8 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
     since: (id) => through((past) => past.since(id)),
     known: () => through((past) => past.known()),
     standingFrom: (seq, end) => through((past) => past.standingFrom(seq, end)),
+    chosen: (q, newest, limit) => through((past) => past.chosen(q, newest, limit)),
+    tallied: (q, by) => through((past) => past.tallied(q, by)),
     count: () => through((past) => past.count()),
     ownerSaidSince: (seq) => through((past) => past.ownerSaidSince(seq)),
     callsSince: (name, since) => through((past) => past.callsSince(name, since)),

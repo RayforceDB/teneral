@@ -66,7 +66,7 @@ test('one expression comes to its value, what is printed is shown, and a script 
 test('a script cannot call what speaks to anyone or cannot be taken back: nothing runs and nothing is journaled', { timeout: 30_000 }, async () => {
   const { ctx } = setup();
   const script = scriptTool(tools);
-  expect(script.spec.description).toContain('It can call: read, write, edit, bash, recall, open, timeline, about.');
+  expect(script.spec.description).toContain('It can call: read, write, edit, bash, recall, open, timeline, about, events.');
   for (const name of ['speak', 'mutate', 'send', 'done', 'script']) {
     const out = await script.run({ code: `try { await tools.${name}({ text: 'hello' }); return 'called'; } catch (err) { return err.message; }` }, ctx);
     expect(out).toBe(`returned; it made 0 calls\n${name === 'script' ? 'unknown tool: script' : `${name} cannot be called from a script: call it yourself`}`);
@@ -75,7 +75,7 @@ test('a script cannot call what speaks to anyone or cannot be taken back: nothin
   expect(ctx.mutationCommit).toBeNull();
   expect(inner(ctx.journal)).toEqual([]);
   // None of the tools that may be scripted speaks or mutates: the list is short, and is this one.
-  expect(tools.filter((t) => t.scripted).map((t) => t.spec.name)).toEqual(['read', 'write', 'edit', 'bash', 'recall', 'open', 'timeline', 'about']);
+  expect(tools.filter((t) => t.scripted).map((t) => t.spec.name)).toEqual(['read', 'write', 'edit', 'bash', 'recall', 'open', 'timeline', 'about', 'events']);
 });
 
 test('a script is stopped by the clock, by its owner and at its limit of calls, with what it started', { timeout: 60_000 }, async () => {

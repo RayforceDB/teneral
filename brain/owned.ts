@@ -122,7 +122,9 @@ export function noteOf(word: Word, events: JournalEvent[]): EventBody | null {
 }
 
 /** The events of a conversation: what is set aside when the owner takes it back. What the stem did, and the notes, are records and stay. */
-const SAID = new Set(['stimulus', 'assistant', 'tool.intent', 'tool.result', 'turn.interrupted']);
+/** The types of event that are the conversation: what a stretch the owner took back takes with it. */
+export const SAID_TYPES = ['stimulus', 'assistant', 'tool.intent', 'tool.result', 'turn.interrupted'] as const;
+const SAID = new Set<string>(SAID_TYPES);
 /** Whether `e` is part of a conversation, and so is set aside when its stretch is taken back. */
 export const wasSaid = (e: JournalEvent): boolean => SAID.has(e.type);
 

@@ -1,6 +1,7 @@
 import { OUTDATED_KIND, WHY_CHARS, type OutdatedData } from '../brain/links';
 import { pastOf } from './asked';
 import { measureTool } from './measure-tool';
+import { eventsTool } from './events-tool';
 import { work } from './work';
 import { withCommands } from './path';
 import { zulipReply, zulipHistory } from './zulip-tools';
@@ -957,4 +958,4 @@ const lesson: Tool = {
 };
 
 import { schedule } from './schedule';
-export const TOOLS: Tool[] = [read, write, edit, look, bash, jobs, mutate, send, ...CHAT_TOOLS, zulipReply, zulipHistory, rayboardReply, work, recallTool, open, timeline, about, intend, schedule, done, allowed, know, forget, outdated, lesson, measureTool];
+export const TOOLS: Tool[] = [read, write, edit, look, bash, jobs, mutate, send, ...CHAT_TOOLS, zulipReply, zulipHistory, rayboardReply, work, recallTool, open, timeline, about, intend, schedule, done, allowed, know, forget, outdated, lesson, measureTool, eventsTool];

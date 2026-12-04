@@ -103,6 +103,6 @@ test('the species counts the journal read as a file against the tools that ask t
   expect(pastTheToolsOf(recent, at - DAY)).toEqual({ file: 2, tools: 2, days: 1 });
   const m = (MEASURES as unknown as { id: string; agent(v: unknown, s: Source): string; owner(v: unknown): string }[]).find((x) => x.id === 'journal')!;
   expect(m.agent({ file: 2, tools: 2, days: 1 }, source([]))).toBe('');
-  expect(m.agent({ file: 11, tools: 4, days: 1 }, source([]))).toContain('you read your journal\'s file from a shell or a program 11 times, and asked your past through recall, open, timeline and about 4 times');
+  expect(m.agent({ file: 11, tools: 4, days: 1 }, source([]))).toContain('you read your journal\'s file from a shell or a program 11 times, and asked your past through recall, events, open, timeline and about 4 times');
   expect(m.owner({ file: 11, tools: 4, days: 1 })).toBe('11 from a shell, 4 through its tools, in a day');
 });
