@@ -259,8 +259,9 @@ function finder(
 /** What the events' column `source` holds of an event: for a stimulus where it came from, for a note its kind, for a call of a tool its name. */
 const columnSource = (e: JournalEvent): string => (e.type === 'stimulus' ? e.source : e.type === 'note' ? e.kind : e.type === 'tool.intent' ? e.name : '').slice(0, 64);
 /** Whether an event is one a selection chooses: the same rule the database is asked by, for a journal read through. */
-function chooses(q: Chosen, e: JournalEvent): boolean {
-  if (q.type !== undefined && e.type !== q.type) return false;
+export function chooses(q: Chosen, e: JournalEvent): boolean {
+  const types = q.type !== undefined ? [q.type] : q.types ?? [];
+  if (types.length > 0 && !types.includes(e.type)) return false;
   if (q.sources !== undefined && q.sources.length > 0 && !q.sources.includes(columnSource(e))) return false;
   if (q.since !== undefined && e.ts < q.since) return false;
   if (q.until !== undefined && e.ts >= q.until) return false;
@@ -269,6 +270,20 @@ function chooses(q: Chosen, e: JournalEvent): boolean {
     if (!q.has.some((piece) => line.includes(piece.toLowerCase()))) return false;
   }
   return true;
+}
+/** The events of `events`, in order, that a selection chooses: the newest first or the oldest, at most `limit`. */
+export function chosenOf(events: readonly JournalEvent[], q: Chosen, newest: boolean, limit: number): JournalEvent[] {
+  const found = events.filter((e) => chooses(q, e));
+  const most = Math.max(0, Math.trunc(limit));
+  return newest ? found.slice(found.length - Math.min(most, found.length)).reverse() : found.slice(0, most);
+}
+/** How many of `events` a selection chooses: in all (one row, its key empty), or by type, by source or by day. */
+export function talliedOf(events: readonly JournalEvent[], q: Chosen, by: TalliedBy | null): { key: string; n: number }[] {
+  const found = events.filter((e) => chooses(q, e));
+  if (by === null) return [{ key: '', n: found.length }];
+  const counts = new Map<string, number>();
+  for (const e of found) { const key = by === 'type' ? e.type : by === 'day' ? e.ts.slice(0, 10) : columnSource(e); counts.set(key, (counts.get(key) ?? 0) + 1); }
+  return [...counts].map(([key, n]) => ({ key, n })).sort((x, y) => (by === 'day' ? x.key.localeCompare(y.key) : y.n - x.n || x.key.localeCompare(y.key)));
 }
 
 export function journalPast(journal: string): Past {
@@ -306,18 +321,8 @@ export function journalPast(journal: string): Past {
     },
     count: () => lines.all().length,
     ofType: (type) => lines.all().flatMap((line) => (line.event.type === type ? [line.event] : [])),
-    chosen(q, newest, limit) {
-      const found = lines().flatMap((line) => (chooses(q, line.event) ? [line.event] : []));
-      const most = Math.max(0, Math.min(CHOSEN_MOST, Math.trunc(limit)));
-      return newest ? found.slice(found.length - Math.min(most, found.length)).reverse() : found.slice(0, most);
-    },
-    tallied(q, by) {
-      const found = lines().flatMap((line) => (chooses(q, line.event) ? [line.event] : []));
-      if (by === null) return [{ key: '', n: found.length }];
-      const counts = new Map<string, number>();
-      for (const e of found) { const key = by === 'type' ? e.type : by === 'day' ? e.ts.slice(0, 10) : columnSource(e); counts.set(key, (counts.get(key) ?? 0) + 1); }
-      return [...counts].map(([key, n]) => ({ key, n })).sort((a, b) => (by === 'day' ? a.key.localeCompare(b.key) : b.n - a.n || a.key.localeCompare(b.key)));
-    },
+    chosen: (q, newest, limit) => chosenOf(lines().map((line) => line.event), q, newest, limit),
+    tallied: (q, by) => talliedOf(lines().map((line) => line.event), q, by),
     called(since) {
       const from = toRayDay(new Date(since).toISOString());
       const counts = new Map<string, number>();

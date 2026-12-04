@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import type { JournalEvent } from '../../brain/journal';
 import type { Intention } from '../../brain/known';
 import { MEASURES, measure, ownerLines, pastTheToolsOf, type Source } from '../../brain/measures';
-import { CLOSED_GRACE_MS, MEASURE_DROPPED_KIND, MEASURE_KIND, MEASURE_TIED_KIND, OWN_MOST, asMeasure, countOf, defined, heldToAccount, isBad, keyOf, ownList, ownMeasures, selects, shownOf } from '../../brain/own-measures';
+import { CLOSED_GRACE_MS, MEASURE_DROPPED_KIND, MEASURE_KIND, MEASURE_TIED_KIND, OWN_MOST, asMeasure, chosenBy, countOf, defined, heldToAccount, isBad, keyOf, ownList, ownMeasures, shownOf } from '../../brain/own-measures';
+import { chooses, chosenOf, talliedOf } from '../../brain/past';
 
 const at = Date.parse('2026-12-04T12:00:00.000Z');
 const DAY = 86_400_000;
@@ -10,25 +11,26 @@ let n = 0;
 const ev = (e: Record<string, unknown>, ago = 3_600_000): JournalEvent => ({ v: 1, id: `e${n++}`, ts: new Date(at - ago).toISOString(), gen: 'g', ...e }) as JournalEvent;
 const note = (kind: string, data: unknown, ago = 3_600_000): JournalEvent => ev({ type: 'note', kind, data }, ago);
 const bash = (command: string, ago?: number): JournalEvent => ev({ type: 'tool.intent', callId: `c${n}`, name: 'bash', args: { command } }, ago);
-const source = (recent: JournalEvent[]): Source => ({ at, recent, tools: [], lessons: [], called: () => [], notes: () => [] });
+const source = (recent: JournalEvent[]): Source => ({ at, events: (q) => chosenOf(recent, q, false, Infinity), tallied: (q, by) => talliedOf(recent, q, by), tools: [], lessons: [], called: () => [], notes: () => [] });
 const READS = { id: 'file-reads', what: 'the journal read as a file', count: { type: 'tool.intent', name: 'bash', has: ['journal.jsonl', 'TENERAL_JOURNAL'] }, days: 1, above: 2, decide: 'Decide which tool should have answered the commonest of them' };
 
 test('a measure of the agent\'s own is a selection of events, counted by the registry: the agent says what is counted and never the count', () => {
   const d = defined(READS);
   const recent = [bash('jq . "$TENERAL_JOURNAL"'), bash('rg x /teneral/memory/JOURNAL.jsonl'), bash('ls'), bash('cat memory/journal.jsonl', 2 * DAY), ev({ type: 'tool.intent', callId: 'r', name: 'recall', args: { question: 'journal.jsonl' } })];
   // Two in the last day: the one from two days ago is past the stretch, `ls` has none of the pieces, and recall is another tool.
-  expect(countOf(d, recent, at)).toEqual({ n: 2, days: 1 });
-  expect(isBad(d, countOf(d, recent, at))).toBe(false);
+  expect(countOf(d, source(recent))).toEqual({ n: 2, days: 1 });
+  expect(isBad(d, countOf(d, source(recent)))).toBe(false);
   const more = [...recent, bash('head -c 10 $TENERAL_JOURNAL')];
-  expect(isBad(d, countOf(d, more, at))).toBe(true);
+  expect(isBad(d, countOf(d, source(more)))).toBe(true);
   // As a share of something else it is a percent, and a share of nothing is neither good nor bad.
   const share = defined({ ...READS, id: 'file-share', of: { type: 'tool.intent' }, above: 50 });
-  expect(shownOf(countOf(share, more, at))).toBe('3 of 5 (60%) in the last day');
-  expect(isBad(share, countOf(share, more, at))).toBe(true);
-  expect(isBad(share, countOf(share, [], at))).toBe(false);
+  expect(shownOf(countOf(share, source(more)))).toBe('3 of 5 (60%) in the last day');
+  expect(isBad(share, countOf(share, source(more)))).toBe(true);
+  expect(isBad(share, countOf(share, source([])))).toBe(false);
   // Each part of a selection that is given must hold.
-  expect(selects({ type: 'stimulus', source: 'agent:' }, ev({ type: 'stimulus', source: 'agent:github', text: 'x' }))).toBe(true);
-  expect(selects({ type: 'stimulus', source: 'agent:' }, ev({ type: 'stimulus', source: 'terminal', text: 'x' }))).toBe(false);
+  const selects = (s: Parameters<typeof chosenBy>[0], e: JournalEvent): boolean => chooses(chosenBy(s, 0), e);
+  expect(selects({ type: 'stimulus', source: 'agent:github' }, ev({ type: 'stimulus', source: 'agent:github', text: 'x' }))).toBe(true);
+  expect(selects({ type: 'stimulus', source: 'agent:github' }, ev({ type: 'stimulus', source: 'terminal', text: 'x' }))).toBe(false);
   expect(selects({ type: 'note', kind: 'turn.failed' }, note('turn.failed', {}))).toBe(true);
   expect(selects({ type: 'note', kind: 'turn.failed' }, note('body.trouble.v1', {}))).toBe(false);
 });
@@ -80,14 +82,15 @@ test('a definition does not change: the first stands, a second of the same name 
 test('a measure dropped while bad is asked about once, and a task closed as done whose measure still stands bad comes back until the measure is well', () => {
   const task = (ended: Intention['ended'], endedAgo: number): Intention => ({ id: 'intention-1', mark: 'Iabc12345', text: 'Give the past a lookup by fields', at: '', waits: false, put: false, puts: 0, origin: 'own', ended, endedAt: new Date(at - endedAgo).toISOString() }) as unknown as Intention;
   const notes = [note(MEASURE_KIND, READS, 9 * DAY), note(MEASURE_TIED_KIND, { id: 'file-reads', intention: 'intention-1' }, 9 * DAY)];
-  const bad = { at, recent: [bash('jq . $TENERAL_JOURNAL'), bash('jq .a $TENERAL_JOURNAL'), bash('jq .b $TENERAL_JOURNAL')] };
+  const reads = [bash('jq . $TENERAL_JOURNAL'), bash('jq .a $TENERAL_JOURNAL'), bash('jq .b $TENERAL_JOURNAL')];
+  const bad = source(reads);
   const told = heldToAccount(notes, [task('done', 3 * DAY)], bad, '');
   expect(told).toContain('You closed Iabc12345 as done on 2026-12-01 (Give the past a lookup by fields), and the measure it was to move, file-reads (the journal read as a file), stands at 3 in the last day, still bad above 2.');
   expect(told).toContain('take the task up again, or say why the measure counts the wrong thing');
   // Not before a change could show, not for a task given up, not when the measure is well, and not for a task still open.
   expect(heldToAccount(notes, [task('done', CLOSED_GRACE_MS - 1000)], bad, '')).toBe('');
   expect(heldToAccount(notes, [task('dropped', 3 * DAY)], bad, '')).toBe('');
-  expect(heldToAccount(notes, [task('done', 3 * DAY)], { at, recent: bad.recent.slice(0, 1) }, '')).toBe('');
+  expect(heldToAccount(notes, [task('done', 3 * DAY)], source(reads.slice(0, 1)), '')).toBe('');
   expect(heldToAccount(notes, [], bad, '')).toBe('');
   // Dropped while bad: said at the next look, and not at the one after.
   const dropped = note(MEASURE_DROPPED_KIND, { id: 'file-reads', why: 'the replays are counted too, and they are no readings', bad: true, shown: '3 in the last day' }, 1000);
@@ -100,7 +103,7 @@ test('a measure dropped while bad is asked about once, and a task closed as done
 
 test('the species counts the journal read as a file against the tools that ask the past, and says nothing of a reading or two', () => {
   const recent = [bash('jq . "$TENERAL_JOURNAL"'), ev({ type: 'tool.intent', callId: 's', name: 'script', args: { code: 'readFileSync("/teneral/memory/journal.jsonl")' } }), bash('ls'), ev({ type: 'tool.intent', callId: 'r', name: 'recall', args: { question: 'what did Anton say of journal.jsonl' } }), ev({ type: 'tool.intent', callId: 'o', name: 'open', args: {} }), bash('cat $TENERAL_JOURNAL', 2 * DAY)];
-  expect(pastTheToolsOf(recent, at - DAY)).toEqual({ file: 2, tools: 2, days: 1 });
+  expect(pastTheToolsOf(source(recent), at - DAY)).toEqual({ file: 2, tools: 2, days: 1 });
   const m = (MEASURES as unknown as { id: string; agent(v: unknown, s: Source): string; owner(v: unknown): string }[]).find((x) => x.id === 'journal')!;
   expect(m.agent({ file: 2, tools: 2, days: 1 }, source([]))).toBe('');
   expect(m.agent({ file: 11, tools: 4, days: 1 }, source([]))).toContain('you read your journal\'s file from a shell or a program 11 times, and asked your past through recall, events, open, timeline and about 4 times');

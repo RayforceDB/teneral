@@ -1,6 +1,7 @@
 import type { JournalEvent } from './journal';
 import type { Intention } from './known';
 import type { Measure, Source } from './measures';
+import type { Chosen } from './store';
 
 // The measures an agent sets itself. The list in brain/measures.ts is the species': what every
 // individual is counted by, written in code, changed by a mutation. That left an agent able to
@@ -42,8 +43,9 @@ export const COUNTABLE = ['tool.intent', 'stimulus', 'assistant', 'note', 'mutat
 
 /**
  * Which events are counted. Every part that is given must hold. `name` is a called tool's name,
- * `kind` a note's kind, `source` the beginning of a stimulus's source, and `has` a few pieces of
- * text of which one must stand in the event as it is journaled, whatever the case of its letters.
+ * `kind` a note's kind, `source` a stimulus's source, each whole, and `has` a few pieces of text
+ * of which one must stand in the event as it is journaled, whatever the case of its letters. It
+ * is a selection the database counts (brain/store.ts).
  */
 export interface Selector { type: typeof COUNTABLE[number]; name?: string; kind?: string; source?: string; has?: string[] }
 
@@ -124,30 +126,17 @@ export function defined(raw: unknown): Definition {
   };
 }
 
-/** Whether an event is one the selector counts. */
-export function selects(s: Selector, e: JournalEvent): boolean {
-  if (e.type !== s.type) return false;
-  const f = e as unknown as Record<string, unknown>;
-  if (s.name !== undefined && f.name !== s.name) return false;
-  if (s.kind !== undefined && f.kind !== s.kind) return false;
-  if (s.source !== undefined && !(typeof f.source === 'string' && f.source.startsWith(s.source))) return false;
-  if (s.has !== undefined) {
-    const written = JSON.stringify(e).toLowerCase();
-    if (!s.has.some((piece) => written.includes(piece))) return false;
-  }
-  return true;
+/** A selector as the database is asked it, from a time on. */
+export function chosenBy(s: Selector, since: number): Chosen {
+  const source = s.name ?? s.kind ?? s.source;
+  return { type: s.type, ...(source === undefined ? {} : { sources: [source] }), ...(s.has === undefined ? {} : { has: s.has }), since: new Date(since).toISOString() };
 }
 
-/** The events a selector counts among `recent`, at or after `since`. */
-export function selected(s: Selector, recent: readonly JournalEvent[], since: number): JournalEvent[] {
-  const from = new Date(since).toISOString();
-  return recent.filter((e) => e.ts >= from && selects(s, e));
-}
-
-export function countOf(d: Definition, recent: readonly JournalEvent[], at: number): Counted {
-  const since = at - d.days * DAY_MS;
-  const n = selected(d.count, recent, since).length;
-  return d.of === undefined ? { n, days: d.days } : { n, of: selected(d.of, recent, since).length, days: d.days };
+/** What a definition counts now: asked of the database, which chooses and counts. */
+export function countOf(d: Definition, src: Pick<Source, 'tallied' | 'at'>): Counted {
+  const since = src.at - d.days * DAY_MS;
+  const n = (s: Selector): number => src.tallied(chosenBy(s, since), null)[0]?.n ?? 0;
+  return d.of === undefined ? { n: n(d.count), days: d.days } : { n: n(d.count), of: n(d.of), days: d.days };
 }
 
 /** The number a count comes to: the count itself, or its share in percent; null for a share of nothing. */
@@ -170,7 +159,7 @@ const isCounted = (value: unknown): value is Counted => {
 export function asMeasure(d: Own): Measure<Counted> {
   return {
     id: keyOf(d.id), what: d.what,
-    count: (src) => countOf(d, src.recent, src.at),
+    count: (src) => countOf(d, src),
     agent: (v) => (isCounted(v) && isBad(d, v) ? `your own measure ${d.id} (${d.what}) stands at ${shownOf(v)}, which you set as bad ${boundOf(d)}. ${d.decide.replace(/\.$/, '')}` : ''),
     owner: (v) => (isCounted(v) ? `${shownOf(v)}${isBad(d, v) ? `, bad (${boundOf(d)})` : ''}` : ''),
   };
@@ -208,7 +197,7 @@ export const ownList = (notes: readonly JournalEvent[]): Measure<never>[] => own
  * stood bad since it last looked ahead, and the tasks it closed as done whose measure still stands
  * bad. '' when there is neither.
  */
-export function heldToAccount(notes: readonly JournalEvent[], closed: readonly Intention[], src: Pick<Source, 'recent' | 'at'>, lastLook: string): string {
+export function heldToAccount(notes: readonly JournalEvent[], closed: readonly Intention[], src: Pick<Source, 'tallied' | 'at'>, lastLook: string): string {
   const { held, dropped } = ownMeasures(notes);
   const said: string[] = [];
   for (const d of dropped) {
@@ -219,7 +208,7 @@ export function heldToAccount(notes: readonly JournalEvent[], closed: readonly I
     if (m.task === undefined) continue;
     const task = closed.find((i) => i.id === m.task || i.mark === m.task);
     if (task === undefined || task.ended !== 'done' || task.endedAt === undefined || src.at - Date.parse(task.endedAt) < CLOSED_GRACE_MS) continue;
-    const v = countOf(m, src.recent, src.at);
+    const v = countOf(m, src);
     if (!isBad(m, v)) continue;
     said.push(`You closed ${task.mark} as done on ${task.endedAt.slice(0, 10)} (${task.text.slice(0, 120)}), and the measure it was to move, ${m.id} (${m.what}), stands at ${shownOf(v)}, still bad ${boundOf(m)}. `
       + 'What a task was for is not done while its measure says so. Decide: take the task up again, or say why the measure counts the wrong thing and drop it with that reason.');

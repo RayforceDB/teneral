@@ -1,5 +1,6 @@
 import type { JournalEvent } from './journal';
 import type { Lesson } from './lessons';
+import type { Chosen, TalliedBy } from './store';
 import { QUIET_REPLY } from './quiet';
 import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, countedOf, wokeOf, wokeText, workersOf, workingText, type Woke, type Workers, type Working } from './working';
 
@@ -15,6 +16,7 @@ import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, countedOf, wokeOf, 
 // measure is not whole until it has all three, and the test of this file holds every one to that.
 
 const DAY_MS = 86_400_000;
+const iso = (ms: number): string => new Date(ms).toISOString();
 
 export interface Spend { tokens: number; cap: number | null }
 
@@ -23,8 +25,10 @@ export interface Source {
   spend?: Spend;
   /** The moment the look is taken at, in ms. */
   at: number;
-  /** The journal's last events, oldest first: at least the last day of them. */
-  recent: JournalEvent[];
+  /** The events a selection chooses (brain/store.ts), oldest first: each measure asks for its own types over its own stretch of time, and the database chooses them. */
+  events(q: Chosen): JournalEvent[];
+  /** How many events a selection chooses, in all or by a column: counted by the database. */
+  tallied(q: Chosen, by: TalliedBy | null): { key: string; n: number }[];
   /** The tools the agent has. */
   tools: string[];
   lessons: Lesson[];
@@ -91,7 +95,7 @@ const alone: Measure<Workers> = {
 
 const woke: Measure<Woke[]> = {
   id: 'woke', what: 'what woke it in the last day',
-  count: (src) => { const w = wokeOf(src.recent, src.at - DAY_MS); return w.length === 0 ? null : w; },
+  count: (src) => { const w = wokeOf(src.events({ types: ['stimulus', 'assistant'], since: iso(src.at - DAY_MS) }), src.at - DAY_MS); return w.length === 0 ? null : w; },
   agent: (v) => wokeText(v),
   owner: (v) => { const all = v.reduce((sum, w) => sum + w.input, 0); return v.slice(0, 4).map((w) => `${w.what} ${w.turns} (${percent(w.input, all)}%)`).join(', '); },
 };
@@ -134,7 +138,7 @@ export function failuresOf(events: JournalEvent[], since: number): Failures {
 
 const failures: Measure<Failures> = {
   id: 'failures', what: 'calls that failed the same way again',
-  count: (src) => { const f = failuresOf(src.recent, src.at - DAY_MS); return f.calls === 0 ? null : f; },
+  count: (src) => { const f = failuresOf(src.events({ types: ['tool.intent', 'tool.result'], since: iso(src.at - DAY_MS) }), src.at - DAY_MS); return f.calls === 0 ? null : f; },
   agent: (v) => (v.again.length === 0 ? '' : `in the last day ${v.failed} of your ${v.calls} calls failed, and these failed the same way again: ${v.again.map((a) => `\`${a.tool}\` ${a.times} times with "${a.said}"`).join('; ')}. `
     + 'A failure that comes again is not bad luck, it is something in you: a program your body does not have (a package of your own to add), an argument a tool describes badly, a habit of another system. For each, mend what causes it, or record why it is to be left'),
   owner: (v) => (v.again.length === 0 ? `${v.failed} of ${v.calls} calls failed, none of them the same way again` : `${v.failed} of ${v.calls} calls failed; again: ${v.again.slice(0, 3).map((a) => `${a.tool} ×${a.times} "${a.said.slice(0, 50)}"`).join(', ')}`),
@@ -164,7 +168,7 @@ export function changesOf(events: JournalEvent[], since: number): Changes {
 
 const changes: Measure<Changes> = {
   id: 'changes', what: 'mutations asked for and what became of them',
-  count: (src) => { const c = changesOf(src.recent, src.at - CHANGES_DAYS * DAY_MS); return c.asked + c.installed + c.offered + c.back === 0 ? null : c; },
+  count: (src) => { const c = changesOf(src.events({ types: ['mutation.requested', 'mutation.rejected', 'generation.promoted', 'generation.rolledback', 'offer.published'], since: iso(src.at - CHANGES_DAYS * DAY_MS) }), src.at - CHANGES_DAYS * DAY_MS); return c.asked + c.installed + c.offered + c.back === 0 ? null : c; },
   agent: (v) => {
     const lost = v.refused.reduce((sum, r) => sum + r.times, 0);
     if (v.back === 0 && (lost < 3 || lost * 4 < v.asked)) return '';
@@ -196,7 +200,7 @@ export function requestsOf(events: JournalEvent[], since: number): Requests | nu
 
 const requests: Measure<Requests> = {
   id: 'requests', what: 'how full a request is, and how much of it was read before',
-  count: (src) => requestsOf(src.recent, src.at - DAY_MS),
+  count: (src) => requestsOf(src.events({ type: 'note', sources: [SENT_NOTE], since: iso(src.at - DAY_MS) }), src.at - DAY_MS),
   agent: (v) => {
     const use = v.window > 0 ? v.input / v.window : 1;
     const parts: string[] = [];
@@ -247,7 +251,7 @@ export function waitsOf(events: JournalEvent[], since: number): Waits | null {
 
 const waits: Measure<Waits> = {
   id: 'waits', what: 'how long its owner waits for a word',
-  count: (src) => waitsOf(src.recent, src.at - WAITS_DAYS * DAY_MS),
+  count: (src) => waitsOf(src.events({ types: ['stimulus', 'assistant'], since: iso(src.at - WAITS_DAYS * DAY_MS) }), src.at - WAITS_DAYS * DAY_MS),
   agent: (v) => {
     if (v.lines < 5 || (v.wordless < 2 && v.p90 < 10 * 60_000)) return '';
     return `of the ${v.lines} things your owner said to you in the days your journal's end covers, the first word back came after ${mins(v.median)} at the median and ${mins(v.p90)} for the slowest tenth${v.wordless === 0 ? '' : `, and ${v.wordless} got no word at all: the turn went on in calls until it ended, or ended in silence`}. `
@@ -286,7 +290,7 @@ export function askedOf(events: JournalEvent[], since: number): Asked {
 
 const asked: Measure<Asked> = {
   id: 'asked', what: 'whom it asks besides its owner',
-  count: (src) => (src.recent.length === 0 ? null : askedOf(src.recent, src.at - ASKED_DAYS * DAY_MS)),
+  count: (src) => { const since = src.at - ASKED_DAYS * DAY_MS; const read = [...src.events({ type: 'stimulus', since: iso(since) }), ...src.events({ type: 'note', sources: [ASK_NOTE, ASK_DONE], since: iso(since) })]; return read.length === 0 ? null : askedOf(read.sort((a, b) => a.ts.localeCompare(b.ts)), since); },
   // An agent that has heard from nobody but its owner has nobody to ask, and is not told that it asks nobody.
   agent: (v) => (v.others > 0 || v.met === 0 ? ''
     : `in the days your journal's end covers you asked ${v.owner === 0 ? 'nobody anything' : `your owner ${v.owner} ${v.owner === 1 ? 'thing' : 'things'} and nobody else anything`}. `
@@ -303,22 +307,15 @@ const ASKING = new Set(['recall', 'open', 'timeline', 'about', 'events']);
 const SHELLS = new Set(['bash', 'python', 'javascript', 'typescript', 'script']);
 /** From how many readings of the file in a day it is told. */
 const FILE_READS = 3;
-export function pastTheToolsOf(recent: readonly JournalEvent[], since: number): PastTheTools {
-  const from = new Date(since).toISOString();
-  let file = 0, asked = 0;
-  for (const e of recent) {
-    if (e.type !== 'tool.intent' || e.ts < from) continue;
-    if (ASKING.has(e.name)) asked += 1;
-    else if (SHELLS.has(e.name)) {
-      const args = JSON.stringify(e.args ?? '');
-      if (args.includes('journal.jsonl') || args.includes('TENERAL_JOURNAL')) file += 1;
-    }
-  }
-  return { file, tools: asked, days: 1 };
+/** Both counts are the database's: the calls of a shell or a program that name the journal's file, and the calls of the tools that ask the past. */
+export function pastTheToolsOf(src: Pick<Source, 'tallied'>, since: number): PastTheTools {
+  const from = iso(since);
+  const n = (q: Chosen): number => src.tallied({ type: 'tool.intent', since: from, ...q }, null)[0]?.n ?? 0;
+  return { file: n({ sources: [...SHELLS], has: ['journal.jsonl', 'TENERAL_JOURNAL'] }), tools: n({ sources: [...ASKING] }), days: 1 };
 }
 const pastTheTools: Measure<PastTheTools> = {
   id: 'journal', what: 'its journal read as a file, past the tools that ask its past',
-  count: (src) => (src.recent.length === 0 ? null : pastTheToolsOf(src.recent, src.at - DAY_MS)),
+  count: (src) => { const v = pastTheToolsOf(src, src.at - DAY_MS); return v.file + v.tools === 0 ? null : v; },
   agent: (v) => (v.file < FILE_READS ? ''
     : `in the last day you read your journal's file from a shell or a program ${v.file} times, and asked your past through recall, events, open, timeline and about ${v.tools} ${v.tools === 1 ? 'time' : 'times'}. `
       + 'A reading of the file goes past the database that holds your past: it costs a pass over the whole journal, sees what was taken back, and leaves the tools as poor as they were. '

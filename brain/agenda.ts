@@ -319,8 +319,8 @@ export function parseLook(reply: string): Looked | { problem: string } {
   return headed ? found : { problem: 'it had none of the lists "Agenda:", "Unsure:", "Ask:", "Done:" and was not the one word "Nothing"' };
 }
 
-/** How many of the journal's last events the measures are counted from: a busy day is some ten thousand, and a measure that looks back a week says of how many days it speaks. */
-const RECENT_EVENTS = 60_000;
+/** The most events one measure is handed of its own kinds over its stretch: a busy week of calls and their results is under this. */
+const MEASURED_MOST = 200_000;
 
 /**
  * Looks ahead once, when it is time: asks the agent what follows from what it remembers, and
@@ -345,7 +345,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   // How it works is counted only where there is a past to ask: read through, a journal of months is not read once more for it.
   const when = Date.now();
   const spend = { tokens: asked?.ownSpent(when - DAY_MS) ?? ownSpend(events, when), cap: d.ownTokensDay ?? null };
-  let src: Source = { at, spend, recent: [], tools: [], lessons: [], called: () => [], notes: () => [] };
+  let src: Source = { at, spend, events: () => [], tallied: (_q, by) => (by === null ? [{ key: '', n: 0 }] : []), tools: [], lessons: [], called: () => [], notes: () => [] };
   let list = MEASURES.filter(m => m.id === 'spend');
   let legacy = {};
   if (asked !== undefined) {
@@ -353,8 +353,8 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       src = {
         spend,
         at, tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held,
-        // The last days are at the journal's end: its last events are asked for, not the whole of it.
-        recent: asked.standingFrom(Math.max(0, asked.count() - RECENT_EVENTS)),
+        // Each measure asks for its own events over its own stretch of time, and the database chooses and counts them.
+        events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by),
         called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
       };
       legacy = countedOf(workingOf(src));

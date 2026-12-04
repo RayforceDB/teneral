@@ -64,7 +64,7 @@ const ASKED = 'mem_asked';
 const CHOSEN_SOURCES = 'mem_chosen_sources';
 const CHOSEN_PIECES = 'mem_chosen_pieces';
 const CHOSEN_TIMES = 'mem_chosen_times';
-/** The most events one selection hands back. */
+/** The most events the agent's own tool is handed by one selection (body/events-tool.ts). */
 export const CHOSEN_MOST = 500;
 /** Events handed over in one piece. A call into the database holds up everything else, and an event has a hundred terms, so a long journal is laid out in portions. */
 const PORTION = 1000;
@@ -184,7 +184,7 @@ export const boundAs = (projection: string, table: string): string => `mem_${pro
  * `has` are pieces of text of which one must stand in the event's line, whatever the case of its
  * letters. `since` and `until` are times, the first included and the second not.
  */
-export interface Chosen { type?: string; sources?: string[]; has?: string[]; since?: string; until?: string }
+export interface Chosen { type?: string; /** Any of these types, where `type` is not given. */ types?: string[]; sources?: string[]; has?: string[]; since?: string; until?: string }
 /** What a count of chosen events is grouped by. */
 export type TalliedBy = 'type' | 'source' | 'day';
 
@@ -280,9 +280,10 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
    */
   const chosenWhere = (q: Chosen): string => {
     const parts: string[] = [];
-    if (q.type !== undefined) {
-      ray.bind(ASKED, { w: { type: 'sym', data: [q.type.slice(0, 64)] } });
-      parts.push(`(== type (at (at ${ASKED} 'w) 0))`);
+    const types = q.type !== undefined ? [q.type] : q.types ?? [];
+    if (types.length > 0) {
+      ray.bind(ASKED, { w: { type: 'sym', data: types.map((type) => type.slice(0, 64)) } });
+      parts.push(`(in type (at ${ASKED} 'w))`);
     }
     if (q.sources !== undefined && q.sources.length > 0) {
       ray.bind(CHOSEN_SOURCES, { w: { type: 'sym', data: q.sources.map((name) => name.slice(0, 64)) } });
@@ -720,7 +721,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
     chosen(q, newest, limit) {
       if (!mounted || limit <= 0) return [];
       const where = chosenWhere(q);
-      const t = ray.table(`(select {from: ${BOUND}${where} ${newest ? 'desc' : 'asc'}: seq take: ${Math.min(CHOSEN_MOST, Math.trunc(limit))} line: line})`);
+      const t = ray.table(`(select {from: ${BOUND}${where} ${newest ? 'desc' : 'asc'}: seq take: ${Math.trunc(limit)} line: line})`);
       // The database matched a pattern; a piece of text that holds a pattern's own signs is held to the letter here.
       const exact = (q.has ?? []).map((piece) => piece.toLowerCase());
       return eventsOf(t).filter((e) => exact.length === 0 || exact.some((piece) => JSON.stringify(e).toLowerCase().includes(piece)));

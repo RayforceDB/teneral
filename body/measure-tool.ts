@@ -1,7 +1,7 @@
 import { appendEvent, type JournalEvent } from '../brain/journal';
-import { MEASURES, ownerLines, type Measure } from '../brain/measures';
+import { MEASURES, ownerLines, type Measure, type Source } from '../brain/measures';
 import {
-  DAYS_MOST, MEASURE_DROPPED_KIND, MEASURE_KIND, MEASURE_NOTES, MEASURE_TIED_KIND, OWN_MOST, asMeasure, countOf, defined, isBad, keyOf, ownMeasures, selected, shownOf,
+  DAYS_MOST, MEASURE_DROPPED_KIND, MEASURE_KIND, MEASURE_NOTES, MEASURE_TIED_KIND, OWN_MOST, asMeasure, chosenBy, countOf, defined, isBad, keyOf, ownMeasures, shownOf,
   type Counted, type Definition, type Own,
 } from '../brain/own-measures';
 import { WORKING_KIND } from '../brain/working';
@@ -11,22 +11,18 @@ import type { Tool, ToolContext } from './tools';
 // The registry of measures as a tool of the agent's own (brain/own-measures.ts): it reads every
 // measure it is counted by, the species' and its own, and it makes, tries, ties and drops its own.
 
-/** How many of the journal's last events a measure is counted from: the same as the look ahead reads (brain/agenda.ts). */
-const RECENT_EVENTS = 60_000;
 const DAY_MS = 86_400_000;
 
 const SELECTOR = {
   type: 'object',
   description: 'Which events are counted; every part given must hold. type: tool.intent, stimulus, assistant, note, mutation.requested, mutation.rejected, generation.promoted, generation.rolledback, turn.interrupted, offer.published. '
-    + 'name: the tool called. kind: of a note. source: how a stimulus\'s source begins. has: pieces of text, one of which stands in the event.',
+    + 'name: the tool called. kind: of a note. source: of a stimulus, whole. has: pieces of text, one of which stands in the event.',
   properties: { type: { type: 'string' }, name: { type: 'string' }, kind: { type: 'string' }, source: { type: 'string' }, has: { type: 'array', items: { type: 'string' } } },
   required: ['type'],
 } as const;
 
-function recent(ctx: ToolContext): JournalEvent[] {
-  const past = pastOf(ctx);
-  return past.standingFrom(Math.max(0, past.count() - RECENT_EVENTS));
-}
+/** What a measure is counted from here: the past, which is the database where there is one. */
+const counting = (ctx: ToolContext, at: number): Pick<Source, 'tallied' | 'at'> => ({ at, tallied: (q, by) => pastOf(ctx).tallied(q, by) });
 
 const about = (d: Definition): string => {
   const sel = (s: Definition['count']): string => [s.type, s.name && `name ${s.name}`, s.kind && `kind ${s.kind}`, s.source && `source ${s.source}…`, s.has && `has ${s.has.map((p) => JSON.stringify(p)).join(' or ')}`].filter(Boolean).join(', ');
@@ -69,10 +65,9 @@ function show(ctx: ToolContext, id: string): string {
 
 /** What a selection comes to now, with a few of the events it counts, so that what is counted can be read before it is relied on. */
 function tried(ctx: ToolContext, d: Definition): string {
-  const events = recent(ctx);
   const at = Date.now();
-  const v: Counted = countOf(d, events, at);
-  const sample = selected(d.count, events, at - d.days * DAY_MS).slice(-3).map((e) => `  ${e.ts.slice(0, 16).replace('T', ' ')}  ${e.id}`);
+  const v: Counted = countOf(d, counting(ctx, at));
+  const sample = pastOf(ctx).chosen(chosenBy(d.count, at - d.days * DAY_MS), true, 3).reverse().map((e: JournalEvent) => `  ${e.ts.slice(0, 16).replace('T', ' ')}  ${e.id}`);
   return [`${shownOf(v)}${isBad(d, v) ? ', which would be bad' : ''}.`, sample.length === 0 ? 'No event is counted.' : 'The last it counts, to `open` and read:', ...sample].join('\n');
 }
 
@@ -148,7 +143,7 @@ export const measureTool: Tool = {
         if (own === undefined) throw new Error((MEASURES as unknown as Measure[]).some((m) => m.id === id) ? `${id} is a measure of the species and is not dropped: to change it, offer the change to the species` : `you have no measure ${id}`);
         const why = typeof a.why === 'string' ? a.why.trim() : '';
         if (why.length < 20 || why.length > 600) throw new Error('drop needs `why`, in a sentence: what the measure got wrong, or what became of the thing it counted');
-        const v = countOf(own, recent(ctx), Date.now());
+        const v = countOf(own, counting(ctx, Date.now()));
         const bad = isBad(own, v);
         appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: MEASURE_DROPPED_KIND, data: { id, why, bad, shown: shownOf(v) } });
         return `Dropped ${id}, which stood at ${shownOf(v)}${bad ? ': bad. A measure dropped while it is bad is asked about at your next look ahead' : ''}.`;
