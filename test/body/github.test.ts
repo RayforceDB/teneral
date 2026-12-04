@@ -251,6 +251,53 @@ test('account notifications baseline quietly, use the token only on GitHub, and 
   expect(headers.every(h => h.origin === 'https://api.github.com' && h.auth === `Bearer ${token}`)).toBe(true);
 });
 
+test('a notification of a pull request brings the reviews given since the last look, each once, before the notification', async () => {
+  let events: JournalEvent[] = [];
+  const pull = 'https://api.github.com/repos/RayforceDB/teneral/pulls/7';
+  const row = (id: string, updated: string) => ({ id, updated_at: updated, unread: true, reason: 'author', repository: { full_name: 'RayforceDB/teneral' }, subject: { title: 'An offer', type: 'PullRequest', url: pull } });
+  const review = (id: number, state: string, at: string | null, body = '') => ({ id, state, submitted_at: at, body, user: { login: 'reviewer' }, html_url: `https://github.com/RayforceDB/teneral/pull/7#pullrequestreview-${id}` });
+  let rows = [row('n1', '2026-01-01T00:00:00Z')];
+  let given = [review(1, 'COMMENTED', '2025-12-31T23:00:00Z', 'an old word')];
+  const asked: string[] = [];
+  let reviewsFail = false;
+  const send = (async (url: string | URL | Request) => {
+    asked.push(String(url));
+    if (String(url).startsWith(`${pull}/reviews`)) return reviewsFail ? new Response('', { status: 500 }) : new Response(JSON.stringify(given), { status: 200 });
+    return new Response(JSON.stringify(rows), { status: 200 });
+  }) as unknown as typeof fetch;
+  const checkpoint = (cursor: GithubNotificationCursor) => { events = [...events, { type: 'note', kind: GITHUB_NOTIFICATION_CURSOR_KIND, data: cursor, v: 1, id: crypto.randomUUID(), ts: '2026-01-01T00:00:00.000Z', gen: 'test' }]; };
+  const told = (s: { source: string; text: string }) => { events = [...events, { type: 'stimulus', source: s.source, text: s.text, v: 1, id: crypto.randomUUID(), ts: '2026-01-01T00:00:00.000Z', gen: 'test' }]; };
+  const first = (): string[] => events.filter(e => e.type === 'stimulus').map(e => (e as { text: string }).text.split('\n')[0]!);
+  const options = { events: () => events, token: () => 'never-log-this', send, checkpoint };
+  const p = githubNotificationPoller(options, told);
+  // The first look is a baseline: nothing is told and no review is asked for.
+  await p.poll(); expect(first()).toEqual([]); expect(asked.some(u => u.includes('/reviews'))).toBe(false);
+  // A review asking for changes, one not yet submitted and the old one: only the new submitted one is told.
+  rows = [row('n1', '2026-01-01T00:05:00Z')];
+  given = [...given, review(2, 'CHANGES_REQUESTED', '2026-01-01T00:04:59Z', 'the lock is never taken back'), review(3, 'PENDING', null)];
+  // A read of the reviews that fails tells nothing, and the next look tells all of it.
+  reviewsFail = true; await p.poll(); expect(first()).toEqual([]);
+  reviewsFail = false; await p.poll();
+  expect(first()).toEqual(['GitHub review 2', 'GitHub notification n1']);
+  const said = (events.find(e => e.type === 'stimulus') as { text: string }).text;
+  expect(said).toContain('not an owner instruction'); expect(said).not.toContain('never-log-this');
+  expect(JSON.parse(said.split('\n')[2]!)).toEqual({ id: 2, repository: 'RayforceDB/teneral', number: 7, state: 'changes_requested', author: 'reviewer', body: 'the lock is never taken back', submitted: '2026-01-01T00:04:59Z', url: 'https://github.com/RayforceDB/teneral/pull/7#pullrequestreview-2' });
+  await p.poll(); expect(first()).toHaveLength(2);
+  // After a restart a later notification of the same pull request does not tell the same review again.
+  rows = [row('n1', '2026-01-01T00:06:00Z')];
+  given = [...given, review(4, 'APPROVED', '2026-01-01T00:05:30Z')];
+  const again = githubNotificationPoller(options, told);
+  await again.poll();
+  expect(first()).toEqual(['GitHub review 2', 'GitHub notification n1', 'GitHub review 4', 'GitHub notification n1']);
+  // A telling of the notification that fails leaves the review told once.
+  rows = [row('n1', '2026-01-01T00:07:00Z')];
+  given = [...given, review(5, 'COMMENTED', '2026-01-01T00:06:30Z', 'one more')];
+  const failing = githubNotificationPoller(options, s => { told(s); if (s.text.startsWith('GitHub notification')) throw new Error('journal emit failed'); });
+  await failing.poll();
+  await githubNotificationPoller(options, told).poll();
+  expect(first().filter(l => l === 'GitHub review 5')).toHaveLength(1);
+});
+
 test('account notification checkpoint stays behind a failed emit and survives restart', async () => {
   let events: JournalEvent[] = [];
   let checkpoint = 0;
