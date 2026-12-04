@@ -1,7 +1,7 @@
 import { DECISION, OBSERVATION, kimiConfigured, quotaView } from './quota-view';
 import { requestBudget } from './budget';
 import { WORKING_KIND, countedOf } from './working';
-import { MEASURES, measure, workingOf, type Source } from './measures';
+import { MEASURES, measure, workedOf, workingOf, type Source } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
 import { appendEvent, type EventBody, type JournalEvent, type Usage } from './journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
@@ -345,7 +345,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   // How it works is counted only where there is a past to ask: read through, a journal of months is not read once more for it.
   const when = Date.now();
   const spend = { tokens: asked?.ownSpent(when - DAY_MS) ?? ownSpend(events, when), cap: d.ownTokensDay ?? null };
-  let src: Source = { at, spend, events: () => [], tallied: (_q, by) => (by === null ? [{ key: '', n: 0 }] : []), tools: [], lessons: [], called: () => [], notes: () => [] };
+  let src: Source = { at, spend, events: () => [], tallied: (_q, by) => (by === null ? [{ key: '', n: 0 }] : []), worked: workedOf([]), tools: [], lessons: [], called: () => [], notes: () => [] };
   let list = MEASURES.filter(m => m.id === 'spend');
   let legacy = {};
   if (asked !== undefined) {
@@ -354,7 +354,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
         spend,
         at, tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held,
         // Each measure asks for its own events over its own stretch of time, and the database chooses and counts them.
-        events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by),
+        events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(),
         called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
       };
       legacy = countedOf(workingOf(src));

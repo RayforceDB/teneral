@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { JournalEvent } from '../../brain/journal';
 import type { Intention } from '../../brain/known';
-import { MEASURES, measure, ownerLines, pastTheToolsOf, type Source } from '../../brain/measures';
+import { MEASURES, measure, ownerLines, pastTheToolsOf, workedOf, type Source } from '../../brain/measures';
 import { CLOSED_GRACE_MS, MEASURE_DROPPED_KIND, MEASURE_KIND, MEASURE_TIED_KIND, OWN_MOST, asMeasure, chosenBy, countOf, defined, heldToAccount, isBad, keyOf, ownList, ownMeasures, shownOf } from '../../brain/own-measures';
 import { chooses, chosenOf, talliedOf } from '../../brain/past';
 
@@ -11,7 +11,7 @@ let n = 0;
 const ev = (e: Record<string, unknown>, ago = 3_600_000): JournalEvent => ({ v: 1, id: `e${n++}`, ts: new Date(at - ago).toISOString(), gen: 'g', ...e }) as JournalEvent;
 const note = (kind: string, data: unknown, ago = 3_600_000): JournalEvent => ev({ type: 'note', kind, data }, ago);
 const bash = (command: string, ago?: number): JournalEvent => ev({ type: 'tool.intent', callId: `c${n}`, name: 'bash', args: { command } }, ago);
-const source = (recent: JournalEvent[]): Source => ({ at, events: (q) => chosenOf(recent, q, false, Infinity), tallied: (q, by) => talliedOf(recent, q, by), tools: [], lessons: [], called: () => [], notes: () => [] });
+const source = (recent: JournalEvent[]): Source => ({ at, events: (q) => chosenOf(recent, q, false, Infinity), tallied: (q, by) => talliedOf(recent, q, by), worked: workedOf(recent), tools: [], lessons: [], called: () => [], notes: () => [] });
 const READS = { id: 'file-reads', what: 'the journal read as a file', count: { type: 'tool.intent', name: 'bash', has: ['journal.jsonl', 'TENERAL_JOURNAL'] }, days: 1, above: 2, decide: 'Decide which tool should have answered the commonest of them' };
 
 test('a measure of the agent\'s own is a selection of events, counted by the registry: the agent says what is counted and never the count', () => {

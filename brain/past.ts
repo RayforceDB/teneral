@@ -12,6 +12,8 @@ import { acceptanceNotes } from './acceptance';
 import { acceptedSince, frameProjection, standsFrom, type Stands } from './frame-table';
 import { idleTicks, ownStart, ownStep } from './idle';
 import { ownSpentSince, spendProjection } from './spend-table';
+import { workedFrom, workedProjection } from './worked-table';
+import { workedOf, type Worked } from './measures';
 import { countOf, countStates, firstOf, firstStates, lastOf, lastStates, newestState, statesOf, statesProjection, type StateRow } from './states-table';
 import { quietFrom, quietOf, wakeStart, wakeStep, wakesProjection } from './wakes-table';
 import { useLift, usedFrom, usedOf, usesProjection } from './uses-table';
@@ -59,6 +61,8 @@ export interface Past {
   chosen(q: Chosen, newest: boolean, limit: number): JournalEvent[];
   /** How many events are chosen: in all (one row, its key empty), or by type, by source or by day. */
   tallied(q: Chosen, by: TalliedBy | null): { key: string; n: number }[];
+  /** How the agent worked since a time, as its measures count it (brain/measures.ts): asked of tables the database keeps, or made from the journal read through. */
+  worked(): Worked;
   /** What the owner said after the event numbered `seq` (from the terminal or a source `owner:…`), in order, of the conversation as it stands. */
   ownerSaidSince(seq: number): JournalEvent[];
   /** The lessons as they stand (brain/lessons.ts), and the conversation being lived as the rules alone cut the journal: the first event of it. */
@@ -157,7 +161,7 @@ function reader(journal: string): (() => Line[]) & { all: () => Line[] } {
 }
 
 /** What is made from the events and kept in tables of the store, for everything that asks the database. */
-export const projections = (): Projection[] => [knownProjection(), memoryProjection(), tiesProjection(), frameProjection(), lessonsProjection(), spendProjection(), wakesProjection(), statesProjection(), entitiesProjection(), usesProjection()];
+export const projections = (): Projection[] => [knownProjection(), memoryProjection(), tiesProjection(), frameProjection(), lessonsProjection(), spendProjection(), wakesProjection(), statesProjection(), entitiesProjection(), usesProjection(), workedProjection()];
 
 /** How many of the best memories lend weight to the events of their stretches, and how much of their own score they lend. */
 const LENDERS = 3;
@@ -321,6 +325,7 @@ export function journalPast(journal: string): Past {
     },
     count: () => lines.all().length,
     ofType: (type) => lines.all().flatMap((line) => (line.event.type === type ? [line.event] : [])),
+    worked: () => workedOf(lines().map((line) => line.event)),
     chosen: (q, newest, limit) => chosenOf(lines().map((line) => line.event), q, newest, limit),
     tallied: (q, by) => talliedOf(lines().map((line) => line.event), q, by),
     called(since) {
@@ -528,6 +533,19 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
     tallied(q, by) {
       store.sync();
       return store.tallied(q, by);
+    },
+    worked() {
+      // Each asks the tables as they stand when it is asked: brought up to the journal first.
+      const fresh = (): void => { store.sync(); store.settle(); };
+      const made = workedFrom(ray, (type, since) => store.tallied({ type, since: new Date(since).toISOString() }, null)[0]?.n ?? 0);
+      return {
+        woke: (since) => { fresh(); return made.woke(since); },
+        failures: (since) => { fresh(); return made.failures(since); },
+        changes: (since) => { fresh(); return made.changes(since); },
+        requests: (since) => { fresh(); return made.requests(since); },
+        waits: (since) => { fresh(); return made.waits(since); },
+        asked: (since) => { fresh(); return made.asked(since); },
+      };
     },
     count() {
       store.sync();
@@ -933,6 +951,14 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
     standingFrom: (seq, end) => through((past) => past.standingFrom(seq, end)),
     chosen: (q, newest, limit) => through((past) => past.chosen(q, newest, limit)),
     tallied: (q, by) => through((past) => past.tallied(q, by)),
+    worked: () => ({
+      woke: (since) => through((past) => past.worked().woke(since)),
+      failures: (since) => through((past) => past.worked().failures(since)),
+      changes: (since) => through((past) => past.worked().changes(since)),
+      requests: (since) => through((past) => past.worked().requests(since)),
+      waits: (since) => through((past) => past.worked().waits(since)),
+      asked: (since) => through((past) => past.worked().asked(since)),
+    }),
     count: () => through((past) => past.count()),
     ownerSaidSince: (seq) => through((past) => past.ownerSaidSince(seq)),
     callsSince: (name, since) => through((past) => past.callsSince(name, since)),

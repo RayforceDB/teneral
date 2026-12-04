@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { chosenOf, talliedOf } from '../../brain/past';
-import { MEASURES, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source } from '../../brain/measures';
+import { MEASURES, workedOf, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source } from '../../brain/measures';
 import type { JournalEvent } from '../../brain/journal';
 
 const at = Date.parse('2026-12-03T12:00:00Z');
@@ -8,7 +8,7 @@ let n = 0;
 /** An event of the hour before the look, in the order written. */
 const ev = (more: object, ago = 3_600_000): JournalEvent => ({ id: `e${n++}`, v: 1, gen: 'g', ts: new Date(at - ago + n * 1000).toISOString(), ...more }) as unknown as JournalEvent;
 const call = (name: string, ok: boolean, output: string): JournalEvent[] => { const callId = `c${n}`; return [ev({ type: 'tool.intent', callId, name, args: {} }), ev({ type: 'tool.result', callId, ok, output })]; };
-const source = (recent: JournalEvent[], more: Partial<Source> = {}): Source => ({ at, events: (q) => chosenOf(recent, q, false, Infinity), tallied: (q, by) => talliedOf(recent, q, by), tools: ['bash', 'subagent', 'lesson', 'script'], lessons: [], called: () => [{ name: 'bash', n: 400 }], notes: () => [], ...more });
+const source = (recent: JournalEvent[], more: Partial<Source> = {}): Source => ({ at, events: (q) => chosenOf(recent, q, false, Infinity), tallied: (q, by) => talliedOf(recent, q, by), worked: workedOf(recent), tools: ['bash', 'subagent', 'lesson', 'script'], lessons: [], called: () => [{ name: 'bash', n: 400 }], notes: () => [], ...more });
 
 test('every measure says how it is counted, what the agent is told and asked, and what the owner is shown', () => {
   const ids = (MEASURES as unknown as Measure[]).map((m) => m.id);

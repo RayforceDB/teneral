@@ -147,7 +147,7 @@ const QUIET_SHARE = 0.25;
 const HEAVY_SHARE = 0.4;
 
 /** What a thing said to the agent is, by where it came from: the owner, the agent's own work by what of it came due, or the service it arrived by. */
-function wakeOf(source: string, text: string): string {
+export function wakeOf(source: string, text: string): string {
   if (source === 'terminal' || source.startsWith('owner')) return 'your owner';
   if (source === 'work') return text.startsWith('The background job') || / background jobs? you left running/.test(text.slice(0, 80)) ? 'a job of yours ending' : /subagent/.test(text.slice(0, 120)) ? 'a worker of yours ending' : 'your own work coming due';
   if (source === 'clock') return 'the clock';

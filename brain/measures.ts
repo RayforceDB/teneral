@@ -29,12 +29,28 @@ export interface Source {
   events(q: Chosen): JournalEvent[];
   /** How many events a selection chooses, in all or by a column: counted by the database. */
   tallied(q: Chosen, by: TalliedBy | null): { key: string; n: number }[];
+  /** How the agent worked since a time: what the measures that pair events are counted from. */
+  worked: Worked;
   /** The tools the agent has. */
   tools: string[];
   lessons: Lesson[];
   /** How often each tool was called since a time, and the notes of some kinds: asked of the past, which has them without a reading. */
   called(since: number): { name: string; n: number }[];
   notes(kinds: readonly string[]): JournalEvent[];
+}
+
+/**
+ * How the agent worked since a time (milliseconds), each as its measure counts it. Where there is
+ * a database these are selections over tables it keeps of the pairings (brain/worked-table.ts);
+ * where the journal is read through they are made from its events (`workedOf`).
+ */
+export interface Worked {
+  woke(since: number): Woke[];
+  failures(since: number): Failures;
+  changes(since: number): Changes;
+  requests(since: number): Requests | null;
+  waits(since: number): Waits | null;
+  asked(since: number): Asked;
 }
 
 export interface Measure<T = unknown> {
@@ -61,8 +77,8 @@ const spend: Measure<Spend> = {
 };
 
 const percent = (part: number, whole: number): number => (whole <= 0 ? 0 : Math.round((100 * part) / whole));
-const median = (values: number[]): number => { const s = [...values].sort((a, b) => a - b); return s.length === 0 ? 0 : s[Math.floor((s.length - 1) / 2)]!; };
-const p90 = (values: number[]): number => { const s = [...values].sort((a, b) => a - b); return s.length === 0 ? 0 : s[Math.min(s.length - 1, Math.floor(s.length * 0.9))]!; };
+export const median = (values: number[]): number => { const s = [...values].sort((a, b) => a - b); return s.length === 0 ? 0 : s[Math.floor((s.length - 1) / 2)]!; };
+export const p90 = (values: number[]): number => { const s = [...values].sort((a, b) => a - b); return s.length === 0 ? 0 : s[Math.min(s.length - 1, Math.floor(s.length * 0.9))]!; };
 const mins = (ms: number): string => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`);
 
 // --- the tools it never calls, and its lessons (counted in brain/working.ts) ---
@@ -95,7 +111,7 @@ const alone: Measure<Workers> = {
 
 const woke: Measure<Woke[]> = {
   id: 'woke', what: 'what woke it in the last day',
-  count: (src) => { const w = wokeOf(src.events({ types: ['stimulus', 'assistant'], since: iso(src.at - DAY_MS) }), src.at - DAY_MS); return w.length === 0 ? null : w; },
+  count: (src) => { const w = src.worked.woke(src.at - DAY_MS); return w.length === 0 ? null : w; },
   agent: (v) => wokeText(v),
   owner: (v) => { const all = v.reduce((sum, w) => sum + w.input, 0); return v.slice(0, 4).map((w) => `${w.what} ${w.turns} (${percent(w.input, all)}%)`).join(', '); },
 };
@@ -104,9 +120,9 @@ const woke: Measure<Woke[]> = {
 
 /** One failure of a call that came more than once: the tool, what it said, how often. */
 export interface Again { tool: string; said: string; times: number }
-interface Failures { calls: number; failed: number; again: Again[] }
+export interface Failures { calls: number; failed: number; again: Again[] }
 /** A failure is remarked on when it came at least this often in the day. */
-const AGAIN_MIN = 4;
+export const AGAIN_MIN = 4;
 
 /**
  * The calls of the last day that failed, and of those the ones that failed the same way more than
@@ -114,6 +130,17 @@ const AGAIN_MIN = 4;
  * 126). A command that ran and ended otherwise is not counted: a failing test is the answer that
  * was asked for.
  */
+/** What a call's failure said, with what differs from one time to the next taken out of it; null for a call that did not fail. */
+export function failureOf(tool: string, ok: boolean, output: string): string | null {
+  const lines = output.split('\n').map((l) => l.trim()).filter((l) => l !== '');
+  const shell = tool === 'bash' && /^exit 12[67]$/.test(lines[0] ?? '');
+  if (ok && !shell) return null;
+  // The same failure with another number, path or id in it is the same failure.
+  return (shell ? lines[1] ?? lines[0]! : lines[0] ?? '(it said nothing)').replace(/\/[\w./-]{12,}/g, '<path>').replace(/\b[A-Z]?[0-9a-f]{7,}\b|(?<![A-Za-z])\d+/g, '#').slice(0, 110);
+}
+/** Of the failures counted by tool and by what was said, the ones that came often enough to remark on, the commonest first. */
+export const againOf = (all: Again[]): Again[] => all.filter((a) => a.times >= AGAIN_MIN).sort((a, b) => b.times - a.times || a.tool.localeCompare(b.tool) || a.said.localeCompare(b.said)).slice(0, 6);
+
 export function failuresOf(events: JournalEvent[], since: number): Failures {
   const named = new Map<string, string>();
   const by = new Map<string, Again>();
@@ -123,22 +150,19 @@ export function failuresOf(events: JournalEvent[], since: number): Failures {
     if (e.type === 'tool.intent') { named.set(e.callId, e.name); calls += 1; continue; }
     if (e.type !== 'tool.result') continue;
     const tool = named.get(e.callId) ?? 'a tool';
-    const lines = e.output.split('\n').map((l) => l.trim()).filter((l) => l !== '');
-    const shell = tool === 'bash' && /^exit 12[67]$/.test(lines[0] ?? '');
-    if (e.ok && !shell) continue;
+    const said = failureOf(tool, e.ok, e.output);
+    if (said === null) continue;
     failed += 1;
-    // The same failure with another number, path or id in it is the same failure.
-    const said = (shell ? lines[1] ?? lines[0]! : lines[0] ?? '(it said nothing)').replace(/\/[\w./-]{12,}/g, '<path>').replace(/\b[A-Z]?[0-9a-f]{7,}\b|(?<![A-Za-z])\d+/g, '#').slice(0, 110);
     const key = `${tool}\n${said}`;
     const old = by.get(key);
     if (old === undefined) by.set(key, { tool, said, times: 1 }); else old.times += 1;
   }
-  return { calls, failed, again: [...by.values()].filter((a) => a.times >= AGAIN_MIN).sort((a, b) => b.times - a.times).slice(0, 6) };
+  return { calls, failed, again: againOf([...by.values()]) };
 }
 
 const failures: Measure<Failures> = {
   id: 'failures', what: 'calls that failed the same way again',
-  count: (src) => { const f = failuresOf(src.events({ types: ['tool.intent', 'tool.result'], since: iso(src.at - DAY_MS) }), src.at - DAY_MS); return f.calls === 0 ? null : f; },
+  count: (src) => { const f = src.worked.failures(src.at - DAY_MS); return f.calls === 0 ? null : f; },
   agent: (v) => (v.again.length === 0 ? '' : `in the last day ${v.failed} of your ${v.calls} calls failed, and these failed the same way again: ${v.again.map((a) => `\`${a.tool}\` ${a.times} times with "${a.said}"`).join('; ')}. `
     + 'A failure that comes again is not bad luck, it is something in you: a program your body does not have (a package of your own to add), an argument a tool describes badly, a habit of another system. For each, mend what causes it, or record why it is to be left'),
   owner: (v) => (v.again.length === 0 ? `${v.failed} of ${v.calls} calls failed, none of them the same way again` : `${v.failed} of ${v.calls} calls failed; again: ${v.again.slice(0, 3).map((a) => `${a.tool} ×${a.times} "${a.said.slice(0, 50)}"`).join(', ')}`),
@@ -146,7 +170,7 @@ const failures: Measure<Failures> = {
 
 // --- what became of what it asked to become and what it sent out ---
 
-interface Changes { asked: number; installed: number; back: number; offered: number; refused: { gate: string; times: number }[] }
+export interface Changes { asked: number; installed: number; back: number; offered: number; refused: { gate: string; times: number }[] }
 const CHANGES_DAYS = 7;
 
 /** The mutations asked for since a time and what became of them, with the offers sent: an old journal's refusal for want of the owner's approval was no fault of a check and is not counted as one. */
@@ -168,7 +192,7 @@ export function changesOf(events: JournalEvent[], since: number): Changes {
 
 const changes: Measure<Changes> = {
   id: 'changes', what: 'mutations asked for and what became of them',
-  count: (src) => { const c = changesOf(src.events({ types: ['mutation.requested', 'mutation.rejected', 'generation.promoted', 'generation.rolledback', 'offer.published'], since: iso(src.at - CHANGES_DAYS * DAY_MS) }), src.at - CHANGES_DAYS * DAY_MS); return c.asked + c.installed + c.offered + c.back === 0 ? null : c; },
+  count: (src) => { const c = src.worked.changes(src.at - CHANGES_DAYS * DAY_MS); return c.asked + c.installed + c.offered + c.back === 0 ? null : c; },
   agent: (v) => {
     const lost = v.refused.reduce((sum, r) => sum + r.times, 0);
     if (v.back === 0 && (lost < 3 || lost * 4 < v.asked)) return '';
@@ -180,8 +204,8 @@ const changes: Measure<Changes> = {
 
 // --- how much of its window a request uses, and how much of it was read before ---
 
-interface Requests { n: number; input: number; window: number; cached: number }
-const SENT_NOTE = 'budget.sent.v1';
+export interface Requests { n: number; input: number; window: number; cached: number }
+export const SENT_NOTE = 'budget.sent.v1';
 
 /** The requests of the last day as the body noted each when it was sent: the median read, the window, and the share that the provider had read before. */
 export function requestsOf(events: JournalEvent[], since: number): Requests | null {
@@ -200,7 +224,7 @@ export function requestsOf(events: JournalEvent[], since: number): Requests | nu
 
 const requests: Measure<Requests> = {
   id: 'requests', what: 'how full a request is, and how much of it was read before',
-  count: (src) => requestsOf(src.events({ type: 'note', sources: [SENT_NOTE], since: iso(src.at - DAY_MS) }), src.at - DAY_MS),
+  count: (src) => src.worked.requests(src.at - DAY_MS),
   agent: (v) => {
     const use = v.window > 0 ? v.input / v.window : 1;
     const parts: string[] = [];
@@ -215,8 +239,8 @@ const requests: Measure<Requests> = {
 // --- how long its owner waits for a word, and how often no word comes ---
 
 /** The tools that say something to somebody in a chat (as `REPLIES` in brain/wakes-table.ts). */
-const REPLIES = /^chat_(reply|send)$|_reply$/;
-interface Waits { lines: number; median: number; p90: number; longest: number; wordless: number }
+export const REPLIES = /^chat_(reply|send)$|_reply$/;
+export interface Waits { lines: number; median: number; p90: number; longest: number; wordless: number }
 const WAITS_DAYS = 7;
 
 /**
@@ -251,7 +275,7 @@ export function waitsOf(events: JournalEvent[], since: number): Waits | null {
 
 const waits: Measure<Waits> = {
   id: 'waits', what: 'how long its owner waits for a word',
-  count: (src) => waitsOf(src.events({ types: ['stimulus', 'assistant'], since: iso(src.at - WAITS_DAYS * DAY_MS) }), src.at - WAITS_DAYS * DAY_MS),
+  count: (src) => src.worked.waits(src.at - WAITS_DAYS * DAY_MS),
   agent: (v) => {
     if (v.lines < 5 || (v.wordless < 2 && v.p90 < 10 * 60_000)) return '';
     return `of the ${v.lines} things your owner said to you in the days your journal's end covers, the first word back came after ${mins(v.median)} at the median and ${mins(v.p90)} for the slowest tenth${v.wordless === 0 ? '' : `, and ${v.wordless} got no word at all: the turn went on in calls until it ended, or ended in silence`}. `
@@ -262,9 +286,9 @@ const waits: Measure<Waits> = {
 
 // --- whom it asks, besides its owner ---
 
-interface Asked { others: number; answered: number; owner: number; met: number }
+export interface Asked { others: number; answered: number; owner: number; met: number }
 const ASKED_DAYS = 7;
-const ASK_NOTE = 'memory.intention.v1', ASK_DONE = 'memory.intention.done.v1';
+export const ASK_NOTE = 'memory.intention.v1', ASK_DONE = 'memory.intention.done.v1';
 
 /**
  * The questions the agent put since a time, by whom they were for: its owner, or someone else it
@@ -290,7 +314,7 @@ export function askedOf(events: JournalEvent[], since: number): Asked {
 
 const asked: Measure<Asked> = {
   id: 'asked', what: 'whom it asks besides its owner',
-  count: (src) => { const since = src.at - ASKED_DAYS * DAY_MS; const read = [...src.events({ type: 'stimulus', since: iso(since) }), ...src.events({ type: 'note', sources: [ASK_NOTE, ASK_DONE], since: iso(since) })]; return read.length === 0 ? null : askedOf(read.sort((a, b) => a.ts.localeCompare(b.ts)), since); },
+  count: (src) => { const v = src.worked.asked(src.at - ASKED_DAYS * DAY_MS); return v.others + v.owner + v.met === 0 ? null : v; },
   // An agent that has heard from nobody but its owner has nobody to ask, and is not told that it asks nobody.
   agent: (v) => (v.others > 0 || v.met === 0 ? ''
     : `in the days your journal's end covers you asked ${v.owner === 0 ? 'nobody anything' : `your owner ${v.owner} ${v.owner === 1 ? 'thing' : 'things'} and nobody else anything`}. `
@@ -323,6 +347,18 @@ const pastTheTools: Measure<PastTheTools> = {
       + 'A replay that runs your own code over a copy of the journal is not such a reading: say so if that is what these were'),
   owner: (v) => `${v.file} from a shell, ${v.tools} through its tools, in a day`,
 };
+
+/** How the agent worked, made from events in order: what `Worked` is where the journal is read through, and what its tables are held to in tests. */
+export function workedOf(events: JournalEvent[]): Worked {
+  return {
+    woke: (since) => wokeOf(events, since),
+    failures: (since) => failuresOf(events, since),
+    changes: (since) => changesOf(events, since),
+    requests: (since) => requestsOf(events, since),
+    waits: (since) => waitsOf(events, since),
+    asked: (since) => askedOf(events, since),
+  };
+}
 
 /** Every measure the species gives each individual. A new one is added here; the ones an agent sets itself are notes of its own (brain/own-measures.ts). */
 export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, spend] as unknown as readonly Measure<never>[];
