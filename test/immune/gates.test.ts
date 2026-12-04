@@ -201,7 +201,7 @@ test('a check does not inherit the environment, only what it needs to run', asyn
   expect(names).toContain('PATH');
   // PWD, OLDPWD, SHLVL and _ are set by bash itself.
   // TMP, TEMP and GIT_CEILING_DIRECTORIES come with the private temp directory.
-  const allowed = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES', 'LANG', 'BUN_INSTALL', 'PWD', 'OLDPWD', 'SHLVL', '_'];
+  const allowed = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES', 'LANG', 'BUN_INSTALL', 'PWD', 'OLDPWD', 'SHLVL', '_', 'RAYFORCE_NO_FSYNC'];
   expect(names.filter((name) => !allowed.includes(name))).toEqual([]);
 });
 
@@ -497,7 +497,7 @@ test('smoke: the body sees a throwaway install and a stub endpoint, not the real
   const line = r.result.output.split('\n').find((l) => l.startsWith('ENV='));
   expect(line).toBeDefined();
   const env = JSON.parse(line!.slice(4)) as Record<string, string>;
-  const passed = ['PATH', 'HOME', 'LANG', 'BUN_INSTALL', 'TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES'];
+  const passed = ['PATH', 'HOME', 'LANG', 'BUN_INSTALL', 'TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES', 'RAYFORCE_NO_FSYNC'];
   const set = [
     'TENERAL_GEN', 'TENERAL_JOURNAL', 'TENERAL_WORKSPACE', 'TENERAL_ID', 'TENERAL_INBOX', 'TENERAL_PEERS', 'TENERAL_SOUL',
     'TENERAL_OWNER', 'TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL', 'TENERAL_HEARTBEAT_MINUTES', 'TENERAL_CONTEXT_CHARS',
