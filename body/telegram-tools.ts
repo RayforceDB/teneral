@@ -35,7 +35,7 @@ const WAIT_MAX_S = 15;
 
 function credentials(workspace: string): TelegramCredentials {
   const c = telegramCredentials(process.env.TENERAL_TELEGRAM_CREDENTIALS_FILE ?? join(workspace, '.teneral', 'telegram.json'));
-  if (!c) throw new Error('Telegram is not configured');
+  if (!c) throw new Error('Telegram is not configured: your owner connects it with ./one setup chat, at a terminal on their machine');
   return c;
 }
 

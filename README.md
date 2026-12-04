@@ -256,7 +256,9 @@ Messages are not signed. The agent is told to treat them as untrusted and not to
 
 ## Zulip
 
-The agent takes part in a Zulip organization through an account there. Put its address, the account's e-mail and its API key in `.teneral/candidate/.teneral/zulip.json`, readable by you alone, as `{"site": "https://<organization>.zulipchat.com", "email": "...", "api_key": "..."}` (`TENERAL_ZULIP_CREDENTIALS_FILE` names another place); a running agent takes it up within a minute. Pair your own account with `/owner zulip` in `./one talk`, or name its numeric id in `TENERAL_ZULIP_OWNER_ID`.
+The agent takes part in a Zulip organization through an account there. `./one setup chat` connects it: it asks for the organization's address, the account's e-mail and its API key, tries them against the organization, says whose account that is, and writes them where the agent looks; a running agent takes them up within a minute, with no restart. Then pair your own account with `/owner zulip` in `./one talk`, or name its numeric id in `TENERAL_ZULIP_OWNER_ID`.
+
+What the setup writes is `.teneral/candidate/.teneral/zulip.json`, readable by you alone, as `{"site": "https://<organization>.zulipchat.com", "email": "...", "api_key": "..."}`; `TENERAL_ZULIP_CREDENTIALS_FILE` names another place, which the setup does not write to.
 
 The account may be a person's or a bot's. A bot is the simpler of the two: you make it yourself under Personal settings, Bots, as a generic bot, with no e-mail address of its own to keep, and download its key. Two things differ for a bot, and neither can be mended here:
 
@@ -270,13 +272,7 @@ An account that is a bot has no presence, and the agent does not ask the service
 The agent can take part in Telegram chats as a bot: in a direct conversation with you or anyone who writes to it, and in groups it is added to. It asks Telegram for what was said (long polling), so nothing on your machine has to be reachable from outside. To turn it on:
 
 1. **Create a bot.** In Telegram, open a conversation with `@BotFather`, send `/newbot` and answer its two questions, a name and a username ending in `bot`. It answers with the bot's token, a line like `123456789:AA...`. Whoever holds the token is the bot: treat it as a password.
-2. **Put the token in the credentials file**, which only you may read. Once the agent has been started for the first time (`./one up` makes `.teneral/candidate`), from the directory of your install:
-
-       mkdir -p .teneral/candidate/.teneral
-       (umask 077; printf '{"token": "%s"}\n' 'PASTE-THE-TOKEN-HERE' > .teneral/candidate/.teneral/telegram.json)
-       chmod 600 .teneral/candidate/.teneral/telegram.json
-
-   The file is in a directory git ignores and is never committed. `TENERAL_TELEGRAM_CREDENTIALS_FILE` in `.env` names another place, as the agent's container sees it. The agent reads the file anew each time it asks, so a running agent begins to listen within a minute; no setup step writes this file for you yet. The token goes into the address of the agent's requests to Telegram and nowhere else: not into the journal, a log, an error or anything a tool answers, and no tool sends a file that holds it.
+2. **Give the token to the setup.** Once the agent has been started for the first time, `./one setup chat` asks for the token, without showing it as you type, asks Telegram which bot it is, and writes it where the agent looks; a bot whose messages already go to a webhook is not taken. A running agent begins to listen within a minute, with no restart. What the setup writes is `.teneral/candidate/.teneral/telegram.json`, in a directory git ignores, readable by you alone; `TENERAL_TELEGRAM_CREDENTIALS_FILE` in `.env` names another place, as the agent's container sees it, which the setup does not write to. The token goes into the address of the agent's requests to Telegram and nowhere else: not into the journal, a log, an error or anything a tool answers, and no tool sends a file that holds it.
 3. **Find your own numeric id**, if you want to name it in the settings. Telegram identifies you by a number, not by your name or username, which anyone may take. Write anything to your bot, then ask the agent in `./one talk` which `sender_id` that message carried, and set `TENERAL_TELEGRAM_OWNER_ID` to it in `.env`; it holds from the next start. You may skip this step and only pair.
 4. **Pair.** In `./one talk`, `/owner telegram` gives a code. Send that code to the bot in a direct message from your own account within the time it says. From then on what that account writes is your word, as a line in your terminal is, with no id looked up; `/owner forget telegram` takes it back. A message is yours only by the id Telegram gives its sender: nothing a message says, and no name it is signed with, makes anyone the owner.
 5. **Groups and privacy mode.** Add the bot to a group as you add anyone. A bot's privacy mode is on unless you turn it off: in a group it is then sent only messages that mention it, answers to its own messages, and commands. The group's ordinary talk never reaches the agent, and it cannot join in unasked. To let it hear the whole group, send `/setprivacy` to `@BotFather`, choose the bot and `Disable`, then remove the bot from the group and add it again. Even then it hears nothing other bots say, and it can never read back what was said before it listened: Telegram gives a bot no history. `TENERAL_TELEGRAM_AMBIENT=0` keeps a group's unaddressed talk from waking it, as on Zulip.
@@ -296,6 +292,7 @@ Requires Docker and git. On Linux, `one` warns when Docker is installed through 
     ./one back              # send it back to the generation before
     ./one setup             # choose another model provider, or sign in again
     ./one setup agents      # sign in the coding agents your agent may set to work (Codex, Claude Code, Kimi Code); see "Subagents"
+    ./one setup chat        # connect it to Zulip or Telegram; see "Zulip" and "Telegram"
     ./one offer list        # what the agent checked to offer to the species, and what it sent; see "Offering a change to the species"
     ./one reset             # begin again here as a newborn, on the species' newest code, with the same tokens
 

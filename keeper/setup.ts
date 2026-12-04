@@ -661,6 +661,12 @@ if (import.meta.main) {
     const { signInAgents } = await import('./agents');
     process.exit(await signInAgents({ root: join(import.meta.dir, '..'), io: terminalIo() }));
   }
+  // A chat the agent takes part in is a step of its own too: what the service gave the owner is asked for, tried and written.
+  const chat = args.find((arg) => arg === 'chat' || arg === 'zulip' || arg === 'telegram');
+  if (chat !== undefined) {
+    const { connectChat } = await import('./chat-setup');
+    process.exit(await connectChat({ root: join(import.meta.dir, '..'), io: terminalIo(), env: process.env, ...(chat === 'chat' ? {} : { only: chat as 'zulip' | 'telegram' }) }));
+  }
   const { realGithub } = await import('./github');
   const options = {
     root: join(import.meta.dir, '..'), env: process.env, callback: !args.includes('--no-callback'), resume: args.includes('--resume'),
