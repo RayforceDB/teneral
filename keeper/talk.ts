@@ -105,8 +105,8 @@ export function render(e: JournalEvent): string | null {
       // Whatever else woke the agent, in one line: another agent's message, the clock, the birth letter.
       return `[${oneLine(asText(f.source), 80)}] ${oneLine(gist(asText(f.source), asText(f.text)), 200)}`.trimEnd();
     case 'mutation.rejected': {
-      // An old journal's: a mutation once waited for the owner's word at this gate. No new one is written.
-      if (f.gate === 'approval') return `[stem] mutation to ${short(f.commit)} waited for the owner's approval: ${oneLine(asText(f.output).split('\n')[0] ?? '', 600)}`;
+      // An old journal's wait for the owner's word, from when a mutation had one: it was no refusal, and is not shown.
+      if (f.gate === 'approval') return null;
       const output = tail(asText(f.output), 1500);
       const said = output === '' ? '' : `:\n${output.split('\n').map((line) => `    ${line}`).join('\n')}`;
       return `[stem] mutation to ${short(f.commit)} rejected at gate "${oneLine(asText(f.gate), 40)}"${said}`;
@@ -117,11 +117,6 @@ export function render(e: JournalEvent): string | null {
       return `[stem] rolled back ${short(f.commit)} to ${short(f.to)}: ${oneLine(asText(f.reason), 300)}`;
     case 'turn.interrupted':
       return '[interrupted by the owner]';
-    // An old journal's as well: no new one is written.
-    case 'mutation.approved':
-      return `[stem] mutation to ${short(f.commit)} approved by the owner (${f.route === 'talk' ? '/approve' : './one approve'})`;
-    case 'species.accepted':
-      return `[stem] species commit ${short(f.commit)} accepted by the owner (${f.route === 'talk' ? '/accept' : './one accept'})`;
     default:
       return null;
   }

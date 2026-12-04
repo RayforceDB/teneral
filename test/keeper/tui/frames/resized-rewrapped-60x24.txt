@@ -53,4 +53,4 @@ s and commands.                       │
 │ › half a line                                           │
 ╰─────────────────────────────────────────────────────────╯
  gpt-6.1-sol  memory well · exam pending  …/work/teneral
-  ↻ mutate   ↑ publish   ◉ memory   ≡ more      ↓  actions
+  ◉ memory   ≡ more                             ↓  actions

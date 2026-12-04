@@ -31,8 +31,8 @@ export interface Report {
   done: { at: number; text: string; how: string; evidence: string }[];
   /** What it decided or learned: a lesson, a skill mended or proposed, a tool kept or let go, a fact set down. */
   decided: { at: number; kind: 'lesson' | 'skill' | 'tool' | 'fact' | 'review'; title: string; text: string }[];
-  /** What changed in the world: an offer sent, a mutation asked for, refused, approved, a generation it became. */
-  shipped: { at: number; kind: 'offer' | 'asked' | 'refused' | 'approved' | 'became' | 'back'; title: string; text: string; url?: string; commit?: string }[];
+  /** What changed in the world: an offer sent, a mutation asked for, refused, a generation it became. */
+  shipped: { at: number; kind: 'offer' | 'asked' | 'refused' | 'became' | 'back'; title: string; text: string; url?: string; commit?: string }[];
   /** What it said to its owner, newest first. */
   said: { id: string; at: number; text: string; cut: boolean }[];
   /** What the owner typed to it. */
@@ -123,9 +123,11 @@ export function reportOf(journal: string, root: string, since: number, now: numb
       }
       case 'generation.promoted': pulse.generations += 1; shipped.push({ at, kind: 'became', title: 'A new generation', text: '', commit: text(e.commit, 40) }); break;
       case 'generation.rolledback': shipped.push({ at, kind: 'back', title: 'Rolled back', text: text(e.reason ?? e.why), commit: text(e.commit ?? e.from, 40) }); fail('generation', `rolled back: ${text(e.reason ?? e.why, 200)}`, at); break;
-      case 'mutation.requested': shipped.push({ at, kind: 'asked', title: 'Asked to mutate', text: text(e.motive), commit: text(e.commit, 40) }); break;
-      case 'mutation.rejected': shipped.push({ at, kind: 'refused', title: `Refused at ${text(e.gate, 40) || 'a gate'}`, text: text(e.output, 400), commit: text(e.commit, 40) }); if (e.gate !== 'approval') fail(`gate ${text(e.gate, 40)}`, text(e.output, 300), at); break;
-      case 'mutation.approved': shipped.push({ at, kind: 'approved', title: 'You approved', text: '', commit: text(e.commit, 40) }); break;
+      case 'mutation.requested': shipped.push({ at, kind: 'asked', title: 'Asked the stem to mutate', text: text(e.motive), commit: text(e.commit, 40) }); break;
+      case 'mutation.rejected':
+        // An old journal's wait for the owner's word, from when a mutation had one, was no refusal and no failure.
+        if (e.gate === 'approval') break;
+        shipped.push({ at, kind: 'refused', title: `Refused at ${text(e.gate, 40) || 'a gate'}`, text: text(e.output, 400), commit: text(e.commit, 40) }); fail(`gate ${text(e.gate, 40)}`, text(e.output, 300), at); break;
       case 'offer.published': shipped.push({ at, kind: 'offer', title: 'Offered to the species', text: text(e.branch, 200).replace(/^contrib\/[^/]+\//, ''), commit: text(e.commit, 40), ...(typeof e.url === 'string' && /^https:\/\//.test(e.url) ? { url: clean(e.url) } : {}) }); break;
       case 'note': {
         const d = record(e.data);

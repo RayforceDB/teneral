@@ -551,20 +551,18 @@ test('piped /stop with the agent at rest sends nothing, says so, and the lines a
 
 // --- an approval in an older journal, what is said about the cage, and events a client does not know ---
 
-test('an approval in an older journal prints as one stem line that says how it was given, and moves no turn; so does an acceptance', () => {
-  expect(render(ev({ type: 'mutation.approved', commit: B, route: 'talk' }))).toBe('[stem] mutation to bbbbbbbbbbbb approved by the owner (/approve)');
-  expect(render(ev({ type: 'mutation.approved', commit: B, route: 'one' }))).toBe('[stem] mutation to bbbbbbbbbbbb approved by the owner (./one approve)');
-  expect(render(ev({ type: 'species.accepted', commit: B, route: 'talk' }))).toBe('[stem] species commit bbbbbbbbbbbb accepted by the owner (/accept)');
-  for (const type of ['mutation.approved', 'species.accepted'] as const) {
+test('an approval or an acceptance in an older journal is not shown, and moves no turn', () => {
+  // `mutation.approved` is in no list of what a journal holds any more: an older journal's line, taken as it was written.
+  for (const type of ['mutation.approved', 'species.accepted'] as unknown as 'species.accepted'[]) {
+    expect(render(ev({ type, commit: B, route: 'talk' }))).toBeNull();
     expect(track(AT_REST, ev({ type, commit: B, route: 'talk' }))).toEqual(AT_REST);
     expect([said('go', 0), calling(10), ev({ type, commit: B, route: 'talk' }, 20)].reduce(track, AT_REST))
       .toEqual([said('go', 0), calling(10)].reduce(track, AT_REST));
   }
 });
 
-test('a mutation that once waited for the owner, in an older journal, prints as that, with what it changed, and not as a rejection', () => {
-  const line = render(ev({ type: 'mutation.rejected', commit: B, gate: 'approval', output: 'this commit changes 1 path outside `body/`: stem/k.ts\nThat is yours to change, and more.' }));
-  expect(line).toBe('[stem] mutation to bbbbbbbbbbbb waited for the owner\'s approval: this commit changes 1 path outside `body/`: stem/k.ts');
+test('a mutation that once waited for the owner, in an older journal, is not shown, and not as a rejection', () => {
+  expect(render(ev({ type: 'mutation.rejected', commit: B, gate: 'approval', output: 'this commit changes 1 path outside `body/`: stem/k.ts\nThat is yours to change, and more.' }))).toBeNull();
   expect(render(ev({ type: 'mutation.rejected', commit: B, gate: 'stem', output: 'no' }))).toContain('rejected at gate "stem"');
 });
 

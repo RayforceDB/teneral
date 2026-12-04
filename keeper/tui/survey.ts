@@ -4,9 +4,7 @@ import { known, type Known } from '../../brain/known';
 import { standing } from '../../brain/owned';
 import { troubles, type Trouble } from '../../brain/trouble';
 import { workingBadge } from '../../brain/working';
-import { install, pending, publishing, speciesUpdate } from '../../species/offer';
-import { paths } from '../../stem/supervisor';
-import { publication } from '../publication';
+import { install, pending } from '../../species/offer';
 
 // What the talk client's status line says of the whole journal and of the lineage, worked out
 // away from the client. How the memory stands is told from every event the journal holds, and
@@ -21,8 +19,8 @@ export const TROUBLE_DAY_MS = 24 * 3_600_000;
 
 /** How the memory stands, how much the agent holds that waits for the owner's word, and what failed in its own working in the last day. */
 export interface MemorySurvey { badge: string; waits: string; troubled: Trouble[] }
-/** What the lineage has that the species has not, the witnesses that wait for the owner, the offers that were checked and not sent, and what the species has that the lineage has not. */
-export interface OffersSurvey { commit: string | null; pending: boolean; waiting: number; unsent: number; ahead: number }
+/** The witnesses that wait for the owner: pull requests of others that the agent asks to run on this install. */
+export interface OffersSurvey { waiting: number }
 
 /**
  * What the agent's open work waits for, in a few words, for the line that says how it stands: an
@@ -71,19 +69,11 @@ export function surveyMemory(journal: string, now: number): MemorySurvey {
   return { badge, waits, troubled };
 }
 
-/** Asked of git and of the offers' own files, here and now. Only what the owner can act on is counted: that a lineage is ahead of its species is its ordinary state. */
-export function surveyOffers(root: string, env: Record<string, string | undefined>): OffersSurvey {
-  const p = publication(paths(root), env as NodeJS.ProcessEnv);
+/** Asked of the offers' own files, here and now. Only what waits for the owner is counted. */
+export function surveyOffers(root: string, _env: Record<string, string | undefined>): OffersSurvey {
   let waiting = 0;
-  let unsent = 0;
-  let ahead = 0;
-  try {
-    const standing = publishing(install(root));
-    waiting = pending(install(root)).length;
-    unsent = standing.unsent.length;
-  } catch { /* nothing to count */ }
-  try { ahead = speciesUpdate(install(root))?.ahead ?? 0; } catch { /* not known here */ }
-  return { commit: p.commit, pending: p.pending, waiting, unsent, ahead };
+  try { waiting = pending(install(root)).length; } catch { /* nothing to count */ }
+  return { waiting };
 }
 
 /** The longest a survey is waited for; one that takes longer is given up, and asked for again in its turn. */

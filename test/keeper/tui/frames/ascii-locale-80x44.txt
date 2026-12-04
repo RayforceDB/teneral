@@ -46,4 +46,4 @@
 | >                                                                           |
 +-----------------------------------------------------------------------------+
  gpt-6.1-sol        attached: image 1 | Backspace at the start removes the last
-  ~ mutate   ^ publish   o memory   = more                       Down  actions
+  o memory   = more                                              Down  actions

@@ -9,4 +9,4 @@ Use when an external operation may have run but its reply was lost, timed out, r
 5. If state is unavailable or ambiguous, stop and report the uncertainty. Ask for the missing decision or evidence rather than guessing that repetition is harmless.
 6. After any justified retry, verify the resulting state independently. Record success, no-op recovery, inconclusive outcome or harm through `skill_outcome`; never equate running this procedure with success.
 
-A skill does not authorize publishing, credentials, task-state changes, mutation or a new external operation. Those retain their original approval requirements.
+A skill does not authorize publishing, credentials, task-state changes, mutation or a new external operation. Those stay under the rules they have without it.

@@ -526,7 +526,7 @@ const bytes = (n: number): string => (n >= 1e9 ? `${(n / 1e9).toFixed(n >= 1e10 
 const stamp = (at: number, wide: boolean): string => { const d = new Date(at); return wide ? `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${hour(at)}` : hour(at); };
 
 const TOOK: Record<Report['took'][number]['state'], [string, string, IconName]> = { done: ['done', 'good', 'check'], open: ['in hand', '', 'open'], waiting: ['waiting', '', 'waiting'], asks: ['asks you', 'amber', 'asks'] };
-const SHIPPED: Record<string, [string, IconName]> = { offer: ['good', 'offers'], asked: ['', 'change'], refused: ['bad', 'alert'], approved: ['good', 'check'], became: ['brand', 'generations'], back: ['bad', 'back'] };
+const SHIPPED: Record<string, [string, IconName]> = { offer: ['good', 'offers'], asked: ['', 'change'], refused: ['bad', 'alert'], became: ['brand', 'generations'], back: ['bad', 'back'] };
 const DECIDED: Record<string, IconName> = { lesson: 'thought', skill: 'wrench', tool: 'wrench', fact: 'file', review: 'eye' };
 
 /** One line of the report: when, a mark of its kind, what, and beneath it what goes with it. */

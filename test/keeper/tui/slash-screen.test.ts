@@ -69,11 +69,10 @@ function waitingWitness(s: Stage, commit = A): void {
 
 // --- the list ---
 
-test('the publish action says when an offer is checked and unsent, and its menu takes it back or opens the shared publication page', () => {
+test('an offer that is checked and unsent asks nothing of the owner: the row of actions does not name it, and /publish and the offers under more say how it stands', () => {
   const s = stage(100, 35);
   settled(s);
-  expect(s.live()).toContain('publish');
-  expect(s.live()).toContain('actions');
+  expect(rows(s.live()).at(-1)).toMatch(/memory +. more +↓  actions$/);
   s.type(DOWN);
   expect(s.live()).toContain('open');
   expect(s.term.vt.block).toBeNull();
@@ -82,36 +81,25 @@ test('the publish action says when an offer is checked and unsent, and its menu 
   unsentOffer(s);
   s.clock.at = 31_000;
   s.frame();
-  expect(rows(s.live()).at(-1)).toContain('publish');
-  expect(rows(s.live()).at(-1)).toContain('1 unsent');
-  s.type(DOWN);
+  expect(rows(s.live()).at(-1)).not.toContain('unsent');
+  expect(rows(s.live()).at(-1)).not.toContain('publish');
+  expect(rows(s.live()).at(-1)).not.toContain('mutate');
+  // The offers are a command the owner types.
+  s.type('/offers');
   s.type(ENTER);
-  expect(s.live()).toContain(`withdraw ${A.slice(0, 12)}`);
-  expect(s.live()).toContain('what each holds');
-  s.type(DOWN);
-  s.type(DOWN);
-  expect(s.live()).toContain('▸ how it works');
-  s.type(ENTER);
-  expect(flowed(s)).toContain('publishing');
-  expect(flowed(s)).toContain('What your agent offers goes out without a word from you');
-  expect(flowed(s)).toContain('One offer passed its check and was not sent yet.');
   expect(flowed(s)).toContain('Status footer fixture');
   expect(channel(s)).toEqual([]);
+  s.type('/publish');
+  s.type(ENTER);
+  expect(flowed(s)).toContain('What your agent offers goes out without a word from you');
+  expect(flowed(s)).toContain('One offer passed its check and was not sent yet.');
+  expect(channel(s)).toEqual([]);
   expect(typed(s)).toEqual(['›']);
-  expect(transcript(s).split('\n')).toHaveLength(1);
-  s.type(DOWN);
-  s.type(UP);
+  // Once back in the editor, Down is history again rather than a hidden command shortcut.
   s.type('not sent');
   s.type(ENTER);
   expect(channel(s)).toEqual([['.txt', 'not sent']]);
   taken(s);
-  s.type(DOWN);
-  s.type(ENTER);
-  s.type(DOWN);
-  s.type(DOWN);
-  s.type(ENTER);
-  expect(transcript(s).split('\n')).toHaveLength(2);
-  // Once back in the editor, Down is history again rather than a hidden command shortcut.
   s.say('older', 1500);
   s.type(UP);
   expect(typed(s)).toEqual(['› older']);
@@ -119,12 +107,11 @@ test('the publish action says when an offer is checked and unsent, and its menu 
   expect(typed(s)).toEqual(['›']);
 });
 
-test('a witness that waits for the owner is marked on the publish action, with what lets it run', () => {
+test('a witness that waits for the owner is marked on the row of actions, under more, with what lets it run', () => {
   const s = stage(100, 35);
   waitingWitness(s);
   settled(s);
-  expect(rows(s.live()).at(-1)).toContain('publish');
-  expect(rows(s.live()).at(-1)).toContain('1 waiting');
+  expect(rows(s.live()).at(-1)).toMatch(/more +1 waiting/);
   s.type(DOWN);
   s.type(ENTER);
   expect(s.live()).toContain('witness #4');

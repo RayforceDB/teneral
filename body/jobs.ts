@@ -249,7 +249,7 @@ const STOPPED_TOLD_MS = 24 * 60 * 60_000;
  * itself is told by `endedJob`; one that is killed is closed in the journal at once, so `endedJob`
  * never sees it, and nothing said a word. An agent that had written "when the job ends, verify
  * it" then waited for an ending that had already happened, with nothing set to look again: after
- * an installation that stopped at the owner's approval the same generation started again, two
+ * an installation that stopped half way the same generation started again, two
  * full checks were dead, and the commitments that waited for them stood for twelve hours.
  */
 export function stoppedUnder(events: JournalEvent[], now = Date.now()): JobRecord[] {

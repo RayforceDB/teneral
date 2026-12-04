@@ -4,7 +4,7 @@ import { formatList, generations } from '../back';
 import { helpRows, takes, type Command } from '../commands';
 import { formatUsage, usageReport } from '../usage';
 import { journalSize, readEvents, readEventsFrom, type JournalEvent } from '../../brain/journal';
-import { install, ownerCommand, pending, publishing } from '../../species/offer';
+import { install, ownerCommand, pending } from '../../species/offer';
 import { interrupt, leaveWord, tell } from '../owner';
 import { pairingCommand } from '../pairing';
 import { realGithub, type GithubStep } from '../github';
@@ -57,8 +57,6 @@ const STALE_PULSE_MS = 120_000;
 const MEMORY_BADGE_MS = 30_000;
 /** How long what the memory's state was worked out from may stand while the journal has not grown: only the passing of time could change it then. */
 const MEMORY_STALE_MS = 5 * 60_000;
-/** How long something the owner said yes to is shown as on its way, when nothing says sooner that it arrived or failed. */
-const IN_PROGRESS_MS = 15 * 60_000;
 /** Entries still under way that the live region lays out; older ones wait unseen. */
 /** One thing a menu offers: what it is called, what it does, and the command line it stands for; null for a line that only says something. */
 interface MenuItem { name: string; about: string; run: string | null }
@@ -265,14 +263,8 @@ export class TalkScreen {
   private name: string | null = null;
   private soulStamp = '?';
   private publishedAt = 0;
-  private publishedCommit: string | null = null;
-  private publishPending = false;
+  /** Pull requests of others that the agent asks to run here and that wait for the owner's word. */
   private offersWaiting = 0;
-  private offersUnsent = 0;
-  /** When the owner last had the species' update taken: until the species has nothing new, it is on its way. */
-  private updateTakenAt = 0;
-  /** Commits the species has that the lineage has not taken, as this install last heard: a mutation proposed from outside. */
-  private speciesAhead = 0;
   /** The action the keys are on, while they are on the row of actions under the footer; null while they are in the input. */
   /** The jobs the agent started and left running, by name, as the journal read here records them; and those of them that run now. */
   private jobs = new Map<string, JobRecord>();
@@ -577,18 +569,9 @@ export class TalkScreen {
     return [m.badge, m.waits];
   }
 
-  /** What only git can tell of the lineage and its offers, as it was last told. */
+  /** What only the offers' own files can tell, as it was last told. */
   private offers(found: OffersSurvey | null): void {
-    this.publishedCommit = found?.commit ?? null;
-    this.publishPending = found?.pending ?? false;
     this.offersWaiting = found?.waiting ?? 0;
-    this.offersUnsent = found?.unsent ?? 0;
-    this.speciesAhead = found?.ahead ?? 0;
-  }
-
-  /** The owner had the species' update taken: that is over once the species has nothing new, or long enough has passed. */
-  private updateOver(now: number): void {
-    if (this.speciesAhead === 0 || now - this.updateTakenAt >= IN_PROGRESS_MS) this.updateTakenAt = 0;
   }
 
   /** The pulse file as it was last read, and when: it is looked at a few times a second at most. */
@@ -800,51 +783,23 @@ export class TalkScreen {
    * have typed, so nothing can be done here that could not be done in words.
    */
   private actions(): Action[] {
-    const taking = this.updateTakenAt !== 0;
-    const ahead = this.speciesAhead;
     return [
-      {
-        label: 'mutate', icon: 'mutate', tone: 'amber', hot: ahead > 0 && !taking,
-        note: taking ? `update ${this.g.sep} in progress` : ahead > 0 ? `update ${this.g.sep} ${ahead} new` : '',
-        items: () => [
-          // No mutation waits for the owner: what is listed is what the species has that this lineage has not taken.
-          ...(ahead === 0 ? [{ name: 'nothing new', about: 'the species has nothing the agent has not taken, and no mutation waits for you', run: null }] : [
-            taking ? { name: 'the update is being taken', about: 'the agent merges and tests it, then asks to mutate; nothing more is needed from you', run: null }
-              : { name: 'take the update', about: `have the agent merge the species' ${ahead} new ${ahead === 1 ? 'commit' : 'commits'}, test and ask to mutate`, run: '/update take' },
-            { name: 'what it brings', about: 'the changes the species has that the agent has not taken', run: '/update' },
-          ]),
-          { name: 'generations', about: 'the generations this individual has lived in', run: '/generations' },
-        ],
-      },
-      {
-        label: 'publish', icon: 'publish', tone: 'brand', note: this.offersWaiting > 0 ? `${this.offersWaiting} waiting` : this.offersUnsent > 0 ? `${this.offersUnsent} unsent` : '', hot: this.offersWaiting + this.offersUnsent > 0,
-        items: () => {
-          let standing: ReturnType<typeof publishing> = { unsent: [], stale: [], sent: [], failed: 0 };
-          let witnesses: ReturnType<typeof pending> = [];
-          try {
-            standing = publishing(install(this.o.paths.root));
-            witnesses = pending(install(this.o.paths.root));
-          } catch { /* nothing to list */ }
-          return [
-            // An offer goes out by the agent's own hand; what the owner can do with one that has not gone yet is take it back.
-            ...standing.unsent.map((r): MenuItem => ({ name: `withdraw ${r.commit.slice(0, SHORT)}`, about: `${r.branch ?? ''}: ${r.title}`, run: `/publish withdraw ${r.commit.slice(0, 12)}` })),
-            ...witnesses.map((r): MenuItem => ({ name: `witness #${r.pr}`, about: `waits for you: ./one offer approve ${r.commit.slice(0, SHORT)}, at a terminal, lets it run here`, run: '/offers' })),
-            ...(standing.unsent.length + witnesses.length === 0 ? [{ name: 'nothing waits', about: 'no offer is checked and unsent, and no witness waits for you', run: null }] : []),
-            { name: 'what each holds', about: 'what was checked and sent, file by file', run: '/offers' },
-            { name: 'how it works', about: 'how the agent\'s work goes out, and where everything stands', run: '/publish' },
-          ];
-        },
-      },
       { label: 'memory', icon: 'memory', tone: 'accent', note: '', hot: false, items: () => [{ name: 'memory', about: 'the agent\'s memory, and your hand on it', run: '/memory' }, { name: 'usage', about: 'what the requests to the model cost', run: '/usage' }] },
       {
-        label: 'more', icon: 'more', tone: 'deep', note: '', hot: false,
-        items: () => [
+        // The one thing that waits for the owner here: somebody else's pull request the agent asks to run on this install.
+        label: 'more', icon: 'more', tone: 'deep', note: this.offersWaiting > 0 ? `${this.offersWaiting} waiting` : '', hot: this.offersWaiting > 0,
+        items: () => {
+          let witnesses: ReturnType<typeof pending> = [];
+          try { witnesses = pending(install(this.o.paths.root)); } catch { /* nothing to list */ }
+          return [
+          ...witnesses.map((r): MenuItem => ({ name: `witness #${r.pr}`, about: `waits for you: ./one offer approve ${r.commit.slice(0, SHORT)}, at a terminal, lets it run here`, run: '/offers' })),
           { name: 'history', about: 'the earlier conversation that was read from the journal', run: '/history' },
           { name: 'tools', about: 'show or hide what each tool call returned', run: '/tools' },
           { name: 'heart', about: 'give the agenda one pulse now', run: '/heart' },
           { name: 'model', about: 'the model the agent thinks with, and how to change it', run: '/model' },
           { name: 'help', about: 'the keys and commands', run: '/help' },
-        ],
+          ];
+        },
       },
       // Only when something failed in the agent's own working in the last day: each trouble, to be read in full.
       ...((): Action[] => {
@@ -1192,7 +1147,6 @@ export class TalkScreen {
       case '/update':
       case '/publish': {
         const lines = clean((ownerCommand(this.o.paths.root, `${name} ${arg}`) ?? []).join('\n')).split('\n');
-        if (name === '/update' && arg.trim() === 'take') this.updateTakenAt = this.now();
         this.restate();
         return lines.length === 1 ? this.say(lines[0]!) : this.page(name === '/update' ? 'the species' : 'publishing', lines);
       }
@@ -1411,15 +1365,12 @@ export class TalkScreen {
           this.surveying.offers = false;
           if (this.closed) return;
           this.offers(found);
-          this.updateOver(this.now());
           this.dirty = true;
           this.paint();
         });
       } else {
         this.offers(asked);
       }
-      // While the answer about the species is still on its way, nothing is concluded from the last one.
-      if (!this.surveying.offers) this.updateOver(now);
     }
     const active = ['waking', 'thinking', 'mutating', 'starting'].includes(word) || word.startsWith('running ');
     const spin = active ? Math.floor(now / SPIN_MS) % g.spinner.length : 0;
@@ -1430,7 +1381,7 @@ export class TalkScreen {
     const background = s.background || remembering !== '';
     const beat = !s.background && (word === 'thinking' || word === 'waking') ? this.beat(now) : '';
     const tip = Math.floor(now / TIP_MS);
-    const stamp = `${remembering === '' ? '' : Math.floor(now / SPIN_MS)}|${s.trouble === null ? '' : `${s.trouble.failures}:${s.trouble.retryAt === null ? '' : Math.ceil((s.trouble.retryAt - now) / 30_000)}`}|${cols}x${rows}|${word}|${spin}|${clock}|${beat}|${this.name}|${s.current}|${tip}|${s.tool?.name}|${s.subagents.map(a => `${a.name}:${a.task}`).join('|')}|${this.publishPending}:${this.publishedCommit}:${this.offersWaiting}:${this.offersUnsent}:${this.speciesAhead}:${this.updateTakenAt}:${this.bar}:${this.menu?.chosen}:${this.menu?.title}|${this.interrupting !== null}`;
+    const stamp = `${remembering === '' ? '' : Math.floor(now / SPIN_MS)}|${s.trouble === null ? '' : `${s.trouble.failures}:${s.trouble.retryAt === null ? '' : Math.ceil((s.trouble.retryAt - now) / 30_000)}`}|${cols}x${rows}|${word}|${spin}|${clock}|${beat}|${this.name}|${s.current}|${tip}|${s.tool?.name}|${s.subagents.map(a => `${a.name}:${a.task}`).join('|')}|${this.offersWaiting}:${this.bar}:${this.menu?.chosen}:${this.menu?.title}|${this.interrupting !== null}`;
     if (!this.dirty && stamp === this.painted) return;
     this.dirty = false;
     this.painted = stamp;

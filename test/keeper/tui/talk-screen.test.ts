@@ -100,7 +100,7 @@ test('start: the welcome panel with the mark and the facts, where things stand, 
     `╰${'─'.repeat(97)}╯`,
     expect.stringMatching(/^ gpt-6\.1-sol  waiting for you  memory well · exam pending  …\/work\/teneral  gen 2 e5f6a7b( {3,}\S.*)?$/),
     // Under the footer, the actions: links to move onto and open.
-    expect.stringMatching(/^  ↻ mutate +↑ publish +◉ memory +≡ more +↓  actions$/),
+    expect.stringMatching(/^  ◉ memory +≡ more +↓  actions$/),
   ]);
   // The terminal's own cursor is hidden at the top of the live region; the one the owner sees is drawn in the box.
   expect(s.term.vt.cursorVisible).toBe(false);
@@ -832,14 +832,13 @@ test('how the memory stands is not read from the journal between two keys: it is
   expect(asked[0]!.journal).toBe(s.p.journal);
   // The answers come: the footer and the actions say them, with no key pressed.
   asked[0]!.answer({ badge: 'memory behind · 3 episodes wait', waits: '2 for you', troubled: [{ where: 'memory', text: 'the database failed', times: 2, first: new Date(T0).toISOString(), last: new Date(T0 + 500).toISOString() }] });
-  offers[0]!({ commit: 'abcdef012345', pending: true, waiting: 2, unsent: 0, ahead: 3 });
+  offers[0]!({ waiting: 2 });
   await Bun.sleep(0);
   const live = s.term.vt.text();
   expect(live).toContain('memory behind · 3 episodes wait');
   expect(live).toContain('2 for you');
   expect(live).toContain('trouble');
   expect(live).toContain('2 waiting');
-  expect(live).toContain('3 new');
   expect(typed(s)).toEqual(['› abc']);
   // A trouble journaled while the client looks on is asked about at once; a survey that fails leaves what was known of the troubles.
   s.journal(more({ type: 'note', kind: 'body.trouble.v1', data: { where: 'memory', text: 'the store could not be written' } }));
@@ -1614,7 +1613,7 @@ test('an interruption made at another terminal, or found in the history on attac
 
 // --- an approval in an older journal, and what is said about the cage ---
 
-test('an approval or an acceptance in an older journal stands in the conversation as a quiet line; /approve is no command any more, and nothing of it is sent', () => {
+test('an approval or an acceptance in an older journal is not shown; /approve is no command any more, and nothing of it is sent', () => {
   const s = stage(100, 40, { name: 'Mica' });
   settled(s);
   const commit = 'd'.repeat(40);
@@ -1622,22 +1621,22 @@ test('an approval or an acceptance in an older journal stands in the conversatio
   expect(flowed(s)).toContain('/approve is not a command here, and was not sent.');
   expect(channel(s)).toEqual([]);
   expect(existsSync(join(s.p.root, '.teneral', 'approval.json'))).toBe(false);
-  // The stem's record of an approval, whichever way it was given; and the one still older journals hold.
-  s.journal({ type: 'mutation.approved', commit, route: 'talk' }, 2000);
-  expect(s.all()).toContain(`mutation to ${commit.slice(0, 7)} approved by you`);
+  // The stem's record of an approval, and the one still older journals hold: read past.
+  s.journal({ type: 'mutation.approved' as unknown as 'species.accepted', commit, route: 'talk' }, 2000);
   s.journal({ type: 'species.accepted', commit, route: 'talk' }, 3000);
-  expect(s.all()).toContain(`species commit ${commit.slice(0, 7)} accepted by you`);
+  expect(s.all()).not.toContain(commit.slice(0, 7));
+  expect(s.all()).not.toContain('by you');
 });
 
-test('a mutation that once waited for the owner, in an older journal, is a quiet line that says so, with what it changed; any other refusal at the stem is a rejection', () => {
+test('a mutation that once waited for the owner, in an older journal, is not shown; any other refusal at the stem is a rejection', () => {
   const s = stage(140, 40, { name: 'Mica' });
   settled(s);
   const commit = 'c'.repeat(40);
   s.journal({ type: 'mutation.rejected', commit, gate: 'approval', output: 'this commit changes 1 path outside `body/`, `test/body/`, `BACKLOG.md`: stem/k.ts\nThat is yours to change, but more follows.' }, 1000);
   const all = flowed(s);
-  expect(all).toContain('mutation to ccccccc waited for your approval');
-  expect(all).toContain('stem/k.ts');
-  expect(all).not.toContain('/approve');
+  expect(all).not.toContain('ccccccc');
+  expect(all).not.toContain('stem/k.ts');
+  expect(all).not.toContain('approv');
   expect(all).not.toContain('That is yours to change');
   expect(all).not.toContain('rejected at gate');
   s.journal({ type: 'mutation.rejected', commit, gate: 'species', output: 'this commit holds 1 path outside `body/` as neither the running generation nor the species holds it: stem/k.ts' }, 2000);
@@ -1770,25 +1769,27 @@ test('under the footer stands a row of actions: Down goes onto it, Left and Righ
   settled(s);
   const last = (n = 1): string => s.live().split('\n').slice(-n).join('\n');
   // The footer is the row above; the actions are the last row, with how to get onto them.
-  expect(last()).toMatch(/mutate .* publish .* memory .* more +↓  actions$/);
+  expect(last()).toMatch(/^ +. memory +. more +↓  actions$/);
   expect(last(2).split('\n')[0]).toContain('gpt-6.1-sol');
   s.type('\x1b[B');
   expect(last()).toContain('←→  move');
   s.type('\x1b[C');
   s.type('\r');
-  // The publish menu: nothing waits in this install, and the two ways to read about it are there.
+  // The menu under more: nothing waits in this install, and nothing of a mutation or an offer is offered to do.
   const menu = s.live();
-  expect(menu).toContain('nothing waits');
-  expect(menu).toContain('what each holds');
-  expect(menu).toContain('how it works');
-  expect(menu.split('\n').at(-1)).toMatch(/publish .* ↵  do it +esc  back/);
+  for (const item of ['history', 'tools', 'heart', 'model', 'help']) expect(menu).toContain(item);
+  for (const gone of ['witness', 'mutate', 'publish', 'approve']) expect(menu).not.toContain(gone);
+  expect(menu.split('\n').at(-1)).toMatch(/more .* ↵  do it +esc  back/);
   // The menu is a frame with the action's name in its upper edge, and the keys begin on what can be done.
-  expect(menu).toMatch(/╭─ ↑ publish ─+╮/);
-  expect(menu).toMatch(/│ ▸ what each holds /);
-  // Down to "how it works" and Enter: the same page /publish prints.
+  expect(menu).toMatch(/╭─ ≡ more ─+╮/);
+  expect(menu).toMatch(/│ ▸ history /);
+  // Down to the tools and Enter: the same as /tools typed.
   s.type('\x1b[B');
+  expect(s.live()).toMatch(/│ ▸ tools /);
   s.type('\r');
-  expect(s.all()).toContain('What your agent offers goes out without a word from you');
+  // What the species brings and the offers are commands, typed: the same pages as before.
+  s.type('/offers\r');
+  expect(s.all()).toContain('Nothing was checked or sent yet.');
   // The keys are back in the input, and the row is as it was.
   expect(last()).toContain('↓  actions');
   s.type('hello');
@@ -1817,10 +1818,10 @@ test('opening an action menu leaves the conversation and the bottom row where th
     const cursor = s.term.vt.cursor;
     const bottom = s.term.vt.text().split('\n').at(-1)!;
 
-    s.type('\x1b[B\x1b[C\r');
+    s.type('\x1b[B\r');
     expect(s.term.vt.scrollback.length).toBe(scrollback);
     expect(s.term.vt.cursor).toEqual(cursor);
-    expect(s.live()).toContain('publish');
+    expect(s.live()).toContain('memory');
     expect(s.live().split('\n').at(-1)).toContain('↑↓  choose');
 
     const live = s.live();
@@ -1857,7 +1858,7 @@ test('paging holds an old conversation still while output waits, then returns to
   }
   s.app.open();
   s.frame();
-  s.type('\x1b[B\x1b[C\r\x1b[5~');
+  s.type('\x1b[B\r\x1b[5~');
   s.frame();
   const old = s.term.vt.text();
   const scrollback = s.term.vt.scrollback.length;
@@ -1881,7 +1882,7 @@ test('paging holds an old conversation still while output waits, then returns to
   expect([...s.term.vt.modes].filter((mode) => mode !== 2026)).toEqual([]);
 });
 
-test('an action that holds something for the owner says so, and Down goes onto it first; no mutation is among what waits', () => {
+test('an action that holds something for the owner says so, and Down goes onto it first; no mutation and no offer is among what waits', () => {
   const s = stage(110, 40);
   settled(s);
   const commit = 'e'.repeat(40);
@@ -1895,7 +1896,9 @@ test('an action that holds something for the owner says so, and Down goes onto i
   s.clock.at = 60_000;
   s.frame();
   const bar = s.live().split('\n').at(-1)!;
-  expect(bar).toMatch(/publish +1 waiting/);
+  expect(bar).toMatch(/more +1 waiting/);
+  expect(bar).not.toContain('mutate');
+  expect(bar).not.toContain('publish');
   expect(bar).not.toContain('approve');
   s.type('\x1b[B');
   s.type('\r');
@@ -1904,11 +1907,10 @@ test('an action that holds something for the owner says so, and Down goes onto i
   s.type('\x1b');
   s.app.settleKeys();
   expect(s.live().split('\n').at(-1)).toContain('←→  move');
-  // The mutate menu beside it holds nothing for the owner: a mutation is the agent's and the species'.
+  // The action beside it holds nothing for the owner.
   s.type('\x1b[D');
   s.type('\r');
-  expect(s.live()).toMatch(/╭─ . mutate ─+╮/);
-  expect(s.live()).toContain('no mutation waits for you');
+  expect(s.live()).toMatch(/╭─ . memory ─+╮/);
   expect(s.live()).not.toContain('approve');
 });
 
