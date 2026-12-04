@@ -5,7 +5,8 @@
 import { episodes, type Episode } from '../brain/episodes';
 import type { JournalEvent } from '../brain/journal';
 import { initiative, initiativeText } from '../brain/agenda';
-import { ownerLines } from '../brain/measures';
+import { MEASURES, ownerLines } from '../brain/measures';
+import { MEASURE_NOTES, ownList } from '../brain/own-measures';
 import { WORKING_KIND } from '../brain/working';
 import { affected, agenda, known } from '../brain/known';
 import { PIN_SHARE, pinnedAmong } from '../brain/logbook';
@@ -73,7 +74,9 @@ function page(events: JournalEvent[], now: number): string[] {
   if (measured !== '') lines.push('', `What has come of the agent's initiative (said as it is said to the agent): ${measured}.`);
   // How it works, as it was last counted for the agent itself: the same counts, from the same list (brain/measures.ts).
   const counted = events.findLast((e) => e.type === 'note' && e.kind === WORKING_KIND);
-  const shown = counted === undefined || counted.type !== 'note' ? [] : ownerLines(counted.data);
+  // The species' measures and the ones the agent set itself, in one list.
+  const own = ownList(events.filter((e) => e.type === 'note' && MEASURE_NOTES.includes(e.kind)));
+  const shown = counted === undefined || counted.type !== 'note' ? [] : ownerLines(counted.data, [...MEASURES, ...own]);
   if (shown.length > 0) lines.push('', `How it works, as last counted for the agent itself (${when(counted!.ts)}); it is asked to decide about each:`, ...shown.map((m) => `  ${m.what}: ${m.text}`));
   return [...lines, '', ...HOW];
 }

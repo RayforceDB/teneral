@@ -18,6 +18,7 @@ test('every measure says how it is counted, what the agent is told and asked, an
     ...Array.from({ length: 6 }, () => call('bash', true, 'exit 127\nbash: line 1: python3: command not found')).flat(),
     ...Array.from({ length: 4 }, () => [ev({ type: 'mutation.requested', commit: 'a' }), ev({ type: 'mutation.rejected', commit: 'a', gate: 'tests-body', output: 'x' })]).flat(),
     ...Array.from({ length: 60 }, () => ev({ type: 'note', kind: 'budget.sent.v1', data: { input: 80_000, cached: 30_000, windowTokens: 272_000 } })),
+    ...Array.from({ length: 4 }, (_, i) => ev({ type: 'tool.intent', callId: `j${i}`, name: 'bash', args: { command: 'jq -c . "$TENERAL_JOURNAL" | tail -3' } })),
     ...Array.from({ length: 6 }, (_, i) => [ev({ type: 'stimulus', source: 'terminal', text: 'Where is it?' }), ev({ type: 'assistant', text: i < 3 ? '[teneral: no reply]' : 'Here.', toolCalls: [] })]).flat(),
   ];
   const src = source(recent, { spend: { tokens: 200, cap: 250 } });

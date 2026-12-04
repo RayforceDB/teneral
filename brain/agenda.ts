@@ -2,6 +2,7 @@ import { DECISION, OBSERVATION, kimiConfigured, quotaView } from './quota-view';
 import { requestBudget } from './budget';
 import { WORKING_KIND, countedOf } from './working';
 import { MEASURES, measure, workingOf, type Source } from './measures';
+import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
 import { appendEvent, type EventBody, type JournalEvent, type Usage } from './journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
 import { DECISION_KIND, formationAnswer, formationQuestion, type Evidence } from './formation';
@@ -357,13 +358,23 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
         called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
       };
       legacy = countedOf(workingOf(src));
-      list = [...MEASURES];
+      // The species' measures, and the ones the agent set itself: counted in one pass, told the same way.
+      list = [...MEASURES, ...ownList(asked.notes(MEASURE_NOTES))];
     } catch (err) {
       console.error(`[memory] how the agent works was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   const all = measure(src, list);
   const tally = { ...legacy, ...all.counted };
+  // What it dropped while bad, and what it closed as done that its measure says is not: said beside the counts.
+  if (asked !== undefined) {
+    try {
+      const account = heldToAccount(asked.notes(MEASURE_NOTES), held.closed, src, asked.notes([WORKING_KIND]).at(-1)?.ts ?? '');
+      if (account !== '') all.text = [all.text, account].filter(Boolean).join(' ');
+    } catch (err) {
+      console.error(`[memory] the agent's own measures were not held to account: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   // Whether this look turns to the agent itself: timed by when it last did, which the journal says.
   let turned: Turned = { review: false, outward: false };
   try { turned = turnsDue(asked === undefined ? events : asked.notes([SELF_KIND]), at); } catch { /* it is asked another day */ }

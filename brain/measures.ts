@@ -295,8 +295,40 @@ const asked: Measure<Asked> = {
   owner: (v) => `${v.others} to others (${v.answered} answered), ${v.owner} to you, in ${ASKED_DAYS} days`,
 };
 
-/** Every measure there is. A new one is added here and nowhere else. */
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, spend] as unknown as readonly Measure<never>[];
+// --- its journal read as a file, past the tools that ask its past ---
+
+/** How its past was asked in a day: by reading the journal's file from a shell or a program, and through the tools that ask the past. */
+export interface PastTheTools { file: number; tools: number; days: number }
+const ASKING = new Set(['recall', 'open', 'timeline', 'about']);
+const SHELLS = new Set(['bash', 'python', 'javascript', 'typescript', 'script']);
+/** From how many readings of the file in a day it is told. */
+const FILE_READS = 3;
+export function pastTheToolsOf(recent: readonly JournalEvent[], since: number): PastTheTools {
+  const from = new Date(since).toISOString();
+  let file = 0, asked = 0;
+  for (const e of recent) {
+    if (e.type !== 'tool.intent' || e.ts < from) continue;
+    if (ASKING.has(e.name)) asked += 1;
+    else if (SHELLS.has(e.name)) {
+      const args = JSON.stringify(e.args ?? '');
+      if (args.includes('journal.jsonl') || args.includes('TENERAL_JOURNAL')) file += 1;
+    }
+  }
+  return { file, tools: asked, days: 1 };
+}
+const pastTheTools: Measure<PastTheTools> = {
+  id: 'journal', what: 'its journal read as a file, past the tools that ask its past',
+  count: (src) => (src.recent.length === 0 ? null : pastTheToolsOf(src.recent, src.at - DAY_MS)),
+  agent: (v) => (v.file < FILE_READS ? ''
+    : `in the last day you read your journal's file from a shell or a program ${v.file} times, and asked your past through recall, open, timeline and about ${v.tools} ${v.tools === 1 ? 'time' : 'times'}. `
+      + 'A reading of the file goes past the database that holds your past: it costs a pass over the whole journal, sees what was taken back, and leaves the tools as poor as they were. '
+      + 'Take the commonest of those readings and decide: which tool should have answered it; and if none can, make the tool that does, or set down exactly what the database cannot do, for your owner. '
+      + 'A replay that runs your own code over a copy of the journal is not such a reading: say so if that is what these were'),
+  owner: (v) => `${v.file} from a shell, ${v.tools} through its tools, in a day`,
+};
+
+/** Every measure the species gives each individual. A new one is added here; the ones an agent sets itself are notes of its own (brain/own-measures.ts). */
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note, beside what the status line reads there. */
 export type Measured = Record<string, unknown>;
