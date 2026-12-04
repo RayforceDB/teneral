@@ -386,7 +386,7 @@ test('a check runs in its organ\'s directory with the checks\' bare environment,
   const lines = r.result.output.split('\n');
   expect(lines).toContain(`CWD=${realpathSync(join(r.tree, 'v1'))}`);
   const names = lines.filter((line) => /^[A-Za-z_]+=/.test(line)).map((line) => line.slice(0, line.indexOf('=')));
-  const allowed = ['CWD', 'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES', 'LANG', 'BUN_INSTALL', 'PWD', 'OLDPWD', 'SHLVL', '_', 'TENERAL_ORGANS'];
+  const allowed = ['CWD', 'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES', 'LANG', 'BUN_INSTALL', 'PWD', 'OLDPWD', 'SHLVL', '_', 'TENERAL_ORGANS', 'RAYFORCE_NO_FSYNC'];
   expect(names.filter((name) => !allowed.includes(name))).toEqual([]);
   expect(r.result.output).not.toContain('a-secret');
   expect(lines.find((line) => line.startsWith('TMPDIR='))).toContain(join('.teneral', 'gate-'));

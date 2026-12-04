@@ -76,6 +76,14 @@ export function bodyEnv(at: BodyPlaces): Record<string, string> {
   };
 }
 
+/**
+ * What tells the database not to wait for the disk at each file it writes. A check writes only what
+ * goes with the gate checkout, so nothing of it has to outlast a crash, and waiting for the disk was
+ * nearly all the time the tests of the database took: a store of forty events opened in 4.6 s with
+ * it and 26 ms without, and the checks ran into their limit on a machine doing anything else.
+ */
+export const NO_SYNC = 'RAYFORCE_NO_FSYNC';
+
 /** The only variables passed on to a check. The supervisor's own environment holds API keys; candidate code under test must not. */
 const CHECK_ENV = ['PATH', 'HOME', 'LANG', 'BUN_INSTALL'];
 
@@ -85,7 +93,7 @@ const CHECK_ENV = ['PATH', 'HOME', 'LANG', 'BUN_INSTALL'];
  * from a temp directory that is not a repository, from finding the checkout around it and acting on that.
  */
 function checkEnv(tmp: string): Record<string, string> {
-  const env: Record<string, string> = { TMPDIR: tmp, TMP: tmp, TEMP: tmp, GIT_CEILING_DIRECTORIES: tmp };
+  const env: Record<string, string> = { TMPDIR: tmp, TMP: tmp, TEMP: tmp, GIT_CEILING_DIRECTORIES: tmp, [NO_SYNC]: '1' };
   for (const name of CHECK_ENV) {
     const value = process.env[name];
     if (value !== undefined) env[name] = value;
