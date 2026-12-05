@@ -4,6 +4,9 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// Older gates pass this marker to the test preload. It is not part of a test body's environment.
+delete process.env.TENERAL_ADMITTED_TEST_TMP;
+
 // Where a run of the tests keeps what it makes, and the end of it.
 //
 // The tests make a few thousand directories with `mkdtemp` under the temporary directory: a
