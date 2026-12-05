@@ -986,9 +986,9 @@ function publishPage(i: Install): string[] {
   } else lines.push('Nothing is checked and unsent.', '');
   if (sent.length > 0) lines.push(`Sent${sent.length > SENT_SHOWN ? ` (the last ${SENT_SHOWN} of ${sent.length})` : ''}:`, ...sent.slice(-SENT_SHOWN).map((r) => `  ${r.title}  ${r.published!.url}`), '');
   if (ahead !== null && ahead.count > 0) {
-    lines.push(`The agent's lineage holds ${ahead.count} ${ahead.count === 1 ? 'commit' : 'commits'} that ${ahead.name} does not have. That is its own life and need not go anywhere. `
-      + 'To offer some of it, tell the agent what, in a line, such as "offer the Zulip change to the species"; when it has prepared and checked the offer, it appears here.');
-  } else lines.push('To offer something, tell the agent what, in a line, such as "offer the Zulip change to the species"; when it has prepared and checked the offer, it appears here.');
+    lines.push(`The agent's lineage holds ${ahead.count} ${ahead.count === 1 ? 'commit' : 'commits'} that ${ahead.name} does not have. The agent is shown that count too, once a day, and decides of each change whether it would serve any individual and is offered, or is its own. `
+      + 'An offer it has prepared and checked appears here; you may also name one yourself, in a line, such as "offer the Zulip change to the species".');
+  } else lines.push('The agent offers what would serve any individual without being told. You may also name a change yourself, in a line, such as "offer the Zulip change to the species"; when it has prepared and checked the offer, it appears here.');
   if (failed > 0) lines.push('', `${failed === 1 ? 'One offer' : `${failed} offers`} did not pass ${failed === 1 ? 'its' : 'their'} checks and cannot go out as ${failed === 1 ? 'it is' : 'they are'}: ./one offer list names ${failed === 1 ? 'it' : 'them'}.`);
   return lines;
 }

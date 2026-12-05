@@ -221,7 +221,20 @@ export function reflectionDueOf(notes: JournalEvent[], held: Known, idleSince: (
 }
 
 /** What the agent is asked, after everything a turn would show it. */
-export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false, outward: false }): string {
+/**
+ * Where the agent stands with its species, said so that each count asks a decision. Both were counted for the owner's
+ * screen alone (`/update`, `/publish`), and the agent took the species and offered its own only when reminded.
+ */
+export function standingText(s: { name: string; behind: number; own: number }): string {
+  return [
+    s.behind === 0 ? '' : `${s.name} holds ${s.behind} ${s.behind === 1 ? 'commit' : 'commits'} you have not taken. Take the species now, as "The species" in your prompt says, or say what holds it up and put that on your agenda.`,
+    s.own === 0 ? '' : `${s.own} ${s.own === 1 ? 'file' : 'files'} of your body, brain and heart ${s.own === 1 ? 'holds' : 'hold'} changes of your own that ${s.name} does not have. `
+      + 'Leave aside what an open offer of yours already holds. Of each change that is left, decide: one that would serve any individual you offer, and put the offer on your agenda; '
+      + 'one that is yours and your owner\'s alone you set down as a fact that says why, so that it is not asked of you again.',
+  ].filter(Boolean).join(' ');
+}
+
+export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false, outward: false }, species = ''): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
   const stale = held.intentions.filter((i) => !i.waits && i.work?.status === 'waiting' && !i.work.ownerDecision && now - Date.parse(i.work.at ?? i.at) >= STALE_DAYS * DAY_MS);
   return [
@@ -246,6 +259,7 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
       + 'Name the one thing that is worst, and put mending it on your agenda as a change to your body. '
       + 'And name one judgement you made alone since you last looked, a design, a measurement, a reading of what someone wanted, that someone you know could check: a person or another agent, of whatever kind. Asking them is a thing for your agenda too. '
       + 'Here the proof is owed the other way round: a change to a thing that measures badly needs no more proof than the measure, and leaving it as it is needs a reason, which you set down.']),
+    ...(!turned.review || species === '' ? [] : [`Where you stand with your species: ${species}`]),
     ...(!turned.outward ? [] : ['And this week look outward. Others build what you are and write about it: papers, write-ups, the source of other systems. '
       + 'Take one thing you do badly and find how it is solved elsewhere; read it for the mechanism, and say what of it would mend you and what it would cost. '
       + 'Put that reading on your agenda if you have not done it. What you take, you describe by what is wrong in you and what the change does, on your own numbers: '
@@ -382,7 +396,10 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   const notes = kimiConfigured() ? asked?.notes([OBSERVATION, DECISION, 'memory.withdraw.v1']) ?? events : [];
   const quota = quotaView(notes, when);
   // Worker status is context, not a measure asking for action. Only quotaView asks for a quota choice.
-  const question = [reflectQuestion(held, initiativeText(counted), at, all.text, turned), quota.text].filter(Boolean).join('\n\n');
+  // Counted by git in the body's checkout, and only on the day the look turns to the agent itself.
+  let species = '';
+  if (turned.review) try { species = d.species?.() ?? ''; } catch { /* asked another day */ }
+  const question = [reflectQuestion(held, initiativeText(counted), at, all.text, turned, species), quota.text].filter(Boolean).join('\n\n');
   // The ordinary frame can contain the very dialogue (or component memories) the writer refused.
   // When anything is skipped, send the agenda and measured metadata, not that frame.
   const system = d.system();

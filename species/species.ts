@@ -48,3 +48,27 @@ export function speciesRef(root: string, upstream?: string): SpeciesRef | { prob
   const remote = slash > 0 && remotes.includes(name.slice(0, slash)) ? { name: name.slice(0, slash), branch: name.slice(slash + 1) } : null;
   return { name, ref: remote ? `refs/remotes/${remote.name}/${remote.branch}` : `refs/heads/${name}`, remote };
 }
+
+/** Where a lineage stands with its species, as this checkout last heard of it: nothing is asked of the network. */
+export interface Standing {
+  /** The species as the owner names it. */
+  name: string;
+  /** Commits the species has that the lineage has not taken. */
+  behind: number;
+  /** Files of the body, brain and heart, and their tests, that the lineage's own commits changed since it last held what the species holds. */
+  own: string[];
+}
+
+/** The agent's own paths: what a lineage may change on its own word (FREE in immune/protected.ts). */
+const OWN = ['body', 'brain', 'heart', 'test/body', 'test/brain', 'test/heart'];
+
+/** That standing, counted by git in the checkout at `root`; null where there is no species to compare with. */
+export function standing(root: string, upstream?: string): Standing | null {
+  const species = speciesRef(root, upstream);
+  if ('problem' in species) return null;
+  const behind = out(root, 'rev-list', '--count', `HEAD..${species.ref}`);
+  // Three dots: what the lineage changed since the commit both share, and not what the species changed meanwhile.
+  const own = out(root, 'diff', '--name-only', `${species.ref}...HEAD`, '--', ...OWN);
+  if (behind === null || own === null || !/^[0-9]+$/.test(behind)) return null;
+  return { name: species.name, behind: Number(behind), own: own.split('\n').filter(Boolean) };
+}

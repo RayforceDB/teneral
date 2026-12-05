@@ -101,6 +101,8 @@ export interface SleepDeps {
   skills?: () => KeptSkill[];
   /** The past whole, where the body has one: the requests that look over the agenda are asked of it (`requestFrom` in brain/frame.ts). */
   asked?: Past;
+  /** Where the agent stands with its species, as the look at itself is told it (`standingText` in brain/agenda.ts); '' when there is nothing to say. */
+  species?: () => string;
 }
 
 /** What one call did. `nothing`: nothing is waiting. `merged`: several memories were made into one. `reflected`: the agent looked over what it is doing (brain/agenda.ts). `woken`: something arrived first, and nothing was written. */

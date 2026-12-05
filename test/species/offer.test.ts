@@ -633,7 +633,7 @@ t('/publish says how a change goes out and where each offer stands, with the lin
   const empty = ownerCommand(w.root, '/publish')!.join('\n');
   expect(empty).toContain('What your agent offers goes out without a word from you');
   expect(empty).toContain('Nothing is checked and unsent.');
-  expect(empty).toContain('tell the agent what, in a line');
+  expect(empty).toContain('The agent offers what would serve any individual without being told');
 
   const first = offer(w.root, 'greeting', GREETING);
   await checkBranch(i, 'offer/greeting', { gates: passes });

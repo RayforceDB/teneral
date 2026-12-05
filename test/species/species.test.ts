@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { git } from '../../immune/gates';
-import { speciesRef } from '../../species/species';
-import { makeRepo } from '../helpers';
+import { speciesRef, standing } from '../../species/species';
+import { commitAll, makeRepo, writeFiles } from '../helpers';
 
 // The species: which ref it is. What a mutation that merges it must pass is the same as for any
 // change outside the body, and is in test/immune/species-rule.test.ts.
@@ -41,4 +41,19 @@ test('unset, it is origin/main when there is a remote origin, else the branch th
   const own = makeRepo(SEED);
   git(own.dir, 'checkout', '-q', '-b', 'lineage/local');
   expect(speciesRef(own.dir)).toHaveProperty('problem');
+});
+
+test('where a lineage stands with its species: what it has not taken, and which of its own files hold changes the species lacks', () => {
+  const { root, work } = local();
+  const commit = (dir: string, file: string, text: string) => { writeFiles(dir, { [file]: text }); commitAll(dir, `change ${file}`); };
+  expect(standing(work, 'main')).toEqual({ name: 'main', behind: 0, own: [] });
+  // The species moves on, in a file of the body too: that is not a change of the lineage's own.
+  commit(root, 'README.md', 'two\n');
+  commit(root, 'body/a.ts', 'export const a = 2;\n');
+  expect(standing(work, 'main')).toEqual({ name: 'main', behind: 2, own: [] });
+  // The lineage changes its brain, and something outside its own paths, which is not counted here.
+  commit(work, 'brain/b.ts', 'export const b = 1;\n');
+  commit(work, 'stem/k.ts', 'export const k = 2;\n');
+  expect(standing(work, 'main')).toEqual({ name: 'main', behind: 2, own: ['brain/b.ts'] });
+  expect(standing(work, 'a..b')).toBeNull();
 });

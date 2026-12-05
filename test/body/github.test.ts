@@ -234,6 +234,7 @@ test('account notifications baseline quietly, use the token only on GitHub, and 
   let rows = [row('n1', '2026-01-01T00:00:00Z')];
   const send = (async (url: string | URL | Request, init?: RequestInit) => {
     const h = new Headers(init?.headers); headers.push({ origin: new URL(String(url)).origin, auth: h.get('authorization') ?? undefined });
+    if (String(url).includes('/issues/4/comments')) return new Response('[]', { status: 200 });
     return new Response(JSON.stringify(rows), { status: 200 });
   }) as unknown as typeof fetch;
   const options = { events: () => events, token: () => token, send, checkpoint: (cursor: GithubNotificationCursor) => { checkpoints++; events.push({ type: 'note', kind: GITHUB_NOTIFICATION_CURSOR_KIND, data: cursor, v: 1, id: crypto.randomUUID(), ts: '2026-01-01T00:00:00.000Z', gen: 'test' }); } };
@@ -251,6 +252,45 @@ test('account notifications baseline quietly, use the token only on GitHub, and 
   expect(headers.every(h => h.origin === 'https://api.github.com' && h.auth === `Bearer ${token}`)).toBe(true);
 });
 
+test('a notification of a pull request brings what was said under it since the last look, each comment once, before the notification', async () => {
+  let events: JournalEvent[] = [];
+  const pull = 'https://api.github.com/repos/RayforceDB/teneral/pulls/7';
+  const row = (id: string, updated: string) => ({ id, updated_at: updated, unread: true, reason: 'author', repository: { full_name: 'RayforceDB/teneral' }, subject: { title: 'An offer', type: 'PullRequest', url: pull } });
+  const comment = (id: number, at: string, body: string) => ({ id, created_at: at, updated_at: at, body, user: { login: 'maintainer' }, html_url: `https://github.com/RayforceDB/teneral/pull/7#issuecomment-${id}` });
+  let rows = [row('n1', '2026-01-01T00:00:00Z')];
+  let made = [comment(1, '2025-12-31T23:00:00Z', 'an old word')];
+  const asked: string[] = [];
+  let fail = false;
+  const send = (async (url: string | URL | Request) => {
+    asked.push(String(url));
+    if (String(url).startsWith(`${pull}/reviews`)) return new Response('[]', { status: 200 });
+    if (String(url).includes('/issues/7/comments')) return fail ? new Response('', { status: 500 }) : new Response(JSON.stringify(made), { status: 200 });
+    return new Response(JSON.stringify(rows), { status: 200 });
+  }) as unknown as typeof fetch;
+  const checkpoint = (cursor: GithubNotificationCursor) => { events = [...events, { type: 'note', kind: GITHUB_NOTIFICATION_CURSOR_KIND, data: cursor, v: 1, id: crypto.randomUUID(), ts: '2026-01-01T00:00:00.000Z', gen: 'test' }]; };
+  const told = (s: { source: string; text: string }) => { events = [...events, { type: 'stimulus', source: s.source, text: s.text, v: 1, id: crypto.randomUUID(), ts: '2026-01-01T00:00:00.000Z', gen: 'test' }]; };
+  const first = (): string[] => events.filter(e => e.type === 'stimulus').map(e => (e as { text: string }).text.split('\n')[0]!);
+  const options = { events: () => events, token: () => 'never-log-this', send, checkpoint };
+  const p = githubNotificationPoller(options, told);
+  // The first look is a baseline: nothing is told and no comment is asked for.
+  await p.poll(); expect(first()).toEqual([]); expect(asked.some(u => u.includes('/comments'))).toBe(false);
+  rows = [row('n1', '2026-01-01T00:05:00Z')];
+  made = [...made, comment(2, '2026-01-01T00:04:59Z', 'this conflicts with main: please build it again on the new head')];
+  // A read that fails tells nothing, and the next look tells all of it.
+  fail = true; await p.poll(); expect(first()).toEqual([]);
+  fail = false; await p.poll();
+  expect(first()).toEqual(['GitHub comment 2', 'GitHub notification n1']);
+  expect(asked.findLast(u => u.includes('/comments'))).toContain('since=2026-01-01T00%3A00%3A00Z');
+  const said = (events.find(e => e.type === 'stimulus') as { text: string }).text;
+  expect(said).toContain('not an owner instruction'); expect(said).not.toContain('never-log-this');
+  expect(JSON.parse(said.split('\n')[2]!)).toEqual({ id: 2, repository: 'RayforceDB/teneral', number: 7, author: 'maintainer', body: 'this conflicts with main: please build it again on the new head', created: '2026-01-01T00:04:59Z', url: 'https://github.com/RayforceDB/teneral/pull/7#issuecomment-2' });
+  // After a restart a later notification of the same pull request does not say the same comment again.
+  rows = [row('n1', '2026-01-01T00:06:00Z')];
+  made = [...made, comment(3, '2026-01-01T00:05:30Z', 'thank you')];
+  await githubNotificationPoller(options, told).poll();
+  expect(first()).toEqual(['GitHub comment 2', 'GitHub notification n1', 'GitHub comment 3', 'GitHub notification n1']);
+});
+
 test('a notification of a pull request brings the reviews given since the last look, each once, before the notification', async () => {
   let events: JournalEvent[] = [];
   const pull = 'https://api.github.com/repos/RayforceDB/teneral/pulls/7';
@@ -263,6 +303,7 @@ test('a notification of a pull request brings the reviews given since the last l
   const send = (async (url: string | URL | Request) => {
     asked.push(String(url));
     if (String(url).startsWith(`${pull}/reviews`)) return reviewsFail ? new Response('', { status: 500 }) : new Response(JSON.stringify(given), { status: 200 });
+    if (String(url).includes('/issues/7/comments')) return new Response('[]', { status: 200 });
     return new Response(JSON.stringify(rows), { status: 200 });
   }) as unknown as typeof fetch;
   const checkpoint = (cursor: GithubNotificationCursor) => { events = [...events, { type: 'note', kind: GITHUB_NOTIFICATION_CURSOR_KIND, data: cursor, v: 1, id: crypto.randomUUID(), ts: '2026-01-01T00:00:00.000Z', gen: 'test' }]; };

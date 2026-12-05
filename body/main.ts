@@ -7,7 +7,7 @@ import { github, sameGithubRepository, githubNotificationPoller, GITHUB_CURSOR_K
 import { rayboard, rayboardCa, rayboardOwnerId, rayboardToken, RAYBOARD_READS } from './rayboard';
 import { workspace as workspaceSensor, WORKSPACE_CURSOR_KIND, type WorkspaceCursor, WORKSPACE_READS } from './workspace';
 import { hasToken } from '../species/github';
-import { speciesRef } from '../species/species';
+import { speciesRef, standing as speciesStanding } from '../species/species';
 import { gitRemote } from '../species/github';
 import { install as speciesInstall, retireStale, retiredText } from '../species/offer';
 import { repoRoot } from '../immune/gates';
@@ -37,7 +37,7 @@ import { TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, ter
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, standing, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { followUps, lookedAt, offered, reportAsk, settle, tickDueOf, worthATick } from '../brain/agenda';
+import { followUps, lookedAt, offered, reportAsk, settle, standingText, tickDueOf, worthATick } from '../brain/agenda';
 import { WORK_KIND, known } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -687,6 +687,7 @@ async function rest(): Promise<boolean> {
       append: (body) => { if (working) formed.push(body); else appendEvent(journal, gen, body); },
       past,
       asked: past,
+      species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind, own: s.own.length }); },
     }).then((slept) => {
       const said = { remembered: 'formed a memory', merged: 'made several memories into one', reflected: 'looked over what it is doing', quarantined: 'no memory could be formed of one stretch; it stays in the journal as it happened' };
       if (slept === 'remembered' || slept === 'merged' || slept === 'reflected' || slept === 'quarantined') say(`[memory] ${said[slept]}`);

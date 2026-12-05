@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SELF_KIND, reflectQuestion, turnsDue } from '../../brain/agenda';
+import { SELF_KIND, reflectQuestion, standingText, turnsDue } from '../../brain/agenda';
 import type { JournalEvent } from '../../brain/journal';
 import { known } from '../../brain/known';
 import type { Lesson } from '../../brain/lessons';
@@ -144,4 +144,19 @@ test('what woke the agent in a day is counted by what it was, with what each cos
   expect(wokeText(counted.map((w) => ({ ...w, turns: 3 })))).toBe('');
   expect(workingText({ calls: [], tools: ['bash'], lessons: [], woke: counted })).toStartWith('in the last day you were woken 44 times');
   expect(countedOf({ calls: [], tools: ['bash'], lessons: [], woke: counted }).woke).toEqual(counted);
+});
+
+test('on the day the look turns to the agent itself it is told where it stands with its species, and each count asks a decision', () => {
+  const held = known([]);
+  const none = standingText({ name: 'origin/main', behind: 0, own: 0 });
+  expect(none).toBe('');
+  const both = standingText({ name: 'origin/main', behind: 3, own: 1 });
+  expect(both).toContain('origin/main holds 3 commits you have not taken. Take the species now');
+  expect(both).toContain('1 file of your body, brain and heart holds changes of your own that origin/main does not have');
+  expect(both).toContain('one that would serve any individual you offer');
+  const at = Date.parse('2026-06-01T12:00:00.000Z');
+  expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, both)).toContain(`Where you stand with your species: ${both}`);
+  // Not on a look that does not turn to the agent itself, and not when there is nothing to say.
+  expect(reflectQuestion(held, '', at, '', { review: false, outward: false }, both)).not.toContain('Where you stand with your species');
+  expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, none)).not.toContain('Where you stand with your species');
 });
