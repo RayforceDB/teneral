@@ -1,4 +1,4 @@
-import { afterAll } from 'bun:test';
+import { afterAll, setDefaultTimeout } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,6 +6,20 @@ import { join } from 'node:path';
 
 // Older gates pass this marker to the test preload. It is not part of a test body's environment.
 delete process.env.TENERAL_ADMITTED_TEST_TMP;
+
+// How long a test may run before it is called hung, where the test does not say.
+//
+// Bun's own default is five seconds, and that made a test of what the code does into a test of how
+// fast the machine is. On an install whose disk is slow, tests that take a third of a second
+// elsewhere each took more than five, the gates refused every mutation for them, and the agent
+// could not take the species' updates: it was held to a disk it did not choose. A wrong result
+// still fails at once, whatever the machine. This is only the guard against a test that never
+// ends, set far past any honest run, so that such a test is stopped and named before the check's
+// own clock stops the whole run (immune/gates.ts).
+//
+// It is set here, in the candidate's own preload, and not in the gate's command: the gates are run
+// by the stem already installed, and a rule in its command would reach no agent that cannot update.
+setDefaultTimeout(300_000);
 
 // Where a run of the tests keeps what it makes, and the end of it.
 //

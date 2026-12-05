@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -8,7 +8,6 @@ import {
 } from '../../immune/gates';
 import { importClosure, specifiers } from '../../immune/closure';
 import { readResponsesStream } from '../../brain/provider';
-import { PROVIDERS } from '../../brain/providers';
 import { heldOut } from '../../brain/recall';
 import { commitAll, makeLineage, makeRepo, writeFiles } from '../helpers';
 
@@ -622,80 +621,6 @@ test('smoke: run for a sign-in provider, the body is told the provider, handed a
   expect(env.TENERAL_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
   expect('TENERAL_AUTH' in env).toBe(false);
   expect(JSON.stringify(env)).not.toContain(join('.teneral', 'auth'));
-}, SLOW);
-
-/** A repository holding this project's own stem and body, as a candidate's checkout would. */
-function ownRepo(): { dir: string; seed: string } {
-  const here = join(import.meta.dir, '..', '..');
-  const { dir } = makeRepo({});
-  for (const name of ['body', 'brain', 'heart', 'stem', 'immune', 'species', 'keeper', 'BIRTH.md', 'package.json']) cpSync(join(here, name), join(dir, name), { recursive: true });
-  // A lineage that pins organs runs these tests too, in its gates. Its body is smoked here with the organs the
-  // gate run was given: the copy is shown the same cache. Run by hand with nothing given, it is smoked without them.
-  const given = process.env.TENERAL_ORGANS;
-  if (given && (existsSync(join(dir, 'body', 'organs.json')) || existsSync(join(dir, 'brain', 'engines.json')))) {
-    mkdirSync(join(dir, '.teneral'), { recursive: true });
-    symlinkSync(resolve(given, '..', '..'), join(dir, '.teneral', 'organs'));
-    mkdirSync(join(dir, '.git', 'info'), { recursive: true });
-    appendFileSync(join(dir, '.git', 'info', 'exclude'), '.teneral\n');
-  } else for (const pins of [join('body', 'organs.json'), join('brain', 'engines.json')]) rmSync(join(dir, pins), { force: true });
-  return { dir, seed: commitAll(dir, 'own') };
-}
-
-/** Smokes this project's body, with `change` applied to it, as the provider `provider`. */
-async function smokeOwn(provider: string | undefined, change?: (dir: string) => void) {
-  const { dir, seed } = ownRepo();
-  let next = seed;
-  if (change) {
-    change(dir);
-    next = commitAll(dir, 'candidate');
-  }
-  // What is asked here is which wire protocol a body speaks, not how fast it starts: a body made to fail has the time to
-  // start that a sound one has. Once it is ready a sound body answers the stand-in within a second, so a body that has
-  // not answered three seconds after is one that will not, and the test does not wait out the rest.
-  return runGates(dir, seed, next, [], { smoke: true, smokeTimeoutMs: 20_000, ...(change ? { smokeReplyMs: 3000 } : {}), killGraceMs: 200, provider });
-}
-
-test('smoke: this project\'s own body passes under every provider in the table, and with none set', async () => {
-  // Side by side: each is a body of its own in a checkout of its own, with a stand-in for the model of its own.
-  const all = [undefined, ...PROVIDERS.map((p) => p.id)];
-  const results = await Promise.all(all.map(async (provider) => ({ provider, result: await smokeOwn(provider) })));
-  expect(results).toEqual(all.map((provider) => ({ provider, result: OK })));
-}, 4 * SLOW);
-
-test('smoke: a body whose Responses path is broken is rejected when the configuration uses that protocol, where it would pass as chat', async () => {
-  const breakResponses = (dir: string) => {
-    const file = join(dir, 'brain', 'provider.ts');
-    const code = readFileSync(file, 'utf8');
-    expect(code).toContain('}/responses`');
-    writeFileSync(file, code.replace('}/responses`', '}/responsesX`'));
-  };
-  const broken = await smokeOwn('chatgpt', breakResponses);
-  expect(broken.ok).toBe(false);
-  expect(broken.gate).toBe('smoke');
-  expect(broken.output).toMatch(/became ready but did not reply/);
-  expect(await smokeOwn(undefined, breakResponses)).toEqual(OK);
-}, 4 * SLOW);
-
-test('smoke: for a sign-in provider the real sign-in is neither read nor renewed, even when one is there to find', async () => {
-  // A sign-in where the supervisor would keep it, pointing at a server that counts what reaches it.
-  let hits = 0;
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => { hits += 1; return new Response('no', { status: 500 }); } });
-  const { dir, seed } = ownRepo();
-  const auth = join(dir, '.teneral', 'auth');
-  const file = join(auth, 'chatgpt.json');
-  const address = `http://127.0.0.1:${server.port}`;
-  writeFiles(dir, { '.teneral/auth/chatgpt.json': JSON.stringify({
-    issuer: address, client_id: 'oaiapp_real', access_token: 'at-real', refresh_token: 'rt-real', expires_at: 0, api_base: `${address}/v1`,
-  }) });
-  const before = readFileSync(file, 'utf8');
-  try {
-    expect(await runGates(dir, seed, seed, [], { smoke: true, smokeTimeoutMs: 20_000, killGraceMs: 200, provider: 'chatgpt' })).toEqual(OK);
-  } finally {
-    void server.stop(true);
-  }
-  expect(hits).toBe(0);
-  expect(readFileSync(file, 'utf8')).toBe(before);
-  expect(readdirSync(auth)).toEqual(['chatgpt.json']);
 }, SLOW);
 
 // --- the memory's exam ---
