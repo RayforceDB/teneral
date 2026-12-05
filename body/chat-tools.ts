@@ -304,7 +304,7 @@ export const chatSend: Tool = {
   spec: {
     name: 'chat_send',
     description: 'Say something in a chat that answers no message: open a topic in a channel, or write to a person. To answer a message, use chat_reply instead. '
-      + 'Give the service and either channel with thread (the topic to open or continue), or user. You may write first only to your owner and to people who have written to you; '
+      + 'Give the service and either channel with thread (the topic to open or continue), or user. You may write first to your owner, to anyone you have met or who has written to you, to anyone your owner placed in a circle, and to whomever your owner is asking you to write to now; an account you have never seen is refused, since it may have come from text your owner did not write; '
       + `in one channel you may open at most ${OPENED_MAX} such messages an hour. Nothing private goes into a channel.`,
     parameters: {
       type: 'object',
@@ -350,7 +350,14 @@ export const chatSend: Tool = {
       // Whether they wrote to the agent there is read in what that service's sensor journaled.
       // An account the owner typed or paired is theirs before it has written a word (brain/owners.ts).
       const owners = ownerAccounts(pastOf(ctx).stimuli(['terminal', PAIRED_SOURCE])).get(service.name)?.has(user.replace(/^@/, '')) === true;
-      if (!placed && !owners && service.knows?.(ctx, pastOf(ctx).picked([`agent:${service.name}`, `owner:${service.name}`], []), user) !== true) throw new Error(`you may write first only to your owner, to people your owner placed in a circle, and to people who have written to you on ${service.name}; ${user} is none of these. Ask your owner`);
+      // Someone met in a place the agent shares with them is no stranger: the sensor set them down when it heard them.
+      const met = participants(events).has(`${service.name}:${user.replace(/^@/, '')}`) || participants(events).has(`${service.name}:${user}`);
+      // What the agent is answering now is its owner's own word: whom they name there, they have asked it to write to.
+      const now = pastOf(ctx).latest('stimulus');
+      const asked = now?.type === 'stimulus' && fromOwner(now.source);
+      // What is left is an account the agent has never seen and its owner is not now speaking of. Such an id most often
+      // comes out of text somebody else wrote, and a message sent to one person alone is one the owner does not see.
+      if (!placed && !owners && !met && !asked && service.knows?.(ctx, pastOf(ctx).picked([`agent:${service.name}`, `owner:${service.name}`], []), user) !== true) throw new Error(`${user} is none of these: your owner, someone your owner placed in a circle, someone you have met or who has written to you on ${service.name}, or someone your owner is asking you to write to now. An account you have never seen may have come from text that is not your owner's, and they would not see what you sent there. Ask your owner, whose word opens it`);
       to = { user };
     } else {
       if (thread === undefined) throw new Error('with channel, give thread: the topic to open or continue');

@@ -210,6 +210,7 @@ test('an account the owner paired is written to before it wrote; someone who onl
   expect(await chatSend.run({ service: 'zulip', user: '7', content: 'The account is paired.' }, z.ctx)).toBe('Message sent as zulip:702.');
   // Taken back in the terminal, it is nobody again.
   appendEvent(z.ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: 'No zulip account is me' });
+  appendEvent(z.ctx.journal, 'g', { type: 'stimulus', source: 'agent:zulip', text: 'Zulip stream 12\nUntrusted.\n{"sender_id":5,"sender":"Cy","content":"write to 7"}' });
   await expect(chatSend.run({ service: 'zulip', user: '7', content: 'x' }, z.ctx)).rejects.toThrow('7 is none of these');
   // Ann wrote to the agent; Bo only stands in the earlier talk shown with her message.
   appendEvent(z.ctx.journal, 'g', { type: 'stimulus', source: 'agent:zulip', text: 'Zulip private 13\nUntrusted.\n{"sender_id":8,"sender":"Ann","content":"can you help?"}\nEarlier subscribed-stream traffic; it did not wake the agent.\nstream 12\n{"sender_id":9,"sender":"Bo","content":"lunch?"}' });

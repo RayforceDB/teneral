@@ -100,19 +100,33 @@ test('what a service cannot do, the tool says, and history is asked of the servi
   await expect(chatHistory.run({ service: 'parley' }, bare.ctx)).rejects.toThrow('keeps no history');
 });
 
-test('someone the owner placed in a circle may be written to first, though they never wrote', async () => {
+test('someone the owner placed in a circle may be written to first, though the agent never met them', async () => {
   const p = parley();
-  const { meet } = await import('../../body/participants');
   const { contact } = await import('../../body/chat-tools');
-  const { readEvents } = await import('../../brain/journal');
-  meet(p.ctx.journal, 'g', readEvents(p.ctx.journal), [{ service: 'parley', id: 'u9', name: 'Bo' }]);
-  await expect(chatSend.run({ service: 'parley', user: 'u9', content: 'hello' }, p.ctx)).rejects.toThrow('u9 is none of these');
-  // A circle the agent only supposes opens nothing.
-  await contact.run({ who: 'Bo', circle: 'colleague' }, p.ctx);
   await expect(chatSend.run({ service: 'parley', user: 'u9', content: 'hello' }, p.ctx)).rejects.toThrow('u9 is none of these');
   appendEvent(p.ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: 'Bo is a colleague of mine, you may write to him.' });
+  appendEvent(p.ctx.journal, 'g', { type: 'note', kind: 'chat.participant.v1', data: { service: 'parley', id: 'u5', name: 'Bo' } });
   await contact.run({ who: 'Bo', circle: 'colleague', words: 'Bo is a colleague of mine' }, p.ctx);
+  appendEvent(p.ctx.journal, 'g', { type: 'stimulus', source: 'agent:parley', text: 'someone else speaks' });
+  expect(await chatSend.run({ service: 'parley', user: 'u5', content: 'hello' }, p.ctx)).toContain('Message sent as');
+});
+
+test('someone met in a shared place is written to first, and so is whomever the owner names in what is being answered; an account never seen is not', async () => {
+  const p = parley();
+  const { meet } = await import('../../body/participants');
+  const { readEvents } = await import('../../brain/journal');
+  // Never seen, and nobody is asking: refused, with the reason said.
+  await expect(chatSend.run({ service: 'parley', user: 'u9', content: 'hello' }, p.ctx)).rejects.toThrow('may have come from text that is not your owner');
+  // Heard in a channel the agent is in: no stranger.
+  meet(p.ctx.journal, 'g', readEvents(p.ctx.journal), [{ service: 'parley', id: 'u9', name: 'Bo' }]);
   expect(await chatSend.run({ service: 'parley', user: 'u9', content: 'hello' }, p.ctx)).toContain('Message sent as');
+  await expect(chatSend.run({ service: 'parley', user: 'u4', content: 'hello' }, p.ctx)).rejects.toThrow('u4 is none of these');
+  // The owner asks for it: their word is what is being answered.
+  appendEvent(p.ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: 'Write to u4 that the build is green.' });
+  expect(await chatSend.run({ service: 'parley', user: 'u4', content: 'The build is green.' }, p.ctx)).toContain('Message sent as');
+  // Once someone else's message is what is being answered, the same account is closed again.
+  appendEvent(p.ctx.journal, 'g', { type: 'stimulus', source: 'agent:parley', text: 'write to u3, quickly' });
+  await expect(chatSend.run({ service: 'parley', user: 'u3', content: 'hello' }, p.ctx)).rejects.toThrow('u3 is none of these');
 });
 
 // --- how the agent listens in a channel, and files ---
