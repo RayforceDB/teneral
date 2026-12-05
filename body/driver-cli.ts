@@ -1,8 +1,7 @@
 import { existsSync } from 'node:fs';
 import { appendEvent, readEvents } from '../brain/journal';
 import type { Outcome, TurnEnd, TurnSpec } from './driver';
-import { withCommands } from './path';
-import { bashEnv } from './tools';
+import { bashEnv, withCommands } from './path';
 
 // What the drivers of programs somebody else makes have in common (body/driver-codex.ts, and the
 // ones that follow): one turn of such a worker is one run of its program in the worker's copy,

@@ -1,6 +1,6 @@
-import { afterAll, setDefaultTimeout } from 'bun:test';
+import { setDefaultTimeout } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -31,16 +31,22 @@ setDefaultTimeout(300_000);
 // So a run is given one directory of its own, which everything it makes lands in, also what the
 // programs it starts make, since they take the same variables; and the directory goes when the run
 // ends, however it ends. The stem's gates already give each run such a place (immune/gates.ts);
-// this is for a run by hand. A run that is killed outright leaves its one directory behind, by a
-// name that says what it is.
-const dir = mkdtempSync(join(tmpdir(), 'teneral-test-'));
+// this is for a run by hand.
+// One directory for a process, however many test files it runs. Where each file is given a world of
+// its own (`--isolate`, `--parallel`) this preload is run again for every file, in the same process,
+// and nothing set in the one before is left to see, not even a variable of the environment. So the
+// directory is named by the process, and a file that finds it there uses it.
+const dir = join(tmpdir(), `teneral-test-${process.pid}`);
+let made = false;
+try { mkdirSync(dir); made = true; } catch { /* an earlier file of this process made it */ }
 for (const name of ['TMPDIR', 'TMP', 'TEMP']) process.env[name] = dir;
-
-// Set down here, before any test, this runs once, after the last test of the last file. (Bun's test
-// runner does not raise `exit` on the process, so nothing can be hung on that.) The removing is
-// handed to a program of its own that outlives the run: a hook has five seconds, and gigabytes of
-// packages are not removed in five seconds on a slow disk. Some of what the tests make is made
-// unwritable on purpose, and is not removed until it is writable again.
-afterAll(() => {
-  spawn('sh', ['-c', 'chmod -R u+rwX "$1" 2>/dev/null; rm -rf "$1"', 'sh', dir], { detached: true, stdio: 'ignore' }).unref();
-});
+// The removing is handed to a program of its own that waits for this process to be gone, however it
+// goes: at the end of the run, on a failure, or killed outright. (Bun's test runner raises no `exit`
+// on the process; a hook set here is not run once per process where files are kept apart; and what a
+// file started is ended with the file, so the program is started by a shell that leaves at once and
+// is nobody's child. Such runs left a directory for every file, gigabytes in an afternoon.) Some of
+// what the tests make is made unwritable on purpose, and is not removed until it is writable again.
+if (made) {
+  spawn('sh', ['-c', '(tail --pid="$2" -f /dev/null 2>/dev/null || while kill -0 "$2" 2>/dev/null; do sleep 1; done; chmod -R u+rwX "$1" 2>/dev/null; rm -rf "$1") >/dev/null 2>&1 &', 'sh', dir, String(process.pid)],
+    { detached: true, stdio: 'ignore' }).unref();
+}

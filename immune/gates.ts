@@ -35,9 +35,11 @@ export const DEFAULT_CHECKS: readonly Check[] = [
   { gate: 'types', cmd: ['bun', 'x', 'tsc', '--noEmit'] },
   // Two runs, so the tests of what supervises and judges the agent, and the agent's own, of its body and its brain, each have to show up and pass on their own.
   // A lineage from before there was a brain has no test/brain, and bun then runs what test/body holds.
-  { gate: 'tests-stem', cmd: ['bun', 'test', 'test/stem', 'test/immune', 'test/species', 'test/keeper'], bunSummary: true },
+  // The files of a run are tested side by side, each in a world of its own (`--parallel`): one after another in one process they took four
+  // times as long, and a file could pass only because another had run before it. An update is not to cost an agent ten minutes of tests.
+  { gate: 'tests-stem', cmd: ['bun', 'test', '--parallel', 'test/stem', 'test/immune', 'test/species', 'test/keeper'], bunSummary: true },
   // The tests of the agent itself, including its heart, run independently of the supervising stem.
-  { gate: 'tests-body', cmd: ['bun', 'test', 'test/body', 'test/brain', 'test/heart'], bunSummary: true },
+  { gate: 'tests-body', cmd: ['bun', 'test', '--parallel', 'test/body', 'test/brain', 'test/heart'], bunSummary: true },
 ];
 
 /** The command a generation is started with, by the supervisor and by the smoke gate alike. */
