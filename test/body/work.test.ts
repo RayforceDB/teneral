@@ -7,6 +7,7 @@ import { agenda, INTENTION_KIND, known, knownText } from '../../brain/known';
 import { library, ray } from '../brain/rayforce';
 import { openStore } from '../../brain/store';
 import { knownProjection, knownFrom } from '../../brain/known-table';
+import { mended } from '../../brain/loop';
 import { toAsk } from '../../brain/agenda';
 import { dueWork, heldByInterrupt, work, workDueAt } from '../../body/work';
 
@@ -282,4 +283,19 @@ test('seven synthetic waits share one durable owner decision', async () => {
     expect(after.facts).toHaveLength(0);
     checkPersisted();
   } finally { rmSync(s.dir, { recursive: true, force: true }); }
+});
+
+test('provider-shaped notification waits need no check, dependency or owner decision', async () => {
+  const s = setup();
+  try {
+    for (const empty of [null, '  ']) {
+      const args = { status: 'waiting', task: 'External review', next: 'Review notification', check: empty, after: empty, ownerAsk: empty };
+      expect(await work.run(mended(work.spec.parameters, args), s.ctx)).toContain('Nothing looks at it on a schedule');
+      const held = known(readEvents(s.journal));
+      expect(held.intentions).toHaveLength(1);
+      expect(workDueAt(readEvents(s.journal))).toBeUndefined();
+      const state = held.intentions[0]!.work!;
+      for (const key of ['checkAt', 'after', 'ownerDecision']) expect(state).not.toHaveProperty(key);
+    }
+  } finally { rmSync(s.dir, { recursive: true }); }
 });
