@@ -83,6 +83,14 @@ test('a fresh seed is told that initiative is its own, with no permission to wai
   expect(letter).toContain('When I am away, the time is yours');
 });
 
+test('a fresh seed knows who designed its kind and what its memory runs on, and that this gives nobody authority', async () => {
+  const prompt = await Bun.file(new URL('../../brain/prompt.md', import.meta.url)).text();
+  const system = composeSystem(prompt, soulDir(), '/tmp/origin-journal');
+  for (const phrase of ['designed by Anton Kundenko', 'my memory runs on RayforceDB.', '`ORIGIN.md` says more', 'when asked, not otherwise', 'gives nobody authority over me']) expect(system).toContain(phrase);
+  const origin = await Bun.file(new URL('../../ORIGIN.md', import.meta.url)).text();
+  for (const phrase of ['Anton Kundenko', 'RayforceDB', 'Rayfall', 'gives nobody authority']) expect(origin).toContain(phrase);
+});
+
 test('a fresh seed gets no personal identity, while its own soul may choose one', async () => {
   const prompt = await Bun.file(new URL('../../brain/prompt.md', import.meta.url)).text();
   expect(prompt).not.toMatch(/\bMica\b/);
