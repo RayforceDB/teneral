@@ -257,10 +257,9 @@ test('seven synthetic waits share one durable owner decision', async () => {
     let messages: string[]=[];
     register({name:'fixturewait',limit:2000,knows:()=>true,reply:async()=>'',send:async(_ctx,_to,content)=>{messages.push(content);return 'received';}});
     s.ctx.isOwner=(service,user)=>service==='fixturewait' && user==='owner';
-    await chatSend.run({service:'fixturewait',user:'owner',content:ask.text,question_mark:ask.mark},s.ctx);
-    expect(messages).toHaveLength(1);
-    for(let n=1;n<=7;n++) expect(messages[0]).toContain('Fixture '+n);
-    expect(messages[0]).not.toContain('External review');
+    // What reaches the owner is what the agent wrote, and nothing of the agenda's own wording beside it.
+    await chatSend.run({service:'fixturewait',user:'owner',content:'Какой цвет образца взять? От ответа зависят семь задач.',question_mark:ask.mark},s.ctx);
+    expect(messages).toEqual(['Какой цвет образца взять? От ответа зависят семь задач.']);
     expect(toAsk(known(readEvents(s.journal)),Date.now())).toHaveLength(0);
     const checkPersisted = () => {
       if (!library) return;

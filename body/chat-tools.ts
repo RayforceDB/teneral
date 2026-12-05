@@ -313,7 +313,7 @@ export const chatSend: Tool = {
         channel: { type: 'string', description: 'The channel, by its name or id' },
         thread: { type: 'string', description: 'With channel: the topic or thread' },
         user: { type: 'string', description: 'Instead of channel: the id of the person to write to' },
-        question_mark: { type: 'string', description: 'Private waiting question mark for a verified owner DM.' },
+        question_mark: { type: 'string', description: 'For a verified owner DM that puts a waiting question to them: its mark, given here and never in content, so the question counts as asked. content is sent as you wrote it: ask in your own words and your owner\'s language, and say what waits on the answer.' },
         content: { type: 'string' },
         choices: { type: 'array', items: { type: 'string' }, description: 'As in chat_reply' },
         file: { type: 'string', description: 'As in chat_reply' },
@@ -329,19 +329,17 @@ export const chatSend: Tool = {
     const past = pastOf(ctx);
     const mark = text(args, 'question_mark');
     const draft = (args as Record<string, unknown>).content as string;
-    let outgoing = draft;
+    const outgoing = draft;
     let intention: string | undefined;
     if (mark !== undefined) {
       if (!user || !ctx.isOwner?.(service.name, user)) throw new Error('question_mark requires a verified owner DM');
       const held = past.known();
       const matches = held.intentions.filter(i => i.mark === mark && i.waits && !i.ended);
       if (matches.length !== 1 || typeof draft !== 'string' || draft.includes(mark)) throw new Error('give one waiting question_mark privately, not in content');
-      const ask = matches[0]!;
-      if (ask.decision) {
-        const tasks = held.intentions.filter(t => t.work?.ownerDecision === ask.decision);
-        outgoing = [ask.text, ...tasks.map(t => '- ' + t.text)].join('\n');
-      }
-      intention = ask.id;
+      // What is sent is what the agent wrote. The agenda's own wording of the question and of the work that waits on it
+      // is a note to itself, in whatever language it keeps notes in: put in place of the message, it reached the owner
+      // as lines they had never been told the sense of.
+      intention = matches[0]!.id;
     }
     // Whom it has met, the contacts and what was heard are notes, asked of the past.
     const events = pastOf(ctx).notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND]);
