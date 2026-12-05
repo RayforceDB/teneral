@@ -384,3 +384,129 @@ test('a kit brings a large program as an archive: downloaded when taken, kept on
   rmSync(join(root, '.teneral', 'organs'), { recursive: true, force: true });
   expect((await loadKits(dir, env)).problems[0]?.why).toContain('what it fetched as `big` is no longer in the cache; take it again');
 });
+
+test('a kit brings a chat service through the core, and whose word is the owner\'s is never the kit\'s to say', async () => {
+  const { kitCore } = await import('../../body/kit-core');
+  const { chatReply } = await import('../../body/chat-tools');
+  const emitted: { source: string; text: string }[] = [];
+  let listening = false;
+  const settledNow: Record<string, string[]> = {};
+  const deps = {
+    api: KIT_API, id: 'agent-1',
+    emit: () => (listening ? (s: { source: string; text: string }) => { emitted.push(s); } : null),
+    owners: (service: string, settled: string[]) => { settledNow[service] = settled; return { is: (id: string) => settled.includes(id) || id === 'paired', claim: () => false, any: () => true }; },
+    who: () => '', peer: () => () => false, mode: () => 'ambient' as const, heard: () => () => {},
+    delivered: () => [{ type: 'stimulus', source: 'agent:toy', text: 'Toy private 1\nold' }, { type: 'note', kind: 'x', data: {} }] as never,
+  };
+  process.env.TOY_URL = 'https://toy.example'; process.env.TOY_SECRET_ELSEWHERE = 'no';
+  const sent: string[] = [];
+  process.env.TOY_OWNER = '7';
+  const { core, dispose } = kitCore('toy', { settings: ['TOY_URL', 'TOY_OWNER'], owner: 'TOY_OWNER' }, deps);
+  // Not even the setting that names the owner, though the manifest lists it.
+  expect(core.setting('TOY_OWNER')).toBeUndefined();
+  // Only the settings its manifest names.
+  expect(core.setting('TOY_URL')).toBe('https://toy.example');
+  expect(core.setting('TOY_SECRET_ELSEWHERE')).toBeUndefined();
+  expect(core.setting('TENERAL_API_KEY')).toBeUndefined();
+  expect(core.id).toBe('agent-1');
+  const line = core.chat({
+    title: 'Toy', kinds: { direct: 'private', mention: 'mention', channel: 'message', edit: 'edit' }, channels: 'rooms',
+    service: { limit: 100, reply: async (_ctx, id, content) => { sent.push(`${id}: ${content}`); return '99'; } },
+  });
+  expect(() => core.chat({ title: 'Twice', kinds: { direct: 'd', mention: 'm', channel: 'c', edit: 'e' }, channels: 'x', service: { limit: 1, reply: async () => '1' } })).toThrow('brings one chat service');
+  const message = (id: number, sender: string) => ({ id, place: 'p', kind: 'direct' as const, sender: { id: sender, name: 'someone' }, own: false, bot: false, mentioned: false, text: `said by ${sender}`, line: `{"id":${id}}` });
+  // Before the body listens a kit cannot speak: it takes messages from its sensor, not while it loads.
+  expect(line.take(message(1, '7'))).rejects.toThrow('spoke before the body listened');
+  listening = true;
+  // The account the settings name is the owner's: the message a kit hands over has no place for it.
+  await line.take(message(2, '7'));
+  expect(emitted.at(-1)?.source).toBe('owner:toy');
+  expect(emitted.at(-1)?.text).toContain('Toy private 2');
+  // A kit that sets it all the same, past the types, is not heard on it.
+  await line.take({ ...message(3, '8'), owner: true } as never);
+  expect(emitted.at(-1)?.source).toBe('agent:toy');
+  expect(settledNow.toy).toEqual(['7']);
+  // What is not talk is worded by the kit for either case, and the case is the body's.
+  line.notify('paired', (owner) => `notice, owner ${owner}`);
+  line.notify('8', (owner) => `notice, owner ${owner}`);
+  expect(emitted.slice(-2)).toEqual([{ source: 'owner:toy', text: 'notice, owner true' }, { source: 'agent:toy', text: 'notice, owner false' }]);
+  expect(line.isOwner('8')).toBe(false);
+  // Where it was: the stimuli of its own sources, and nothing else of the journal.
+  expect(line.delivered()).toEqual([{ source: 'agent:toy', text: 'Toy private 1\nold' }]);
+  // The service is under the kit's name among the chat tools, and gone with the kit.
+  const ctx = ctxOf('terminal');
+  expect(await chatReply.run({ message: 'toy:3', content: 'hello' }, ctx)).toContain('99');
+  expect(sent).toEqual(['3: hello']);
+  expect(core.maybeSent('x')).toBeInstanceOf(Error);
+  dispose();
+  expect(chatReply.run({ message: 'toy:3', content: 'again' }, ctx)).rejects.toThrow('no chat service of that name');
+  delete process.env.TOY_URL; delete process.env.TOY_OWNER; delete process.env.TOY_SECRET_ELSEWHERE;
+});
+
+test('a kit written for an older promise is loaded, and one written for a newer is not', async () => {
+  const { KIT_API_MIN } = await import('../../body/kits');
+  const dir = kitsDir();
+  put(dir, 'older', { api: KIT_API_MIN });
+  put(dir, 'newer', { api: KIT_API + 1 });
+  put(dir, 'talks', {}, 'export default (env) => ({ prompt: "core " + env.core.api + " " + typeof env.core.chat });');
+  taken(dir, 'older', 'newer', 'talks');
+  const kits = await loadKits(dir, env);
+  expect(kits.loaded.map((kit) => kit.name)).toEqual(['older', 'talks']);
+  expect(kits.loaded[1]?.prompt).toBe(`core ${KIT_API} function`);
+  expect(kits.problems[0]?.why).toContain('take the species\' newer body, or an older version of the kit');
+});
+
+// The real body: a board set up when Rayboard was part of the body, and no kit yet.
+test('a service that is configured has its kit taken at the start with nobody asking, and its owner is heard through it', async () => {
+  const { appendEvent, readEvents } = await import('../../brain/journal');
+  const root = join(import.meta.dir, '..', '..');
+  const dir = mkdtempSync(join(tmpdir(), 'kits-adopt-'));
+  const journal = join(dir, 'memory', 'journal.jsonl');
+  const workspace = join(dir, 'workspace');
+  mkdirSync(workspace, { recursive: true });
+  mkdirSync(join(dir, 'soul'), { recursive: true });
+  writeFileSync(join(dir, 'soul', 'identity.md'), '# Test agent\n');
+  for (const args of [['init', '-q'], ['config', 'user.name', 'test'], ['config', 'user.email', 'test@localhost'], ['commit', '--allow-empty', '-q', '-m', 'running generation']]) {
+    const run = Bun.spawnSync(['git', ...args], { cwd: workspace });
+    if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+  }
+  const commitId = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: workspace }).stdout.toString().trim();
+  appendEvent(journal, commitId, { type: 'stimulus', source: 'birth', text: 'Hello.' });
+  appendEvent(journal, commitId, { type: 'assistant', text: 'Hello. I am here.', toolCalls: [] });
+  // A stand-in for the kit of that name: it reads its settings, brings the service, and its sensor hands over one message.
+  const repo = kitRepo({ rayboard: `export default (env) => {
+    const line = env.core.chat({ title: 'Rayboard', kinds: { direct: 'dm', mention: 'mention', channel: 'message', edit: 'edit' }, channels: 'channels',
+      service: { limit: 100, reply: async () => '2' } });
+    return { sensors: [() => { const t = setTimeout(() => { void line.take({ id: 1, place: 'p', kind: 'direct', sender: { id: 'u_owner', name: 'owner' }, own: false, bot: false, mentioned: false, text: 'are you there?', line: 'are you there? ' + env.core.setting('TENERAL_RAYBOARD_URL') + ' ' + env.core.setting('TENERAL_API_KEY') }); }, 50); return () => clearTimeout(t); }] };
+  };` }, { rayboard: { settings: ['TENERAL_RAYBOARD_URL'], owner: 'TENERAL_RAYBOARD_OWNER_ID' } });
+  const asked: { messages: { role: string; content: unknown }[] }[] = [];
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', idleTimeout: 0, async fetch(req) { asked.push(await req.json() as never); return Response.json({ choices: [{ message: { content: 'Here.' } }] }); } });
+  const body = Bun.spawn([process.execPath, join(root, 'body', 'main.ts')], {
+    cwd: dir,
+    env: {
+      PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
+      TENERAL_GEN: commitId, TENERAL_JOURNAL: journal, TENERAL_WORKSPACE: workspace, TENERAL_SOUL: join(dir, 'soul'), TENERAL_PEERS: join(dir, 'soul', 'peers.json'),
+      TENERAL_INBOX: join(dir, 'inbox'), TENERAL_OWNER: join(dir, 'owner'), TENERAL_ID: 'test', TENERAL_HEARTBEAT_MINUTES: '0', TENERAL_REFLECT_AFTER_TURN: '0',
+      TENERAL_BASE_URL: `http://127.0.0.1:${server.port}/v1`, TENERAL_API_KEY: 'none', TENERAL_MODEL: 'none', TENERAL_CONTEXT_CHARS: '140000',
+      TENERAL_KITS_REPOSITORY: repo, TENERAL_RAYBOARD_URL: 'https://board.example', TENERAL_RAYBOARD_OWNER_ID: 'u_owner',
+    },
+    stdin: 'pipe', stdout: 'ignore', stderr: 'pipe',
+  });
+  let stderr = '';
+  void (async () => { const decoder = new TextDecoder(); for await (const chunk of body.stderr) stderr += decoder.decode(chunk, { stream: true }); })().catch(() => {});
+  try {
+    while (asked.length < 1) {
+      if (body.exitCode !== null) throw new Error(`the body ended before it was asked anything\n${stderr.slice(-2000)}`);
+      await Bun.sleep(20);
+    }
+    expect(readInstalled(join(dir, 'kits')).rayboard?.version).toBe('1.0.0');
+    const heard = readEvents(journal).find((e) => e.type === 'stimulus' && e.source === 'owner:rayboard');
+    // The owner's word, by the account the settings name; the settings the kit listed, and not the agent's key.
+    expect(heard?.type === 'stimulus' ? heard.text : '').toContain('are you there? https://board.example undefined');
+    expect(stderr).toContain('rayboard is configured (TENERAL_RAYBOARD_URL) and its kit is not here; taking it');
+  } finally {
+    body.stdin.end();
+    body.kill('SIGKILL');
+    void server.stop(true);
+  }
+});

@@ -4,7 +4,6 @@ import { dailyOwnCap } from "../brain/budget";
 import { watchJournal } from "./acceptance";
 import { REFUSED_KIND, SENT_KIND, configuredBudget, shares } from './adaptive-budget';
 import { github, sameGithubRepository, githubNotificationPoller, GITHUB_CURSOR_KIND, GITHUB_NOTIFICATION_CURSOR_KIND, type GithubCursor, type GithubNotificationCursor, GITHUB_READS, GITHUB_NOTIFICATION_READS } from './github';
-import { rayboard, rayboardCa, rayboardOwnerId, rayboardToken, RAYBOARD_READS } from './rayboard';
 import { workspace as workspaceSensor, WORKSPACE_CURSOR_KIND, type WorkspaceCursor, WORKSPACE_READS } from './workspace';
 import { hasToken } from '../species/github';
 import { speciesRef, standing as speciesStanding } from '../species/species';
@@ -53,7 +52,8 @@ import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, ZULIP_MESSAGE_CUR
 import { telegram, telegramCredentials, TELEGRAM_CHOICES_KIND, TELEGRAM_CURSOR_KIND, TELEGRAM_READS } from './telegram';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
-import { kitsPrompt, loadKits, type Kits } from './kits';
+import { KIT_API, kitsPrompt, loadKits, readInstalled, type Kits } from './kits';
+import { kitCore } from './kit-core';
 import { kitTool } from './kit-tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
@@ -187,7 +187,6 @@ const owners = new Owners({
   settled: {
     ...(zulipOwnerId === undefined ? {} : { zulip: [String(zulipOwnerId)] }),
     ...(telegramOwnerId === undefined ? {} : { telegram: [String(telegramOwnerId)] }),
-    ...(rayboardOwnerId(process.env.TENERAL_RAYBOARD_OWNER_ID) === undefined ? {} : { rayboard: [rayboardOwnerId(process.env.TENERAL_RAYBOARD_OWNER_ID)!] }),
   },
 });
 // Who said what where, in the same database when it is at hand: made from the journal's notes at every start.
@@ -231,8 +230,23 @@ const allTools: Tool[] = [...ownTools];
 /** When what is written down as taken last changed, as far as this body has read it. */
 let kitsRead = 0;
 const kitsChanged = (): number => { try { return statSync(join(kitsDir, '.installed.json')).mtimeMs; } catch { return 0; } };
+/** How what each kit brought through its core is taken away when the kits are read anew. */
+const kitDisposers: (() => void)[] = [];
+/** What a kit may ask of this agent (body/kit-core.ts). Each part is asked when the kit uses it: most of it is made further down this file. */
+const coreOf = (kit: string, manifest: Record<string, unknown>) => {
+  const made = kitCore(kit, manifest, {
+    api: KIT_API, id,
+    emit: () => (startKitSensors === null ? null : emit),
+    owners: (service, settled) => { owners.settle(service, settled); return ownersOn(service); },
+    who: whoSpeaks, peer: (service) => peerOn(service), mode: listening, heard: heardOn,
+    delivered: (sources) => past.picked(sources, []),
+  });
+  kitDisposers.push(made.dispose);
+  return made.core;
+};
 async function readKits(): Promise<string> {
-  const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name));
+  for (const dispose of kitDisposers.splice(0)) { try { dispose(); } catch { /* what it brought is left */ } }
+  const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name), undefined, coreOf);
   for (const problem of kits.problems) console.error(`[teneral] the kit ${problem.name} is not loaded: ${problem.why}`);
   allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => kit.tools));
   const bins = kits.loaded.flatMap((kit) => kit.bins).join(':');
@@ -252,6 +266,15 @@ async function readKits(): Promise<string> {
   ].join(' ');
 }
 await readKits();
+// A service the owner set up when it was part of the body is a kit now, and an agent that speaks with its owner there
+// must not fall silent over an update: the kit of a service that is configured is taken here, with nobody asking.
+// This is the one place a kit comes without the agent's own decision. A kit that cannot be taken now is tried at the next start.
+const ADOPTED: Record<string, string> = { rayboard: 'TENERAL_RAYBOARD_URL' };
+for (const [kit, setting] of Object.entries(ADOPTED)) {
+  if (!process.env[setting] || readInstalled(kitsDir)[kit] !== undefined || process.env.TENERAL_KITS_ADOPT === '0') continue;
+  try { say(`[kits] ${kit} is configured (${setting}) and its kit is not here; taking it. ${await coreTools.find((tool) => tool.spec.name === 'kit')!.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as unknown as ToolContext)}`); }
+  catch (err) { say(`[kits] ${kit} is configured (${setting}) and its kit could not be taken: ${err instanceof Error ? err.message : String(err)}. It is tried again at the next start; until then you do not hear from it.`); }
+}
 const ctx: ToolContext = { isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
 toolsOf = ctx;
 ctx.skills = openSkills(ctx);
@@ -548,16 +571,6 @@ const sensors: Sensor[] = [
   // The owner's lines from `./one talk`, which may come and go while this process lives.
   owner(ownerDir, undefined, interrupt, ownerWord, ownerPairing),
   inbox(inboxDir, ctx.id, 2000, ctx.peers),
-  ...(process.env.TENERAL_RAYBOARD_URL ? [rayboard({
-    url: process.env.TENERAL_RAYBOARD_URL,
-    // No implicit binding: the owner chooses which API-verified account can speak for them.
-    ownerId: rayboardOwnerId(process.env.TENERAL_RAYBOARD_OWNER_ID), owners: ownersOn('rayboard'),
-    // Talk on the board is chat like any other: the same attention, the same hands, the same record of who is there.
-    chat: true, ambient: process.env.TENERAL_RAYBOARD_AMBIENT !== '0', who: (speakers) => whoSpeaks('rayboard', speakers), mode: (channel) => listening('rayboard', channel), heard: heardOn('rayboard'), peer: peerOn('rayboard'),
-    token: () => rayboardToken(process.env.TENERAL_RAYBOARD_TOKEN_FILE),
-    ca: process.env.TENERAL_RAYBOARD_CA_FILE ? rayboardCa(process.env.TENERAL_RAYBOARD_CA_FILE) : undefined,
-    events: read(RAYBOARD_READS),
-  })] : []),
   // Opt-in: the smoke gate has no workspace watcher. Paths/hashes only; an edit is never owner's word.
   ...(process.env.TENERAL_WORKSPACE_WATCH === '1' ? [workspaceSensor({
     root: workspace,

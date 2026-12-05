@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, normalize, sep } from 'node:path';
+import { noCore, type KitCore } from './kit-core';
 import type { Sensor } from './sensors';
 import type { Tool } from './tools';
 
@@ -44,7 +45,9 @@ import type { Tool } from './tools';
 // that follows a death finds it.
 
 /** The points a kit is given, as a number. Raised when one of them changes in a way a kit can see. */
-export const KIT_API = 1;
+export const KIT_API: number = 2;
+/** The oldest promise a kit may have been written for and still be loaded: what was promised then is promised now. */
+export const KIT_API_MIN: number = 1;
 /** The longest a kit may speak in the prompt: it is said in every request. */
 export const KIT_PROMPT_CAP = 2000;
 
@@ -58,6 +61,8 @@ export interface KitEnv {
   journal: string;
   /** Where each archive the kit's `fetch` names lies unpacked, by its name there. */
   fetched: Record<string, string>;
+  /** What the kit may ask of the agent: the whole of it (body/kit-core.ts). */
+  core: KitCore;
 }
 
 export interface Kit {
@@ -183,7 +188,10 @@ function shaped(made: unknown, taken: Set<string>): Kit | string {
  * Loads the kits installed in `dir`, by name. `taken` are the names of the body's own tools. A kit
  * that cannot be loaded is among the problems and nothing of it is used; this never throws.
  */
-export async function loadKits(dir: string, env: Omit<KitEnv, 'dir' | 'fetched'>, taken: Iterable<string> = [], load: (file: string) => Promise<unknown> = (file) => import(file)): Promise<Kits> {
+export async function loadKits(
+  dir: string, env: Omit<KitEnv, 'dir' | 'fetched' | 'core'>, taken: Iterable<string> = [], load: (file: string) => Promise<unknown> = (file) => import(file),
+  coreOf: (kit: string, manifest: Record<string, unknown>) => KitCore = () => noCore(KIT_API),
+): Promise<Kits> {
   const out: Kits = { loaded: [], problems: [] };
   let names: string[];
   try { names = readdirSync(dir).filter((name) => !name.startsWith('.') && statSync(join(dir, name)).isDirectory()).sort(); } catch { return out; }
@@ -220,7 +228,7 @@ export async function loadKits(dir: string, env: Omit<KitEnv, 'dir' | 'fetched'>
     const said = manifest.prompt;
     if (!NAME.test(name) || manifest.name !== name) { refuse('its kit.json names another kit than its directory, or the name is not lowercase letters, digits and hyphens'); continue; }
     if (typeof version !== 'string' || !VERSION.test(version)) { refuse('its version is not three numbers'); continue; }
-    if (api !== KIT_API) { refuse(`it was written for kit api ${String(api)}, and this body gives ${KIT_API}: a version of it for this one is needed`); continue; }
+    if (typeof api !== 'number' || !Number.isInteger(api) || api < KIT_API_MIN || api > KIT_API) { refuse(`it was written for kit api ${String(api)}, and this body gives ${KIT_API_MIN === KIT_API ? KIT_API : `${KIT_API_MIN} to ${KIT_API}`}: ${typeof api === 'number' && api > KIT_API ? 'take the species\' newer body, or an older version of the kit' : 'a version of it for this body is needed'}`); continue; }
     const was = broken[name];
     if (was !== undefined && was.version === version) { refuse(`${was.why}; it is not tried again at version ${version}`); continue; }
     if (was !== undefined) { delete broken[name]; keep(); }
@@ -257,7 +265,7 @@ export async function loadKits(dir: string, env: Omit<KitEnv, 'dir' | 'fetched'>
         writeFileSync(join(dir, LOADING), `${name} ${version}\n`);
         const module = await load(`${file}?${record.sha256.slice(0, 16)}`) as { default?: unknown };
         const given = module?.default;
-        const made: unknown = typeof given === 'function' ? await (given as (env: KitEnv) => unknown)({ dir: kitDir, ...env, fetched }) : given;
+        const made: unknown = typeof given === 'function' ? await (given as (env: KitEnv) => unknown)({ dir: kitDir, ...env, fetched, core: coreOf(name, manifest) }) : given;
         const kept = shaped(made, names_taken);
         if (typeof kept === 'string') { refuse(kept); continue; }
         kit = kept;

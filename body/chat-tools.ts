@@ -137,6 +137,8 @@ function replied(service: string): void { showing.get(service)?.(); }
 
 const services = new Map<string, ChatService>();
 export function register(service: ChatService): void { services.set(service.name, service); }
+/** A service is gone: the kit that brought it was dropped, or is being read anew. */
+export function unregister(name: string): void { services.delete(name); }
 const named = (name: unknown): ChatService => {
   const found = typeof name === 'string' ? services.get(name.trim().toLowerCase()) : undefined;
   if (found === undefined) throw new Error(`no chat service of that name. Known: ${[...services.keys()].join(', ') || 'none'}`);

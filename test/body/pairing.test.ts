@@ -6,7 +6,6 @@ import type { JournalEvent } from '../../brain/journal';
 import { PAIRED_SOURCE, ownerAccounts } from '../../brain/owners';
 import { chat, type ChatMessage, type ChatWords } from '../../body/chat';
 import { Owners, bare, readPairing } from '../../body/pairing';
-import { rayboardChat } from '../../body/rayboard';
 import type { Stimulus } from '../../body/sensors';
 
 const dm = (text: string, id = '42', more: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -53,7 +52,9 @@ test('a service that hands a message over with who said it where is still read f
   const { owners } = setup();
   owners.offer({ service: 'rayboard', code: 'Y9KXMCQ5', until: 60_000 });
   const n = { seq: 7, ts: '2026-11-21T17:40:00.000Z', type: 'dm', subject: 'd_1', sender: 'u_k2wxzyex', text: 'anton in @morrow: Y9KX-MCQ5' };
-  expect(owners.claim('rayboard', rayboardChat(n))).toBe(true);
+  // As a service's kit hands it over: the words as the service gave them, and what was said apart from who and where.
+  const m: ChatMessage = { id: n.seq, place: n.subject, kind: 'direct', sender: { id: n.sender, name: 'anton' }, where: 'a direct message', own: false, bot: false, owner: false, mentioned: false, text: n.text, body: 'Y9KX-MCQ5', line: JSON.stringify(n) };
+  expect(owners.claim('rayboard', m)).toBe(true);
   expect(owners.is('rayboard', 'u_k2wxzyex')).toBe(true);
 });
 

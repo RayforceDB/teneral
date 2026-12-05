@@ -145,7 +145,11 @@ Kits are published in one place, [RayforceDB/teneral-kits](https://github.com/Ra
 
 A kit that was taken lies beside the generations, in `.teneral/kits/<name>/`, so taking one is no mutation and runs no gate, and it is the agent's from its next request. It is a directory with `kit.json`: `name`, `version`, `api`, and optionally `entry`, a module; `bin`, a directory of programs for the PATH; `prompt`, a file of a few lines; and `fetch`, archives too large for a repository, each downloaded when the kit is taken and kept only with its pinned hash. An archive is given once when it serves every machine, or once for each it was built for, `x64` and `arm64`; a kit with nothing for the agent's machine is marked so in the list and is not taken. What was taken is written down with the hash of its files, and the body loads only that (`body/kits.ts`): a kit written for another `api`, one whose module fails, one whose files changed since, and one that took the body down while loading are left out, the agent is told which and why, and the body goes on.
 
-Everything the seed carries is still in its body and its image; moving it out, a kit at a time, is the work that follows.
+**What a kit may ask of the agent** is one object it is handed, `env.core` (`body/kit-core.ts`), and nothing else: a kit lies outside the body and imports nothing of it. Through it a kit reads the owner's settings its manifest names, and brings a chat service under its own name. A service has two halves. How its messages are fetched and sent is the kit's. Whose word is the owner's, when talk is worth waking for and what is known of who spoke are the agent's own and stay in the body: a kit says which account wrote a message, never that the owner did. Even the owner's setting that names their account there is read by the body: the kit's manifest only says which setting it is (`owner`). The manifest's `api` names the promise a kit was written for; a body loads a kit written for any promise it still keeps.
+
+**A service that was set up before it was a kit** is not lost over an update: when its settings are there and its kit is not, the body takes the kit at its start, with nobody asking. This is the one place a kit comes without the agent's decision; `TENERAL_KITS_ADOPT=0` turns it off. Rayboard is the first such service.
+
+Zulip, Telegram and mail are still in the body; moving them out, a kit at a time, is the work that follows.
 
 ## Packages
 

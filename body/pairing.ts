@@ -63,6 +63,7 @@ export interface OwnersOptions {
 
 /** The owner's accounts, and the pairings that wait for their code. */
 export class Owners {
+  private readonly also = new Map<string, readonly string[]>();
   private readonly paired: Map<string, Set<string>>;
   private readonly waiting = new Map<string, Waiting>();
   private readonly pending: string | undefined;
@@ -109,7 +110,13 @@ export class Owners {
     this.write();
   }
 
-  private settled(service: string): readonly string[] { return this.o.settled?.[service] ?? []; }
+  private settled(service: string): readonly string[] { return [...(this.o.settled?.[service] ?? []), ...(this.also.get(service) ?? [])]; }
+
+  /** Accounts the owner named in the settings of a service that came after this was made: a kit's (body/kit-core.ts). They replace what the same service named before. */
+  settle(service: string, ids: readonly string[]): void {
+    this.also.set(service, [...ids]);
+    this.write();
+  }
 
   /** Whether this account of this service is the owner's. */
   is(service: string, id: string): boolean {
