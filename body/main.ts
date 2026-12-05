@@ -3,15 +3,15 @@ import { providerFor } from '../brain/providers';
 import { dailyOwnCap } from "../brain/budget";
 import { watchJournal } from "./acceptance";
 import { REFUSED_KIND, SENT_KIND, configuredBudget, shares } from './adaptive-budget';
-import { github, githubRepository, watchedRepositories, githubNotificationPoller, GITHUB_CURSOR_KIND, GITHUB_NOTIFICATION_CURSOR_KIND, type GithubCursor, type GithubNotificationCursor, GITHUB_READS, GITHUB_NOTIFICATION_READS } from './github';
+import { github, sameGithubRepository, githubNotificationPoller, GITHUB_CURSOR_KIND, GITHUB_NOTIFICATION_CURSOR_KIND, type GithubCursor, type GithubNotificationCursor, GITHUB_READS, GITHUB_NOTIFICATION_READS } from './github';
 import { rayboard, rayboardCa, rayboardOwnerId, rayboardToken, RAYBOARD_READS } from './rayboard';
 import { workspace as workspaceSensor, WORKSPACE_CURSOR_KIND, type WorkspaceCursor, WORKSPACE_READS } from './workspace';
 import { hasToken } from '../species/github';
 import { speciesRef } from '../species/species';
-import { githubRemote, gitRemote } from '../species/github';
+import { gitRemote } from '../species/github';
 import { install as speciesInstall, retireStale, retiredText } from '../species/offer';
 import { repoRoot } from '../immune/gates';
-import { git } from '../immune/gates';
+import { githubWatches } from './github-watches';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, tiersFrom } from './subagents';
 import { claudeDriver } from './driver-claude';
 import { codexDriver } from './driver-codex';
@@ -188,18 +188,6 @@ const owners = new Owners({
     ...(rayboardOwnerId(process.env.TENERAL_RAYBOARD_OWNER_ID) === undefined ? {} : { rayboard: [rayboardOwnerId(process.env.TENERAL_RAYBOARD_OWNER_ID)!] }),
   },
 });
-// Only commits observed on the owner's explicitly resolved species ref become update proposals.
-// Other watched repositories remain ordinary untrusted activity. Nothing GitHub says lets a mutation through: the stem holds it to the species with git.
-let upstream: { repository: string; branch: string } | undefined;
-try {
-  const species = speciesRef(workspace, process.env.TENERAL_UPSTREAM);
-  if (!('problem' in species) && species.remote) {
-    const repository = process.env.TENERAL_SPECIES_REPO ?? githubRemote(git(workspace, 'remote', 'get-url', species.remote.name))?.slug;
-    if (repository) upstream = { repository: githubRepository(repository), branch: species.remote.branch };
-  }
-} catch { /* A missing local ref still leaves ordinary public repository sensing available. */ }
-// Public read-only repository activity. Set and empty, the setting turns it off; no GitHub credential is read or sent.
-const githubRepositories = watchedRepositories(process.env);
 // Who said what where, in the same database when it is at hand: made from the journal's notes at every start.
 const community = openCommunity(past.ray ?? null, noted(...communityReads()));
 const id = env('TENERAL_ID');
@@ -535,14 +523,14 @@ const sensors: Sensor[] = [
     events: read(WORKSPACE_READS),
     checkpoint: (cursor: WorkspaceCursor) => appendEvent(journal, gen, { type: 'note', kind: WORKSPACE_CURSOR_KIND, data: cursor }),
   })] : []),
-  ...githubRepositories.map(repository => github({
-    repository, upstream,
+  ...githubWatches(workspace, process.env).map(watch => github({
+    ...watch,
     events: read(GITHUB_READS),
     checkpoint: (cursor: GithubCursor) => {
       // A stimulus emitted in this poll is already on disk. If journaling it failed, the sensor
       // holds this checkpoint back. One note replaces all feed cursors for a repository atomically;
       // a crash before it repeats stimuli, whose ids suppress duplicates after restart.
-      const pending = past.notes([GITHUB_CURSOR_KIND]).findLast(e => e.type === 'note' && typeof e.data === 'object' && e.data !== null && !Array.isArray(e.data) && 'repository' in e.data && e.data.repository === repository);
+      const pending = past.notes([GITHUB_CURSOR_KIND]).findLast(e => e.type === 'note' && typeof e.data === 'object' && e.data !== null && !Array.isArray(e.data) && 'repository' in e.data && sameGithubRepository(e.data.repository, watch.repository));
       if (pending?.type === 'note' && JSON.stringify(pending.data) === JSON.stringify(cursor)) return;
       appendEvent(journal, gen, { type: 'note', kind: GITHUB_CURSOR_KIND, data: cursor });
     },

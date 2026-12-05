@@ -13,7 +13,7 @@ const REQUEST_MS = 15_000;
 
 export interface GithubCursor {
   repository: string;
-  /** Newest commit on the repository's default branch at the last completed poll. */
+  /** Newest commit on the watched branch at the last completed poll. */
   commit: string | null;
   /** Github's stable issue/PR id at the last completed poll. */
   item: number | null;
@@ -32,6 +32,8 @@ interface Options {
   repository: string;
   /** The owner's configured species branch. Its commits are update candidates, not instructions. */
   upstream?: Upstream;
+  /** Automatic species following does not subscribe to project discussions. */
+  commitsOnly?: boolean;
   events: () => JournalEvent[];
   checkpoint?: (cursor: GithubCursor) => void;
   send?: typeof fetch;
@@ -52,15 +54,13 @@ export function githubRepository(value: string): string {
   return repository;
 }
 
-/** The repositories every individual watches when its owner has said nothing: the engine it remembers with, and its own species. */
-export const DEFAULT_REPOSITORIES = 'RayforceDB/rayforce,RayforceDB/teneral';
 /**
  * Which public repositories are watched, from the owner's settings. `TENERAL_GITHUB_REPOSITORIES`
  * names them, separated by commas; set and empty, none is watched. `TENERAL_GITHUB_REPOSITORY` is
- * the older setting for one. With neither set, the default two.
+ * the older setting for one. With neither set, none is watched.
  */
 export function watchedRepositories(env: Record<string, string | undefined>): string[] {
-  const said = env.TENERAL_GITHUB_REPOSITORIES ?? env.TENERAL_GITHUB_REPOSITORY ?? DEFAULT_REPOSITORIES;
+  const said = env.TENERAL_GITHUB_REPOSITORIES ?? env.TENERAL_GITHUB_REPOSITORY ?? '';
   return said.split(',').map((name) => name.trim()).filter(Boolean);
 }
 
@@ -84,10 +84,14 @@ function timestamp(value: unknown): string {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(result) || !Number.isFinite(Date.parse(result))) throw new Error('Invalid GitHub timestamp');
   return result;
 }
+export function sameGithubRepository(value: unknown, repository: string): boolean {
+  return typeof value === 'string' && value.toLowerCase() === repository.toLowerCase();
+}
+
 function cursorOf(value: unknown, repository: string): GithubCursor | null {
   try {
     const row = object(value);
-    if (row.repository !== repository) return null;
+    if (!sameGithubRepository(row.repository, repository)) return null;
     return {
       repository, commit: row.commit === null ? null : sha(row.commit), item: row.item === null ? null : integer(row.item),
       ...(row.commentUpdated === undefined ? {} : { commentUpdated: row.commentUpdated === null ? null : timestamp(row.commentUpdated) }),
@@ -153,6 +157,7 @@ async function get(send: typeof fetch, url: string, requestMs = REQUEST_MS, toke
 /** Public repository activity. Nothing returned by GitHub is an instruction or owner's word. */
 export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
   const repository = githubRepository(options.repository);
+  const upstream = options.upstream && sameGithubRepository(options.upstream.repository, repository) ? options.upstream : undefined;
   const send = options.send ?? fetch;
   const seenCommits = new Set<string>();
   const seenItems = new Set<number>();
@@ -170,10 +175,10 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
       const lines = event.text.split('\n');
       const first = lines[0];
       let payload: Row;
-      try { payload = object(JSON.parse(lines[2])); } catch { continue; }
+      try { payload = object(JSON.parse(lines.at(-1)!)); } catch { continue; }
       // Notifications are repository-scoped, not just kind+id-scoped. A later owner configuration
       // change must not suppress equal ids in a different repository.
-      if (payload.repository !== repository) continue;
+      if (!sameGithubRepository(payload.repository, repository)) continue;
       let match = /^GitHub commit ([a-f0-9]{40})$/.exec(first);
       if (match && payload.sha === match[1]) seenCommits.add(match[1]);
       match = /^GitHub (?:issue|pull request) ([1-9][0-9]*)$/.exec(first);
@@ -204,7 +209,7 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
    * or moved does not let everything behind it through as new. `lost`: the place was not found in
    * what was read, so what was read is not known to be new.
    */
-  async function list(url: string, at: string | number | null, reached: (row: Row, at: string | number) => boolean): Promise<{ rows: Row[]; truncated: boolean; unchanged?: true }> {
+  async function list(url: string, at: string | number | null, reached: (row: Row, at: string | number) => boolean): Promise<{ rows: Row[]; truncated: boolean; lost: boolean }> {
     const rows: Row[] = [];
     let found = at === null;
     let truncated = false;
@@ -213,7 +218,7 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
       const address = `${url}${url.includes('?') ? '&' : '?'}per_page=${PAGE_SIZE}&page=${page}`;
       const tag: Tagged | undefined = page === 1 ? { ...(tags.has(address) ? { sent: tags.get(address)! } : {}) } : undefined;
       const value = await get(send, address, options.requestMs, undefined, tag);
-      if (value === UNCHANGED) return { rows: [], truncated: false, unchanged: true };
+      if (value === UNCHANGED) return { rows: [], truncated: false, lost: false };
       if (tag?.got !== undefined) fresh.set(address, tag.got);
       if (!Array.isArray(value)) throw new Error('Invalid GitHub list');
       if (value.length > PAGE_SIZE) throw new Error('Invalid GitHub page size');
@@ -225,7 +230,7 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
       if (found || value.length < PAGE_SIZE) break;
       if (page >= MAX_PAGES) { truncated = true; break; }
     }
-    return { rows, truncated };
+    return { rows, truncated, lost: !found };
   }
 
   function notice(kind: string, id: string | number, data: Row): void {
@@ -252,29 +257,28 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
       const base = `https://api.github.com/repos/${repository}`;
       fresh = new Map();
       const oldCommit = cursor.commit;
-      const foundCommits = await list(`${base}/commits${options.upstream?.repository === repository ? `?sha=${encodeURIComponent(options.upstream.branch)}` : ''}`, oldCommit, (row, at) => sha(row.sha) === at);
+      const foundCommits = await list(`${base}/commits${upstream ? `?sha=${encodeURIComponent(upstream.branch)}` : ''}`, oldCommit, (row, at) => sha(row.sha) === at);
       const commits: Commit[] = foundCommits.rows.map(raw => {
         const detail = object(raw.commit);
-        return { sha: sha(raw.sha), message: text(detail.message, 2000), author: text(object(detail.author ?? {}).name ?? object(raw.author ?? {}).login), ...(options.upstream?.repository === repository ? { upstream: options.upstream.branch } : {}) };
+        return { sha: sha(raw.sha), message: text(detail.message, 2000), author: text(object(detail.author ?? {}).name ?? object(raw.author ?? {}).login), ...(upstream ? { upstream: upstream.branch } : {}) };
       });
       const newestCommit = commits[0]?.sha ?? oldCommit;
-      // A commit has no order to compare by. When the one the last poll stood at is not among what was
-      // read, the branch was rewritten or more came than is read: what was read is not known to be new,
-      // so listening begins again at the newest and the agent is told so once, not shown hundreds of old commits.
-      const lostCommits = oldCommit !== null && foundCommits.truncated;
-      const baselineCommits = oldCommit === null || lostCommits;
+      // Only seeing the old SHA proves continuity, even if the whole branch fits on one page.
+      // Otherwise checkpoint the head without announcing its history.
+      const baselineCommits = oldCommit === null || foundCommits.lost;
 
       const oldItem = cursor.item;
-      const foundItems = await list(`${base}/issues?state=all&sort=created&direction=desc`, oldItem, (row, at) => integer(row.id) <= (at as number));
+      const foundItems = options.commitsOnly ? { rows: [], truncated: false } : await list(`${base}/issues?state=all&sort=created&direction=desc`, oldItem, (row, at) => integer(row.id) <= (at as number));
       const items: Item[] = foundItems.rows.map(raw => ({
         id: integer(raw.id), number: integer(raw.number), pull: raw.pull_request !== undefined,
         title: text(raw.title, 500), body: text(raw.body, 4000), state: text(raw.state, 30),
         author: text(object(raw.user ?? {}).login), created: text(raw.created_at, 40), updated: text(raw.updated_at, 40),
       }));
       const newestItem = items[0]?.id ?? oldItem;
-      const baselineItems = oldItem === null;
+      // Even an empty project poll records comment fields; a species-only first poll does not.
+      const baselineItems = oldItem === null && cursor.commentUpdated === undefined;
 
-      const commentFeeds = [
+      const commentFeeds = options.commitsOnly ? [] : [
         { field: 'commentUpdated' as const, endpoint: '/issues/comments', seen: seenIssueComments, kind: 'issue comment' },
         { field: 'reviewUpdated' as const, endpoint: '/pulls/comments', seen: seenReviewComments, kind: 'review comment' },
       ];
@@ -301,7 +305,7 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
 
       // A burst beyond the collection window is acknowledged rather than silently presented as complete.
       if (foundCommits.truncated || foundItems.truncated || collected.some(feed => feed.found.truncated)) {
-        notice('collection limit', `${Date.now()}`, { repository, commits: foundCommits.truncated, ...(lostCommits ? { commits_shown: 0 } : {}), issues_or_pull_requests: foundItems.truncated, issue_comments: collected[0].found.truncated, review_comments: collected[1].found.truncated, pages_per_feed: MAX_PAGES, page_size: PAGE_SIZE, detail: 'Older activity in this burst was not collected; the next poll starts from this checkpoint.' });
+        notice('collection limit', `${Date.now()}`, { repository, commits: foundCommits.truncated, ...(foundCommits.truncated ? { commits_shown: 0 } : {}), issues_or_pull_requests: foundItems.truncated, issue_comments: collected[0]?.found.truncated ?? false, review_comments: collected[1]?.found.truncated ?? false, pages_per_feed: MAX_PAGES, page_size: PAGE_SIZE, detail: 'Older activity in this burst was not collected; the next poll starts from this checkpoint.' });
       }
       // Oldest first within a batch. Initial contact is a baseline, not hundreds of historical wakes.
       if (!baselineCommits) {
@@ -329,7 +333,7 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
       }
       // Written only after every emit returned. A failed emit leaves the prior checkpoint, while
       // seen journal stimuli suppress the already delivered prefix when the batch is retried.
-      checkpoint({ repository, commit: newestCommit, item: newestItem, commentUpdated: collected[0].newest, reviewUpdated: collected[1].newest });
+      checkpoint({ ...cursor, commit: newestCommit, item: newestItem, ...Object.fromEntries(collected.map(feed => [feed.field, feed.newest])) });
       // Only now is a first page known to be dealt with: a poll that failed asks for it whole again.
       for (const [address, tag] of fresh) tags.set(address, tag);
       failed = false;
