@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, normalize, sep } from 'node:path';
 import type { Sensor } from './sensors';
@@ -21,6 +22,11 @@ import type { Tool } from './tools';
 // the body starts: a kit that is one program needs no code at all. `entry` is a module whose
 // default export is a `Kit`, or a function of `KitEnv` that gives one: tools, sensors, and a few
 // lines for the prompt that say what it brings.
+//
+// A kit is taken with the `kit` tool (body/kit-tools.ts), from the species' kit repository, or from
+// another place when the agent's owner asks for it. What was taken is written down in
+// `.installed.json` with the hash of its files, and only that is loaded: a directory that came
+// there another way, or whose files changed since, is left out and said.
 //
 // What the gates did for the body is done here by three fences. A kit says which `api` it was
 // written for, and one written for another is not loaded: the points below are a promise the body
@@ -70,6 +76,35 @@ export interface Kits {
 
 interface Broken { version: string; why: string }
 
+/** Where a kit came from, and what it was when it was taken. */
+export interface Installed { version: string; source: string; commit: string; sha256: string }
+export const INSTALLED = '.installed.json';
+
+export function readInstalled(dir: string): Record<string, Installed> {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(join(dir, INSTALLED), 'utf8'));
+    return raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, Installed> : {};
+  } catch { return {}; }
+}
+
+export function writeInstalled(dir: string, installed: Record<string, Installed>): void {
+  writeFileSync(join(dir, INSTALLED), `${JSON.stringify(installed, null, 2)}\n`);
+}
+
+/** One hash for all a kit's directory holds: every file's path and bytes, in the order of the paths. */
+export function kitHash(dir: string): string {
+  const hash = createHash('sha256');
+  const walk = (rel: string): void => {
+    for (const name of readdirSync(join(dir, rel)).sort()) {
+      const path = rel === '' ? name : `${rel}/${name}`;
+      if (statSync(join(dir, path)).isDirectory()) { walk(path); continue; }
+      hash.update(`${path}\0`).update(readFileSync(join(dir, path))).update('\0');
+    }
+  };
+  walk('');
+  return hash.digest('hex');
+}
+
 const LOADING = '.loading';
 const BROKEN = '.broken.json';
 
@@ -113,6 +148,7 @@ export async function loadKits(dir: string, env: Omit<KitEnv, 'dir'>, taken: Ite
   try { names = readdirSync(dir).filter((name) => !name.startsWith('.') && statSync(join(dir, name)).isDirectory()).sort(); } catch { return out; }
   const names_taken = new Set(taken);
   const broken = readBroken(dir);
+  const installed = readInstalled(dir);
   const keep = (): void => { try { writeFileSync(join(dir, BROKEN), `${JSON.stringify(broken, null, 2)}\n`); } catch { /* a directory that cannot be written is still read */ } };
 
   // The last start died with a kit half read: that kit is what it died of, as far as anyone can tell.
@@ -128,6 +164,11 @@ export async function loadKits(dir: string, env: Omit<KitEnv, 'dir'>, taken: Ite
   for (const name of names) {
     const kitDir = join(dir, name);
     const refuse = (why: string): void => { out.problems.push({ name, why }); };
+    const record = installed[name];
+    if (record === undefined) { refuse('it was not taken with the `kit` tool, so nothing says where it came from'); continue; }
+    let sum = '';
+    try { sum = kitHash(kitDir); } catch { /* unreadable: no match */ }
+    if (sum !== record.sha256) { refuse('its files are not what was taken; take it again'); continue; }
     let manifest: Record<string, unknown>;
     try {
       const raw: unknown = JSON.parse(readFileSync(join(kitDir, 'kit.json'), 'utf8'));
@@ -153,7 +194,7 @@ export async function loadKits(dir: string, env: Omit<KitEnv, 'dir'>, taken: Ite
       if (file === null || !existsSync(file)) { refuse('its `entry` is not a file inside it'); continue; }
       try {
         writeFileSync(join(dir, LOADING), `${name} ${version}\n`);
-        const module = await load(file) as { default?: unknown };
+        const module = await load(`${file}?${record.sha256.slice(0, 16)}`) as { default?: unknown };
         const given = module?.default;
         const made: unknown = typeof given === 'function' ? await (given as (env: KitEnv) => unknown)({ dir: kitDir, ...env }) : given;
         const kept = shaped(made, names_taken);

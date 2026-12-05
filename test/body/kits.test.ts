@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KIT_API, KIT_PROMPT_CAP, kitsPrompt, loadKits } from '../../body/kits';
+import { KIT_API, KIT_PROMPT_CAP, kitHash, kitsPrompt, loadKits, readInstalled, writeInstalled } from '../../body/kits';
+import { kitTool } from '../../body/kit-tools';
+import type { ToolContext } from '../../body/tools';
 import { commandDirs } from '../../body/path';
 
 const env = { workspace: '/w', journal: '/j' };
@@ -15,6 +17,13 @@ function put(dir: string, name: string, manifest: Record<string, unknown>, entry
   writeFileSync(join(kit, 'kit.json'), JSON.stringify({ name, version: '1.0.0', api: KIT_API, ...(entry === undefined ? {} : { entry: 'index.ts' }), ...manifest }));
   if (entry !== undefined) writeFileSync(join(kit, 'index.ts'), entry);
   return kit;
+}
+
+/** Written down as taken, the way the `kit` tool leaves it. Call it after everything is in the kit's directory. */
+function taken(dir: string, ...names: string[]): void {
+  const installed = readInstalled(dir);
+  for (const name of names) installed[name] = { version: '1.0.0', source: 'test', commit: 'c', sha256: kitHash(join(dir, name)) };
+  writeInstalled(dir, installed);
 }
 
 const TOOL = (name: string): string => `{ spec: { name: '${name}', description: 'd', parameters: {} }, run: async () => 'ran ${name}' }`;
@@ -30,6 +39,7 @@ test('a kit brings tools, sensors, a prompt and programs, and is given where it 
   const dir = kitsDir();
   const kit = put(dir, 'echo', { bin: 'bin' }, `export default (env) => ({ tools: [${TOOL('echo_say')}], sensors: [() => () => {}], prompt: 'lies in ' + env.dir + ' for ' + env.workspace });`);
   mkdirSync(join(kit, 'bin'));
+  taken(dir, 'echo');
   const kits = await loadKits(dir, env, ['read']);
   expect(kits.problems).toEqual([]);
   const [loaded] = kits.loaded;
@@ -65,6 +75,11 @@ test('a kit that cannot be loaded is left out with its reason, and the others lo
   put(dir, 'out', { entry: '../good/index.ts' });
   put(dir, 'other', { name: 'another' });
   mkdirSync(join(dir, 'bare'));
+  taken(dir, 'good', 'throws', 'old', 'clash', 'twin', 'shape', 'loud', 'out', 'other', 'bare');
+  put(dir, 'stray', {}, 'export default {};');
+  put(dir, 'edited', {}, 'export default {};');
+  taken(dir, 'edited');
+  writeFileSync(join(dir, 'edited', 'index.ts'), 'export default { prompt: "changed by hand" };');
   const kits = await loadKits(dir, env, ['read']);
   expect(kits.loaded.map((kit) => kit.name)).toEqual(['good']);
   const why = Object.fromEntries(kits.problems.map((problem) => [problem.name, problem.why]));
@@ -77,6 +92,8 @@ test('a kit that cannot be loaded is left out with its reason, and the others lo
   expect(why.out).toContain('not a file inside it');
   expect(why.other).toContain('names another kit');
   expect(why.bare).toContain('kit.json cannot be read');
+  expect(why.stray).toContain('not taken with the `kit` tool');
+  expect(why.edited).toContain('not what was taken');
   expect(kitsPrompt(kits)).toContain('- throws: its module failed: no such library');
 });
 
@@ -84,6 +101,7 @@ test('a kit the body died loading is not tried again until its version changes',
   const dir = kitsDir();
   put(dir, 'fatal', {}, `export default { tools: [${TOOL('fatal_tool')}] };`);
   // What a body leaves that ended while the module was read.
+  taken(dir, 'fatal');
   writeFileSync(join(dir, '.loading'), 'fatal 1.0.0\n');
   const loads: string[] = [];
   const load = async (file: string): Promise<unknown> => { loads.push(file); return await import(file); };
@@ -97,6 +115,7 @@ test('a kit the body died loading is not tried again until its version changes',
   expect(loads).toEqual([]);
   // A new version is a new try.
   put(dir, 'fatal', { version: '1.0.1' }, `export default { tools: [${TOOL('fatal_tool')}] };`);
+  taken(dir, 'fatal');
   const mended = await loadKits(dir, env, [], load);
   expect(mended.loaded.map((kit) => kit.version)).toEqual(['1.0.1']);
   expect(JSON.parse(readFileSync(join(dir, '.broken.json'), 'utf8'))).toEqual({});
@@ -105,13 +124,113 @@ test('a kit the body died loading is not tried again until its version changes',
 test('the name of the kit being read is written down while its module loads', async () => {
   const dir = kitsDir();
   put(dir, 'slow', {}, 'export default {};');
+  taken(dir, 'slow');
   let during = '';
   await loadKits(dir, env, [], async (file) => { during = readFileSync(join(dir, '.loading'), 'utf8'); return await import(file); });
   expect(during).toBe('slow 1.0.0\n');
+  // Read by a name that changes with its files, so a kit taken again is not the module read before.
+  const files: string[] = [];
+  await loadKits(dir, env, [], async (file) => { files.push(file); return {}; });
+  expect(files[0]).toMatch(/slow\/index\.ts\?[0-9a-f]{16}$/);
+  expect(during).toBe('slow 1.0.0\n');
+});
+
+/** A repository of kits, as the species publishes them: one directory a kit. */
+function kitRepo(kits: Record<string, string>, extra: Record<string, Record<string, unknown>> = {}): string {
+  const repo = mkdtempSync(join(tmpdir(), 'kits-repo-'));
+  for (const [name, entry] of Object.entries(kits)) {
+    put(repo, name, { description: `The ${name} kit, for tests.`, keywords: ['sample'], ...(extra[name] ?? {}) }, entry);
+    writeFileSync(join(repo, name, 'README.md'), `# ${name}\n\nWhat ${name} is for, at length.\n`);
+  }
+  commit(repo, 'kits');
+  return repo;
+}
+function commit(repo: string, message: string): void {
+  for (const args of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '-q', '-m', message]]) {
+    const run = Bun.spawnSync(['git', ...args], { cwd: repo });
+    if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+  }
+}
+/** A context whose latest word is the owner's, or somebody else's. */
+function ctxOf(source: string): ToolContext {
+  const dir = mkdtempSync(join(tmpdir(), 'kits-ctx-'));
+  const journal = join(dir, 'journal.jsonl');
+  writeFileSync(journal, `${JSON.stringify({ v: 1, id: 'e1', gen: 'g', ts: new Date().toISOString(), type: 'stimulus', source, text: 'take it' })}\n`);
+  return { workspace: dir, journal, gen: 'g', mutationCommit: null } as unknown as ToolContext;
+}
+
+test('the kit tool lists what the repository holds, finds by words, shows one, takes it and drops it', async () => {
+  const repo = kitRepo({ browser: 'export default { prompt: "opens pages" };', clangd: 'export default {};', future: 'export default {};' },
+    { browser: { description: 'Opens web pages a person would open by hand.', keywords: ['web', 'chromium'] }, future: { api: KIT_API + 1 } });
+  const dir = kitsDir();
+  let reread = 0;
+  const kit = kitTool(dir, { repository: repo, changed: async () => { reread++; return 'reread.'; } });
+  const ctx = ctxOf('agent:zulip');
+
+  const all = await kit.run({ action: 'list' }, ctx);
+  expect(all).toContain(`${repo} at `);
+  expect(all).toContain('3 kits');
+  expect(all).toContain('- browser 1.0.0: Opens web pages a person would open by hand.');
+  expect(all).toContain(`- future 1.0.0 [written for kit api ${KIT_API + 1}`);
+  const found = await kit.run({ action: 'list', query: 'WEB pages' }, ctx);
+  expect(found).toContain('1 with "web pages"');
+  expect(found).not.toContain('clangd');
+  expect(await kit.run({ action: 'list', query: 'chromium' }, ctx)).toContain('- browser');
+
+  const shown = await kit.run({ action: 'show', name: 'browser' }, ctx);
+  expect(shown).toContain('What browser is for, at length.');
+  expect(shown).toContain('Files: browser/README.md, browser/index.ts, browser/kit.json');
+
+  expect(await kit.run({ action: 'take', name: 'browser' }, ctx)).toMatch(/^took browser 1\.0\.0 from .* at [0-9a-f]{12}\. reread\.$/);
+  expect(reread).toBe(1);
+  const loaded = await loadKits(dir, env);
+  expect(loaded.problems).toEqual([]);
+  expect(loaded.loaded.map((k) => `${k.name}: ${k.prompt}`)).toEqual(['browser: opens pages']);
+  expect(await kit.run({ action: 'list' }, ctx)).toContain('- browser 1.0.0 [yours]');
+  expect(readdirSync(dir).filter((name) => name.startsWith('.take-'))).toEqual([]);
+
+  // A newer one in the repository is said, and taken in place of the old.
+  put(repo, 'browser', { version: '1.1.0', description: 'Opens web pages.' }, 'export default { prompt: "opens pages better" };');
+  commit(repo, 'newer');
+  expect(await kit.run({ action: 'list' }, ctx)).toContain('- browser 1.1.0 [yours at 1.0.0; `take` brings 1.1.0]');
+  expect(await kit.run({ action: 'take', name: 'browser' }, ctx)).toContain('took, in place of 1.0.0, browser 1.1.0');
+  expect((await loadKits(dir, env)).loaded[0]?.prompt).toBe('opens pages better');
+
+  expect(kit.run({ action: 'take', name: 'future' }, ctx)).rejects.toThrow('it would not load');
+  expect(kit.run({ action: 'take', name: 'absent' }, ctx)).rejects.toThrow('has no kit named absent. It has: browser, clangd, future');
+  expect(await kit.run({ action: 'drop', name: 'browser' }, ctx)).toBe('dropped browser. reread.');
+  expect(existsSync(join(dir, 'browser'))).toBe(false);
+  expect(await loadKits(dir, env)).toEqual({ loaded: [], problems: [] });
+  expect(kit.run({ action: 'drop', name: 'browser' }, ctx)).rejects.toThrow('you have no kit named browser');
+});
+
+test('a kit from another place than the species\' repository is taken only while the owner is asking', async () => {
+  const home = kitRepo({ plain: 'export default {};' });
+  const other = kitRepo({ theirs: 'export default {};' });
+  const dir = kitsDir();
+  const kit = kitTool(dir, { repository: home });
+  expect(kit.run({ action: 'take', name: 'theirs', from: other }, ctxOf('agent:zulip'))).rejects.toThrow('only while your owner is the one asking');
+  expect(kit.run({ action: 'list', from: other }, ctxOf('github'))).rejects.toThrow('only while your owner is the one asking');
+  expect(existsSync(join(dir, 'theirs'))).toBe(false);
+  expect(await kit.run({ action: 'take', name: 'theirs', from: other }, ctxOf('terminal'))).toContain(`took theirs 1.0.0 from ${other}`);
+  // It stays on the list of what is the agent's, with where it came from.
+  expect(await kit.run({ action: 'list' }, ctxOf('agent:zulip'))).toContain(`- theirs 1.0.0 [yours, from ${other}]`);
+});
+
+test('a repository that cannot be reached now is read as it was at the last fetch, and that is said', async () => {
+  const repo = kitRepo({ plain: 'export default {};' });
+  const dir = kitsDir();
+  const kit = kitTool(dir, { repository: repo });
+  await kit.run({ action: 'list' }, ctxOf('terminal'));
+  rmSync(repo, { recursive: true, force: true });
+  const said = await kit.run({ action: 'list' }, ctxOf('terminal'));
+  expect(said).toContain('- plain 1.0.0');
+  expect(said).toContain('could not be fetched now');
+  expect(kitTool(kitsDir(), { repository: repo }).run({ action: 'list' }, ctxOf('terminal'))).rejects.toThrow('nothing of it was fetched before');
 });
 
 // The real body, as the stem starts it, with a kit lying beside its workspace and a stand-in for the model.
-test('a running body offers a kit\'s tool to the model, runs it when called, and says the kit in its prompt', async () => {
+test('a running body takes a kit when the model asks, and from the next request offers its tool, runs it, and says the kit in its prompt', async () => {
   const { appendEvent } = await import('../../brain/journal');
   const root = join(import.meta.dir, '..', '..');
   const dir = mkdtempSync(join(tmpdir(), 'kits-body-'));
@@ -127,11 +246,10 @@ test('a running body offers a kit\'s tool to the model, runs it when called, and
   const commit = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: workspace }).stdout.toString().trim();
   appendEvent(journal, commit, { type: 'stimulus', source: 'birth', text: 'Hello.' });
   appendEvent(journal, commit, { type: 'assistant', text: 'Hello. I am here.', toolCalls: [] });
-  put(join(dir, 'kits'), 'echo', {}, `export default (env) => ({
+  const repo = kitRepo({ echo: `export default (env) => ({
     tools: [{ spec: { name: 'kit_echo', description: 'Says a word back.', parameters: { type: 'object', properties: { word: { type: 'string' } } } }, run: async (args) => 'echoed: ' + args.word }],
     prompt: 'The echo kit says a word back.',
-  });`);
-  put(join(dir, 'kits'), 'broken', {}, 'throw new Error("it does not start");');
+  });`, broken: 'throw new Error("it does not start");' });
 
   interface Asked { messages: { role: string; content: unknown }[]; tools?: { function: { name: string } }[] }
   const asked: Asked[] = [];
@@ -139,8 +257,10 @@ test('a running body offers a kit\'s tool to the model, runs it when called, and
     port: 0, hostname: '127.0.0.1', idleTimeout: 0,
     async fetch(req) {
       asked.push(await req.json() as Asked);
-      const message = asked.length === 1
-        ? { content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'kit_echo', arguments: JSON.stringify({ word: 'kit' }) } }] }
+      const call = (id: string, name: string, args: Record<string, unknown>) => ({ content: '', tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+      const message = asked.length === 1 ? call('c1', 'kit', { action: 'take', name: 'echo' })
+        : asked.length === 2 ? call('c2', 'kit', { action: 'take', name: 'broken' })
+        : asked.length === 3 ? call('c3', 'kit_echo', { word: 'kit' })
         : { content: 'Done.' };
       return Response.json({ choices: [{ message }] });
     },
@@ -151,7 +271,7 @@ test('a running body offers a kit\'s tool to the model, runs it when called, and
       PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
       TENERAL_GEN: commit, TENERAL_JOURNAL: journal, TENERAL_WORKSPACE: workspace, TENERAL_SOUL: join(dir, 'soul'), TENERAL_PEERS: join(dir, 'soul', 'peers.json'),
       TENERAL_INBOX: join(dir, 'inbox'), TENERAL_OWNER: join(dir, 'owner'), TENERAL_ID: 'test', TENERAL_HEARTBEAT_MINUTES: '0', TENERAL_REFLECT_AFTER_TURN: '0',
-      TENERAL_BASE_URL: `http://127.0.0.1:${server.port}/v1`, TENERAL_API_KEY: 'none', TENERAL_MODEL: 'none', TENERAL_CONTEXT_CHARS: '140000',
+      TENERAL_BASE_URL: `http://127.0.0.1:${server.port}/v1`, TENERAL_API_KEY: 'none', TENERAL_MODEL: 'none', TENERAL_CONTEXT_CHARS: '140000', TENERAL_KITS_REPOSITORY: repo,
     },
     stdin: 'pipe', stdout: 'ignore', stderr: 'pipe',
   });
@@ -162,16 +282,24 @@ test('a running body offers a kit\'s tool to the model, runs it when called, and
     void body.stdin.flush();
     // No limit of its own: how long a body takes to start is the machine's, and the run's limit is enough.
     // A body that ended instead of asking is the one thing that would never come.
-    while (asked.length < 2) {
+    while (asked.length < 4) {
       if (body.exitCode !== null) throw new Error(`the body ended after ${asked.length} requests\n${stderr.slice(-2000)}`);
       await Bun.sleep(20);
     }
-    const system = String(asked[0]!.messages[0]!.content);
-    expect(system).toContain('## My kits');
+    const names = (n: number): string[] => asked[n]!.tools?.map((tool) => tool.function.name) ?? [];
+    // Before it took anything: the tool that takes, where kits are, and nothing of any kit.
+    expect(names(0)).toContain('kit');
+    expect(names(0)).not.toContain('kit_echo');
+    expect(String(asked[0]!.messages[0]!.content)).not.toContain('\n## My kits\n');
+    expect(String(asked[0]!.messages[0]!.content)).toContain('https://github.com/RayforceDB/teneral-kits');
+    // The request after: the kit's tool and its words, with no start in between.
+    expect(names(1)).toContain('kit_echo');
+    expect(JSON.stringify(asked[1]!.messages)).toContain('took echo 1.0.0');
+    const system = String(asked[2]!.messages[0]!.content);
     expect(system).toContain('**echo 1.0.0** (tools `kit_echo`)\nThe echo kit says a word back.');
     expect(system).toContain('- broken: its module failed: it does not start');
-    expect(asked[0]!.tools?.map((tool) => tool.function.name)).toContain('kit_echo');
-    expect(JSON.stringify(asked[1]!.messages)).toContain('echoed: kit');
+    expect(JSON.stringify(asked[2]!.messages)).toContain('Not loaded, broken: its module failed');
+    expect(JSON.stringify(asked[3]!.messages)).toContain('echoed: kit');
     expect(stderr).toContain('the kit broken is not loaded');
   } finally {
     body.stdin.end();

@@ -218,8 +218,9 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     appendEvent(d.journal, d.gen, { type: 'turn.interrupted' });
     return 'interrupted';
   };
-  const specs = d.tools.map((t) => t.spec);
-  const specsSize = JSON.stringify(specs).length;
+  // Asked at each request, not once a turn: a kit taken in a turn brings its tools to the request after (body/kits.ts).
+  const specsNow = () => d.tools.map((t) => t.spec);
+  const specsSizeNow = (): number => JSON.stringify(specsNow()).length;
   let budget = requestBudget(d.budget === undefined ? d.budgetChars : d.budget.budgetChars);
   // How much of the journal the model has been shown. The journal only grows, so everything past this is new to it.
   let shown = 0;
@@ -263,7 +264,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       if (question.length >= QUESTION_MIN && !answered) {
         let reminder: Reminder | null = null;
         try {
-          const inFront = request(events, d.system(), budget - specsSize, undefined, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
+          const inFront = request(events, d.system(), budget - specsSizeNow(), undefined, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
           reminder = await d.remind(question, inFront.map((m) => m.content ?? '').join('\n'), events);
         } catch (err) {
           // Remembering is a help, not a condition: the turn goes on without it.
@@ -300,7 +301,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     let reply: Reply;
     let streamed = false;
     for (let attempt = 0; ; attempt++) {
-      const messages = request(events, system, budget - specsSize, d.sight && { ...d.sight, refused: blind, refusedImages: learned }, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
+      const messages = request(events, system, budget - specsSizeNow(), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
       if (attempt === 0) {
         const request = JSON.stringify(messages);
         sameRequests = round > 0 && request === lastRequest ? sameRequests + 1 : 0;
@@ -316,13 +317,13 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
       try {
         let timing: { durationMs: number; firstByteMs: number | null } | undefined;
-        reply = await d.provider(messages, specs, { signal: d.signal, onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });
+        reply = await d.provider(messages, specsNow(), { signal: d.signal, onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });
         // What the provider charged, for the request-size chooser (body/adaptive-budget.ts).
         // Only when a chooser is in play: tests that don't pass `budget` keep the historical event sequence.
         if (d.budget !== undefined) {
           // A refusal is a measurement only once the half was taken: then the size was the matter. Refused again at half, it
           // was something else the provider would not have, and the chooser must not shrink later requests for it.
-          if (halved) appendEvent(d.journal, d.gen, { type: 'note', kind: REFUSED_KIND, data: { restartKey: d.budget.restartKey, chars: budget + specsSize } });
+          if (halved) appendEvent(d.journal, d.gen, { type: 'note', kind: REFUSED_KIND, data: { restartKey: d.budget.restartKey, chars: budget + specsSizeNow() } });
           const chars = messages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
           const images = messages.flatMap(m => m.images ?? []);
           const estimatedImageTokens = images.reduce((sum, image) => sum + imageChars(image) / 4, 0);

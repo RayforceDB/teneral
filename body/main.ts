@@ -52,8 +52,9 @@ import { mail, mailKey, MAIL_BASELINE_KIND, MAIL_READS } from './mail';
 import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, ZULIP_MESSAGE_CURSOR_KIND, type ZulipQueueCursor, ZULIP_READS } from './zulip';
 import { telegram, telegramCredentials, TELEGRAM_CHOICES_KIND, TELEGRAM_CURSOR_KIND, TELEGRAM_READS } from './telegram';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
-import { TOOLS, killLiveBash, type ToolContext } from './tools';
-import { kitsPrompt, loadKits } from './kits';
+import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
+import { kitsPrompt, loadKits, type Kits } from './kits';
+import { kitTool } from './kit-tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
 import { JOB_KIND, endedJob, jobNotesFrom, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
@@ -210,16 +211,41 @@ const subagents = new Subagents({
   // The heart finds its note at the next beat. End sleep or work at rest as an arrival would.
   onEnded: () => wake?.(),
 });
-const coreTools = [...TOOLS, ...SKILL_TOOLS, subagentTool(subagents)];
-// The kits the agent took, from beside its generations (body/kits.ts). One that does not load is left out and said.
-const kits = await loadKits(join(dirname(workspace), 'kits'), { workspace, journal }, [...coreTools.map((tool) => tool.spec.name), scriptTool([]).spec.name]);
-for (const problem of kits.problems) console.error(`[teneral] the kit ${problem.name} is not loaded: ${problem.why}`);
-if (kits.loaded.some((kit) => kit.bin !== null)) process.env.TENERAL_KIT_BINS = kits.loaded.flatMap((kit) => kit.bin === null ? [] : [kit.bin]).join(':');
-const prompt = [corePrompt.trimEnd(), kitsPrompt(kits)].filter((part) => part !== '').join('\n\n');
-const ownTools = [...coreTools, ...kits.loaded.flatMap((kit) => kit.tools)];
+// The kits the agent took, from beside its generations (body/kits.ts), and the tool that takes them. A kit is the
+// agent's from its next request: the tool reads them again, and what it finds replaces what was there.
+const kitsDir = join(dirname(workspace), 'kits');
+let prompt = corePrompt.trimEnd();
+let kitSensors: (() => void)[] = [];
+/** Set once the sensors have somewhere to speak to; until then a kit's sensors wait. */
+let startKitSensors: ((sensors: Sensor[]) => (() => void)[]) | null = null;
+let kitsNow: Kits = { loaded: [], problems: [] };
+/** The tools' context, once there is one: it names the tools the agent has. */
+let toolsOf: ToolContext | null = null;
+const coreTools: Tool[] = [...TOOLS, ...SKILL_TOOLS, subagentTool(subagents)];
+coreTools.push(kitTool(kitsDir, { ...(process.env.TENERAL_KITS_REPOSITORY ? { repository: process.env.TENERAL_KITS_REPOSITORY } : {}), changed: () => readKits() }));
 // Always there, like any other tool: what a script may call is said by each tool itself (body/script.ts).
-const allTools = [...ownTools, scriptTool(ownTools)];
+// A kit's tools come after and are not a script's to call: nobody looks at each call of a script.
+const ownTools: Tool[] = [...coreTools, scriptTool(coreTools)];
+const allTools: Tool[] = [...ownTools];
+async function readKits(): Promise<string> {
+  const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name));
+  for (const problem of kits.problems) console.error(`[teneral] the kit ${problem.name} is not loaded: ${problem.why}`);
+  allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => kit.tools));
+  const bins = kits.loaded.flatMap((kit) => kit.bin === null ? [] : [kit.bin]).join(':');
+  if (bins === '') delete process.env.TENERAL_KIT_BINS; else process.env.TENERAL_KIT_BINS = bins;
+  prompt = [corePrompt.trimEnd(), kitsPrompt(kits)].filter((part) => part !== '').join('\n\n');
+  for (const stop of kitSensors.splice(0)) { try { stop(); } catch { /* a sensor that cannot stop is left */ } }
+  if (startKitSensors !== null) kitSensors = startKitSensors(kits.loaded.flatMap((kit) => kit.sensors));
+  kitsNow = kits;
+  if (toolsOf !== null) toolsOf.toolNames = allTools.map((tool) => tool.spec.name);
+  return [
+    kits.loaded.length === 0 ? 'You have no kits now.' : `Your kits now: ${kits.loaded.map((kit) => `${kit.name} ${kit.version}`).join(', ')}. Their tools are yours from your next request.`,
+    ...kits.problems.map((problem) => `Not loaded, ${problem.name}: ${problem.why}`),
+  ].join(' ');
+}
+await readKits();
 const ctx: ToolContext = { isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
+toolsOf = ctx;
 ctx.skills = openSkills(ctx);
 try { seedBuiltIn(ctx); } catch (err) { say(`[skills] the built-in skills were not seeded: ${err instanceof Error ? err.message : String(err)}`); }
 // A verification holds for one generation: the enabled skills are verified again for this one, so that they go on being found and offered.
@@ -858,7 +884,11 @@ const heart = new Heart({
 // A journal with no stimulus yet means this individual was never born: the letter goes first.
 const firstWords = birth(sinceSaid(), letter);
 if (firstWords !== null) emit(firstWords);
-const stops = [...sensors, ...kits.loaded.flatMap((kit) => kit.sensors)].map((start) => start(emit));
+const stops = sensors.map((start) => start(emit));
+// A kit's sensor that throws as it starts is left out; the rest go on.
+startKitSensors = (list) => list.flatMap((start) => { try { return [start(emit)]; } catch (err) { console.error(`[teneral] a kit's sensor did not start: ${err instanceof Error ? err.message : String(err)}`); return []; } });
+kitSensors = startKitSensors(kitsNow.loaded.flatMap((kit) => kit.sensors));
+stops.push(() => { for (const stop of kitSensors.splice(0)) stop(); });
 // The channels it has heard from before are ones it takes part in: each is seen to once at the start.
 {
   const known = new Set<string>();
