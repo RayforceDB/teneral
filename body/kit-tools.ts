@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fetchMissing, provideOrgans, type Organ } from '../immune/organs';
 import { fromOwner } from '../brain/owned';
 import { pastOf } from './asked';
 import { KIT_API, kitHash, readInstalled, writeInstalled } from './kits';
@@ -20,7 +21,7 @@ export const KITS_REPOSITORY = 'https://github.com/RayforceDB/teneral-kits';
 const NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const SHOWN_CAP = 6000;
 
-interface Listed { name: string; version: string; api: unknown; description: string; keywords: string[] }
+interface Listed { name: string; version: string; api: unknown; description: string; keywords: string[]; manifest: Record<string, unknown> }
 
 async function git(dir: string, args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
   const p = Bun.spawn(['git', ...args], { cwd: dir, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
@@ -52,13 +53,52 @@ async function listed(store: string, commit: string): Promise<Listed[]> {
     try {
       const m = JSON.parse(file.out) as Record<string, unknown>;
       if (m.name !== name) continue;
-      kits.push({ name, version: String(m.version ?? ''), api: m.api, description: typeof m.description === 'string' ? m.description : '', keywords: Array.isArray(m.keywords) ? m.keywords.map(String) : [] });
+      kits.push({ name, version: String(m.version ?? ''), api: m.api, description: typeof m.description === 'string' ? m.description : '', keywords: Array.isArray(m.keywords) ? m.keywords.map(String) : [], manifest: m });
     } catch { /* a kit whose manifest does not parse is not on the list */ }
   }
   return kits;
 }
 
-export function kitTool(kitsDir: string, o: { repository?: string; changed?: () => Promise<string> } = {}): Tool {
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/** The machines a kit's archive may be made for, as `process.arch` names them. */
+const ARCHES = ['x64', 'arm64'];
+
+/**
+ * The archives a kit's manifest asks for, for a machine of `arch`, as the organs' cache takes them.
+ * An archive is given once, when it serves every machine (`{ url, sha256, dir }`), or once for each
+ * kind of machine it was built for (`{ "x64": { ... }, "arm64": { ... } }`). Throws on a manifest it
+ * will not take, and on a kit that has nothing for this machine: that is found out here and said,
+ * not by a program that will not start.
+ */
+function archives(kit: string, manifest: Record<string, unknown>, arch: string): { part: string; organ: Organ }[] {
+  const fetch = manifest.fetch;
+  if (fetch === undefined) return [];
+  if (fetch === null || typeof fetch !== 'object' || Array.isArray(fetch)) throw new Error(`${kit}: its \`fetch\` must name archives`);
+  return Object.entries(fetch as Record<string, unknown>).map(([part, given]) => {
+    const where = `${kit}: its archive \`${part}\``;
+    if (!NAME.test(part)) throw new Error(`${where} is not named in lowercase letters, digits and hyphens`);
+    if (given === null || typeof given !== 'object' || Array.isArray(given)) throw new Error(`${where} is not an archive`);
+    let value = given as Record<string, unknown>;
+    if (!('url' in value)) {
+      const made = Object.keys(value);
+      const stray = made.filter((name) => !ARCHES.includes(name));
+      if (made.length === 0 || stray.length > 0) throw new Error(`${where} must give \`url\` and \`sha256\`, or one such pair for each of ${ARCHES.join(', ')}${stray.length > 0 ? `; it names ${stray.join(', ')}` : ''}`);
+      const mine = value[arch];
+      if (mine === undefined) throw new Error(`${where} is made for ${made.join(', ')} and this machine is ${arch}: the kit has nothing for it`);
+      if (mine === null || typeof mine !== 'object' || Array.isArray(mine)) throw new Error(`${where} for ${arch} is not an archive`);
+      value = mine as Record<string, unknown>;
+    }
+    const { url, sha256, dir = '' } = value;
+    if (typeof url !== 'string' || !/^https:\/\/[^\s]+\.(tar\.gz|tgz|zip)$/.test(url.split(/[?#]/)[0]!)) throw new Error(`${where} must come from an https address of a .tar.gz or .zip`);
+    if (typeof sha256 !== 'string' || !SHA256.test(sha256)) throw new Error(`${where} has no sha256 of 64 lowercase hex digits: an archive is kept only when it is the one that was pinned`);
+    if (typeof dir !== 'string' || dir.startsWith('/') || dir.split('/').includes('..')) throw new Error(`${where} names a \`dir\` outside itself`);
+    return { part, organ: { name: `${kit}-${part}`.slice(0, 40), url, sha256, dir } };
+  });
+}
+
+export function kitTool(kitsDir: string, o: { repository?: string; changed?: () => Promise<string>; get?: typeof fetch; arch?: string } = {}): Tool {
+  const arch = o.arch ?? process.arch;
   const home = o.repository ?? KITS_REPOSITORY;
   const changed = o.changed ?? (async () => '');
   return {
@@ -68,7 +108,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
         'Equipment you take when the work needs it: tools, sensors and programs that are no part of your body. Taking one is no mutation and runs no gate; it is yours from your next request.',
         `Kits are published in one place, ${home}, one directory a kit.`,
         '`list` shows every kit there with what it is for, and which you have; `query` narrows it to the kits whose name, description or keywords hold all its words.',
-        '`show` gives one kit\'s own description. `take` installs it, or the newer version of one you have. `drop` removes it.',
+        '`show` gives one kit\'s own description. `take` installs it, or the newer version of one you have; one that brings a large program downloads it then, which may take minutes. `drop` removes it.',
         '`from` names another repository of the same shape: only while your owner is the one asking you for it.',
       ].join(' '),
       parameters: {
@@ -105,7 +145,9 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
       const kits = await listed(store, commit);
       const mark = (kit: Listed): string => {
         const have = installed[kit.name];
-        const fits = kit.api === KIT_API ? '' : ` [written for kit api ${String(kit.api)}; yours is ${KIT_API}, so it would not load]`;
+        let fits = kit.api === KIT_API ? '' : ` [written for kit api ${String(kit.api)}; yours is ${KIT_API}, so it would not load]`;
+        // Said in the list, before anything is taken: a kit that has nothing for this machine, or whose archives are misnamed.
+        if (fits === '') { try { archives(kit.name, kit.manifest, arch); } catch (err) { fits = ` [not for you to take: ${(err instanceof Error ? err.message : String(err)).replace(`${kit.name}: `, '')}]`; } }
         return `${have === undefined ? '' : have.version === kit.version ? ' [yours]' : ` [yours at ${have.version}; \`take\` brings ${kit.version}]`}${fits}`;
       };
 
@@ -138,10 +180,22 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
         try {
           const out = await git(store, ['--work-tree', stage, 'checkout', '-q', commit, '--', name]);
           if (!out.ok || !existsSync(join(stage, name, 'kit.json'))) throw new Error(`${name} could not be laid out: ${out.err.slice(0, 300)}`);
+          // What is too large for a repository: downloaded, kept only with its pinned hash, unpacked in the organs' cache.
+          const wanted = archives(name, JSON.parse(readFileSync(join(stage, name, 'kit.json'), 'utf8')) as Record<string, unknown>, arch);
+          const fetchedNow: Record<string, { sha256: string; dir: string }> = {};
+          if (wanted.length > 0) {
+            const root = dirname(dirname(kitsDir));
+            const organs = wanted.map((w) => w.organ);
+            const missing = await fetchMissing(root, organs, { ...(o.get ? { get: o.get } : {}) });
+            if (missing.length > 0) throw new Error(`${name} was not taken: ${missing.join('; ')}`);
+            const ready = await provideOrgans(root, organs, { verify: false });
+            if (ready.problem !== undefined) throw new Error(`${name} was not taken: ${ready.problem}`);
+            for (const w of wanted) fetchedNow[w.part] = { sha256: w.organ.sha256, dir: w.organ.dir };
+          }
           const was = installed[name];
           rmSync(join(kitsDir, name), { recursive: true, force: true });
           renameSync(join(stage, name), join(kitsDir, name));
-          installed[name] = { version: kit.version, source, commit, sha256: kitHash(join(kitsDir, name)) };
+          installed[name] = { version: kit.version, source, commit, sha256: kitHash(join(kitsDir, name)), ...(wanted.length > 0 ? { fetched: fetchedNow } : {}) };
           writeInstalled(kitsDir, installed);
           const said = await changed();
           return `${was === undefined ? 'took' : `took, in place of ${was.version},`} ${name} ${kit.version} from ${source} at ${commit.slice(0, 12)}. ${said}`.trim();

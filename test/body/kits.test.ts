@@ -307,3 +307,72 @@ test('a running body takes a kit when the model asks, and from the next request 
     void server.stop(true);
   }
 });
+
+test('a kit brings a large program as an archive: downloaded when taken, kept only with its pinned hash, and its programs are told where it lies', async () => {
+  const { createHash } = await import('node:crypto');
+  // The archive, as a publisher would have it.
+  const made = mkdtempSync(join(tmpdir(), 'kits-archive-'));
+  mkdirSync(join(made, 'big-1.0'));
+  writeFileSync(join(made, 'big-1.0', 'big'), '#!/bin/sh\necho big ran\n', { mode: 0o755 });
+  expect(Bun.spawnSync(['tar', '-czf', 'big.tar.gz', 'big-1.0'], { cwd: made }).exitCode).toBe(0);
+  const bytes = readFileSync(join(made, 'big.tar.gz'));
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const url = 'https://example.invalid/releases/big.tar.gz';
+  const asked: string[] = [];
+  const get = (async (address: string) => { asked.push(String(address)); return new Response(bytes); }) as unknown as typeof fetch;
+
+  const repo = kitRepo({ tool: 'export default (env) => ({ prompt: "big lies in " + env.fetched.big });', wrong: 'export default {};', loose: 'export default {};' }, {
+    tool: { prompt: 'PROMPT.md', bin: 'bin', fetch: { big: { url, sha256, dir: 'big-1.0' } } },
+    wrong: { fetch: { big: { url, sha256: 'a'.repeat(64) } } },
+    loose: { fetch: { big: { url: 'http://example.invalid/big.tar.gz', sha256 } } },
+  });
+  writeFileSync(join(repo, 'tool', 'PROMPT.md'), 'Says what the tool is for.\n');
+  mkdirSync(join(repo, 'tool', 'bin'));
+  writeFileSync(join(repo, 'tool', 'bin', 'big'), '#!/bin/sh\nexec "$TENERAL_KIT_TOOL_BIG/big"\n', { mode: 0o755 });
+  commit(repo, 'with archives');
+
+  // As in an install: the kits beside the organs' cache, under `.teneral`.
+  const root = mkdtempSync(join(tmpdir(), 'kits-root-'));
+  const dir = join(root, '.teneral', 'kits');
+  const kit = kitTool(dir, { repository: repo, get });
+  const ctx = ctxOf('terminal');
+  expect(kit.run({ action: 'take', name: 'wrong' }, ctx)).rejects.toThrow(`not the pinned ${'a'.repeat(64)}`);
+  expect(kit.run({ action: 'take', name: 'loose' }, ctx)).rejects.toThrow('must come from an https address');
+  expect(existsSync(join(dir, 'wrong'))).toBe(false);
+
+  expect(await kit.run({ action: 'take', name: 'tool' }, ctx)).toContain('took tool 1.0.0');
+  expect(asked).toContain(url);
+  const where = join(root, '.teneral', 'organs', 'trees', sha256, 'big-1.0');
+  const [loaded] = (await loadKits(dir, env)).loaded;
+  expect(loaded?.vars).toEqual({ TENERAL_KIT_TOOL_BIG: join(dir, '..', 'organs', 'trees', sha256, 'big-1.0') });
+  expect(loaded?.prompt).toBe(`Says what the tool is for.\n\nbig lies in ${where}`);
+  // The kit's program, by its name, as the body would start it.
+  const ran = Bun.spawnSync(['big'], { env: { PATH: `${loaded!.bin}:${process.env.PATH}`, ...loaded!.vars } });
+  expect(ran.stdout.toString()).toBe('big ran\n');
+
+  // An archive built for each kind of machine: the one for this machine is taken, and a kit with nothing for it says so in the list.
+  put(repo, 'tool', { version: '1.1.0', description: 'for both', prompt: 'PROMPT.md', bin: 'bin', fetch: { big: { x64: { url, sha256, dir: 'big-1.0' }, arm64: { url: 'https://example.invalid/arm/big.tar.gz', sha256: 'b'.repeat(64) } } } }, 'export default {};');
+  put(repo, 'wrong', { description: 'x64 only', fetch: { big: { x64: { url, sha256 } } } }, 'export default {};');
+  put(repo, 'loose', { description: 'misnamed', fetch: { big: { riscv: { url, sha256 } } } }, 'export default {};');
+  commit(repo, 'per machine');
+  const onArm = kitTool(join(root, '.teneral', 'arm-kits'), { repository: repo, get, arch: 'arm64' });
+  const armList = await onArm.run({ action: 'list' }, ctx);
+  expect(armList).toContain('- wrong 1.0.0 [not for you to take: its archive `big` is made for x64 and this machine is arm64: the kit has nothing for it]: x64 only');
+  expect(armList).toContain('- loose 1.0.0 [not for you to take: its archive `big` must give `url` and `sha256`, or one such pair for each of x64, arm64; it names riscv]');
+  expect(armList).toContain('- tool 1.1.0: for both');
+  expect(onArm.run({ action: 'take', name: 'wrong' }, ctx)).rejects.toThrow('this machine is arm64');
+  // On arm64 the arm64 archive is the one asked for, and it is held to its own hash.
+  expect(onArm.run({ action: 'take', name: 'tool' }, ctx)).rejects.toThrow(`not the pinned ${'b'.repeat(64)}`);
+  expect(asked.at(-1)).toBe('https://example.invalid/arm/big.tar.gz');
+  const onX64 = kitTool(dir, { repository: repo, get, arch: 'x64' });
+  expect(await onX64.run({ action: 'take', name: 'tool' }, ctx)).toContain('took, in place of 1.0.0, tool 1.1.0');
+  expect((await loadKits(dir, env)).loaded[0]?.vars).toEqual({ TENERAL_KIT_TOOL_BIG: join(dir, '..', 'organs', 'trees', sha256, 'big-1.0') });
+
+  // Taken again, nothing is downloaded: the archive is in the cache.
+  const before = asked.length;
+  await onX64.run({ action: 'take', name: 'tool' }, ctx);
+  expect(asked.length).toBe(before);
+  // An archive that is gone from the cache is said, not found out by a program that fails.
+  rmSync(join(root, '.teneral', 'organs'), { recursive: true, force: true });
+  expect((await loadKits(dir, env)).problems[0]?.why).toContain('what it fetched as `big` is no longer in the cache; take it again');
+});

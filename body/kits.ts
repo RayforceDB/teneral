@@ -16,12 +16,18 @@ import type { Tool } from './tools';
 //
 // A kit is a directory with `kit.json`:
 //
-//     { "name": "clangd", "version": "1.0.0", "api": 1, "entry": "index.ts", "bin": "bin" }
+//     { "name": "clangd", "version": "1.0.0", "api": 1, "entry": "index.ts", "bin": "bin",
+//       "prompt": "PROMPT.md", "fetch": { "clangd": { "url": "https://...", "sha256": "...", "dir": "clangd_23" } } }
 //
-// `entry` and `bin` are both optional. `bin` is a directory of programs, put on the PATH of what
-// the body starts: a kit that is one program needs no code at all. `entry` is a module whose
-// default export is a `Kit`, or a function of `KitEnv` that gives one: tools, sensors, and a few
-// lines for the prompt that say what it brings.
+// All four are optional. `bin` is a directory of programs, put on the PATH of what the body starts:
+// a kit that is one program needs no code at all. `prompt` is a file of a few lines that say what
+// the kit brings. `entry` is a module whose default export is a `Kit`, or a function of `KitEnv`
+// that gives one: tools, sensors, and more for the prompt. `fetch` names archives too large to lie
+// in a repository: each is downloaded when the kit is taken, kept only with the pinned hash, and
+// given once for every machine or once for each kind it was built for (`"x64"`, `"arm64"`), and
+// unpacked in the organs' cache (immune/organs.ts), where it is shared with whatever pins the same.
+// The kit is told where each lies: in `KitEnv.fetched`, and to its programs in the variable
+// `TENERAL_KIT_<KIT>_<NAME>`.
 //
 // A kit is taken with the `kit` tool (body/kit-tools.ts), from the species' kit repository, or from
 // another place when the agent's owner asks for it. What was taken is written down in
@@ -49,6 +55,8 @@ export interface KitEnv {
   dir: string;
   workspace: string;
   journal: string;
+  /** Where each archive the kit's `fetch` names lies unpacked, by its name there. */
+  fetched: Record<string, string>;
 }
 
 export interface Kit {
@@ -66,6 +74,8 @@ export interface LoadedKit {
   prompt: string;
   /** Its programs' directory, when it has one. */
   bin: string | null;
+  /** Where its fetched archives lie, by the variable that says so to its programs. */
+  vars: Record<string, string>;
 }
 
 export interface Kits {
@@ -77,7 +87,14 @@ export interface Kits {
 interface Broken { version: string; why: string }
 
 /** Where a kit came from, and what it was when it was taken. */
-export interface Installed { version: string; source: string; commit: string; sha256: string }
+export interface Installed {
+  version: string; source: string; commit: string; sha256: string;
+  /** The archives it brought, by name: the hash each is cached under, and the directory in it that is its root. */
+  fetched?: Record<string, { sha256: string; dir: string }>;
+}
+
+/** The variable that tells a kit's programs where one of its archives lies. */
+export const kitVar = (kit: string, name: string): string => `TENERAL_KIT_${`${kit}_${name}`.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
 export const INSTALLED = '.installed.json';
 
 export function readInstalled(dir: string): Record<string, Installed> {
@@ -142,7 +159,7 @@ function shaped(made: unknown, taken: Set<string>): Kit | string {
  * Loads the kits installed in `dir`, by name. `taken` are the names of the body's own tools. A kit
  * that cannot be loaded is among the problems and nothing of it is used; this never throws.
  */
-export async function loadKits(dir: string, env: Omit<KitEnv, 'dir'>, taken: Iterable<string> = [], load: (file: string) => Promise<unknown> = (file) => import(file)): Promise<Kits> {
+export async function loadKits(dir: string, env: Omit<KitEnv, 'dir' | 'fetched'>, taken: Iterable<string> = [], load: (file: string) => Promise<unknown> = (file) => import(file)): Promise<Kits> {
   const out: Kits = { loaded: [], problems: [] };
   let names: string[];
   try { names = readdirSync(dir).filter((name) => !name.startsWith('.') && statSync(join(dir, name)).isDirectory()).sort(); } catch { return out; }
@@ -176,6 +193,7 @@ export async function loadKits(dir: string, env: Omit<KitEnv, 'dir'>, taken: Ite
       manifest = raw as Record<string, unknown>;
     } catch (err) { refuse(`its kit.json cannot be read: ${err instanceof Error ? err.message : String(err)}`); continue; }
     const { version, api, entry, bin } = manifest;
+    const said = manifest.prompt;
     if (!NAME.test(name) || manifest.name !== name) { refuse('its kit.json names another kit than its directory, or the name is not lowercase letters, digits and hyphens'); continue; }
     if (typeof version !== 'string' || !VERSION.test(version)) { refuse('its version is not three numbers'); continue; }
     if (api !== KIT_API) { refuse(`it was written for kit api ${String(api)}, and this body gives ${KIT_API}: a version of it for this one is needed`); continue; }
@@ -188,6 +206,23 @@ export async function loadKits(dir: string, env: Omit<KitEnv, 'dir'>, taken: Ite
       binDir = inside(kitDir, bin);
       if (binDir === null || !existsSync(binDir)) { refuse('its `bin` is not a directory inside it'); continue; }
     }
+    // Its archives, in the organs' cache beside the kits: `<root>/.teneral/organs/trees/<sha256>/<dir>`.
+    const fetched: Record<string, string> = {};
+    const vars: Record<string, string> = {};
+    let gone = '';
+    for (const [part, at] of Object.entries(record.fetched ?? {})) {
+      const where = join(dir, '..', 'organs', 'trees', at.sha256, at.dir);
+      if (!existsSync(where)) { gone = part; break; }
+      fetched[part] = where;
+      vars[kitVar(name, part)] = where;
+    }
+    if (gone !== '') { refuse(`what it fetched as \`${gone}\` is no longer in the cache; take it again`); continue; }
+    let words = '';
+    if (said !== undefined) {
+      const file = inside(kitDir, said);
+      if (file === null || !existsSync(file)) { refuse('its `prompt` is not a file inside it'); continue; }
+      words = readFileSync(file, 'utf8').trim();
+    }
     let kit: Kit = {};
     if (entry !== undefined) {
       const file = inside(kitDir, entry);
@@ -196,7 +231,7 @@ export async function loadKits(dir: string, env: Omit<KitEnv, 'dir'>, taken: Ite
         writeFileSync(join(dir, LOADING), `${name} ${version}\n`);
         const module = await load(`${file}?${record.sha256.slice(0, 16)}`) as { default?: unknown };
         const given = module?.default;
-        const made: unknown = typeof given === 'function' ? await (given as (env: KitEnv) => unknown)({ dir: kitDir, ...env }) : given;
+        const made: unknown = typeof given === 'function' ? await (given as (env: KitEnv) => unknown)({ dir: kitDir, ...env, fetched }) : given;
         const kept = shaped(made, names_taken);
         if (typeof kept === 'string') { refuse(kept); continue; }
         kit = kept;
@@ -205,7 +240,9 @@ export async function loadKits(dir: string, env: Omit<KitEnv, 'dir'>, taken: Ite
         continue;
       } finally { rmSync(join(dir, LOADING), { force: true }); }
     }
-    out.loaded.push({ name, version, dir: kitDir, tools: kit.tools ?? [], sensors: kit.sensors ?? [], prompt: (kit.prompt ?? '').trim(), bin: binDir });
+    const prompt = [words, (kit.prompt ?? '').trim()].filter((part) => part !== '').join('\n\n');
+    if (prompt.length > KIT_PROMPT_CAP) { refuse(`its prompt is ${prompt.length} characters, and at most ${KIT_PROMPT_CAP} are said in every request`); continue; }
+    out.loaded.push({ name, version, dir: kitDir, tools: kit.tools ?? [], sensors: kit.sensors ?? [], prompt, bin: binDir, vars });
   }
   return out;
 }

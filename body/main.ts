@@ -233,6 +233,9 @@ async function readKits(): Promise<string> {
   allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => kit.tools));
   const bins = kits.loaded.flatMap((kit) => kit.bin === null ? [] : [kit.bin]).join(':');
   if (bins === '') delete process.env.TENERAL_KIT_BINS; else process.env.TENERAL_KIT_BINS = bins;
+  // Where each kit's archives lie, for its programs: said in the environment of what the body starts.
+  for (const kit of kitsNow.loaded) for (const name of Object.keys(kit.vars)) delete process.env[name];
+  for (const kit of kits.loaded) Object.assign(process.env, kit.vars);
   prompt = [corePrompt.trimEnd(), kitsPrompt(kits)].filter((part) => part !== '').join('\n\n');
   for (const stop of kitSensors.splice(0)) { try { stop(); } catch { /* a sensor that cannot stop is left */ } }
   if (startKitSensors !== null) kitSensors = startKitSensors(kits.loaded.flatMap((kit) => kit.sensors));
