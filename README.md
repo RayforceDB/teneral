@@ -212,7 +212,7 @@ A merge of the species changes files outside the body, and it is the one way the
 
 ## Birth
 
-The first time you start it, the agent speaks first. Its journal holds no message yet, so the first one in it becomes the letter in `BIRTH.md`. The letter asks for a conversation and nothing else: the agent says hello and asks who it should be for you, one question at a time: its name, what you want from it, what you would be glad to find done when you come back. It reads no code and takes no task meanwhile, and nothing of its own (the clock, its agenda, looking ahead) runs until its soul exists. Then it writes its soul, `soul/SOUL.md` and `soul/OWNER.md`, and from then on those files are part of every turn. They are the agent's own to revise, and they are never committed. Last, the two of you choose the first thing it will do.
+The first time you start it, the agent speaks first. Its journal holds no message yet, so the first one in it becomes the letter in `BIRTH.md`. The letter asks for a conversation and nothing else: the agent says hello and asks who it should be for you, one question at a time: its name, what you want from it, whether there is anything it must never do. It reads no code and takes no task meanwhile, and nothing of its own (the clock, its agenda, looking ahead) runs until its soul exists. Then it writes its soul, `soul/SOUL.md` and `soul/OWNER.md`, and from then on those files are part of every turn. They are the agent's own to revise, and they are never committed. Last, the two of you choose the first thing it will do.
 
 If you want a different beginning, edit `BIRTH.md` and commit it before the first start.
 
