@@ -12,8 +12,8 @@ const NATIVE_PACKAGES: readonly (readonly [string, string])[] = [['@ast-grep', '
 /**
  * Where the body's own programs are, for anything it starts: the commands it carries (body/bin),
  * the programs of the packages it takes (immune/packages.ts: the native ones above, then
- * body/node_modules/.bin) and those of its organs (immune/organs.ts), each organ's `bin` and its
- * directory. They come before the image's, so a generation runs what it pins and was gated with.
+ * body/node_modules/.bin), those of its organs (immune/organs.ts), each organ's `bin` and its
+ * directory, and those of its kits. They come before the image's, so a generation runs what it pins and was gated with.
  */
 export function commandDirs(env: Record<string, string | undefined> = process.env, body: string = import.meta.dir): string[] {
   const list = (dir: string): string[] => { try { return readdirSync(dir).sort(); } catch { return []; } };
@@ -24,6 +24,8 @@ export function commandDirs(env: Record<string, string | undefined> = process.en
   dirs.push(join(body, 'node_modules', '.bin'));
   const organs = env.TENERAL_ORGANS;
   if (organs !== undefined && organs !== '') for (const name of list(organs)) dirs.push(join(organs, name, 'bin'), join(organs, name));
+  // The programs of the kits it took (body/kits.ts), last: what a generation pins and was gated with comes before them.
+  for (const dir of (env.TENERAL_KIT_BINS ?? '').split(':')) if (dir !== '') dirs.push(dir);
   return dirs.filter((dir) => existsSync(dir));
 }
 

@@ -53,6 +53,7 @@ import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, ZULIP_MESSAGE_CUR
 import { telegram, telegramCredentials, TELEGRAM_CHOICES_KIND, TELEGRAM_CURSOR_KIND, TELEGRAM_READS } from './telegram';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type ToolContext } from './tools';
+import { kitsPrompt, loadKits } from './kits';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
 import { JOB_KIND, endedJob, jobNotesFrom, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
@@ -154,7 +155,7 @@ async function keepChatImage(bytes: Buffer): Promise<string> {
   try { writeFileSync(file, bytes); return (await keepImage(rootOf(journal), file)).marker; }
   finally { rmSync(dir, { recursive: true, force: true }); }
 }
-const prompt = readFileSync(join(import.meta.dir, '..', 'brain', 'prompt.md'), 'utf8');
+const corePrompt = readFileSync(join(import.meta.dir, '..', 'brain', 'prompt.md'), 'utf8');
 const letter = readFileSync(join(import.meta.dir, '..', 'BIRTH.md'), 'utf8');
 const soulDir = env('TENERAL_SOUL');
 // Talk that addressed nobody is glanced at before it costs a turn, unless the owner turned that off; on another model when one is named.
@@ -209,7 +210,13 @@ const subagents = new Subagents({
   // The heart finds its note at the next beat. End sleep or work at rest as an arrival would.
   onEnded: () => wake?.(),
 });
-const ownTools = [...TOOLS, ...SKILL_TOOLS, subagentTool(subagents)];
+const coreTools = [...TOOLS, ...SKILL_TOOLS, subagentTool(subagents)];
+// The kits the agent took, from beside its generations (body/kits.ts). One that does not load is left out and said.
+const kits = await loadKits(join(dirname(workspace), 'kits'), { workspace, journal }, [...coreTools.map((tool) => tool.spec.name), scriptTool([]).spec.name]);
+for (const problem of kits.problems) console.error(`[teneral] the kit ${problem.name} is not loaded: ${problem.why}`);
+if (kits.loaded.some((kit) => kit.bin !== null)) process.env.TENERAL_KIT_BINS = kits.loaded.flatMap((kit) => kit.bin === null ? [] : [kit.bin]).join(':');
+const prompt = [corePrompt.trimEnd(), kitsPrompt(kits)].filter((part) => part !== '').join('\n\n');
+const ownTools = [...coreTools, ...kits.loaded.flatMap((kit) => kit.tools)];
 // Always there, like any other tool: what a script may call is said by each tool itself (body/script.ts).
 const allTools = [...ownTools, scriptTool(ownTools)];
 const ctx: ToolContext = { isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
@@ -851,7 +858,7 @@ const heart = new Heart({
 // A journal with no stimulus yet means this individual was never born: the letter goes first.
 const firstWords = birth(sinceSaid(), letter);
 if (firstWords !== null) emit(firstWords);
-const stops = sensors.map((start) => start(emit));
+const stops = [...sensors, ...kits.loaded.flatMap((kit) => kit.sensors)].map((start) => start(emit));
 // The channels it has heard from before are ones it takes part in: each is seen to once at the start.
 {
   const known = new Set<string>();

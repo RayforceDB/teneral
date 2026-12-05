@@ -136,6 +136,15 @@ The agent downloads an archive itself, with its own tools. The stem never reache
 
 **Improving the dependency itself** does not go through the stem. The image has `git`, `curl`, `clang` and `make`: the agent clones the dependency's source, builds and tests a patch locally, and proposes it upstream. Only a published release is pinned; when one holds the fix, it is installed as any upgrade. A locally built binary is for trying the patch, not for the body to depend on.
 
+
+## Kits
+
+A kit is equipment an agent takes: tools, sensors, programs, and a few lines of its prompt, kept apart from what every agent is. The body carries what every individual lives by; a code index, a browser or a chat service is of use to one agent and of none to the next, and is not to be paid for by all in the size of the seed, the tests of every mutation and the prompt of every request.
+
+An installed kit lies beside the generations, in `.teneral/kits/<name>/`, so taking one is no mutation and runs no gate, and dropping one is removing its directory. It is a directory with `kit.json` (`name`, `version`, `api`, and optionally `entry`, a module, and `bin`, a directory of programs for the PATH). The body loads the kits at its start (`body/kits.ts`): one written for another `api`, one whose module fails, and one that took the body down while loading are left out, the agent is told which and why, and the body goes on.
+
+This is the loader only. The kits themselves, their repository and the way an agent takes one are not here yet: everything the seed carries is still in its body.
+
 ## Packages
 
 What is published on the npm registry the agent takes by itself: a tool it runs, a module its code imports. No step of the owner's is involved, and the image does not change.
