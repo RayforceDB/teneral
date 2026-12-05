@@ -689,12 +689,13 @@ process.exit(0);
 test('the body is told which provider is configured and where sign-ins are kept, and gets no token of the stem\'s making', async () => {
   const { dir } = makeRepo({ 'body/main.ts': `${HEAD}
 const names = Object.keys(process.env).filter((name) => name.startsWith('TENERAL_')).sort().join(' ');
-appendEvent(journal, gen, { type: 'stimulus', source: 'test', text: [process.env.TENERAL_PROVIDER, process.env.TENERAL_AUTH, names, process.env.TENERAL_RAYBOARD_OWNER_ID].join('|') });
+appendEvent(journal, gen, { type: 'stimulus', source: 'test', text: [process.env.TENERAL_PROVIDER, process.env.TENERAL_AUTH, names, process.env.TENERAL_RAYBOARD_OWNER_ID, process.env.TENERAL_VALIDATION_MIN_BYTES].join('|') });
 process.exit(0);
 ` });
   const p = paths(dir);
   expect(p.auth).toBe(join(dir, '.teneral', 'auth'));
   const before = process.env.TENERAL_PROVIDER;
+  const minimumBefore = process.env.TENERAL_VALIDATION_MIN_BYTES;
   const ownerBefore = process.env.TENERAL_RAYBOARD_OWNER_ID;
   process.env.TENERAL_PROVIDER = 'chatgpt';
   process.env.TENERAL_RAYBOARD_OWNER_ID = 'u_configured_owner';
@@ -704,13 +705,19 @@ process.exit(0);
     if (before === undefined) delete process.env.TENERAL_PROVIDER; else process.env.TENERAL_PROVIDER = before;
     if (ownerBefore === undefined) delete process.env.TENERAL_RAYBOARD_OWNER_ID; else process.env.TENERAL_RAYBOARD_OWNER_ID = ownerBefore;
   }
-  const [provider, auth, names, rayboardOwner] = (readEvents(p.journal).find((e) => e.type === 'stimulus') as { text: string }).text.split('|');
+  const [provider, auth, names, rayboardOwner, minimum] = (readEvents(p.journal).find((e) => e.type === 'stimulus') as { text: string }).text.split('|');
   expect(rayboardOwner).toBe('u_configured_owner');
   expect(provider).toBe('chatgpt');
   expect(auth).toBe(p.auth);
   // The whole list of what the stem itself sets: one place, bodyEnv, decides it. The names left out are the owner's
   // settings: where these tests are run in an install, Bun reads them from its .env and the body inherits them. The last names the database's library for these tests themselves (test/brain/rayforce.ts).
   const owners = ['TENERAL_TELEGRAM_OWNER_ID', 'TENERAL_TELEGRAM_CREDENTIALS_FILE', 'TENERAL_TELEGRAM_AMBIENT', 'TENERAL_API_KEY', 'TENERAL_BASE_URL', 'TENERAL_MODEL', 'TENERAL_HEARTBEAT_MINUTES', 'TENERAL_CONTEXT_CHARS', 'TENERAL_TAIL_CHARS', 'TENERAL_UPSTREAM', 'TENERAL_SPECIES', 'TENERAL_PUBLISH', 'TENERAL_CHECK_MINUTES', 'TENERAL_SMOKE_SECONDS', 'TENERAL_ZULIP_OWNER_ID', 'TENERAL_MAIL_CONFIG_FILE', 'TENERAL_LEGACY_WORK_FILE', 'TENERAL_RAYBOARD_URL', 'TENERAL_RAYBOARD_TOKEN_FILE', 'TENERAL_RAYBOARD_CA_FILE', 'TENERAL_RAYBOARD_OWNER_ID', 'TENERAL_ZULIP_CREDENTIALS_FILE', 'TENERAL_TEST_RAYFORCE'];
+  // The validation floor is inherited, not a bodyEnv default. Exclude it only if the parent supplied it.
+  if (minimumBefore !== undefined) {
+    expect(names!.split(' ')).toContain('TENERAL_VALIDATION_MIN_BYTES');
+    expect(minimum).toBe(minimumBefore);
+    owners.push('TENERAL_VALIDATION_MIN_BYTES');
+  }
   expect(names!.split(' ').filter((name) => !owners.includes(name))).toEqual([
     'TENERAL_AUTH', 'TENERAL_GEN', 'TENERAL_ID', 'TENERAL_INBOX', 'TENERAL_JOURNAL', 'TENERAL_OWNER', 'TENERAL_PEERS', 'TENERAL_PROVIDER', 'TENERAL_PULSE',
     'TENERAL_SOUL', 'TENERAL_WORKSPACE',
