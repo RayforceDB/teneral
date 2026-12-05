@@ -71,7 +71,7 @@ const ARCHES = ['x64', 'arm64'];
  * will not take, and on a kit that has nothing for this machine: that is found out here and said,
  * not by a program that will not start.
  */
-function archives(kit: string, manifest: Record<string, unknown>, arch: string): { part: string; organ: Organ }[] {
+function archives(kit: string, manifest: Record<string, unknown>, arch: string): { part: string; organ: Organ; path?: string }[] {
   const fetch = manifest.fetch;
   if (fetch === undefined) return [];
   if (fetch === null || typeof fetch !== 'object' || Array.isArray(fetch)) throw new Error(`${kit}: its \`fetch\` must name archives`);
@@ -89,11 +89,12 @@ function archives(kit: string, manifest: Record<string, unknown>, arch: string):
       if (mine === null || typeof mine !== 'object' || Array.isArray(mine)) throw new Error(`${where} for ${arch} is not an archive`);
       value = mine as Record<string, unknown>;
     }
-    const { url, sha256, dir = '' } = value;
+    const { url, sha256, dir = '', path } = value;
+    if (path !== undefined && (typeof path !== 'string' || path.startsWith('/') || path.split('/').includes('..'))) throw new Error(`${where} names a \`path\` outside itself`);
     if (typeof url !== 'string' || !/^https:\/\/[^\s]+\.(tar\.gz|tgz|zip)$/.test(url.split(/[?#]/)[0]!)) throw new Error(`${where} must come from an https address of a .tar.gz or .zip`);
     if (typeof sha256 !== 'string' || !SHA256.test(sha256)) throw new Error(`${where} has no sha256 of 64 lowercase hex digits: an archive is kept only when it is the one that was pinned`);
     if (typeof dir !== 'string' || dir.startsWith('/') || dir.split('/').includes('..')) throw new Error(`${where} names a \`dir\` outside itself`);
-    return { part, organ: { name: `${kit}-${part}`.slice(0, 40), url, sha256, dir } };
+    return { part, organ: { name: `${kit}-${part}`.slice(0, 40), url, sha256, dir }, ...(path === undefined ? {} : { path }) };
   });
 }
 
@@ -151,13 +152,15 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
         return `${have === undefined ? '' : have.version === kit.version ? ' [yours]' : ` [yours at ${have.version}; \`take\` brings ${kit.version}]`}${fits}`;
       };
 
+      // What only the owner can give, said before the kit is taken: asked for once, and for that.
+      const needs = (kit: Listed): string => { const n = Array.isArray(kit.manifest.needs) ? kit.manifest.needs.map(String).filter((x) => x !== '') : []; return n.length === 0 ? '' : ` Needs of your owner: ${n.join('; ')}.`; };
       if (a.action === 'list') {
         const words = typeof a.query === 'string' ? a.query.toLowerCase().split(/\s+/).filter((word) => word !== '') : [];
         const found = kits.filter((kit) => { const text = `${kit.name} ${kit.description} ${kit.keywords.join(' ')}`.toLowerCase(); return words.every((word) => text.includes(word)); });
         const elsewhere = Object.entries(installed).filter(([n, rec]) => rec.source !== source || !kits.some((kit) => kit.name === n)).map(([n, rec]) => `- ${n} ${rec.version} [yours, from ${rec.source}]`);
         return [
           `${source} at ${commit.slice(0, 12)}: ${kits.length} ${kits.length === 1 ? 'kit' : 'kits'}${words.length > 0 ? `, ${found.length} with "${words.join(' ')}"` : ''}.`,
-          ...found.map((kit) => `- ${kit.name} ${kit.version}${mark(kit)}: ${kit.description || '(it does not say what it is for)'}`),
+          ...found.map((kit) => `- ${kit.name} ${kit.version}${mark(kit)}: ${kit.description || '(it does not say what it is for)'}${needs(kit)}`),
           ...(elsewhere.length > 0 ? ['Yours and not on this list:', ...elsewhere] : []),
           ...(stale === '' ? [] : [stale]),
         ].join('\n');
@@ -182,7 +185,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
           if (!out.ok || !existsSync(join(stage, name, 'kit.json'))) throw new Error(`${name} could not be laid out: ${out.err.slice(0, 300)}`);
           // What is too large for a repository: downloaded, kept only with its pinned hash, unpacked in the organs' cache.
           const wanted = archives(name, JSON.parse(readFileSync(join(stage, name, 'kit.json'), 'utf8')) as Record<string, unknown>, arch);
-          const fetchedNow: Record<string, { sha256: string; dir: string }> = {};
+          const fetchedNow: Record<string, { sha256: string; dir: string; path?: string }> = {};
           if (wanted.length > 0) {
             const root = dirname(dirname(kitsDir));
             const organs = wanted.map((w) => w.organ);
@@ -190,7 +193,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
             if (missing.length > 0) throw new Error(`${name} was not taken: ${missing.join('; ')}`);
             const ready = await provideOrgans(root, organs, { verify: false });
             if (ready.problem !== undefined) throw new Error(`${name} was not taken: ${ready.problem}`);
-            for (const w of wanted) fetchedNow[w.part] = { sha256: w.organ.sha256, dir: w.organ.dir };
+            for (const w of wanted) fetchedNow[w.part] = { sha256: w.organ.sha256, dir: w.organ.dir, ...(w.path === undefined ? {} : { path: w.path }) };
           }
           const was = installed[name];
           rmSync(join(kitsDir, name), { recursive: true, force: true });
@@ -198,7 +201,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
           installed[name] = { version: kit.version, source, commit, sha256: kitHash(join(kitsDir, name)), ...(wanted.length > 0 ? { fetched: fetchedNow } : {}) };
           writeInstalled(kitsDir, installed);
           const said = await changed();
-          return `${was === undefined ? 'took' : `took, in place of ${was.version},`} ${name} ${kit.version} from ${source} at ${commit.slice(0, 12)}. ${said}`.trim();
+          return `${was === undefined ? 'took' : `took, in place of ${was.version},`} ${name} ${kit.version} from ${source} at ${commit.slice(0, 12)}.${needs(kit)} ${said}`.trim();
         } finally { rmSync(stage, { recursive: true, force: true }); }
       }
       throw new Error('action must be list, show, take or drop');

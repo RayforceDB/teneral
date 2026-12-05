@@ -22,7 +22,8 @@ import { endedFromHere, promptOf, runLines, saysLimit, scribe } from './driver-c
 export interface ClaudeOptions {
   gen: string;
   /** The program, and whatever stands before its own arguments. */
-  program: string[];
+  /** Given as a function where the program may come later: a worker's program is a kit, taken while the body runs. */
+  program: string[] | (() => string[]);
   /** Its profile: the sign-in and its sessions (`CLAUDE_CONFIG_DIR`). It outlives the container, whose home directory does not. */
   home: string;
   env?: Record<string, string | undefined>;
@@ -41,13 +42,14 @@ function textOf(content: unknown): string {
 }
 
 export function claudeDriver(o: ClaudeOptions): Driver {
+  const programNow = (): string[] => (typeof o.program === 'function' ? o.program() : o.program);
   const now = o.now ?? Date.now;
   /** Until when the last turn was held by a limit of the plan. */
   let heldUntil = 0;
   return {
     name: 'claude',
     ready() {
-      if (!existsSync(o.program[0]!)) return { ok: false, why: 'Claude Code is not installed: its program is not among the packages of your body (@anthropic-ai/claude-code in body/package.json)' };
+      if (!existsSync(programNow()[0]!)) return { ok: false, why: 'Claude Code is not installed: its program comes with the kit `claude`. Take it (`kit` with `take`, name `claude`) and start the worker again' };
       if (!existsSync(join(o.home, '.credentials.json'))) return { ok: false, why: 'Claude Code is not signed in: your owner signs it in with ./one setup agents' };
       if (now() < heldUntil) return { ok: false, why: `Claude Code was held by a limit of its plan; try again after ${new Date(heldUntil).toISOString().slice(11, 16)} UTC` };
       return { ok: true };
@@ -58,7 +60,7 @@ export function claudeDriver(o: ClaudeOptions): Driver {
       if (prompt.trim() === '') return { outcome: 'failed', report: 'There was nothing to tell it.', ...(spec.session === undefined ? {} : { session: spec.session }) };
       mkdirSync(o.home, { recursive: true });
       const argv = [
-        ...o.program, '-p', '--verbose', '--output-format', 'stream-json', '--dangerously-skip-permissions',
+        ...programNow(), '-p', '--verbose', '--output-format', 'stream-json', '--dangerously-skip-permissions',
         ...(spec.model === undefined ? [] : ['--model', spec.model]),
         ...(spec.effort === undefined ? [] : ['--effort', spec.effort]),
         ...(spec.session === undefined ? [] : ['--resume', spec.session]),

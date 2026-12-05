@@ -63,12 +63,35 @@ test('a sign-in that is there is left unless the owner says otherwise, one that 
   expect(later.said.at(-1)).toBe('Codex: left for later. ./one setup agents signs it in.');
 });
 
-test('an agent whose body has not got the program is told how it takes it, and nothing is asked', async () => {
-  const s = stage([], { program: 'none' });
-  expect(await signInAgents({ root: s.root, io: s.io, env: {}, kinds: [KINDS[0]!], run: signsIn(s) })).toBe(0);
-  expect(s.asked).toEqual([]);
-  expect(s.said.at(-1)).toContain("Codex: your agent's body does not have it. It takes it by a mutation that adds @openai/codex to body/package.json");
-  // A seed that was never started has it in its own body.
+test('a kind whose program the install has not got is taken as its kit when the owner says so, and then signed in', async () => {
+  const { kitHash, writeInstalled } = await import('../../body/kits');
+  // The kit, as the `kit` tool would leave it: a directory of programs, written down as taken.
+  const take = (s: ReturnType<typeof stage>) => async (root: string, kit: string): Promise<string> => {
+    const dir = join(root, '.teneral', 'kits');
+    mkdirSync(join(dir, kit, 'bin'), { recursive: true });
+    writeFileSync(join(dir, kit, 'kit.json'), JSON.stringify({ name: kit, version: '1.0.0', api: 1, bin: 'bin' }));
+    writeFileSync(join(dir, kit, 'bin', 'codex'), '');
+    writeInstalled(dir, { [kit]: { version: '1.0.0', source: 'test', commit: 'c', sha256: kitHash(join(dir, kit)), fetched: { program: { sha256: 'f'.repeat(64), dir: 'package' } } } });
+    s.said.push(`took ${kit}`);
+    return 'took';
+  };
+  const s = stage(['', ''], { program: 'none' });
+  expect(await signInAgents({ root: s.root, io: s.io, env: {}, kinds: [KINDS[0]!], run: signsIn(s), take: take(s) })).toBe(0);
+  expect(s.asked).toEqual(['Codex is not installed: its program comes with the kit `codex`, which is downloaded. Take it now? [Y/n] ', 'Codex is not signed in. Sign it in now? [Y/n] ']);
+  expect(s.said).toContain('took codex');
+  expect(programOf(s.root, KINDS[0]!)).toBe(join(s.root, '.teneral', 'kits', 'codex', 'bin', 'codex'));
+  expect(s.ran[0]?.argv).toEqual(['login', '--device-auth']);
+  expect(s.said.at(-1)).toContain('Codex: signed in.');
+
+  const no = stage(['n'], { program: 'none' });
+  await signInAgents({ root: no.root, io: no.io, env: {}, kinds: [KINDS[0]!], run: signsIn(no), take: take(no) });
+  expect(no.said.at(-1)).toBe('Codex: left for later. Your agent takes the kit itself when it wants such a worker; ./one setup agents then signs it in.');
+  expect(no.ran).toEqual([]);
+
+  const fails = stage([''], { program: 'none' });
+  await signInAgents({ root: fails.root, io: fails.io, env: {}, kinds: [KINDS[0]!], run: signsIn(fails), take: async () => { throw new Error('no network'); } });
+  expect(fails.said.at(-1)).toBe('Codex: the kit was not taken: no network');
+  // An agent from before there were kits has it as a package of its body, and that is found too.
   expect(programOf(stage([], { program: 'own' }).root, KINDS[0]!)).toContain('/body/node_modules/.bin/codex');
 });
 

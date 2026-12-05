@@ -72,10 +72,13 @@ const grammarCache = (): string => join(process.env.TENERAL_CODE_CACHE ?? join(h
  * had: no such organ, or no C compiler. The parser is compiled once for each version of the organ
  * (its real directory names the archive's hash) and kept outside every checkout.
  */
-export async function grammarConfig(language: Language, runner: Runner = run, has: Finder = find, organs: string | undefined = process.env.TENERAL_ORGANS, cache: string = grammarCache()): Promise<string | null> {
-  if (language.grammar === undefined || organs === undefined || organs === '') return null;
-  let source: string;
-  try { source = realpathSync(join(organs, language.grammar.organ, language.grammar.source)); } catch { return null; }
+export async function grammarConfig(language: Language, runner: Runner = run, has: Finder = find, organs: string | undefined = process.env.TENERAL_ORGANS, cache: string = grammarCache(), kit: string | undefined = language.grammar?.kit === undefined ? undefined : process.env[language.grammar.kit]): Promise<string | null> {
+  if (language.grammar === undefined) return null;
+  // An organ the body pins, or what a kit brought (body/kits.ts): the kit says where in the variable of its archive.
+  const places = [...(organs === undefined || organs === '' ? [] : [join(organs, language.grammar.organ)]), ...(kit === undefined || kit === '' ? [] : [kit])];
+  let source: string | undefined;
+  for (const place of places) { try { source = realpathSync(join(place, language.grammar.source)); break; } catch { /* not there */ } }
+  if (source === undefined) return null;
   const dir = join(cache, `${language.name}-${createHash('sha256').update(source).digest('hex').slice(0, 16)}`);
   const config = join(dir, 'sgconfig.yml');
   if (existsSync(config)) return config;

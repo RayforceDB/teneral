@@ -47,7 +47,7 @@ test('a kit brings tools, sensors, a prompt and programs, and is given where it 
   expect(await loaded?.tools[0]?.run({}, {} as never)).toBe('ran echo_say');
   expect(loaded?.sensors.length).toBe(1);
   expect(loaded?.prompt).toBe(`lies in ${kit} for /w`);
-  expect(loaded?.bin).toBe(join(kit, 'bin'));
+  expect(loaded?.bins).toEqual([join(kit, 'bin')]);
   const said = kitsPrompt(kits);
   expect(said).toContain('## My kits');
   expect(said).toContain('**echo 1.0.0** (tools `echo_say`; programs on the PATH)');
@@ -347,7 +347,7 @@ test('a kit brings a large program as an archive: downloaded when taken, kept on
   expect(loaded?.vars).toEqual({ TENERAL_KIT_TOOL_BIG: join(dir, '..', 'organs', 'trees', sha256, 'big-1.0') });
   expect(loaded?.prompt).toBe(`Says what the tool is for.\n\nbig lies in ${where}`);
   // The kit's program, by its name, as the body would start it.
-  const ran = Bun.spawnSync(['big'], { env: { PATH: `${loaded!.bin}:${process.env.PATH}`, ...loaded!.vars } });
+  const ran = Bun.spawnSync(['big'], { env: { PATH: `${loaded!.bins.join(':')}:${process.env.PATH}`, ...loaded!.vars } });
   expect(ran.stdout.toString()).toBe('big ran\n');
 
   // An archive built for each kind of machine: the one for this machine is taken, and a kit with nothing for it says so in the list.
@@ -361,6 +361,14 @@ test('a kit brings a large program as an archive: downloaded when taken, kept on
   expect(armList).toContain('- loose 1.0.0 [not for you to take: its archive `big` must give `url` and `sha256`, or one such pair for each of x64, arm64; it names riscv]');
   expect(armList).toContain('- tool 1.1.0: for both');
   expect(onArm.run({ action: 'take', name: 'wrong' }, ctx)).rejects.toThrow('this machine is arm64');
+  // An archive that is itself programs goes on the PATH, with no launcher written for it.
+  put(repo, 'bare', { description: 'programs only', fetch: { big: { url, sha256, dir: 'big-1.0', path: '' } } });
+  commit(repo, 'bare programs');
+  const bareDir = join(root, '.teneral', 'bare-kits');
+  await kitTool(bareDir, { repository: repo, get, arch: 'x64' }).run({ action: 'take', name: 'bare' }, ctx);
+  const [bare] = (await loadKits(bareDir, env)).loaded;
+  expect(bare?.bins).toEqual([join(bareDir, '..', 'organs', 'trees', sha256, 'big-1.0')]);
+  expect(Bun.spawnSync(['big'], { env: { PATH: `${bare!.bins[0]}:${process.env.PATH}` } }).stdout.toString()).toBe('big ran\n');
   // On arm64 the arm64 archive is the one asked for, and it is held to its own hash.
   expect(onArm.run({ action: 'take', name: 'tool' }, ctx)).rejects.toThrow(`not the pinned ${'b'.repeat(64)}`);
   expect(asked.at(-1)).toBe('https://example.invalid/arm/big.tar.gz');

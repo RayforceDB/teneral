@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { runLines } from "./driver-cli";
 /** Read only a managed quota response from the loopback origin of our own CLI child. Never follow redirects or log its ephemeral bearer. */
 export async function readKimiUsage(origin: string, token: string, signal: AbortSignal): Promise<'available' | 'exhausted' | 'unavailable'> {
@@ -22,9 +23,12 @@ export async function readKimiUsage(origin: string, token: string, signal: Abort
 }
 
 /** Start only the CLI's read-only usage client path. Discard output; never journal the ready line. */
-export function kimiUsageCheck(program: string[], home: string, env = process.env) {
+export function kimiUsageCheck(given: string[] | (() => string[]), home: string, env = process.env) {
   return async (signal: AbortSignal): Promise<'available' | 'exhausted' | 'unavailable'> => {
     if (signal.aborted) return 'unavailable';
+    const program = typeof given === 'function' ? given() : given;
+    // An agent that has not taken the kit has no usage to ask about, and nothing is started to find that out.
+    if (!existsSync(program[0]!)) return 'unavailable';
     const stop = new AbortController();
     const life = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(5000)]);
     let pending: ReturnType<typeof readKimiUsage> | undefined;

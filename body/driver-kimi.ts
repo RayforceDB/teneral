@@ -27,7 +27,8 @@ export interface KimiOptions {
   quotaStatus?: (signal: AbortSignal) => Promise<'available' | 'unavailable' | 'exhausted'>;
   gen: string;
   /** The program, and whatever stands before its own arguments. */
-  program: string[];
+  /** Given as a function where the program may come later: a worker's program is a kit, taken while the body runs. */
+  program: string[] | (() => string[]);
   /** Its profile: the sign-in and its sessions (`KIMI_CODE_HOME`). It outlives the container, whose home directory does not. */
   home: string;
   env?: Record<string, string | undefined>;
@@ -45,6 +46,7 @@ export function kimiSignedIn(home: string): boolean {
 }
 
 export function kimiDriver(o: KimiOptions): Driver {
+  const programNow = (): string[] => (typeof o.program === 'function' ? o.program() : o.program);
   const now = o.now ?? Date.now;
   /** Until when the last turn was held by a limit of the plan. */
   let heldUntil = 0;
@@ -121,7 +123,7 @@ export function kimiDriver(o: KimiOptions): Driver {
   return {
     name: 'kimi',
     ready() {
-      if (!existsSync(o.program[0]!)) return { ok: false, why: 'Kimi Code is not installed: its program is not among the packages of your body (@moonshot-ai/kimi-code in body/package.json)' };
+      if (!existsSync(programNow()[0]!)) return { ok: false, why: 'Kimi Code is not installed: its program comes with the kit `kimi`. Take it (`kit` with `take`, name `kimi`) and start the worker again' };
       if (!kimiSignedIn(o.home)) return { ok: false, why: 'Kimi Code is not signed in: your owner signs it in with ./one setup agents' };
       if (held()) return { ok: false, why: checking ? "Checking Kimi Code quota status." : `Kimi Code was held by a limit of its plan; try again after ${new Date(heldUntil).toISOString().slice(11, 16)} UTC` };
       return { ok: true };
@@ -133,7 +135,7 @@ export function kimiDriver(o: KimiOptions): Driver {
       if (prompt.trim() === '') return { outcome: 'failed', report: 'There was nothing to tell it.', ...(spec.session === undefined ? {} : { session: spec.session }) };
       mkdirSync(o.home, { recursive: true });
       const argv = [
-        ...o.program, '--output-format', 'stream-json',
+        ...programNow(), '--output-format', 'stream-json',
         ...(spec.model === undefined ? [] : ['-m', spec.model]),
         ...(spec.session === undefined ? [] : ['-S', spec.session]),
         // In one word with its option, so that what it begins with is never taken for another.

@@ -30,7 +30,7 @@ export interface Language {
    * `organ` is the organ's name and `source` the generated parser in it, which the body compiles
    * once with the image's C compiler (body/code-backends.ts).
    */
-  grammar?: { organ: string; source: string };
+  grammar?: { organ: string; source: string; /** The variable in which a kit says where it brought the same source. */ kit?: string };
   /**
    * For a language where a statement or an expression is not code unless it stands in a function
    * (C: a bare `f($X)` parses as a declaration): how to put a pattern in one, and the kind of the
@@ -128,7 +128,7 @@ export const LANGUAGES: readonly Language[] = [
     ],
   },
   {
-    name: 'rayfall', extensions: ['.rfl'], astGrep: 'rayfall', grammar: { organ: 'tree-sitter-rayfall', source: 'src/parser.c' },
+    name: 'rayfall', extensions: ['.rfl'], astGrep: 'rayfall', grammar: { organ: 'tree-sitter-rayfall', source: 'src/parser.c', kit: 'TENERAL_KIT_RAYFALL_GRAMMAR' },
     definitions: [{ kind: 'variable', rule: { kind: 'call', inside: { kind: 'source_file' }, has: { field: 'function', regex: '^set$' } }, read: rayfallSet }],
   },
 ];
@@ -468,7 +468,7 @@ export class Code {
         await cell('outline'), await cell('search'), await cell('outline'), await cell('references', 'grep'), await cell('diagnostics'),
       ].join(' ').trimEnd());
     }
-    lines.push('A dash means nothing here answers that: the program is not among the body\'s packages and organs, nor in the image.');
+    lines.push('A dash means nothing here answers that: the program is not among your kits, nor the body\'s packages and organs, nor in the image. The kits that bring them: `ast-grep` (outline and search by syntax), `clangd` (C by meaning), `rayfall` (the grammar of .rfl), `ripgrep` (a faster grep). `kit` with `take` brings one.');
     return { status: 0, text: lines.join('\n') + '\n' };
   }
 }

@@ -20,7 +20,7 @@ import { program } from './path';
 import { GLANCE_SAID, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
 import { dueWorkOf, heldByInterrupt, importLegacyWork, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
-import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { appendEvent, readEvents, readEventsFrom, type JournalEvent } from '../brain/journal';
@@ -199,13 +199,14 @@ const subagents = new Subagents({
   journal, gen, workspace, dir: join(dirname(workspace), 'subagents'), tools: TOOLS, id,
   provider: process.env.TENERAL_SUBAGENT_MODEL?.trim() ? connect({ ...process.env, TENERAL_MODEL: process.env.TENERAL_SUBAGENT_MODEL.trim() }) : provider,
   limits: limitsFrom(process.env), budgetChars: budgetChoice.budgetChars,
-  // The kinds of worker beside its own (body/driver.ts). Each is there when its program is among the body's packages;
-  // whether it is signed in, its driver says when one is started.
-  more: [
-    ...(program('codex') !== null && process.env.TENERAL_AUTH ? [codexDriver({ gen, program: [program('codex')!], home: join(process.env.TENERAL_AUTH, 'agents', 'codex') })] : []),
-    ...(program('claude') !== null && process.env.TENERAL_AUTH ? [claudeDriver({ gen, program: [program('claude')!], home: join(process.env.TENERAL_AUTH, 'agents', 'claude') })] : []),
-    ...(program('kimi') !== null && process.env.TENERAL_AUTH ? [kimiDriver({ gen, quotaJournal:journal, quotaStatus:kimiUsageCheck([program("kimi")!],join(process.env.TENERAL_AUTH,"agents","kimi")), program: [program('kimi')!], home: join(process.env.TENERAL_AUTH, 'agents', 'kimi') })] : []),
-  ],
+  // The kinds of worker beside its own (body/driver.ts). Each program is a kit (body/kits.ts), so each kind is always
+  // there and its program is looked for when a worker is started: one the agent has not taken says so, and how to take it.
+  // Whether it is signed in, its driver says then too.
+  more: process.env.TENERAL_AUTH ? [
+    codexDriver({ gen, program: () => [program('codex') ?? '/no/codex'], home: join(process.env.TENERAL_AUTH, 'agents', 'codex') }),
+    claudeDriver({ gen, program: () => [program('claude') ?? '/no/claude'], home: join(process.env.TENERAL_AUTH, 'agents', 'claude') }),
+    kimiDriver({ gen, quotaJournal: journal, quotaStatus: kimiUsageCheck(() => [program('kimi') ?? '/no/kimi'], join(process.env.TENERAL_AUTH, 'agents', 'kimi')), program: () => [program('kimi') ?? '/no/kimi'], home: join(process.env.TENERAL_AUTH, 'agents', 'kimi') }),
+  ] : [],
   tiers: (() => { try { return tiersFrom(JSON.parse(readFileSync(join(import.meta.dir, 'agents.json'), 'utf8'))); } catch { return {}; } })(),
   ...(Number(process.env.TENERAL_AGENT_MINUTES) > 0 ? { agentMs: Math.floor(Number(process.env.TENERAL_AGENT_MINUTES) * 60_000) } : {}),
   // The heart finds its note at the next beat. End sleep or work at rest as an arrival would.
@@ -227,11 +228,14 @@ coreTools.push(kitTool(kitsDir, { ...(process.env.TENERAL_KITS_REPOSITORY ? { re
 // A kit's tools come after and are not a script's to call: nobody looks at each call of a script.
 const ownTools: Tool[] = [...coreTools, scriptTool(coreTools)];
 const allTools: Tool[] = [...ownTools];
+/** When what is written down as taken last changed, as far as this body has read it. */
+let kitsRead = 0;
+const kitsChanged = (): number => { try { return statSync(join(kitsDir, '.installed.json')).mtimeMs; } catch { return 0; } };
 async function readKits(): Promise<string> {
   const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name));
   for (const problem of kits.problems) console.error(`[teneral] the kit ${problem.name} is not loaded: ${problem.why}`);
   allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => kit.tools));
-  const bins = kits.loaded.flatMap((kit) => kit.bin === null ? [] : [kit.bin]).join(':');
+  const bins = kits.loaded.flatMap((kit) => kit.bins).join(':');
   if (bins === '') delete process.env.TENERAL_KIT_BINS; else process.env.TENERAL_KIT_BINS = bins;
   // Where each kit's archives lie, for its programs: said in the environment of what the body starts.
   for (const kit of kitsNow.loaded) for (const name of Object.keys(kit.vars)) delete process.env[name];
@@ -240,6 +244,7 @@ async function readKits(): Promise<string> {
   for (const stop of kitSensors.splice(0)) { try { stop(); } catch { /* a sensor that cannot stop is left */ } }
   if (startKitSensors !== null) kitSensors = startKitSensors(kits.loaded.flatMap((kit) => kit.sensors));
   kitsNow = kits;
+  kitsRead = kitsChanged();
   if (toolsOf !== null) toolsOf.toolNames = allTools.map((tool) => tool.spec.name);
   return [
     kits.loaded.length === 0 ? 'You have no kits now.' : `Your kits now: ${kits.loaded.map((kit) => `${kit.name} ${kit.version}`).join(', ')}. Their tools are yours from your next request.`,
@@ -634,6 +639,8 @@ async function turn(): Promise<{ error: unknown } | null> {
   const genericTyping = typingFor(workspace);
   const ownerBefore = ownerArrived;
   // To stderr, so the terminal is not silent for the minutes a reply or a tool can take.
+  // A kit taken from outside the body (`./one setup agents` takes a worker's for the owner) is the agent's from its next turn.
+  if (kitsChanged() !== kitsRead) await readKits();
   say('[thinking]');
   current = new AbortController();
   try {

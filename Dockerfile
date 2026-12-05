@@ -11,10 +11,8 @@ WORKDIR /teneral
 # jq, because its releases are bare programs, which the agent can take neither as a package nor as an organ.
 # There is no browser here: an agent that needs one takes the `browser` kit (body/kits.ts), which brings
 # Chromium with the libraries and fonts it needs beside it. It was 600 MB of every agent's image.
-# Everything else the agent reads a codebase with is not here: ast-grep is a package of its body
-# (body/package.json), ripgrep, fd, clangd and the Rayfall grammar are organs it pins
-# (body/organs.json), and it takes more of either by a mutation of its own. The C compiler above
-# also builds that grammar, once, where the body keeps it.
+# Everything else the agent reads a codebase with is not here either: ast-grep, ripgrep, fd, clangd and the
+# Rayfall grammar are kits too. The C compiler above also builds that grammar, once, where the body keeps it.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates procps \
     curl tar gzip clang libclang-rt-dev libc6-dev make openssh-client gh \
