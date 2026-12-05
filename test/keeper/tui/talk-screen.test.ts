@@ -1668,6 +1668,27 @@ test('a turn that failed and waits to be tried again is said so over the box, wi
   expect(s.live()).not.toMatch(/cannot get an answer|thinking/);
 });
 
+test('a line typed while a failed turn waits to be tried again is sent at once, and one kept before the failure goes out when the wait begins', () => {
+  const s = stage(120, 30, { name: 'Mica' });
+  settled(s);
+  s.journal({ type: 'stimulus', source: 'terminal', text: 'hello?' }, 1000);
+  s.clock.at = 3000;
+  // The turn is under way: a line typed now is kept by the client.
+  s.type('still there?\r');
+  expect(s.live()).toContain('1 queued');
+  expect(sentFiles(s)).not.toContain('still there?');
+  // The provider refuses for its limit and the body waits an hour: nothing would end a step before then.
+  s.clock.at = 5000;
+  s.journal({ type: 'note', kind: 'turn.failed', data: { kind: 'passing', failures: 1, message: 'the usage limit is reached', retryAt: new Date(T0 + s.clock.at + 60 * 60_000).toISOString() } }, 5000);
+  expect(s.live()).toContain('cannot get an answer from the model');
+  expect(sentFiles(s)).toContain('still there?');
+  expect(s.live()).not.toContain('queued');
+  // And what is typed during the wait goes straight to the agent, which is what has it try again now.
+  s.type('the limit is over, go on\r');
+  expect(sentFiles(s)).toContain('the limit is over, go on');
+  expect(s.live()).not.toContain('queued');
+});
+
 test('while the agent is thinking, the line over the input box says what the model is doing, as the pulse has it, and stops saying it when the pulse is gone', () => {
   const s = stage(110, 30, { name: 'Mica' });
   settled(s);

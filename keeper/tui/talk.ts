@@ -507,10 +507,16 @@ export class TalkScreen {
     if (live && ['assistant', 'tool.result', 'turn.interrupted', 'generation.ready'].includes(e.type) && typeof (e as { within?: unknown }).within !== 'string') this.sendQueued();
   }
 
-  /** Whether a line typed now is kept here rather than sent: the agent is in the middle of a step, and would not read it before the next anyway. */
+  /**
+   * Whether a line typed now is kept here rather than sent: the agent is in the middle of a step, and would not read it before the next anyway.
+   * Not while its turn failed and waits for a time to be tried again: no step is under way then, none ends before that time, and the
+   * owner's line is the one thing that has the body try at once (`retryAt` in body/main.ts). Kept here, it could not wake the agent
+   * when the provider's limit was over long before the wait.
+   */
   private holding(): boolean {
     const alive = this.alive();
-    return alive.supervisor && alive.body && this.standing.turn.busy && this.standing.mutation === null;
+    const waits = this.standing.trouble !== null && this.standing.trouble.retryAt !== null;
+    return alive.supervisor && alive.body && this.standing.turn.busy && this.standing.mutation === null && !waits;
   }
 
   /**
