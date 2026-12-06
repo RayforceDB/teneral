@@ -137,8 +137,6 @@ export function namedIn(content: string, name: string): boolean {
 export interface ChatOptions {
   words: ChatWords;
   emit: (s: Stimulus) => void;
-  /** Whether unaddressed channel talk may wake the agent. Off, it only accompanies the next message that addresses it. */
-  ambient: boolean;
   /** The agent's name in this service, for finding it written out; empty when unknown. */
   ownName: () => string;
   now?: () => number;
@@ -156,7 +154,7 @@ export interface ChatOptions {
   /**
    * How the agent listens in a channel. `ambient`: its talk wakes the agent once it pauses.
    * `mentions`: its talk is only context for the next message that addresses the agent.
-   * `muted`: its talk is not kept at all. Absent: ambient, where `ambient` is on.
+   * `muted`: its talk is not kept at all. Absent: ambient.
    */
   mode?: (channel: { id: string; name: string }) => Mode;
   /**
@@ -323,7 +321,7 @@ export function chat(o: ChatOptions): Chat {
       const awaited = !m.owner && question !== undefined && m.sender !== undefined && now() - question.at < a.askedMs && namedIn(question.text, m.sender.name);
       // Talk no person has a part in is heard too, a bounded number of times: see the head of this file.
       const peer = !person && m.sender !== undefined && (awaited || o.peer?.(m.sender) === true);
-      if (o.ambient && mode === 'ambient' && (person || m.owner || (peer && (unpeopled.get(m.place) ?? 0) < a.unpeopledQuiet && unpeopledLeft() > 0))) {
+      if (mode === 'ambient' && (person || m.owner || (peer && (unpeopled.get(m.place) ?? 0) < a.unpeopledQuiet && unpeopledLeft() > 0))) {
         const t = talk.get(m.place) ?? { lines: [], first: now(), last: now(), urgent: '', ...(m.channel === undefined ? {} : { name: m.channel.name }) };
         if (!t.lines.some(l => l.id === m.id)) t.lines.push(line);
         while (t.lines.length > a.placeLines) t.lines.shift();

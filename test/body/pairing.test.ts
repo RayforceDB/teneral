@@ -11,10 +11,10 @@ import type { Stimulus } from '../../body/sensors';
 const dm = (text: string, id = '42', more: Partial<ChatMessage> = {}): ChatMessage => ({
   id: 1, place: `dm:${id}`, kind: 'direct', sender: { id, name: 'anton' }, own: false, bot: false, owner: false, mentioned: false, text, line: JSON.stringify({ text }), ...more,
 });
-const setup = (o: { events?: JournalEvent[]; settled?: Record<string, string[]>; status?: string } = {}) => {
+const setup = (o: { events?: JournalEvent[]; status?: string } = {}) => {
   const out: Stimulus[] = [];
   let at = 1_000;
-  const owners = new Owners({ events: o.events ?? [], emit: (s) => out.push(s), now: () => at, ...(o.settled ? { settled: o.settled } : {}), ...(o.status ? { status: o.status } : {}) });
+  const owners = new Owners({ events: o.events ?? [], emit: (s) => out.push(s), now: () => at, ...(o.status ? { status: o.status } : {}) });
   return { owners, out, tick: (ms: number) => { at += ms; } };
 };
 
@@ -70,18 +70,17 @@ test('a code does not outlive its time, and a few wrong ones void it', () => {
   expect(guessed.out).toHaveLength(0);
 });
 
-test('accounts from the settings and the journal hold at the start, and what is known is written for the terminal', () => {
+test('accounts from the journal hold at the start, and what is known is written for the terminal', () => {
   const status = join(mkdtempSync(join(tmpdir(), 'owners-')), 'owners.json');
-  const { owners } = setup({ settled: { rayboard: ['u_set'] }, status, events: [{ type: 'stimulus', source: 'terminal', text: 'Zulip user 7 is me' } as JournalEvent] });
+  const { owners } = setup({ status, events: [{ type: 'stimulus', source: 'terminal', text: 'Zulip user 7 is me' } as JournalEvent] });
   owners.serves('zulip'); owners.serves('rayboard'); owners.serves('matrix');
   expect(owners.is('zulip', '7')).toBe(true);
-  expect(owners.is('rayboard', 'u_set')).toBe(true);
+  expect(owners.any('rayboard')).toBe(false);
   expect(owners.any('matrix')).toBe(false);
-  expect(JSON.parse(readFileSync(status, 'utf8'))).toEqual({ services: { matrix: [], rayboard: ['u_set'], zulip: ['7'] } });
-  // The owner takes the typed account back; the one in the settings is not the journal's to remove.
-  owners.heard([{ type: 'stimulus', source: 'terminal', text: 'No zulip account is me' } as JournalEvent, { type: 'stimulus', source: 'terminal', text: 'No rayboard account is me' } as JournalEvent]);
+  expect(JSON.parse(readFileSync(status, 'utf8'))).toEqual({ services: { matrix: [], rayboard: [], zulip: ['7'] } });
+  // The owner takes the typed account back.
+  owners.heard([{ type: 'stimulus', source: 'terminal', text: 'No zulip account is me' } as JournalEvent]);
   expect(owners.is('zulip', '7')).toBe(false);
-  expect(owners.is('rayboard', 'u_set')).toBe(true);
 });
 
 const WORDS: ChatWords = { title: 'Zulip', name: 'zulip', kinds: { direct: 'private', mention: 'mention', channel: 'message', edit: 'edit' }, source: 'agent:zulip', ownerSource: 'owner:zulip', reply: 'chat_reply', history: 'chat_history', channels: 'streams' };
@@ -89,7 +88,7 @@ const WORDS: ChatWords = { title: 'Zulip', name: 'zulip', kinds: { direct: 'priv
 test('in a chat, the code is not shown as talk, and the account speaks as the owner from then on', async () => {
   const out: Stimulus[] = [];
   const owners = new Owners({ events: [], emit: (s) => out.push(s), now: () => 1_000 });
-  const room = chat({ words: WORDS, emit: (s) => out.push(s), ambient: false, ownName: () => 'mica', owners: { is: (id) => owners.is('zulip', id), claim: (m) => owners.claim('zulip', m), any: () => owners.any('zulip') } });
+  const room = chat({ words: WORDS, emit: (s) => out.push(s), ownName: () => 'mica', owners: { is: (id) => owners.is('zulip', id), claim: (m) => owners.claim('zulip', m), any: () => owners.any('zulip') } });
   await room.take(dm('yes, go on', '42', { id: 1 }));
   expect(out[0]!.source).toBe('agent:zulip');
   expect(out[0]!.text).toContain('/owner zulip');

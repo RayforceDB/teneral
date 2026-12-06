@@ -53,7 +53,7 @@ export function pairingCommand(root: string, arg: string, now: () => number = Da
   }
   if (words[0] === 'forget') {
     tell(dir, forgetLine(service));
-    return [`Done: the agent is told that no ${service} account you typed or paired is yours. One named in the settings (.env) stays until it is removed there.`];
+    return [`Done: the agent is told that no ${service} account you typed or paired is yours.`];
   }
   const code = newCode(random);
   leavePairing(dir, { service, code, until: now() + PAIRING_MS });

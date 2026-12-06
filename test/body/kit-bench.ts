@@ -28,7 +28,7 @@ export interface BenchOptions {
   species?: { url: string; branch: string };
   /** A directory to go on in, as a body that starts again does: the journal there is read, not begun. */
   dir?: string;
-  /** The owner's accounts and their pairing, when a test brings its own; otherwise the accounts the kit's manifest names by its setting, and those added to `paired`. */
+  /** The owner's accounts and their pairing, when a test brings its own; otherwise the accounts added to `paired`. */
   owners?: { is: (id: string) => boolean; claim: (m: ChatMessage) => boolean; any: () => boolean };
   who?: (speakers: Speaker[]) => string;
   mode?: (channel: { id: string; name: string }) => Mode;
@@ -63,7 +63,7 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
   const made = kitCore(kit, manifest, {
     api: KIT_API, id: 'bench',
     emit: () => (s) => { if (o.emit) o.emit(s); if (!o.held) appendEvent(journal, 'g', { type: 'stimulus', ...s }); got.push(s); },
-    owners: (_service, settled) => o.owners ?? { is: (id) => settled.includes(id) || paired.has(id), claim: () => false, any: () => settled.length + paired.size > 0 },
+    owners: () => o.owners ?? { is: (id) => paired.has(id), claim: () => false, any: () => paired.size > 0 },
     who: (_service, speakers) => o.who?.(speakers) ?? '',
     peer: () => (sender) => o.peer?.(sender) ?? false,
     mode: (_service, channel) => o.mode?.(channel) ?? 'ambient',

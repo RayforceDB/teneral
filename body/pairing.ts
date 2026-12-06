@@ -49,8 +49,6 @@ export interface OwnersOptions {
   /** The journal as it stands, read when this starts. */
   events: readonly JournalEvent[];
   emit: (s: Stimulus) => void;
-  /** Accounts the installation's settings name, by service: they hold whatever the journal says. */
-  settled?: Record<string, readonly string[]>;
   /** Where what is known is written for the owner's terminal to show. Nothing reads it for authority. */
   status?: string;
   /** Where the pairings that wait are kept, by the hash of their codes, to hold across a restart. Absent: `pairing.json` beside `status`, or nowhere. */
@@ -63,7 +61,6 @@ export interface OwnersOptions {
 
 /** The owner's accounts, and the pairings that wait for their code. */
 export class Owners {
-  private readonly also = new Map<string, readonly string[]>();
   private readonly paired: Map<string, Set<string>>;
   private readonly waiting = new Map<string, Waiting>();
   private readonly pending: string | undefined;
@@ -110,22 +107,14 @@ export class Owners {
     this.write();
   }
 
-  private settled(service: string): readonly string[] { return [...(this.o.settled?.[service] ?? []), ...(this.also.get(service) ?? [])]; }
-
-  /** Accounts the owner named in the settings of a service that came after this was made: a kit's (body/kit-core.ts). They replace what the same service named before. */
-  settle(service: string, ids: readonly string[]): void {
-    this.also.set(service, [...ids]);
-    this.write();
-  }
-
   /** Whether this account of this service is the owner's. */
   is(service: string, id: string): boolean {
-    return this.settled(service).includes(id) || this.paired.get(service)?.has(id) === true;
+    return this.paired.get(service)?.has(id) === true;
   }
 
   /** Whether any account of this service is the owner's. */
   any(service: string): boolean {
-    return this.settled(service).length > 0 || (this.paired.get(service)?.size ?? 0) > 0;
+    return (this.paired.get(service)?.size ?? 0) > 0;
   }
 
   /** The owner asked, in their terminal, for an account of a service to be paired. */
@@ -201,8 +190,8 @@ export class Owners {
     if (this.o.status === undefined) return;
     try {
       const services: Record<string, string[]> = {};
-      for (const service of [...new Set([...this.services, ...this.paired.keys(), ...Object.keys(this.o.settled ?? {})])].sort()) {
-        services[service] = [...new Set([...this.settled(service), ...(this.paired.get(service) ?? [])])];
+      for (const service of [...new Set([...this.services, ...this.paired.keys()])].sort()) {
+        services[service] = [...(this.paired.get(service) ?? [])];
       }
       mkdirSync(dirname(this.o.status), { recursive: true });
       writeFileSync(`${this.o.status}.tmp`, JSON.stringify({ services }));

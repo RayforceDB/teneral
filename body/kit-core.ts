@@ -59,8 +59,6 @@ export interface KitChat {
   title: string;
   kinds: ChatWords['kinds'];
   channels: string;
-  /** Whether unaddressed channel talk may wake the agent, once it pauses. On unless said otherwise. */
-  ambient?: boolean;
   /** The agent's own name there, for finding it written out. */
   ownName?: () => string;
   /**
@@ -116,7 +114,7 @@ export interface KitCore {
   id: string;
   /**
    * A setting of the owner's: what they answered when the kit was set up (`./one setup <kit>`), by the name the
-   * kit's setup gave the question, or else what the environment holds under a name the kit's manifest lists in `settings`.
+   * kit's setup gave the question. Nothing of the environment is a kit's setting.
    */
   setting: (name: string) => string | undefined;
   /**
@@ -193,7 +191,7 @@ export interface CoreDeps {
   id: string;
   /** Where a stimulus goes, or null while the body's sensors have not started. */
   emit: () => ((s: Stimulus) => void) | null;
-  owners: (service: string, settled: string[]) => { is: (id: string) => boolean; claim: (m: ChatMessage) => boolean; any: () => boolean };
+  owners: (service: string) => { is: (id: string) => boolean; claim: (m: ChatMessage) => boolean; any: () => boolean };
   who: (service: string, speakers: Speaker[]) => string;
   peer: (service: string) => (sender: { id: string; name: string }) => boolean;
   mode: (service: string, channel: { id: string; name: string }) => Mode;
@@ -225,17 +223,13 @@ const ownLines = (text: string): string => { const at = text.indexOf(`\n${WHO_SP
  * is dropped or read anew.
  */
 export function kitCore(kit: string, manifest: Record<string, unknown>, deps: CoreDeps): { core: KitCore; dispose: () => void } {
-  const settings = new Set(Array.isArray(manifest.settings) ? manifest.settings.map(String) : []);
-  const ownerSetting = typeof manifest.owner === 'string' && manifest.owner !== '' ? manifest.owner : undefined;
-  // What says who the owner is, is not a kit's to read, even when its manifest lists it.
-  if (ownerSetting !== undefined) settings.delete(ownerSetting);
   let brought = false, plain = false, works = false;
   let gone: (() => void) | null = null;
   const sides: string[] = [];
   const core: KitCore = {
     api: deps.api,
     id: deps.id,
-    setting: (name) => (name === ownerSetting ? undefined : readKitSettings(deps.auth, kit)[name] ?? (settings.has(name) ? process.env[name] : undefined)),
+    setting: (name) => readKitSettings(deps.auth, kit)[name],
     profile: () => (deps.auth === undefined || deps.auth === '' ? null : kitProfile(deps.auth, kit)),
     maybeSent: (message) => new MaybeSent(message),
     notes(kind) {
@@ -294,8 +288,6 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
       brought = true;
       const source = `agent:${kit}`;
       const ownerSource = `owner:${kit}`;
-      // The owner's accounts there, as the owner's own setting names them. Which setting it is, the kit's manifest says (`owner`); the body reads it, and the kit never does.
-      const settled = ownerSetting === undefined ? [] : (readKitSettings(deps.auth, kit)[ownerSetting] ?? process.env[ownerSetting] ?? '').split(/[\s,]+/).filter((id) => id !== '');
       const words: ChatWords = {
         title: spec.title, name: kit, kinds: spec.kinds, source, ownerSource, channels: spec.channels,
         reply: 'chat_reply', ...(spec.service.history === undefined ? {} : { history: 'chat_history' }),
@@ -306,14 +298,14 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
       // The attention is made when the first message comes: by then the body's sensors have started, and a kit loads before they do.
       let attention: Chat | null = null;
       let owners: ReturnType<CoreDeps['owners']> | null = null;
-      const ownersNow = () => owners ??= deps.owners(kit, settled);
+      const ownersNow = () => owners ??= deps.owners(kit);
       const emitNow = (s: Stimulus): void => {
         const emit = deps.emit();
         if (emit === null) throw new Error(`the kit ${kit} spoke before the body listened: a kit takes messages from its sensor, not while it loads`);
         emit(s);
       };
       const room = (): Chat => attention ??= chat({
-        words, emit: emitNow, ...(spec.now === undefined ? {} : { now: spec.now }), ambient: spec.ambient !== false, ownName: spec.ownName ?? (() => ''),
+        words, emit: emitNow, ...(spec.now === undefined ? {} : { now: spec.now }), ownName: spec.ownName ?? (() => ''),
         who: (speakers) => deps.who(kit, speakers),
         ...(spec.entered === undefined && spec.members === undefined ? {} : { entered: async (place: { id: string; name: string }) => {
           const said = deps.entered(kit, place, spec.members === undefined ? null : await spec.members(place));
@@ -323,7 +315,7 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
       });
       return {
         // Whose word it is, is never the kit's to say: what it set on the message is replaced by what the body holds.
-        take: (m) => room().take({ ...m, owner: m.sender !== undefined && settled.includes(m.sender.id) }),
+        take: (m) => room().take({ ...m, owner: false }),
         paused: () => { attention?.paused(); },
         notify: (sender, text) => { const owner = ownersNow().is(sender); emitNow({ source: owner ? ownerSource : source, text: text(owner) }); },
         isOwner: (id) => ownersNow().is(id),

@@ -156,7 +156,7 @@ const inboxDir = env('TENERAL_INBOX');
 const ownerDir = env('TENERAL_OWNER');
 // A fresh individual never inherits this install's personal accounts or agenda. These integrations
 // are explicitly scoped to its workspace; the former parent-directory guesses are not a fallback.
-// The owner's accounts in every chat service (one a kit brings names its own setting in its manifest, body/kit-core.ts): what the settings name, what they typed, and what they paired (body/pairing.ts).
+// The owner's accounts in every chat service: what they typed in their terminal, and what they paired (body/pairing.ts).
 // What is known is also written beside the owner's directory, for `/owner` in their terminal to show.
 const owners = new Owners({
   events: [...ownerTyped(), ...noted(SPENT_KIND)], emit: (s) => emit(s), note: (data) => { appendEvent(journal, gen, { type: 'note', kind: SPENT_KIND, data }); }, status: join(ownerDir, '..', 'owners.json'), log: say,
@@ -205,7 +205,7 @@ const coreOf = (kit: string, manifest: Record<string, unknown>) => {
   const made = kitCore(kit, manifest, {
     api: KIT_API, id,
     emit: () => (startKitSensors === null ? null : emit),
-    owners: (service, settled) => { owners.settle(service, settled); return ownersOn(service); },
+    owners: (service) => ownersOn(service),
     who: whoSpeaks, peer: (service) => peerOn(service), mode: listening, heard: heardOn,
     delivered: (sources) => past.picked(sources, []),
     // The agent's own work, as it wrote it down itself: what it holds open and does not wait for its owner's word on, and what it published.

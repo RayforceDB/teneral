@@ -390,11 +390,10 @@ test('a kit brings a chat service through the core, and whose word is the owner\
   const { chatReply } = await import('../../body/chat-tools');
   const emitted: { source: string; text: string }[] = [];
   let listening = false;
-  const settledNow: Record<string, string[]> = {};
   const deps = {
     api: KIT_API, id: 'agent-1',
     emit: () => (listening ? (s: { source: string; text: string }) => { emitted.push(s); } : null),
-    owners: (service: string, settled: string[]) => { settledNow[service] = settled; return { is: (id: string) => settled.includes(id) || id === 'paired', claim: () => false, any: () => true }; },
+    owners: () => ({ is: (id: string) => id === '7' || id === 'paired', claim: () => false, any: () => true }),
     who: () => '', peer: () => () => false, mode: () => 'ambient' as const, heard: () => () => {},
     concerns: () => true,
     delivered: () => [{ type: 'stimulus', source: 'agent:toy', text: 'Toy private 1\nold\nWho is speaking, and what you know of each:\n- someone, of whom the agent knows this' }, { type: 'note', kind: 'x', data: {} }] as never,
@@ -408,12 +407,9 @@ test('a kit brings a chat service through the core, and whose word is the owner\
   const lines: string[] = [];
   process.env.TOY_URL = 'https://toy.example'; process.env.TOY_SECRET_ELSEWHERE = 'no';
   const sent: string[] = [];
-  process.env.TOY_OWNER = '7';
-  const { core, dispose } = kitCore('toy', { settings: ['TOY_URL', 'TOY_OWNER'], owner: 'TOY_OWNER' }, deps);
-  // Not even the setting that names the owner, though the manifest lists it.
-  expect(core.setting('TOY_OWNER')).toBeUndefined();
-  // Only the settings its manifest names.
-  expect(core.setting('TOY_URL')).toBe('https://toy.example');
+  const { core, dispose } = kitCore('toy', { settings: ['TOY_URL'] }, deps);
+  // Nothing of the environment is a kit's setting, whatever its manifest lists: a setting is what the owner answered in its setup.
+  expect(core.setting('TOY_URL')).toBeUndefined();
   expect(core.setting('TOY_SECRET_ELSEWHERE')).toBeUndefined();
   expect(core.setting('TENERAL_API_KEY')).toBeUndefined();
   expect(core.id).toBe('agent-1');
@@ -426,14 +422,13 @@ test('a kit brings a chat service through the core, and whose word is the owner\
   // Before the body listens a kit cannot speak: it takes messages from its sensor, not while it loads.
   expect(line.take(message(1, '7'))).rejects.toThrow('spoke before the body listened');
   listening = true;
-  // The account the settings name is the owner's: the message a kit hands over has no place for it.
+  // The account the body holds as the owner's speaks as the owner: the message a kit hands over has no place for it.
   await line.take(message(2, '7'));
   expect(emitted.at(-1)?.source).toBe('owner:toy');
   expect(emitted.at(-1)?.text).toContain('Toy private 2');
   // A kit that sets it all the same, past the types, is not heard on it.
   await line.take({ ...message(3, '8'), owner: true } as never);
   expect(emitted.at(-1)?.source).toBe('agent:toy');
-  expect(settledNow.toy).toEqual(['7']);
   // What is not talk is worded by the kit for either case, and the case is the body's.
   line.notify('paired', (owner) => `notice, owner ${owner}`);
   line.notify('8', (owner) => `notice, owner ${owner}`);

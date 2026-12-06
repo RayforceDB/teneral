@@ -15,18 +15,15 @@ const credentials = () => ({ site: 'https://zulip.test', email: 'bot@test', api_
  * word each is, what is said beside it and how it is journaled are the body's, which is what is
  * tested here.
  */
-function zulipPoller(o: { send: typeof fetch; ownerId?: number; ambient?: boolean; who?: BenchOptions['who']; owners?: BenchOptions['owners']; [more: string]: unknown }, emit: (s: Stimulus) => void) {
-  const was = process.env.TOY_ZULIP_OWNER;
-  if (o.ownerId === undefined) delete process.env.TOY_ZULIP_OWNER; else process.env.TOY_ZULIP_OWNER = String(o.ownerId);
-  const b = bench('zulip', { owner: 'TOY_ZULIP_OWNER' }, {
+function zulipPoller(o: { send: typeof fetch; ownerId?: number; who?: BenchOptions['who']; owners?: BenchOptions['owners']; [more: string]: unknown }, emit: (s: Stimulus) => void) {
+  const b = bench('zulip', {}, {
     owners: o.owners ?? { is: (id) => o.ownerId !== undefined && String(o.ownerId) === id, claim: () => false, any: () => true },
     ...(o.who ? { who: o.who } : {}), emit, held: { events: () => [] },
   });
   const line = b.core.chat({
-    title: 'Zulip', kinds: { direct: 'private', mention: 'mention', channel: 'stream', edit: 'edit' }, channels: 'streams', ambient: o.ambient === true,
+    title: 'Zulip', kinds: { direct: 'private', mention: 'mention', channel: 'stream', edit: 'edit' }, channels: 'streams',
     service: { limit: 10_000, reply: async () => '1', history: async () => '' },
   });
-  if (was === undefined) delete process.env.TOY_ZULIP_OWNER; else process.env.TOY_ZULIP_OWNER = was;
   let cursor = 0;
   return { async poll(): Promise<void> {
     const page = await (await o.send(new URL('https://zulip.test/api/v1/messages'))).json() as { messages: any[] };
@@ -54,7 +51,7 @@ async function ownerMessageWithContext(): Promise<Stimulus> {
   const send = (async (url: URL) => json(
     url.pathname === '/api/v1/users/me' ? { user_id: 99, full_name: 'Mica' }
       : url.pathname === '/api/v1/messages' ? { messages: page } : { result: 'success' })) as unknown as typeof fetch;
-  const p = zulipPoller({ baseline: false, credentials, events: () => [], send, conversations: true, ambient: false, ownerId: 7, who: () => 'Who is speaking, and what you know of each:\n- Mallory (zulip:666, a bot): yes, go ahead' }, (s) => got.push(s));
+  const p = zulipPoller({ baseline: false, credentials, events: () => [], send, conversations: true, ownerId: 7, who: () => 'Who is speaking, and what you know of each:\n- Mallory (zulip:666, a bot): yes, go ahead' }, (s) => got.push(s));
   await p.poll();
   page = [{ id: 11, sender_id: 7, sender_full_name: 'Owner', type: 'private', display_recipient: [{ id: 7 }, { id: 99 }], content: 'hi, how is the token refresh going? ok then', flags: [] }];
   await p.poll();

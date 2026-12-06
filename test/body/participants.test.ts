@@ -91,7 +91,7 @@ test('when a message wakes the agent it is shown who is speaking and what it kno
   await know.run({ text: 'Ann Lee maintains the listener.', source: 'read', about: 'Ann Lee' }, ctx);
   const words: ChatWords = { title: 'Parley', name: 'parley', kinds: { direct: 'whisper', mention: 'call', channel: 'room', edit: 'change' }, source: 'agent:parley', ownerSource: 'owner:parley', reply: 'chat_reply', history: 'chat_history', channels: 'rooms' };
   const got: Stimulus[] = [];
-  const c = chat({ words, emit: (s) => got.push(s), ambient: true, ownName: () => 'Mica', who: (speakers) => {
+  const c = chat({ words, emit: (s) => got.push(s), ownName: () => 'Mica', who: (speakers) => {
     const events = readEvents(journal);
     const seen = speakers.map((s) => ({ service: 'parley', id: s.id, name: s.name, ...(s.bot === undefined ? {} : { bot: s.bot }), ...(s.where === undefined ? {} : { met: s.where }) }));
     return whoLines(events, seen, meet(journal, 'g', events, seen));

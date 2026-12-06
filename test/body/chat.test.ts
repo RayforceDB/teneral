@@ -10,7 +10,7 @@ const WORDS: ChatWords = {
 function room(more: Partial<Parameters<typeof chat>[0]> = {}) {
   const got: Stimulus[] = [];
   const clock = { at: 1_800_000_000_000 };
-  const c = chat({ words: WORDS, emit: s => got.push(s), ambient: true, ownName: () => 'Mica Teneral', now: () => clock.at, ...more });
+  const c = chat({ words: WORDS, emit: s => got.push(s), ownName: () => 'Mica Teneral', now: () => clock.at, ...more });
   let id = 0;
   const said = (text: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
     id: ++id, place: 'lobby/plans', kind: 'channel', own: false, bot: false, owner: false, mentioned: false, text, line: `{"content":${JSON.stringify(text)}}`, ...extra,
@@ -179,16 +179,16 @@ test('talk that addressed nobody is marked as overheard, with its lines alone; t
   expect(r.got[2]!.overheard).toBeUndefined();
 });
 
-test('with ambient off channel talk never wakes it; a failed wake loses neither the message nor its context', async () => {
-  const off = room({ ambient: false });
-  await off.c.take(off.said('which port is it?'));
+test('in a channel listened to for mentions, talk never wakes it; a failed wake loses neither the message nor its context', async () => {
+  const off = room({ mode: () => 'mentions' });
+  await off.c.take(off.said('which port is it?', { channel: { id: '1', name: 'lobby' } }));
   off.after(600_000);
   expect(off.got).toHaveLength(0);
 
   let fail = true;
   const got: Stimulus[] = [];
-  const c = chat({ words: WORDS, ambient: false, ownName: () => '', emit: s => { if (fail) throw new Error('journal unavailable'); got.push(s); } });
-  const line = (id: number, text: string, kind: 'direct' | 'channel'): ChatMessage => ({ id, place: 'p', kind, own: false, bot: false, owner: false, mentioned: false, text, line: text });
+  const c = chat({ words: WORDS, ownName: () => '', mode: () => 'mentions', emit: s => { if (fail) throw new Error('journal unavailable'); got.push(s); } });
+  const line = (id: number, text: string, kind: 'direct' | 'channel'): ChatMessage => ({ id, place: 'p', kind, ...(kind === 'channel' ? { channel: { id: 'p', name: 'general' } } : {}), own: false, bot: false, owner: false, mentioned: false, text, line: text });
   await c.take(line(1, 'overheard', 'channel'));
   await expect(c.take(line(2, 'hello', 'direct'))).rejects.toThrow('journal unavailable');
   fail = false;

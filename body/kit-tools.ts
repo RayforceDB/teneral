@@ -185,8 +185,8 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
         return `${have === undefined ? '' : have.version === kit.version ? ' [yours]' : ` [yours at ${have.version}; \`take\` brings ${kit.version}]`}${fits}`;
       };
 
-      // What only the owner can give, said before the kit is taken: asked for once, and for that.
-      const needs = (kit: Listed): string => { const n = Array.isArray(kit.manifest.needs) ? kit.manifest.needs.map(String).filter((x) => x !== '') : []; return n.length === 0 ? '' : ` Needs of your owner: ${n.join('; ')}.`; };
+      // What only the owner can give, said before the kit is taken: a kit that has a setup is set up by them.
+      const needs = (kit: Listed): string => (typeof kit.manifest.setup === 'object' && kit.manifest.setup !== null ? ` Your owner sets it up: ./one setup ${kit.name}.` : '');
       if (a.action === 'list') {
         const words = typeof a.query === 'string' ? a.query.toLowerCase().split(/\s+/).filter((word) => word !== '') : [];
         const found = kits.filter((kit) => { const text = `${kit.name} ${kit.description} ${kit.keywords.join(' ')}`.toLowerCase(); return words.every((word) => text.includes(word)); });
