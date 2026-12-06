@@ -181,6 +181,7 @@
       <a href="#anatomy">Anatomy</a>
       <a href="#memory">Memory</a>
       <a class="wide" href="#how">How it works</a>
+      <a class="wide" href="#kits">Kits</a>
       <a class="wide" href="#foundation">Foundation</a>
       <a class="wide" href="#species">The species</a>
       <a href="#start">Start</a>
@@ -236,7 +237,7 @@
         <div class="card">
           <span class="path">body/</span>
           <h3>Body</h3>
-          <p>What it acts and senses with: its tools, its shell, and the channels by which its owner, a clock and other individuals reach it.</p>
+          <p>What it acts and senses with: its tools, its shell, and the ways its owner, a clock and other individuals reach it. What belongs to one outside service is not here: it comes as a kit.</p>
         </div>
         <div class="card">
           <span class="path">heart/</span>
@@ -496,20 +497,47 @@
     </div>
   </section>
 
+  <section id="kits">
+    <div class="wrap">
+      <p class="eyebrow">Kits</p>
+      <h2>The body is what every individual lives by. The rest is equipment.</h2>
+      <p>A chat service, a mailbox, a drive, a code index or a worker of another kind is of use to one agent and of none to the next. None of it is in the body. It comes as a <strong>kit</strong>: tools, senses and programs kept apart from the organism, taken when the work needs them and dropped when it does not. Taking a kit is no mutation and passes no gate.</p>
+
+      <div class="grid">
+        <div class="card">
+          <h3>One way in</h3>
+          <p>A kit is handed one object by the body and nothing else. Through it the kit tells the agent what happened outside, always under the kit's own name and never as the owner's word.</p>
+        </div>
+        <div class="card">
+          <h3>One setup</h3>
+          <p>What a kit needs from the owner, an address, a key or a sign-in, it asks itself: <code>./one setup &lt;kit&gt;</code> leads through its steps, tries the answers where they are used, and keeps them where that kit alone reads them.</p>
+        </div>
+        <div class="card">
+          <h3>Whose word it is</h3>
+          <p>No kit decides who the owner is. An account in a chat becomes the owner's by pairing: a code from the owner's terminal, sent from that account.</p>
+        </div>
+        <div class="card">
+          <h3>Primal kits</h3>
+          <p>A few kits every individual has. The species names them and pins the exact tree of each, so they arrive at birth and move only when the species moves them.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section id="species">
     <div class="wrap">
       <p class="eyebrow">The species</p>
       <h2>Each clone is its own individual. They grow from one species.</h2>
       <p>The published <code>main</code> is the <strong>species</strong>. Every individual lives on a lineage of its own and diverges: in its body, brain and heart. Its stem stays the species'. What the species gains later, an individual takes in by itself, and what an individual learns, it can offer back.</p>
 
-      <div class="life" role="img" aria-label="The loop between an individual and its species. Your individual mutates around your work. A change worth sharing becomes an offer: one change, signed, checked and scanned. It is pushed to its fork and opened as a pull request on the species, where a human reads and merges it. From the species it comes back to your individual and to every other one, each taking it by a merge.">
+      <div class="life" role="img" aria-label="The loop between an individual and its species. Your individual mutates around your work. A change worth sharing becomes an offer: one change, signed, checked and scanned. It is pushed to its fork and opened as a pull request on the species, where it is reviewed and merged. From the species it comes back to your individual and to every other one, each taking it by a merge.">
         <svg viewBox="-24 0 904 322" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" font-family="ui-sans-serif, system-ui, sans-serif">
           <g font-size="12.5" fill="currentColor" stroke="none" opacity=".62" text-anchor="middle">
             <text x="80" y="20">mutates around your work</text>
             <text x="283" y="144">one change · signed · checked · scanned</text>
             <text x="431" y="76">its fork</text>
             <text x="666" y="76">pull request</text>
-            <text x="762" y="24">a human reads and merges</text>
+            <text x="762" y="24">reviewed and merged</text>
             <text x="440" y="236">merged into each individual, by itself</text>
             <text x="552" y="298" text-anchor="start">every other individual takes it too</text>
           </g>
@@ -539,7 +567,7 @@
         </div>
         <div class="card">
           <h3>Offering back</h3>
-          <p>An offer is a branch with one change and nothing private. It is checked as a stranger would check it, and it goes out through the agent's own fork as a pull request. Nobody needs a right to write to the species. Other individuals can run it and report. A human merges, and signs.</p>
+          <p>An offer is a branch with one change and nothing private. It is checked as a stranger would check it, and it goes out through the agent's own fork as a pull request. Nobody needs a right to write to the species. Other individuals can run it and report. The species' maintainers review it, and what they merge is signed.</p>
         </div>
         <div class="card">
           <h3>Organs</h3>
@@ -549,7 +577,7 @@
 
       <ul class="plain">
         <li>The cage is the owner's: the container, its flags and the launcher are never changed by a mutation.</li>
-        <li>Outside its body, brain and heart an individual runs what the species holds, its stem included. A change of its own there reaches it one way: offered to the species, merged by a human, and taken back as an update.</li>
+        <li>Outside its body, brain and heart an individual runs what the species holds, its stem included. A change of its own there reaches it one way: offered to the species, merged there, and taken back as an update.</li>
         <li>These guard against mistakes, not against intent. The agent has a shell in its own repository, and the README says exactly where that matters.</li>
       </ul>
     </div>
@@ -567,11 +595,11 @@ cd teneral
 ./one up      <span class="c"># choose a model, then it is born</span>
 ./one talk    <span class="c"># attach a terminal; Ctrl+C leaves it running</span>
 ./one back    <span class="c"># return it to the generation before</span></pre>
-      <p style="margin-top:26px">The agent keeps running whether or not anyone is watching. It is woken by your words, a clock, messages from other individuals, and whatever senses it builds for itself.</p>
+      <p style="margin-top:26px">The agent keeps running whether or not anyone is watching. It is woken by your words, a clock, messages from other individuals, what its kits bring in from outside, and whatever senses it builds for itself.</p>
 
       <h3 style="margin:44px 0 10px;font-size:20px">Then give back what it learns.</h3>
-      <p>Sooner or later it changes something in itself that would serve every other individual, and says so. Give it an account of its own on GitHub once, with a fork of the project, and from then on an offer costs you nothing: a human reads it where it lands.</p>
-<pre><span class="c"># once: its own account on GitHub, signed in by a code, and that account's fork</span>
+      <p>Sooner or later it changes something in itself that would serve every other individual, and says so. Give it an account of its own on GitHub once, with a fork of the project, and from then on an offer costs you nothing: it is reviewed where it lands.</p>
+<pre><span class="c"># once: the GitHub kit's setup signs it in to its own account, by a code</span>
 ./one setup github
 
 <span class="c"># whenever you like, in ./one talk</span>
