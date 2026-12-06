@@ -48,7 +48,6 @@ import { libraryAt } from '../brain/ray';
 import { memoryHealth, sleep, waitingOf } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
 import { mail, mailKey, MAIL_BASELINE_KIND, MAIL_READS } from './mail';
-import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, ZULIP_MESSAGE_CURSOR_KIND, type ZulipQueueCursor, ZULIP_READS } from './zulip';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, kitsPrompt, loadKits, readInstalled, type Kits } from './kits';
@@ -166,20 +165,11 @@ const inboxDir = env('TENERAL_INBOX');
 const ownerDir = env('TENERAL_OWNER');
 // A fresh individual never inherits this install's personal accounts or agenda. These integrations
 // are explicitly scoped to its workspace; the former parent-directory guesses are not a fallback.
-const zulipCredentialPath = process.env.TENERAL_ZULIP_CREDENTIALS_FILE ?? join(workspace, '.teneral', 'zulip.json');
 const mailConfigPath = process.env.TENERAL_MAIL_CONFIG_FILE ?? join(workspace, '.teneral', '.env');
-// Optional numeric Zulip user id, explicitly configured by the owner. Absent or invalid, no
-// Zulip sender may shorten provider retry backoff; ordinary conversation still works.
-const zulipOwnerSetting = process.env.TENERAL_ZULIP_OWNER_ID?.trim() ?? '';
-const zulipOwnerNumber = /^\d+$/.test(zulipOwnerSetting) ? Number(zulipOwnerSetting) : 0;
-const zulipOwnerId = Number.isSafeInteger(zulipOwnerNumber) && zulipOwnerNumber > 0 ? zulipOwnerNumber : undefined;
 // The owner's accounts in every chat service (one a kit brings names its own setting in its manifest, body/kit-core.ts): what the settings name, what they typed, and what they paired (body/pairing.ts).
 // What is known is also written beside the owner's directory, for `/owner` in their terminal to show.
 const owners = new Owners({
   events: [...ownerTyped(), ...noted(SPENT_KIND)], emit: (s) => emit(s), note: (data) => { appendEvent(journal, gen, { type: 'note', kind: SPENT_KIND, data }); }, status: join(ownerDir, '..', 'owners.json'), log: say,
-  settled: {
-    ...(zulipOwnerId === undefined ? {} : { zulip: [String(zulipOwnerId)] }),
-  },
 });
 // Who said what where, in the same database when it is at hand: made from the journal's notes at every start.
 const community = openCommunity(past.ray ?? null, noted(...communityReads()));
@@ -232,7 +222,7 @@ const coreOf = (kit: string, manifest: Record<string, unknown>) => {
     owners: (service, settled) => { owners.settle(service, settled); return ownersOn(service); },
     who: whoSpeaks, peer: (service) => peerOn(service), mode: listening, heard: heardOn,
     delivered: (sources) => past.picked(sources, []),
-    entered: (service, place) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), service, place, null),
+    entered: (service, place, members) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), service, place, members === null ? null : members.map((m) => ({ service, ...m }))),
     notes: { put: (kind, data) => { appendEvent(journal, gen, { type: 'note', kind, data }); }, all: (kind) => past.notes([kind]) },
     keepImage: keepChatImage, imageMaxBytes: IMAGE_MAX_BYTES, say,
   });
@@ -266,7 +256,8 @@ await readKits();
 // This is the one place a kit comes without the agent's own decision. A kit that cannot be taken now is tried at the next start.
 const ADOPTED: Record<string, () => string | null> = {
   rayboard: () => (process.env.TENERAL_RAYBOARD_URL ? 'TENERAL_RAYBOARD_URL' : null),
-  // A bot was connected with `./one setup chat`: its token lies in the workspace, or where the owner's setting says.
+  // An account or a bot was connected with `./one setup chat`: what it is reached with lies in the workspace, or where the owner's setting says.
+  zulip: () => (process.env.TENERAL_ZULIP_CREDENTIALS_FILE ? 'TENERAL_ZULIP_CREDENTIALS_FILE' : existsSync(join(workspace, '.teneral', 'zulip.json')) ? '.teneral/zulip.json' : null),
   telegram: () => (process.env.TENERAL_TELEGRAM_CREDENTIALS_FILE ? 'TENERAL_TELEGRAM_CREDENTIALS_FILE' : existsSync(join(workspace, '.teneral', 'telegram.json')) ? '.teneral/telegram.json' : null),
 };
 for (const [kit, configured] of Object.entries(ADOPTED)) {
@@ -604,24 +595,6 @@ const sensors: Sensor[] = [
     const timer = setTimeout(() => { void worker.poll(); setInterval(() => { void worker.poll(); }, 60_000); }, 60_000);
     return () => { clearTimeout(timer); worker.stop(); };
   }] : []),
-  // TENERAL_ZULIP_AMBIENT=0: channel talk that does not address the agent never wakes it, and only accompanies the next message that does.
-  // One sensor: the message poller, and the event queue that rings it at once for a message, an edit or a deletion and carries reactions.
-  zulipLive({
-    conversations: true, ambient: process.env.TENERAL_ZULIP_AMBIENT !== '0', credentials: () => zulipCredentials(zulipCredentialPath), events: read(ZULIP_READS),
-    // Only the account the settings name is fixed here. One the owner typed or paired is asked of `owners` at each message, so that taking it back holds at once.
-    ownerId: zulipOwnerId, owners: ownersOn('zulip'), keepImage: keepChatImage,
-    who: (speakers) => whoSpeaks('zulip', speakers),
-    mode: (stream) => listening('zulip', stream), heard: heardOn('zulip'), peer: peerOn('zulip'),
-    entered: (stream, members) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), 'zulip', stream, members === null ? null : members.map((m) => ({ service: 'zulip', ...m }))),
-    // How far the messages were taken, for the next start: where listening began, and then the place of five minutes ago (body/zulip.ts).
-    reached: (cursor) => { appendEvent(journal, gen, { type: 'note', kind: ZULIP_MESSAGE_CURSOR_KIND, data: cursor }); },
-    // Checkpointed only after delivery: a reaction is told of once across restarts.
-    checkpoint: (cursor: ZulipQueueCursor) => {
-      const pending = past.latest('note', ZULIP_QUEUE_CURSOR_KIND);
-      if (pending?.type === 'note' && JSON.stringify(pending.data) === JSON.stringify(cursor)) return;
-      appendEvent(journal, gen, { type: 'note', kind: ZULIP_QUEUE_CURSOR_KIND, data: cursor });
-    },
-  }),
   mail({
     key: () => mailKey(process.env, mailConfigPath),
     events: read(MAIL_READS),

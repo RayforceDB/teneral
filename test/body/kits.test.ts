@@ -459,17 +459,15 @@ test('a kit brings a chat service through the core, and whose word is the owner\
   delete process.env.TOY_URL; delete process.env.TOY_OWNER; delete process.env.TOY_SECRET_ELSEWHERE;
 });
 
-test('a kit written for an older promise is loaded, and one written for a newer is not', async () => {
-  const { KIT_API_MIN } = await import('../../body/kits');
+test('a kit is handed the core, and one written for another kit api is not loaded', async () => {
   const dir = kitsDir();
-  put(dir, 'older', { api: KIT_API_MIN });
-  put(dir, 'newer', { api: KIT_API + 1 });
+  put(dir, 'other', { api: KIT_API + 1 });
   put(dir, 'talks', {}, 'export default (env) => ({ prompt: "core " + env.core.api + " " + typeof env.core.chat });');
-  taken(dir, 'older', 'newer', 'talks');
+  taken(dir, 'other', 'talks');
   const kits = await loadKits(dir, env);
-  expect(kits.loaded.map((kit) => kit.name)).toEqual(['older', 'talks']);
-  expect(kits.loaded[1]?.prompt).toBe(`core ${KIT_API} function`);
-  expect(kits.problems[0]?.why).toContain('take the species\' newer body, or an older version of the kit');
+  expect(kits.loaded.map((kit) => kit.name)).toEqual(['talks']);
+  expect(kits.loaded[0]?.prompt).toBe(`core ${KIT_API} function`);
+  expect(kits.problems[0]?.why).toContain(`kit api ${KIT_API + 1}`);
 });
 
 // The real body: a board set up when Rayboard was part of the body, and no kit yet.
@@ -525,4 +523,34 @@ test('a service that is configured has its kit taken at the start with nobody as
     body.kill('SIGKILL');
     void server.stop(true);
   }
+});
+
+test('a kit tells of what is nobody\'s word on a side line of its own, says who is in a place, and no message from the inbox arrives under its sources', async () => {
+  const { bench } = await import('./kit-bench');
+  const { KIT_SENSOR_NAMES } = await import('../../body/sensors');
+  const entered: unknown[] = [];
+  const b = bench('toy', {}, { mode: (place) => (place.id === '9' ? 'muted' : 'ambient'), entered: (place, members) => { entered.push([place, members]); return `You are in ${place.name}.`; } });
+  const line = b.core.chat({
+    title: 'Toy', kinds: { direct: 'private', mention: 'mention', channel: 'room', edit: 'edit' }, channels: 'rooms',
+    members: async (place) => (place.id === '5' ? [{ id: '7', name: 'Ann' }, { id: '8', name: 'Bot', bot: true }] : null),
+    service: { limit: 100, reply: async () => '1' },
+  });
+  const side = line.side('reaction');
+  side.emit('Toy reaction add 1\nNobody\'s word.');
+  // Under a source of its own, never the owner's, and read back from there alone.
+  expect(b.got).toEqual([{ source: 'agent:toy-reaction', text: 'Toy reaction add 1\nNobody\'s word.' }]);
+  expect(side.delivered()).toEqual([{ source: 'agent:toy-reaction', text: 'Toy reaction add 1\nNobody\'s word.' }]);
+  expect(line.delivered()).toEqual([]);
+  expect(() => line.side('Owner:x')).toThrow('named in a few small letters');
+  // What the kit journals under is not a name a sender of the inbox can take (body/sensors.ts).
+  expect([...KIT_SENSOR_NAMES].sort()).toEqual(['toy', 'toy-reaction']);
+  // How the agent listens in a place is asked of the body.
+  expect([line.mode({ id: '9', name: '#quiet' }), line.mode({ id: '5', name: '#general' })]).toEqual(['muted', 'ambient']);
+  // The agent was added to a place: it is told once, with who the service says is there.
+  await line.joined({ id: '5', name: '#general' });
+  expect(entered).toEqual([[{ id: '5', name: '#general' }, [{ id: '7', name: 'Ann' }, { id: '8', name: 'Bot', bot: true }]]]);
+  expect(b.got.at(-1)?.text).toContain('Toy joined 5');
+  expect(b.got.at(-1)?.text).toContain('You are in #general.');
+  b.dispose();
+  expect([...KIT_SENSOR_NAMES]).toEqual([]);
 });

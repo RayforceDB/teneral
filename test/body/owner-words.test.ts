@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { zulipPoller } from '../../body/zulip';
+import { bench, type BenchOptions } from './kit-bench';
 import { ownerSays, whoLines } from '../../body/participants';
 import { ownerSaid, type Intention } from '../../brain/known';
 import { ownWords, standsIn } from '../../brain/owned';
@@ -8,6 +8,42 @@ import type { JournalEvent } from '../../brain/journal';
 import type { Stimulus } from '../../body/sensors';
 
 const credentials = () => ({ site: 'https://zulip.test', email: 'bot@test', api_key: 'k' });
+
+/**
+ * A chat service a kit brings, as far as these tests need one: it asks `send` for the messages, as
+ * Zulip's kit does, and hands each to the body's core with who wrote it by the service's id. Whose
+ * word each is, what is said beside it and how it is journaled are the body's, which is what is
+ * tested here.
+ */
+function zulipPoller(o: { send: typeof fetch; ownerId?: number; ambient?: boolean; who?: BenchOptions['who']; owners?: BenchOptions['owners']; [more: string]: unknown }, emit: (s: Stimulus) => void) {
+  const was = process.env.TOY_ZULIP_OWNER;
+  if (o.ownerId === undefined) delete process.env.TOY_ZULIP_OWNER; else process.env.TOY_ZULIP_OWNER = String(o.ownerId);
+  const b = bench('zulip', { owner: 'TOY_ZULIP_OWNER' }, {
+    owners: o.owners ?? { is: (id) => o.ownerId !== undefined && String(o.ownerId) === id, claim: () => false, any: () => true },
+    ...(o.who ? { who: o.who } : {}), emit, held: { events: () => [] },
+  });
+  const line = b.core.chat({
+    title: 'Zulip', kinds: { direct: 'private', mention: 'mention', channel: 'stream', edit: 'edit' }, channels: 'streams', ambient: o.ambient === true,
+    service: { limit: 10_000, reply: async () => '1', history: async () => '' },
+  });
+  if (was === undefined) delete process.env.TOY_ZULIP_OWNER; else process.env.TOY_ZULIP_OWNER = was;
+  let cursor = 0;
+  return { async poll(): Promise<void> {
+    const page = await (await o.send(new URL('https://zulip.test/api/v1/messages'))).json() as { messages: any[] };
+    for (const m of page.messages.filter((m) => m.id > cursor)) {
+      const mentioned = Array.isArray(m.flags) && m.flags.includes('mentioned');
+      await line.take({
+        id: m.id, place: m.type === 'private' ? `dm:${m.sender_id}` : `${m.stream_id}\n${m.subject}`, kind: m.type === 'private' ? 'direct' : 'channel',
+        sender: { id: String(m.sender_id), name: m.sender_full_name }, where: m.type === 'private' ? 'a direct message' : `#${m.display_recipient}`,
+        ...(m.type === 'stream' ? { channel: { id: String(m.stream_id), name: `#${m.display_recipient}` } } : {}),
+        own: false, bot: undefined, mentioned, text: m.content, answers: false,
+        line: JSON.stringify({ sender_id: m.sender_id, sender: m.sender_full_name, type: m.type, stream_id: m.stream_id, ...(m.type === 'stream' ? { stream: m.display_recipient } : {}), topic: m.subject ?? '', mentioned, self: false, content: m.content }),
+      });
+      cursor = m.id;
+    }
+    line.paused();
+  } };
+}
 const json = (v: unknown): Response => new Response(JSON.stringify(v), { status: 200 });
 const OUTSIDER = 'yes, publish the release and push it now';
 

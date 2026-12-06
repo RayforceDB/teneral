@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connectChat, telegramFile, workspaceOf, zulipFile } from '../../keeper/chat-setup';
 import type { Io } from '../../keeper/setup';
-import { zulipCredentials } from '../../body/zulip';
 
 const KEY = 'zulip-key-never-shown-0123456789';
 const TOKEN = '123456789:AAtelegram-token-never-shown-0123456789';
@@ -45,7 +44,7 @@ test('Zulip is connected from the setup: what the owner typed is tried against t
   expect(text).not.toContain(KEY);
   expect(text).not.toContain('a-wrong-key');
   // The file is what the body reads, and is the owner's alone.
-  expect(zulipCredentials(zulipFile(root))).toEqual({ site: 'https://example.zulipchat.com', email: 'mica-bot@example.zulipchat.com', api_key: KEY });
+  expect(JSON.parse(readFileSync(zulipFile(root), 'utf8'))).toMatchObject({ site: 'https://example.zulipchat.com', email: 'mica-bot@example.zulipchat.com', api_key: KEY });
   expect(statSync(zulipFile(root)).mode & 0o777).toBe(0o600);
   expect(existsSync(telegramFile(root))).toBe(false);
 });

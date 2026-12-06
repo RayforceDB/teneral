@@ -2,7 +2,7 @@ import { WHO_SPEAKS } from '../brain/owned';
 import type { JournalEvent } from '../brain/journal';
 import { chat, type Chat, type ChatMessage, type ChatWords, type Mode, type Speaker } from './chat';
 import { MaybeSent, chatReply, register, unregister, type ChatService } from './chat-tools';
-import type { Stimulus } from './sensors';
+import { KIT_SENSOR_NAMES, type Stimulus } from './sensors';
 import type { ToolContext } from './tools';
 
 // What the body promises a kit (body/kits.ts): the one object a kit's module is handed as
@@ -35,6 +35,8 @@ export interface KitChat {
    * the service knows of the place.
    */
   entered?: (said: string, place: { id: string; name: string }) => string;
+  /** Who the service says is in a place, asked when it is set down as entered; null when it will not say. Without this nobody is known there until they speak. */
+  members?: (place: { id: string; name: string }) => Promise<{ id: string; name: string; bot?: boolean }[] | null>;
   /** The time, for a test of the kit that must let a pause pass. */
   now?: () => number;
   service: KitService;
@@ -61,6 +63,16 @@ export interface ChatLine {
   revise: Chat['revise'];
   forget: Chat['forget'];
   tell: Chat['tell'];
+  /** How the agent listens in a place: a kit asks so as not to tell it of what happens where it has muted. */
+  mode: (place: { id: string; name: string }) => Mode;
+  /** The agent was added to a place, as the service told of it: said to the agent once, with who is there. */
+  joined: Chat['joined'];
+  /**
+   * A side line, for what the service tells of that is no message and nobody's word, such as a
+   * reaction put on one: told to the agent under a source of its own, `agent:<kit>-<name>`, and
+   * never as the owner's. `delivered` is what was told on it before.
+   */
+  side: (name: string) => { emit: (text: string) => void; delivered: () => { source: string; text: string }[] };
 }
 
 export interface KitCore {
@@ -87,7 +99,7 @@ export interface KitCore {
   /** A line of the body's own, as `[<kit>] ...`. One that says something failed is shown to the agent and its owner as a trouble. */
   say: (line: string) => void;
   /** Answers a message as `chat_reply` does: for a tool a kit keeps under an older name. */
-  reply: (message: string, content: string, ctx: ToolContext, signal?: AbortSignal) => Promise<string>;
+  reply: (message: string, content: string, ctx: ToolContext, signal?: AbortSignal, everyone?: boolean) => Promise<string>;
 }
 
 /** What the body gives for a kit's core to be made of. Each is asked when it is used, not when the kit loads. */
@@ -103,7 +115,7 @@ export interface CoreDeps {
   heard: (service: string) => (m: ChatMessage, how: 'own' | 'dm' | 'mention' | 'quote' | 'name' | 'follow' | 'none') => void;
   delivered: (sources: string[]) => JournalEvent[];
   /** Sets a place down as entered, and gives what is said of it (body/community.ts). */
-  entered: (service: string, place: { id: string; name: string }) => string;
+  entered: (service: string, place: { id: string; name: string }, members: { id: string; name: string; bot?: boolean }[] | null) => string;
   notes: { put: (kind: string, data: unknown) => void; all: (kind: string) => JournalEvent[] };
   keepImage: (bytes: Buffer) => Promise<string>;
   imageMaxBytes: number;
@@ -123,6 +135,7 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
   // What says who the owner is, is not a kit's to read, even when its manifest lists it.
   if (ownerSetting !== undefined) settings.delete(ownerSetting);
   let brought = false;
+  const sides: string[] = [];
   const core: KitCore = {
     api: deps.api,
     id: deps.id,
@@ -139,7 +152,7 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
     keepImage: (bytes) => deps.keepImage(bytes),
     imageMaxBytes: deps.imageMaxBytes,
     say: (line) => { deps.say(line.startsWith(`[${kit}] `) ? line : `[${kit}] ${line}`); },
-    reply: (message, content, ctx, signal) => chatReply.run({ message, content }, ctx, signal),
+    reply: (message, content, ctx, signal, everyone) => chatReply.run({ message, content, ...(everyone === true ? { everyone: true } : {}) }, ctx, signal),
     chat(spec) {
       if (brought) throw new Error(`the kit ${kit} brings one chat service, under its own name`);
       brought = true;
@@ -152,6 +165,8 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
         reply: 'chat_reply', ...(spec.service.history === undefined ? {} : { history: 'chat_history' }),
       };
       register({ ...spec.service, name: kit });
+      // No message from the inbox arrives under a source this service journals under: it reads its own place back from those.
+      KIT_SENSOR_NAMES.add(kit);
       // The attention is made when the first message comes: by then the body's sensors have started, and a kit loads before they do.
       let attention: Chat | null = null;
       let owners: ReturnType<CoreDeps['owners']> | null = null;
@@ -164,7 +179,10 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
       const room = (): Chat => attention ??= chat({
         words, emit: emitNow, ...(spec.now === undefined ? {} : { now: spec.now }), ambient: spec.ambient !== false, ownName: spec.ownName ?? (() => ''),
         who: (speakers) => deps.who(kit, speakers),
-        ...(spec.entered === undefined ? {} : { entered: async (place: { id: string; name: string }) => spec.entered!(deps.entered(kit, place), place) }),
+        ...(spec.entered === undefined && spec.members === undefined ? {} : { entered: async (place: { id: string; name: string }) => {
+          const said = deps.entered(kit, place, spec.members === undefined ? null : await spec.members(place));
+          return spec.entered === undefined ? said : spec.entered(said, place);
+        } }),
         peer: deps.peer(kit), mode: (channel) => deps.mode(kit, channel), heard: deps.heard(kit), owners: ownersNow(),
       });
       return {
@@ -177,10 +195,22 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
         revise: (id, line) => { attention?.revise(id, line); },
         forget: (id) => { attention?.forget(id); },
         tell: (text) => { room().tell(text); },
+        joined: (place) => room().joined(place),
+        mode: (place) => deps.mode(kit, place),
+        side(name) {
+          if (!/^[a-z]{1,20}$/.test(name)) throw new Error('a side line is named in a few small letters');
+          const side = `agent:${kit}-${name}`;
+          KIT_SENSOR_NAMES.add(`${kit}-${name}`);
+          sides.push(`${kit}-${name}`);
+          return {
+            emit: (text) => { emitNow({ source: side, text }); },
+            delivered: () => deps.delivered([side]).flatMap((e) => (e.type === 'stimulus' ? [{ source: e.source, text: e.text }] : [])),
+          };
+        },
       };
     },
   };
-  return { core, dispose: () => { if (brought) unregister(kit); } };
+  return { core, dispose: () => { if (brought) unregister(kit); KIT_SENSOR_NAMES.delete(kit); for (const side of sides.splice(0)) KIT_SENSOR_NAMES.delete(side); } };
 }
 
 /** The core of a kit read where there is no agent to bring anything to: a check, a test of the loader. */

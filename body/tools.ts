@@ -5,7 +5,6 @@ import { eventsTool } from './events-tool';
 import { work } from './work';
 import { bashEnv, withCommands } from './path';
 export { bashEnv };
-import { zulipReply, zulipHistory } from './zulip-tools';
 import { CHAT_TOOLS } from './chat-tools';
 import type { Community } from './community';
 // Telegram has no tool of its own: importing its adapter makes it known to the chat tools.
@@ -946,4 +945,4 @@ const lesson: Tool = {
 };
 
 import { schedule } from './schedule';
-export const TOOLS: Tool[] = [read, write, edit, look, bash, jobs, mutate, send, ...CHAT_TOOLS, zulipReply, zulipHistory, work, recallTool, open, timeline, about, intend, schedule, done, allowed, know, forget, outdated, lesson, measureTool, eventsTool];
+export const TOOLS: Tool[] = [read, write, edit, look, bash, jobs, mutate, send, ...CHAT_TOOLS, work, recallTool, open, timeline, about, intend, schedule, done, allowed, know, forget, outdated, lesson, measureTool, eventsTool];

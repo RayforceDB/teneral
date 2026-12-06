@@ -23,11 +23,18 @@ export interface BenchOptions {
   owners?: { is: (id: string) => boolean; claim: (m: ChatMessage) => boolean; any: () => boolean };
   who?: (speakers: Speaker[]) => string;
   mode?: (channel: { id: string; name: string }) => Mode;
-  entered?: (place: { id: string; name: string }) => string;
+  entered?: (place: { id: string; name: string }, members: { id: string; name: string; bot?: boolean }[] | null) => string;
   heard?: (m: ChatMessage, how: 'own' | 'dm' | 'mention' | 'quote' | 'name' | 'follow' | 'none') => void;
   keepImage?: (bytes: Buffer) => Promise<string>;
+  peer?: (sender: { id: string; name: string }) => boolean;
   /** Stands in for the journal: thrown from, the stimulus was not taken. */
   emit?: (s: Stimulus) => void;
+  /**
+   * A journal the test holds itself, in place of the bench's file: what it reads is `events`, as
+   * they are at each asking, a stimulus goes to `emit` alone, and a note to `note`. For a test that
+   * decides what the journal holds, such as one of a body that ended before something was set down.
+   */
+  held?: { events: () => JournalEvent[]; note?: (kind: string, data: unknown) => void };
 }
 
 export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOptions = {}) {
@@ -39,24 +46,26 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
   const got: Stimulus[] = [];
   const logs: string[] = [];
   const paired = new Set<string>();
-  const events = (): JournalEvent[] => readEvents(journal);
+  const events = (): JournalEvent[] => (o.held ? o.held.events() : readEvents(journal));
   const made = kitCore(kit, manifest, {
     api: KIT_API, id: 'bench',
-    emit: () => (s) => { if (o.emit) o.emit(s); appendEvent(journal, 'g', { type: 'stimulus', ...s }); got.push(s); },
+    emit: () => (s) => { if (o.emit) o.emit(s); if (!o.held) appendEvent(journal, 'g', { type: 'stimulus', ...s }); got.push(s); },
     owners: (_service, settled) => o.owners ?? { is: (id) => settled.includes(id) || paired.has(id), claim: () => false, any: () => settled.length + paired.size > 0 },
     who: (_service, speakers) => o.who?.(speakers) ?? '',
-    peer: () => () => false,
+    peer: () => (sender) => o.peer?.(sender) ?? false,
     mode: (_service, channel) => o.mode?.(channel) ?? 'ambient',
     heard: () => (m, how) => { o.heard?.(m, how); },
     delivered: (sources) => events().filter((e) => e.type === 'stimulus' && sources.includes(e.source)),
-    entered: (_service, place) => o.entered?.(place) ?? '',
-    notes: { put: (kind, data) => { appendEvent(journal, 'g', { type: 'note', kind, data }); }, all: (kind) => events().filter((e) => e.type === 'note' && e.kind === kind) },
+    entered: (_service, place, members) => o.entered?.(place, members) ?? '',
+    notes: { put: (kind, data) => { if (o.held) o.held.note?.(kind, data); else appendEvent(journal, 'g', { type: 'note', kind, data }); }, all: (kind) => events().filter((e) => e.type === 'note' && e.kind === kind) },
     keepImage: o.keepImage ?? (async () => { throw new Error('this bench keeps no pictures'); }),
     imageMaxBytes: IMAGE_MAX_BYTES,
     say: (line) => { logs.push(line); },
   });
   return {
-    core: made.core as KitCore, dispose: made.dispose, dir, workspace, journal, got, logs, paired, events,
+    core: made.core as KitCore, dispose: made.dispose,
+    /** Where the bench lies. The test that made it takes it away when it is done. */
+    dir, workspace, journal, got, logs, paired, events,
     /** What the body's tools are run with here. */
     ctx: { workspace, journal, gen: 'g' } as ToolContext,
     /** What the kit set down of one kind, oldest first. */

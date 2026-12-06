@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fetchMissing, provideOrgans, type Organ } from '../immune/organs';
 import { fromOwner } from '../brain/owned';
 import { pastOf } from './asked';
-import { KIT_API, KIT_API_MIN, kitHash, readInstalled, writeInstalled } from './kits';
+import { KIT_API, kitHash, readInstalled, writeInstalled } from './kits';
 import type { Tool, ToolContext } from './tools';
 
 // The `kit` tool: how an agent finds a kit, takes it and drops it (body/kits.ts says what a kit is).
@@ -60,7 +60,7 @@ async function listed(store: string, commit: string): Promise<Listed[]> {
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
-const fitsApi = (api: unknown): boolean => typeof api === 'number' && Number.isInteger(api) && api >= KIT_API_MIN && api <= KIT_API;
+const fitsApi = (api: unknown): boolean => api === KIT_API;
 
 /** The machines a kit's archive may be made for, as `process.arch` names them. */
 const ARCHES = ['x64', 'arm64'];
@@ -178,7 +178,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
       }
 
       if (a.action === 'take') {
-        if (!fitsApi(kit.api)) throw new Error(`${name} ${kit.version} was written for kit api ${String(kit.api)}, and your body gives ${KIT_API}: it would not load${typeof kit.api === 'number' && kit.api > KIT_API ? '. It needs a newer body than yours: take your species\' update first' : ''}`);
+        if (!fitsApi(kit.api)) throw new Error(`${name} ${kit.version} was written for kit api ${String(kit.api)}, and your body gives ${KIT_API}: it would not load`);
         // Laid out beside its place and moved there whole, so a body that reads the kits never finds half of one.
         const stage = mkdtempSync(join(kitsDir, '.take-'));
         try {
