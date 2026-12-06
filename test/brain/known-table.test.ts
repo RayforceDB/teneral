@@ -3,8 +3,11 @@ import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EventBody, JournalEvent } from '../../brain/journal';
-import { known, knownOf, knownStart, knownStep } from '../../brain/known';
-import { knownFrom, knownProjection } from '../../brain/known-table';
+import { CHAT_DELIVERED_KIND, chatRoute, known, knownOf, knownStart, knownStep } from '../../brain/known';
+import { knownFrom, knownProjection, putsFrom } from '../../brain/known-table';
+import { journalPast, storePast, projections } from '../../brain/past';
+import { knownAsOf } from '../../brain/frame';
+import { journalKnownAsOf } from '../../brain/sleep';
 import { openStore } from '../../brain/store';
 import { library, ray } from './rayforce';
 
@@ -128,3 +131,127 @@ real('laying out an event does not pay for the tables made from it: they are mad
   store.settle();
   expect(inner.tables().facts).toBe(before);
 }, 30_000);
+
+const askSam = () => note(1, 'memory.intention.v1', { origin: 'ask', to: 'Sam (fixture:7)', text: 'Which address?' });
+const send = (ask: JournalEvent, args = {}, name = 'chat_send') => ev(2, { type: 'tool.intent', name, callId: 'c', args: { service: 'fixture', user: '7', content: `Which? (${mark('I', ask)})`, ...args } });
+const receipt = (hour: number, output = 'Message sent as fixture:10.', ok = true) => ev(hour, { type: 'tool.result', callId: 'c', ok, output });
+
+test('only a complete receipt for the marked send to the intended destination is evidence', () => {
+  const ask = askSam(), intent = send(ask), ok = receipt(3);
+  for (const events of [
+    [ok], [intent], [send(ask, { user: '8' }), ok], [send(ask, { service: 'elsewhere' }), ok],
+    [send(ask, { user: undefined, channel: '7' }), ok], [send(ask, { content: mark('I', ask) + 'x' }), ok],
+    [send(ask, {}, 'chat_history'), ok], [intent, { ...ok, gen: 'other' }], [intent, { ...ok, within: 'other' }], [intent, { ...ok, callId: 'other' }],
+    [intent, receipt(3, 'Message sent as fixture:10.', false), ok], [intent, receipt(3, 'part 2 may or may not have been sent. Already sent: fixture:10')],
+    [intent, receipt(3, 'Message sent as elsewhere:10.')], [intent, receipt(3, 'Message sent as fixture:10 (2 parts).')],
+  ]) expect(known([ask, ...events]).intentions[0]).toMatchObject({ put: false, puts: 0 });
+  expect(known([ask, intent, ok, intent, receipt(4), intent, receipt(27)]).intentions[0]).toMatchObject({ puts: 2 });
+});
+
+// Invented participant and content. Only the envelope and opaque receipt have the legacy shape.
+const maple = (id = '671', name = 'Maple') => note(0, 'chat.participant.v1', { service: 'zulip', id, name });
+const legacyAsk = { ...note(1, 'memory.intention.v1', { origin: 'ask', text: 'Which fixture?', to: 'Maple, in a Zulip DM' }), id: 'ab12cd34-fixture' };
+const legacyArgs = { service: 'zulip', channel: '', thread: '', user: '671', question_mark: '', content: 'Which fixture? (Iab12cd34)', choices: [], file: '' };
+const legacySend = (overrides = {}) => send(legacyAsk, { ...legacyArgs, ...overrides });
+const legacyOk = receipt(3, 'Message sent as zulip:70001.');
+
+test('legacy prose DM needs a unique journal mapping at intent time, an exact mark and a complete receipt', () => {
+  const intent = legacySend(), p = maple();
+  const put = (...events: JournalEvent[]) => known([legacyAsk, ...events]).intentions[0]?.put;
+  expect(put(p, intent, maple('847'), legacyOk)).toBe(true); // later ambiguity does not rewrite delivery
+  for (const events of [
+    [intent, p, legacyOk], [maple('847'), intent, legacyOk], [p, maple('847', 'MAPLE'), intent, legacyOk],
+    [p, maple('671', 'Birch'), intent, legacyOk], [p, legacySend({ user: '0671' }), legacyOk],
+    [p, intent, intent, legacyOk], [p, legacySend({ channel: '671' }), legacyOk], [p, legacySend({ thread: 'somewhere' }), legacyOk],
+    [p, { ...legacyAsk, id: 'ab12cd34-other' }, intent, legacyOk], [p, intent, { ...legacyOk, ok: false }, legacyOk],
+    [p, intent, receipt(3, 'Message sent as zulip:invalid.')], [p, intent, receipt(3, 'part 2 was not sent')],
+  ]) expect(put(...events)).toBe(false);
+});
+
+real('a checkpoint between chat_send and its receipt survives restart; historical puts use result sequence', () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-send-')), 'journal.jsonl');
+  const ask = legacyAsk, intent = legacySend(), result = legacyOk;
+  writeFileSync(journal, [ask, maple()].map(line).join(''));
+  openStore(ray(), journal, undefined, [knownProjection()]);
+  appendFileSync(journal, line(intent));
+  openStore(ray(), journal, undefined, [knownProjection()]);
+  expect(knownFrom(ray()).intentions[0]?.put).toBe(false);
+  appendFileSync(journal, line(result));
+  openStore(ray(), journal, undefined, [knownProjection()]);
+  expect(knownFrom(ray())).toEqual(known([ask, maple(), intent, result]));
+  expect(knownFrom(ray()).intentions[0]).toMatchObject({ put: true, putAt: result.ts, puts: 1 });
+  expect(putsFrom(ray())).toEqual([{ seq: 3, ids: [ask.id], ts: result.ts }]);
+});
+
+test('legacy marked terminal reply control', () => {
+  const ask = note(0, 'memory.intention.v1', { origin: 'ask', text: 'Which fixture?', to: 'the owner, in the terminal' });
+  const reply = ev(1, { type: 'assistant', text: `Which fixture? (${mark('I', ask)})`, toolCalls: [] });
+  expect(known([ask, reply]).intentions[0]).toMatchObject({ put: true, putAt: reply.ts, puts: 1 });
+});
+
+real('file and DB agree now and at each historical receipt boundary', () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'receipt-parity-')), 'journal.jsonl');
+  const send = legacySend();
+  const back = note(4, 'memory.back.v1', { to: send.id });
+  const events = [maple(), legacyAsk, send, legacyOk, back];
+  writeFileSync(journal, events.map(line).join(''));
+  const file = journalPast(journal);
+  const db = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
+  expect(file.known().intentions[0]).toMatchObject({ put: true, putAt: legacyOk.ts, puts: 1 });
+  expect(db.known()).toEqual(file.known());
+  for (const past of [file, db]) {
+    const ids = past.standingFrom(0).map(e => e.id);
+    expect(ids).toContain(legacyAsk.id);
+    expect(ids).not.toContain(send.id);
+    expect(ids).not.toContain(legacyOk.id);
+    expect(ids).toContain(back.id);
+  }
+  for (const to of [2, 3, 4, 5]) {
+    const folded = journalKnownAsOf(events, { first: events[0]!.id, last: events[to - 1]!.id });
+    expect(folded.intentions[0]?.put).toBe(to >= 4);
+    expect(knownAsOf(db, { fromSeq: 0, toSeq: to })).toEqual(folded);
+  }
+});
+
+test('overlapping invocations drain without attribution, including across projection restore', () => {
+  const ask = askSam(), eligible = send(ask);
+  for (const peer of [eligible, send(ask, { user: '8' }), send(ask, {}, 'chat_history')]) {
+    for (const pair of [[peer, eligible], [eligible, peer]]) {
+      const events = [ask, ...pair, receipt(3), eligible, receipt(4), receipt(5), eligible, receipt(6)];
+      let p = knownProjection();
+      for (const [seq, event] of events.entries()) {
+        p.step(event, seq);
+        const tables = p.tables();
+        const expected = seq === events.length - 1;
+        expect(known(events.slice(0, seq + 1)).intentions[0]?.put).toBe(expected);
+        expect(Array.from(tables.puts!.seq!.data as BigInt64Array)).toEqual(expected ? [BigInt(seq)] : []);
+        // Round trip the actual checkpoint columns after *every* event, no database required.
+        const snapshot = Object.fromEntries(Object.entries(tables).map(([name, cols]) => [name, {
+          names: Object.keys(cols), rows: Object.values(cols)[0]!.data.length,
+          columns: Object.fromEntries(Object.entries(cols).map(([k, col]) => [k, col.data])),
+        }]));
+        p = knownProjection();
+        p.restore(snapshot);
+      }
+    }
+  }
+});
+
+test('structured proof belongs to one raw intent, route and delivered mark', () => {
+  const ask = askSam(), intent = send(ask, { user: 7 });
+  const data = { intent: intent.id, callId: 'c', route: chatRoute('fixture', { user: '7' }), marks: [mark('I', ask)] };
+  const proof = (changes = {}) => note(3, CHAT_DELIVERED_KIND, { ...data, ...changes });
+  for (const changes of [{ intent: 'stale' }, { callId: 'else' }, { marks: [] },
+    { route: chatRoute('fixture', { channel: '7', thread: 'topic' }) }]) {
+    expect(known([ask, intent, proof(changes)]).intentions[0]?.put).toBe(false);
+  }
+  const complete = proof();
+  const events = [ask, intent, complete, proof(), receipt(8)];
+  const projection = knownProjection();
+  for (const [seq, e] of events.entries()) {
+    projection.step(e, seq);
+    expect(Array.from(projection.tables().puts!.seq!.data as BigInt64Array)).toEqual(seq >= 2 ? [2n] : []);
+    expect(journalKnownAsOf(events, { first: ask.id, last: e.id }).intentions[0]?.put).toBe(seq >= 2);
+  }
+  expect(known(events).intentions[0]).toMatchObject({ putAt: complete.ts, puts: 1 });
+});

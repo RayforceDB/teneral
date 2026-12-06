@@ -357,3 +357,19 @@ test('a fact replaces only facts, and a record of doing closes only intentions',
   expect(now.facts.map((f) => f.text)).toEqual(['The report is due on Fridays.', 'The report is weekly.']);
   expect(now.facts[1]!.replaces).toBeUndefined();
 });
+
+test('terminal receipts need a whole token naming exactly one open owner question', () => {
+  const ask = (id: string, to?: string) => ({ ...ev({ type: 'note', kind: INTENTION_KIND, data: { origin: 'ask', text: 'Which fixture?', to } }), id });
+  const first = ask('aaaaaaaa-one'), other = ask('bbbbbbbb-two');
+  const puts = (items: JournalEvent[], text: string) => known([...items, ev({ type: 'assistant', text, toolCalls: [] })]).intentions.map(i => i.put);
+  for (const text of ['xIaaaaaaaa', 'Iaaaaaaaa1', 'Iaaaaaaaa_', 'éIaaaaaaaa']) {
+    expect(puts([first, other], text)).toEqual([false, false]);
+  }
+  expect(puts([first, ask('aaaaaaaa-two')], '(Iaaaaaaaa)?')).toEqual([false, false]);
+  expect(puts([first, ask('aaaaaaaa-away', 'Sam (fixture:7)')], '(Iaaaaaaaa)? Iaaaaaaaa.')).toEqual([true, false]);
+  const batch = [first, other, ask('cccccccc-one'), ask('cccccccc-two'), ask('dddddddd-away', 'Sam (fixture:7)')];
+  const reply = ev({ type: 'assistant', text: 'Iaaaaaaaa Icccccccc Idddddddd Iaaaaaaaa Ibbbbbbbb.', toolCalls: [] });
+  expect(known([...batch, reply]).intentions.map(i => i.puts)).toEqual([1, 1, 0, 0, 0]);
+  const done = ev({ type: 'note', kind: DONE_KIND, data: { intention: other.id } });
+  expect(puts([first, other, done], 'Iaaaaaaaa and Ibbbbbbbb')).toEqual([true]);
+});

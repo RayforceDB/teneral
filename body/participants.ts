@@ -1,5 +1,5 @@
 import { appendEvent, type JournalEvent } from '../brain/journal';
-import { INTENTION_KIND, known, type Fact, type IntentionData } from '../brain/known';
+import { PARTICIPANT_KIND, INTENTION_KIND, known, type Fact, type IntentionData } from '../brain/known';
 import { WHO_SPEAKS, ownWords, standing, standsIn } from '../brain/owned';
 import { tieWord, type Community } from './community';
 
@@ -18,7 +18,7 @@ import { tieWord, type Community } from './community';
 // What someone says of themselves is theirs: such a fact is `read`, never the owner's word, and
 // nobody becomes the owner by saying so.
 
-export const PARTICIPANT_KIND = 'chat.participant.v1';
+export { PARTICIPANT_KIND };
 /** A place the agent heard from for the first time, with who was there then. */
 export const PLACE_KIND = 'chat.place.v1';
 

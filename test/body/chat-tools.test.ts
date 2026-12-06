@@ -279,3 +279,68 @@ test('arguments a model sends empty are arguments left out: a message with an em
   await expect(chatReply.run({ message: 'parley:1', content: 'x', choices: ['Yes', ''] } as never, plain.ctx)).rejects.toThrow('choices is a list of 1 to 8');
   await expect(chatReply.run({ message: 'parley:1', content: 'x', choices: ['Yes', 'No'] }, plain.ctx)).rejects.toThrow('shows no choices under a message');
 });
+
+test('a marked third-party question is put by a completed chat_send, not by drafting or hearing it', async () => {
+  const { ctx, sent } = parley({ limit: 12 });
+  appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: INTENTION_KIND, data: { origin: 'ask', text: 'Which address?', to: 'Sam (parley:u7)' } });
+  const held = () => known(readEvents(ctx.journal)).intentions[0]!;
+  const content = `Which address? (${held().mark})`;
+  ctx.isOwner = (_service, user) => user === 'owner';
+  await expect(chatSend.run({ service: 'parley', user: 'owner', content: 'Which?', question_mark: held().mark }, ctx)).rejects.toThrow('waiting question_mark');
+  expect(sent).toHaveLength(0);
+  const args = { service: 'parley', user: 'u7', content };
+  appendEvent(ctx.journal, ctx.gen, { type: 'stimulus', source: 'parley:u7', text: content });
+  appendEvent(ctx.journal, ctx.gen, { type: 'assistant', text: content, toolCalls: [] });
+  appendEvent(ctx.journal, ctx.gen, { type: 'tool.intent', callId: 'c', name: 'chat_send', args });
+  const output = String(await chatSend.run(args, ctx));
+  expect(sent.length).toBeGreaterThan(1);
+  expect(held().put).toBe(false);
+  const receipt = appendEvent(ctx.journal, ctx.gen, { type: 'tool.result', callId: 'c', ok: true, output });
+  expect(held()).toMatchObject({ put: true, puts: 1, putAt: receipt.ts, waits: true });
+  const agenda = known(readEvents(ctx.journal));
+  expect(toAsk(agenda, Date.parse(receipt.ts) + 86_399_999)).toEqual([]);
+  expect(toAsk(agenda, Date.parse(receipt.ts) + 86_400_000)).toEqual([held()]);
+  expect(readEvents(ctx.journal).filter(e => e.type === 'note' && e.kind === QUESTION_SENT_KIND)).toHaveLength(0);
+});
+
+test('legacy verified owner DM control', async () => {
+  const { ctx } = parley();
+  ctx.isOwner = (service, user) => service === 'parley' && user === 'u7';
+  appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: INTENTION_KIND, data: { origin: 'ask', text: 'Which fixture?', to: 'the owner, in the terminal' } });
+  const question_mark = known(readEvents(ctx.journal)).intentions[0]!.mark;
+  await chatSend.run({ service: 'parley', user: 'u7', content: 'Which fixture?', question_mark }, ctx);
+  expect(known(readEvents(ctx.journal)).intentions[0]).toMatchObject({ put: true, puts: 1 });
+});
+
+// Exercise the real sender: an adapter's successful return is an opaque reference,
+// not a comma-separated identifier language the agenda has to understand.
+for (const mode of ['opaque', 'plain', 'hushed', 'partial'] as const) test(`marked adapter delivery: ${mode}`, async () => {
+  const received: string[] = [];
+  const { ctx } = parley({ limit: 28, knows: (_ctx, _events, user) => user === '7',
+    hush: content => mode === 'hushed' ? content.replace(/I\w+/, 'omitted') : content,
+    send: async (_ctx, to, part) => {
+      expect(to).toEqual({ user: '7' });
+      received.push(part);
+      if (mode === 'partial' && received.length === 2) throw new MaybeSent('uncertain');
+      return mode === 'opaque' ? `opaque, (part ${received.length})\n.` : String(received.length);
+    },
+  });
+  for (const user of ['7', '8']) appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: INTENTION_KIND,
+    data: { origin: 'ask', text: 'Which fixture?', to: `Sam (parley:${user})` } });
+  const [a, b] = known(readEvents(ctx.journal)).intentions;
+  const args = { service: ' Parley ', user: 7, content: `${a!.mark} ${b!.mark} Which fixture would you like to use?` };
+  const callId = 'c';
+  const intent = appendEvent(ctx.journal, ctx.gen, { type: 'tool.intent', name: 'chat_send', callId, args });
+  const run = chatSend.run(args, ctx, undefined, { id: callId, intent: intent.id });
+  if (mode === 'partial') await expect(run).rejects.toThrow('Already sent');
+  else {
+    const output = await run;
+    // Put the result well outside the ordinary same-asking window: de-duplication
+    // must come from consuming the proof, not from similar timestamps.
+    const events = readEvents(ctx.journal);
+    const result = appendEvent(ctx.journal, ctx.gen, { type: 'tool.result', callId, ok: true, output });
+    expect(known([...events, { ...result, ts: '2099-01-01T00:00:00Z' }]).intentions.map(i => i.puts)).toEqual([mode === 'hushed' ? 0 : 1, 0]);
+  }
+  expect(received.length).toBeGreaterThan(1);
+  expect(known(readEvents(ctx.journal)).intentions.map(i => i.puts)).toEqual([mode === 'partial' || mode === 'hushed' ? 0 : 1, 0]);
+});

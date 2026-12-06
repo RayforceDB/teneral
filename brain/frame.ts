@@ -1,10 +1,11 @@
+import { ENTITY_NOTES } from './entities-table';
 import { acceptanceNotes } from './acceptance';
 import { episodesOf, shownChars, slimOf } from './episodes';
 import { acceptedSince, idleFrom, namesBefore } from './frame-table';
 import { idleOf, idleStart, idleStep, idleTicks } from './idle';
 import { RESULT_KIND, lastResult } from './exam';
 import { countsOf, healthOf } from './health';
-import { KNOWN_NOTES, knownOf, knownStart, knownStep, type Known } from './known';
+import { KNOWN_NOTES, knownOf, recordPut, knownStart, knownStep, type Known } from './known';
 import { putsFrom } from './known-table';
 import { RECENT, lessonPlaces, lessonTextOf, lessonsOf, windowWhole } from './lessons';
 import { conversationBefore, lessonsBefore, lessonsFrom } from './lessons-table';
@@ -135,7 +136,7 @@ export function requestFrom(past: Past | undefined, events: JournalEvent[], syst
  */
 export function notesAsOf(past: Past, episode: Pick<Placed, 'fromSeq' | 'toSeq'>): { then: { event: JournalEvent; seq: number }[]; earlier: JournalEvent[] } {
   const end = episode.toSeq;
-  const kinds = [...new Set([EPISODE_KIND, QUARANTINE_KIND, MERGE_KIND, WITHDRAW_KIND, ...KNOWN_NOTES, ...LINK_NOTES, ...LATER_NOTES, PIN_KIND, UNPIN_KIND, RESULT_KIND])];
+  const kinds = [...new Set([EPISODE_KIND, QUARANTINE_KIND, MERGE_KIND, WITHDRAW_KIND, ...KNOWN_NOTES, ...ENTITY_NOTES, ...LINK_NOTES, ...LATER_NOTES, PIN_KIND, UNPIN_KIND, RESULT_KIND])];
   const noted = past.notesAt(kinds);
   // The notes written after the episode that are about what came before it.
   const after = noted.filter((n) => n.seq >= end && n.event.type === 'note' && LATER_NOTES.includes(n.event.kind));
@@ -159,7 +160,10 @@ export function knownAsOf(past: Past, episode: Pick<Placed, 'fromSeq' | 'toSeq'>
 function knownThen(ray: Ray, then: { event: JournalEvent; seq: number }[], earlier: JournalEvent[], end: number): Known {
   const state = knownStart();
   const read = [...then.filter((n) => n.event.type === 'note' && KNOWN_NOTES.includes(n.event.kind)), ...putsFrom(ray).filter((p) => p.seq < end)].sort((a, b) => a.seq - b.seq);
-  for (const { event } of read) knownStep(state, event);
+  for (const item of read) {
+    if ('event' in item) knownStep(state, item.event);
+    else for (const id of item.ids) recordPut(state, id, item.ts);
+  }
   for (const event of earlier) knownStep(state, event);
   return knownOf(state);
 }

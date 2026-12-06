@@ -1,4 +1,4 @@
-import { QUESTION_SENT_KIND } from '../brain/known';
+import { CHAT_DELIVERED_KIND, chatMarks, chatRoute, chatText, ownerQuestion, QUESTION_SENT_KIND } from '../brain/known';
 import { pastOf } from './asked';
 import { readsState } from '../brain/states-table';
 import type { Past } from '../brain/past';
@@ -260,9 +260,9 @@ function carried(service: ChatService, args: unknown, content: unknown): Carried
 const text = (args: unknown, key: string): string | undefined => {
   const value = (args as Record<string, unknown>)[key];
   if (value === undefined || value === null || value === '') return undefined;
-  if (typeof value === 'number' && Number.isSafeInteger(value)) return String(value);
-  if (typeof value !== 'string') throw new Error(`${key} must be text`);
-  return value.trim() === '' ? undefined : value.trim();
+  const normalized = chatText(value);
+  if (normalized === undefined) throw new Error(`${key} must be text`);
+  return normalized || undefined;
 };
 
 export const chatReply: Tool = {
@@ -323,7 +323,7 @@ export const chatSend: Tool = {
       required: ['service', 'content'],
     },
   },
-  async run(args, ctx, signal) {
+  async run(args, ctx, signal, call) {
     const service = named((args as Record<string, unknown>).service);
     if (service.send === undefined) throw new Error(`${service.name} can only be answered: use chat_reply`);
     const [channel, thread, user] = [text(args, 'channel'), text(args, 'thread'), text(args, 'user')];
@@ -336,7 +336,7 @@ export const chatSend: Tool = {
     if (mark !== undefined) {
       if (!user || !ctx.isOwner?.(service.name, user)) throw new Error('question_mark requires a verified owner DM');
       const held = past.known();
-      const matches = held.intentions.filter(i => i.mark === mark && i.waits && !i.ended);
+      const matches = held.intentions.filter(i => i.mark === mark && i.waits && ownerQuestion(i.to) && !i.ended);
       if (matches.length !== 1 || typeof draft !== 'string' || draft.includes(mark)) throw new Error('give one waiting question_mark privately, not in content');
       // What is sent is what the agent wrote. The agenda's own wording of the question and of the work that waits on it
       // is a note to itself, in whatever language it keeps notes in: put in place of the message, it reached the owner
@@ -377,8 +377,21 @@ export const chatSend: Tool = {
     }
     const { content, hushed } = meant(service, ctx, outgoing);
     const more = carried(service, args, content);
-    const sent = await deliver(service, content, (part, last) => service.send!(ctx, to, part, signal, last ? more : undefined));
+    const prove = call?.intent && !intention && typeof draft === 'string' && chatMarks(draft).length > 0;
+    const delivered = new Set<string>();
+    const sent = await deliver(service, content, (part, last) => {
+      if (prove) for (const mark of chatMarks(part)) delivered.add(mark);
+      return service.send!(ctx, to, part, signal, last ? more : undefined);
+    });
     replied(service.name);
+    if (prove && call) {
+      try {
+        appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: CHAT_DELIVERED_KIND,
+          data: { intent: call.intent, callId: call.id, route: chatRoute(service.name, to), marks: [...delivered] } });
+      } catch {
+        return `Message ${sent}. Agenda receipt not recorded; do not resend.`;
+      }
+    }
     if (intention) {
       try {
         appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: QUESTION_SENT_KIND, data: { intention, receipt: sent } });
