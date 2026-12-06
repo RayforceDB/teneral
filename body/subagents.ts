@@ -59,6 +59,8 @@ export interface Subagent {
   branch?: string;
   /** `git diff --stat` of that. */
   changed?: string;
+  /** Its work could not be brought across as a branch: where its copy is kept, and what git said. */
+  stranded?: { copy: string; why: string };
   usage?: Spent;
   /**
    * Which kind of worker it is (body/driver.ts). Not there: the agent's own, a subagent as it always was.
@@ -222,31 +224,43 @@ export function copyWorkspace(workspace: string, into: string, branch: string): 
 
 /**
  * What the subagent changed, as `branch` in the agent's repository: everything it did since
- * `base`, as one commit on top of it, fetched across. Null when it changed nothing.
+ * `base`, as one commit on top of it, fetched across. Null when it changed nothing, and only then:
+ * when git would not do a step, this throws with what git said, and the copy still holds the work.
  */
 export function handBack(workspace: string, copy: string, branch: string, name: string, base: string): { branch: string; changed: string } | null {
-  git(copy, 'add', '-A');
-  if (git(copy, 'status', '--porcelain').out !== '') git(copy, 'commit', '--quiet', '-m', 'work in progress');
-  if (git(copy, 'diff', '--quiet', base, 'HEAD').ok) return null;
+  const must = (dir: string, ...args: string[]): string => {
+    const r = git(dir, ...args);
+    if (!r.ok) throw new Error(`git ${args[0]} did not succeed${r.out === '' ? '' : `: ${r.out.slice(0, 400)}`}`);
+    return r.out;
+  };
+  must(copy, 'add', '-A');
+  if (must(copy, 'status', '--porcelain') !== '') must(copy, 'commit', '--quiet', '-m', 'work in progress');
+  // `diff --quiet` ends with 1 for a difference and with more for a fault: only its 0 says nothing was changed.
+  const same = spawnSync('git', ['diff', '--quiet', base, 'HEAD'], { cwd: copy }).status;
+  if (same === 0) return null;
+  if (same !== 1) throw new Error('git diff did not succeed: what it changed could not be compared with where it started');
   // Whatever commits it made of its own become one, so that one cherry-pick takes all of it.
-  git(copy, 'checkout', '--quiet', '-B', branch);
-  git(copy, 'reset', '--quiet', '--soft', base);
-  if (!git(copy, 'commit', '--quiet', '-m', `Subagent ${name}: its work`).ok) return null;
-  if (!git(workspace, 'fetch', '--quiet', copy, `${branch}:refs/heads/${branch}`).ok) return null;
+  must(copy, 'checkout', '--quiet', '-B', branch);
+  must(copy, 'reset', '--quiet', '--soft', base);
+  must(copy, 'commit', '--quiet', '-m', `Subagent ${name}: its work`);
+  must(workspace, 'fetch', '--quiet', copy, `${branch}:refs/heads/${branch}`);
   return { branch, changed: git(copy, 'diff', '--stat', base, 'HEAD').out.slice(0, 2000) };
 }
 
 /**
  * What a worker of another kind did in a turn, brought into the repository it was copied from as
  * `branch`: its own commits as they are, and one more for what it left uncommitted. The branch
- * moves with every turn. Returns where it stands, or null when nothing was changed since `base`.
+ * moves with every turn. Returns where it stands, or null when nothing was changed since `base`, and only then:
+ * when git would not bring it across, this throws, and the copy still holds the work.
  */
 export function bringBack(where: string, copy: string, branch: string, base: string): { branch: string; head: string; changed: string } | null {
   git(copy, 'add', '-A');
   if (git(copy, 'status', '--porcelain').out !== '') git(copy, 'commit', '--quiet', '-m', 'What was left uncommitted at the end of the turn');
   const head = git(copy, 'rev-parse', 'HEAD');
-  if (!head.ok || head.out === base) return null;
-  if (!git(where, 'fetch', '--quiet', copy, `+HEAD:refs/heads/${branch}`).ok) return null;
+  if (!head.ok) throw new Error(`git rev-parse did not succeed in the copy${head.out === '' ? '' : `: ${head.out.slice(0, 400)}`}`);
+  if (head.out === base) return null;
+  const fetched = git(where, 'fetch', '--quiet', copy, `+HEAD:refs/heads/${branch}`);
+  if (!fetched.ok) throw new Error(`git fetch did not succeed${fetched.out === '' ? '' : `: ${fetched.out.slice(0, 400)}`}`);
   return { branch, head: head.out, changed: git(copy, 'diff', '--stat', base, 'HEAD').out.slice(0, 2000) };
 }
 
@@ -467,11 +481,14 @@ export class Subagents {
       if (own) {
         let handed: ReturnType<typeof handBack> = null;
         try { stopCurrentJobs(journal, this.o.gen); } catch { /* nothing it left running is known */ }
-        try { if (s.base !== undefined) handed = handBack(this.o.workspace, work, branchOf(s.name), s.name, s.base); } catch { /* told below as having changed nothing */ }
+        // What could not be brought across is not lost and not passed off as nothing: the copy stays, and the agent is told where and why.
+        let stranded: { copy: string; why: string } | undefined;
+        try { if (s.base !== undefined) handed = handBack(this.o.workspace, work, branchOf(s.name), s.name, s.base); } catch (err) { stranded = { copy: work, why: (err instanceof Error ? err.message : String(err)).toWellFormed() }; }
         this.running.delete(s.name);
         try {
-          this.note({ ...s, state: 'ended', outcome, report: (report === '' ? '(it said nothing)' : report).slice(0, REPORT_CHARS).toWellFormed(), ...(handed ?? {}), usage: spent });
+          this.note({ ...s, state: 'ended', outcome, report: (report === '' ? '(it said nothing)' : report).slice(0, REPORT_CHARS).toWellFormed(), ...(handed ?? {}), ...(stranded === undefined ? {} : { stranded }), usage: spent });
         } catch { /* the journal could not be written: the next start closes it as cut off */ }
+        if (stranded !== undefined) break;
         // After the note, and not waited for: a copy can be large, and the body listens to its owner meanwhile. Its
         // directory is no other subagent's, and a body that dies while it goes finds the subagent ended, not half a copy to go on in.
         void rm(work, { recursive: true, force: true }).catch(() => { /* the copy stays; nothing reads it */ });
@@ -703,10 +720,12 @@ export class Subagents {
         // generation had its work thrown away with the copy, and an agent that mutates several times a day lost
         // every worker it had running each time, with nothing to go on from.
         let back: ReturnType<typeof bringBack> = null;
-        try { if (!s.reader && s.base !== undefined && existsSync(join(s.dir, 'work', '.git'))) back = bringBack(this.whereOf(s), join(s.dir, 'work'), branchOf(s.name), s.base); } catch { /* nothing came back */ }
-        try { rmSync(join(s.dir, 'work'), { recursive: true, force: true }); } catch { /* stays */ }
+        // What could not be brought across stays in its copy, and the agent is told where: it is not removed as if it held nothing.
+        let stranded: { copy: string; why: string } | undefined;
+        try { if (!s.reader && s.base !== undefined && existsSync(join(s.dir, 'work', '.git'))) back = bringBack(this.whereOf(s), join(s.dir, 'work'), branchOf(s.name), s.base); } catch (err) { stranded = { copy: join(s.dir, 'work'), why: (err instanceof Error ? err.message : String(err)).toWellFormed() }; }
+        if (stranded === undefined) { try { rmSync(join(s.dir, 'work'), { recursive: true, force: true }); } catch { /* stays */ } }
         const words = (said === '' ? '(it had said nothing yet)' : said).slice(0, REPORT_CHARS);
-        this.note({ ...s, state: 'ended', outcome: 'cut_off', report: back === null ? words : `${words}\nIt was cut off before it had finished. What it had changed by then is on its branch: look at it before you start the work again.`.slice(0, REPORT_CHARS + 200), ...(back ?? {}) });
+        this.note({ ...s, state: 'ended', outcome: 'cut_off', report: back === null ? words : `${words}\nIt was cut off before it had finished. What it had changed by then is on its branch: look at it before you start the work again.`.slice(0, REPORT_CHARS + 200), ...(back ?? {}), ...(stranded === undefined ? {} : { stranded }) });
         closed.push(s.name);
         continue;
       }
@@ -743,7 +762,9 @@ const ENDED: Record<Outcome, string> = {
 /** What the agent is told when one has ended. */
 export function endedText(s: Subagent): string {
   if (s.who !== undefined) return restingText(s);
-  const work = s.reader ? 'It had no tools: it read what you gave it and could do nothing else.' : s.branch === undefined
+  const work = s.reader ? 'It had no tools: it read what you gave it and could do nothing else.' : s.stranded !== undefined
+    ? `What it changed could not be brought into your repository as a branch (${s.stranded.why}). Nothing of it is lost: its copy of your workspace is kept at ${s.stranded.copy}, with its work in it. Look there, take what is right, and remove the directory when you have it.`
+    : s.branch === undefined
     ? 'It changed nothing in its copy of your workspace.'
     : `What it changed is not in your workspace: it is on the branch ${s.branch}, as one commit on top of a commit of your workspace as it stood when it started.\n${s.changed ?? ''}\nLook at it with: git diff ${s.branch}~1 ${s.branch}\nTake it, if it is right, with: git cherry-pick ${s.branch}\nThen, or if you leave it: git branch -D ${s.branch}`;
   return [

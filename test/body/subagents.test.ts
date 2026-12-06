@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HANDS, SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, subagents, type Limits } from '../../body/subagents';
+import { HANDS, SUBAGENT_KIND, Subagents, branchOf, copyWorkspace, endedSubagent, endedText, handBack, limitsFrom, subagentTool, subagents, type Limits, type Subagent } from '../../body/subagents';
 import { ownSpend } from '../../brain/agenda';
 import { ProviderError } from '../../brain/provider';
 import { usageReport } from '../../keeper/usage';
@@ -500,4 +500,32 @@ test('a worker cut off by a new generation leaves what it had changed on its bra
   l.body().recover();
   expect(l.record('idle')).toMatchObject({ outcome: 'cut_off', report: 'Still reading.' });
   expect(l.record('idle')!.branch).toBeUndefined();
+});
+
+test('work that git will not bring across is not passed off as no change: it throws, the copy holds it, and the agent is told where', () => {
+  const root = mkdtempSync(join(tmpdir(), 'teneral-subagents-'));
+  try {
+    const workspace = join(root, 'candidate'), copy = join(root, 'copy');
+    spawnSync('git', ['init', '--quiet', '-b', 'main', workspace]);
+    writeFileSync(join(workspace, 'kept.txt'), 'committed\n');
+    git(workspace, 'add', '-A');
+    git(workspace, 'commit', '--quiet', '-m', 'first');
+    const branch = branchOf('w1');
+    const base = copyWorkspace(workspace, copy, branch);
+    // Nothing changed: null, and only then.
+    expect(handBack(workspace, copy, branch, 'w1', base)).toBeNull();
+    writeFileSync(join(copy, 'made.txt'), 'the work\n');
+    // The agent's repository will not take the branch: one of that name is checked out there.
+    git(workspace, 'checkout', '--quiet', '-b', branch);
+    expect(() => handBack(workspace, copy, branch, 'w1', base)).toThrow('git fetch did not succeed');
+    expect(readFileSync(join(copy, 'made.txt'), 'utf8')).toBe('the work\n');
+    const told = endedText({ name: 'w1', task: 'make it', state: 'ended', outcome: 'done', report: 'made', stranded: { copy, why: 'git fetch did not succeed' } } as unknown as Subagent);
+    expect(told).toContain(`its copy of your workspace is kept at ${copy}`);
+    expect(told).not.toContain('It changed nothing');
+    // Once the repository takes it, the same work comes across.
+    git(workspace, 'checkout', '--quiet', 'main');
+    git(workspace, 'branch', '-D', branch);
+    expect(handBack(workspace, copy, branch, 'w1', base)?.branch).toBe(branch);
+    expect(git(workspace, 'show', `${branch}:made.txt`)).toBe('the work');
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
