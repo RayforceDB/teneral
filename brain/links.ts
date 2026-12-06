@@ -167,6 +167,7 @@ export function laterNoteOf(e: JournalEvent, before: (named: unknown) => boolean
   if (e.type !== 'note' || typeof e.data !== 'object' || e.data === null) return false;
   const about = e.data as { from?: unknown; episode?: unknown };
   if (e.kind === EPISODE_KIND || e.kind === QUARANTINE_KIND || e.kind === MERGE_KIND) return before(about.from);
+  // Project and repo namings are options only once recorded, even when annotated to an earlier episode.
   // A fact or an intention set down with a memory names its episode; one the agent made itself, in some later turn, is no part of what it knew then.
   return (e.kind === FACT_KIND || e.kind === INTENTION_KIND || e.kind === DONE_KIND || e.kind === CONFIRMED_KIND) && before(about.episode);
 }

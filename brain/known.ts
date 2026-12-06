@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { JournalEvent } from './journal';
 import { WITHDRAW_KIND, fromOwner, ownWords, standsIn } from './owned';
 
@@ -30,10 +31,12 @@ import { WITHDRAW_KIND, fromOwner, ownWords, standsIn } from './owned';
 // owner's when its source says so (`fromOwner` in brain/owned.ts): the terminal, or any sensor
 // that has made sure of the sender. No idea is lost for want of a permission.
 
+export const PARTICIPANT_KIND = 'chat.participant.v1';
 export const FACT_KIND = 'memory.fact.v1';
 export const INTENTION_KIND = 'memory.intention.v1';
-/** A fact seen to hold still: `{ fact, episode }`, the fact's id and the stretch that showed it. Written with a memory (brain/sleep.ts). */
+export const CHAT_DELIVERED_KIND = 'chat.question.delivered.v1';
 export const QUESTION_SENT_KIND = 'memory.question.sent.v1';
+/** A fact seen to hold still: `{ fact, episode }`, the fact's id and the stretch that showed it. Written with a memory (brain/sleep.ts). */
 export const CONFIRMED_KIND = 'memory.fact.confirmed.v1';
 /** A fact not set down, replaced or confirmed for this many days is shown with a word of caution: the world it was true of has had time to change. */
 export const UNCONFIRMED_DAYS = 60;
@@ -104,9 +107,9 @@ export interface Intention extends IntentionData {
   id: string;
   mark: string;
   at: string;
-  /** Waits for the owner: a question for them, or an idea they have not said yes to. It is no part of the agenda. */
+  /** Waits for an answer: a question for its addressee, or an idea they have not said yes to. It is no part of the agenda. */
   waits: boolean;
-  /** Whether the agent has put it to the owner: its mark stands in something the agent said, or sent with a tool, since. Only of what waits. */
+  /** Whether the agent has put it to its addressee. Only of what waits. */
   put: boolean;
   /** When it was last put to whom it is for, and on how many occasions so far. */
   putAt?: string;
@@ -198,17 +201,86 @@ export interface KnownState {
   intentions: Map<string, Intention>;
   /** Replaced, forgotten, closed or withdrawn by the owner. */
   gone: Set<string>;
+  /** Fingerprints of account ids and display names, never participant profiles. */
+  zulipNames: Map<string, string>;
+  /** Every unmatched invocation occupies its key. Never retain message content. */
+  sends: Map<string, { outstanding: number; delivery?: { intent: string; route: string; service: string; ids: string[] } }>;
 }
 
-export const knownStart = (): KnownState => ({ facts: new Map(), intentions: new Map(), gone: new Set() });
+export const knownStart = (): KnownState => ({ facts: new Map(), intentions: new Map(), gone: new Set(), zulipNames: new Map(), sends: new Map() });
 
-/** The kinds of notes `knownStep` reads; beside them it reads every reply, for the marks of what waits. */
+/** Agenda notes. Receipt reconstruction additionally reads participant observations and correlated calls. */
 export const KNOWN_NOTES: readonly string[] = [FACT_KIND, INTENTION_KIND, QUESTION_SENT_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, WITHDRAW_KIND, CONFIRMED_KIND];
 
 /** Takes one more event into `state`. Returns whether anything in it may have changed. Notes are the body's to write, so none is taken on trust. */
-export const knownStep = (state: KnownState, e: JournalEvent): boolean => step(state, e);
+export const knownStep = (state: KnownState, e: JournalEvent, put?: (id: string) => void): boolean => step(state, e, put);
 
-function step(state: KnownState, e: JournalEvent): boolean {
+// Old journals also spell the default destination out in full. Do not infer it from names.
+export const ownerQuestion = (to: string | undefined): boolean => to === undefined || to === 'the owner, in the terminal';
+
+// Conservative compatibility reader for journals predating sender-side proof.
+function completeSend(output: string, service: string): boolean {
+  const receipt = /^Message sent as ([^\s,]+(?:, [^\s,]+)*)(?: \(([0-9]+) parts\))?\.(?: A mention of everyone in it was sent as one that notifies nobody:[^\n]+)?$/.exec(output);
+  if (!receipt) return false;
+  const refs = receipt[1]!.split(', ');
+  if (service === 'zulip' && !refs.every(ref => /^zulip:[1-9][0-9]*$/.test(ref))) return false;
+  return new Set(refs).size === refs.length && refs.length === Number(receipt[2] ?? 1) && refs.every(ref => ref.startsWith(service + ':') && ref.length > service.length + 1);
+}
+
+// Deliberately narrow legacy address grammar. Resolve at intent time, not receipt time.
+const fingerprint = (s: string) => createHash('sha256').update(s).digest('hex');
+const nameKey = (name: string) => fingerprint(name.trim().normalize('NFKC').toLowerCase());
+const emptyArg = (v: unknown) => v == null || (typeof v === 'string' && !v.trim());
+
+// chat_send accepts text and safe integer IDs. Other values are not addresses.
+export const chatText = (v: unknown): string | undefined => typeof v === 'string' ? v.trim() : Number.isSafeInteger(v) ? String(v) : undefined;
+export const chatMarks = (content: string): string[] => [...new Set(content.match(/\bI[a-zA-Z0-9]+\b/g) ?? [])];
+// Digest a typed route rather than copying the address to another note.
+export const chatRoute = (service: string, to: { user: string } | { channel: string; thread: string }): string =>
+  fingerprint(JSON.stringify('user' in to ? [service, 'dm', to.user] : [service, 'channel', to.channel, to.thread]));
+
+function questionsSent(state: KnownState, args: unknown, intent: string) {
+  const a = args as Record<string, unknown> | null;
+  if (typeof a?.service !== 'string' || typeof a.content !== 'string' || !emptyArg(a.question_mark)) return;
+  const direct = !emptyArg(a.user);
+  const channel = !emptyArg(a.channel);
+  if (direct === channel || (direct && !emptyArg(a.thread)) || (channel && emptyArg(a.thread))) return;
+  const target = chatText(direct ? a.user : a.channel);
+  const thread = chatText(a.thread);
+  if (channel && !thread) return;
+  const service = a.service.trim().toLowerCase();
+  if (!target || (direct && target.startsWith('#'))) return;
+  if (service === 'zulip' && direct && (!/^[1-9][0-9]*$/.test(target) || !Number.isSafeInteger(Number(target)))) return;
+  const address = service + ':' + (direct ? target : '#' + target);
+  const ids: string[] = [];
+  for (const mark of chatMarks(a.content)) {
+    const matches = [...state.intentions.values()].filter(i => i.mark === mark && !i.ended && !state.gone.has(i.id));
+    const i = matches[0];
+    if (matches.length !== 1 || i?.origin !== 'ask' || !i.to || !i.waits) continue;
+    const recipient = named(i.to);
+    if ((recipient.who || i.to) === address && !/[:(),]/.test(recipient.who ? recipient.name : '')) { ids.push(i.id); continue; }
+    if (service !== 'zulip' || !direct || !emptyArg(a.file) || (a.choices != null && !(Array.isArray(a.choices) && !a.choices.length))) continue;
+    const name = /^([A-Za-z]+(?:[ '-][A-Za-z]+)*), in a Zulip DM$/.exec(i.to)?.[1];
+    if (!name) continue;
+    const key = nameKey(name);
+    const accounts = [...state.zulipNames].filter(([, seen]) => seen === key);
+    if (accounts.length === 1 && accounts[0]![0] === fingerprint(target)) ids.push(i.id);
+  }
+  if (ids.length) return { intent, service, ids, route: chatRoute(service, direct ? { user: target } : { channel: target, thread: thread! }) };
+}
+
+/** Apply one confirmed asking, including when replaying the compact historical index. */
+export function recordPut(state: KnownState, id: string, ts: string): boolean {
+  const i = state.intentions.get(id);
+  if (!i?.waits || i.ended !== undefined || state.gone.has(id)) return false;
+  if (i.putAt !== undefined && Date.parse(ts) <= Date.parse(i.putAt)) return false;
+  if (!i.put || Date.parse(ts) - Date.parse(i.putAt ?? '') >= SAME_ASKING_MS) i.puts += 1;
+  i.put = true;
+  i.putAt = ts;
+  return true;
+}
+
+function step(state: KnownState, e: JournalEvent, put?: (id: string) => void): boolean {
   const { facts, intentions, gone } = state;
   // What the owner withdrew is gone like what was replaced or forgotten.
   if (e.type === 'note' && e.kind === WITHDRAW_KIND) {
@@ -230,22 +302,62 @@ function step(state: KnownState, e: JournalEvent): boolean {
     }
     return true;
   }
-  if (e.type === 'assistant' || (e.type === 'note' && e.kind === QUESTION_SENT_KIND)) {
-    const intention = e.type === 'note' ? (e.data as { intention?: unknown } | null)?.intention : undefined;
+  const asked = (ids: Iterable<string>): boolean => {
     let changed = false;
-    for (const i of intentions.values()) {
-      if (!i.waits || i.ended !== undefined || gone.has(i.id)) continue;
-      if (e.type === 'assistant' ? !(typeof e.text === 'string' && e.text.includes(i.mark)) : intention !== i.id) continue;
-      if (i.putAt !== undefined && Date.parse(e.ts) <= Date.parse(i.putAt)) continue;
-      if (!i.put || Date.parse(e.ts) - Date.parse(i.putAt ?? '') >= SAME_ASKING_MS) i.puts += 1;
-      i.put = true;
-      i.putAt = e.ts;
-      changed = true;
-    }
+    for (const id of ids) if (recordPut(state, id, e.ts)) { put?.(id); changed = true; }
     return changed;
+  };
+  if (e.type === 'tool.intent' || e.type === 'tool.result') {
+    if (typeof e.callId !== 'string' || !e.callId.trim()) return false;
+    const key = JSON.stringify([e.gen, e.within, e.callId]);
+    const pending = state.sends.get(key);
+    if (e.type === 'tool.intent') {
+      // Once calls overlap, no result in the group can identify its invocation.
+      // Discard the candidate until all outstanding invocations have drained.
+      if (pending) state.sends.set(key, { outstanding: pending.outstanding + 1 });
+      else {
+        const delivery = e.name === 'chat_send' ? questionsSent(state, e.args, e.id) : undefined;
+        state.sends.set(key, { outstanding: 1, ...(delivery && { delivery }) });
+      }
+      return true;
+    }
+    if (!pending) return false;
+    if (--pending.outstanding === 0) state.sends.delete(key);
+    const delivery = pending.delivery;
+    if (delivery && e.ok === true && completeSend(e.output, delivery.service)) asked(delivery.ids);
+    return true;
+  }
+  if (e.type === 'assistant' && typeof e.text === 'string') {
+    const marks = new Set(e.text.match(/(?<![\p{L}\p{M}\p{N}\p{Pc}])I[A-Za-z0-9]+(?![\p{L}\p{M}\p{N}\p{Pc}])/gu) ?? []);
+    if (!marks.size) return false;
+    const byMark = new Map<string, string | null>(); // null: more than one eligible question has this mark
+    for (const i of intentions.values()) {
+      if (!marks.has(i.mark) || !ownerQuestion(i.to) || !i.waits || i.ended || gone.has(i.id)) continue;
+      byMark.set(i.mark, byMark.has(i.mark) ? null : i.id);
+    }
+    return asked([...byMark.values()].filter((id): id is string => id !== null));
+  }
+  if (e.type === 'note' && e.kind === QUESTION_SENT_KIND) {
+    const id = (e.data as { intention?: unknown } | null)?.intention;
+    return typeof id === 'string' && ownerQuestion(intentions.get(id)?.to) && asked([id]);
   }
   if (e.type !== 'note' || typeof e.data !== 'object' || e.data === null) return false;
   const d = e.data as Record<string, unknown>;
+  if (e.kind === CHAT_DELIVERED_KIND) {
+    const pending = state.sends.get(JSON.stringify([e.gen, null, d.callId]));
+    const proof = pending?.delivery;
+    if (!pending || !proof || proof.intent !== d.intent || proof.route !== d.route || !Array.isArray(d.marks)) return false;
+    // Consume this invocation's candidate; its later result isn't a second receipt.
+    delete pending.delivery;
+    const marks = new Set(d.marks);
+    asked(proof.ids.filter(id => marks.has(intentions.get(id)?.mark)));
+    return true;
+  }
+  if (e.kind === PARTICIPANT_KIND) {
+    if (d.service !== 'zulip' || typeof d.id !== 'string' || typeof d.name !== 'string') return false;
+    state.zulipNames.set(fingerprint(d.id), nameKey(d.name));
+    return true;
+  }
   if (e.kind === CONFIRMED_KIND) {
     const fact = typeof d.fact === 'string' ? facts.get(d.fact) : undefined;
     if (fact === undefined || gone.has(fact.id)) return false;

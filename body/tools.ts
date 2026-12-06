@@ -68,7 +68,7 @@ export interface Tool {
    */
   scripted?: boolean;
   /** `signal`, when given, aborts when the owner interrupts the turn: a tool that can take long stops what it started. One that ignores it is left behind (brain/loop.ts). `call` is the call of the reply being run. */
-  run(args: unknown, ctx: ToolContext, signal?: AbortSignal, call?: { id: string }): Promise<string>;
+  run(args: unknown, ctx: ToolContext, signal?: AbortSignal, call?: { id: string; intent?: string }): Promise<string>;
 }
 
 const OUTPUT_CAP = 20_000;

@@ -1,5 +1,5 @@
 import type { JournalEvent } from './journal';
-import { knownOf, knownStart, knownStep, type Fact, type Intention, type Known, type KnownState } from './known';
+import { CHAT_DELIVERED_KIND, knownOf, knownStart, knownStep, type Fact, type Intention, type Known, type KnownState } from './known';
 import type { Column, Ray, Table } from './ray';
 import { boundAs, type Projection } from './store';
 
@@ -15,14 +15,16 @@ import { boundAs, type Projection } from './store';
 //   facts        seq id at text source about episode standing data
 //   intentions   seq id at text origin due waits open closed ended data
 //   gone         id
-//   puts         seq data          the replies that put to the owner something that waited, each as a reply holding only the marks it put
+//   puts         seq data          ids of questions put by a reply or correlated send, at the event that proved it
+//   zulipnames   data              fingerprints for resolving legacy DM addresses at intent time
+//   sends        data              all occupied correlation keys, including ambiguous groups
 //
 // What was known at an earlier moment is the same step taken over the notes up to then and those
-// replies (`knownBefore`): of every other reply the step reads nothing.
+// put records (`knownBefore`): of every other reply the step reads nothing.
 
 export const KNOWN = 'known';
 /** Changed with the step in brain/known.ts or with the columns below. */
-export const KNOWN_VERSION = 6;
+export const KNOWN_VERSION = 11;
 
 const strs = (data: string[]): Column => ({ type: 'str', data });
 const syms = (data: string[]): Column => ({ type: 'sym', data });
@@ -48,14 +50,10 @@ export function knownProjection(): Projection {
     },
     step(e: JournalEvent, seq: number): boolean {
       const [facts, intentions] = [state.facts.size, state.intentions.size];
-      const changed = knownStep(state, e);
-      // A fact or an intention is set down by the note that has its id.
+      const ids: string[] = [];
+      const changed = knownStep(state, e, id => ids.push(id));
       if (state.facts.size !== facts || state.intentions.size !== intentions) seqs.set(e.id, seq);
-      if (changed && e.type === 'assistant') {
-        // Only what this reply put: what waited, was open, and was put at this very time.
-        const marks = [...state.intentions.values()].filter((i) => i.waits && i.ended === undefined && i.putAt === e.ts).map((i) => i.mark);
-        puts.push({ seq, data: JSON.stringify({ v: e.v, id: e.id, ts: e.ts, gen: e.gen, type: 'assistant', text: marks.join(' '), toolCalls: [] }) });
-      }
+      if (ids.length && (e.type !== 'note' || e.kind === CHAT_DELIVERED_KIND)) puts.push({ seq, data: JSON.stringify({ ts: e.ts, ids }) });
       if (changed) made = null;
       return changed;
     },
@@ -77,6 +75,8 @@ export function knownProjection(): Projection {
           data: strs(intentions.map((i) => JSON.stringify(i))),
         },
         gone: { id: strs([...state.gone]) },
+        zulipnames: { data: strs([...state.zulipNames].map(entry => JSON.stringify(entry))) },
+        sends: { data: strs([...state.sends].map(entry => JSON.stringify(entry))) },
         puts: { seq: nums(puts.map((p) => p.seq)), data: strs(puts.map((p) => p.data)) },
       };
       return made;
@@ -93,6 +93,8 @@ export function knownProjection(): Projection {
       for (const { item, seq } of rows<Fact>(tables.facts)) { state.facts.set(item.id, item); seqs.set(item.id, seq); }
       for (const { item, seq } of rows<Intention>(tables.intentions)) { state.intentions.set(item.id, item); seqs.set(item.id, seq); }
       for (const id of tables.gone?.columns.id as string[] | undefined ?? []) state.gone.add(id);
+      state.zulipNames = new Map((tables.zulipnames?.columns.data as string[] ?? []).map(row => JSON.parse(row)));
+      state.sends = new Map((tables.sends?.columns.data as string[] ?? []).map(row => JSON.parse(row)));
       const at = tables.puts?.columns.seq as BigInt64Array | undefined ?? new BigInt64Array(0);
       puts = (tables.puts?.columns.data as string[] | undefined ?? []).map((data, i) => ({ seq: Number(at[i]), data })).sort((a, b) => a.seq - b.seq);
     },
@@ -109,9 +111,9 @@ export function knownFrom(ray: Ray): Known {
 /** The same from a state held in memory: what a journal read through gives. */
 export { knownOf };
 
-/** The replies that put something to the owner, each with its number, as replies holding only the marks they put. */
-export function putsFrom(ray: Ray): { event: JournalEvent; seq: number }[] {
+/** Confirmed askings outside of notes, in sequence order and without any message content. */
+export function putsFrom(ray: Ray): { ids: string[]; ts: string; seq: number }[] {
   const t = ray.table(`(select {from: ${boundAs(KNOWN, 'puts')} asc: seq seq: seq data: data})`);
   const seqs = t.columns.seq as BigInt64Array | undefined ?? new BigInt64Array(0);
-  return (t.columns.data as string[] | undefined ?? []).map((cell, i) => ({ event: JSON.parse(cell) as JournalEvent, seq: Number(seqs[i]) }));
+  return (t.columns.data as string[] | undefined ?? []).map((cell, i) => ({ ...JSON.parse(cell), seq: Number(seqs[i]) }));
 }
