@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { authDir } from '../../brain/providers';
 import { kitProfile, readKitSettings } from '../../body/kit-settings';
 import { readInstalled } from '../../body/kits';
-import { kitsOf, setupKit, setupOf, setupStatus, type KitSetup, type SetupUi, type Step } from '../kit-setup';
+import { ensureKit, fitsBody, kitsOf, setupKit, setupOf, setupStatus, type KitSetup, type SetupUi, type Step } from '../kit-setup';
 import { ACCENT, BOLD, DIM, GOOD, WARN, Pages, isKey, type Page, type PagesOptions } from './pages';
 import { terminal, type Row, type Term } from './screen';
 import { width as cells, type Line } from './text';
@@ -14,7 +14,7 @@ import { width as cells, type Line } from './text';
 // back. A secret is never drawn.
 
 /** One kit of the agent's, as the list shows it. */
-export interface KitRow { name: string; version: string; description: string; status: 'none' | 'ready' | 'needed' | 'broken'; title: string; primal: boolean }
+export interface KitRow { name: string; version: string; description: string; status: 'none' | 'ready' | 'needed' | 'broken' | 'stale'; title: string; primal: boolean }
 
 /** The agent's kits with how each stands with its owner, those that need something first. */
 export function kitRows(root: string, primal: readonly string[] = []): KitRow[] {
@@ -28,11 +28,11 @@ export function kitRows(root: string, primal: readonly string[] = []): KitRow[] 
     const broken = setup !== null && 'problem' in setup;
     rows.push({
       name, version: record.version, description: typeof manifest.description === 'string' ? manifest.description : '',
-      status: broken ? 'broken' : setupStatus(setup as KitSetup | null, readKitSettings(auth, name), kitProfile(auth, name)),
+      status: !fitsBody(root, name) ? 'stale' : broken ? 'broken' : setupStatus(setup as KitSetup | null, readKitSettings(auth, name), kitProfile(auth, name)),
       title: setup !== null && !('problem' in setup) ? setup.title : name, primal: primal.includes(name),
     });
   }
-  const order = { needed: 0, broken: 1, ready: 2, none: 3 } as const;
+  const order = { stale: 0, needed: 1, broken: 2, ready: 3, none: 4 } as const;
   return rows.sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name));
 }
 
@@ -60,7 +60,8 @@ export class KitScreens extends Pages {
     this.trouble = '';
     const nameWidth = Math.max(4, ...rows.map((row) => cells(row.name)));
     const badge = (row: KitRow): Line => (
-      row.status === 'needed' ? [{ text: `${this.g.reasoning} needs you`, style: WARN }]
+      row.status === 'stale' ? [{ text: `${this.g.reasoning} for an earlier body`, style: WARN }]
+        : row.status === 'needed' ? [{ text: `${this.g.reasoning} needs you`, style: WARN }]
         : row.status === 'ready' ? [{ text: `${this.g.ok} set up`, style: GOOD }]
           : row.status === 'broken' ? [{ text: `${this.g.reasoning} cannot be set up`, style: WARN }]
             : [{ text: `${this.g.sep} asks nothing`, style: DIM }]);
@@ -70,7 +71,7 @@ export class KitScreens extends Pages {
         out.push(...this.para('Your agent has taken no kit yet. It takes one with its `kit` tool when its work needs it, and `./one setup <kit>` takes one for it: zulip, telegram, codex and so on.', DIM));
         return { rows: out, hint: ['Enter leaves', 'Ctrl-C stops'] };
       }
-      const waiting = rows.filter((row) => row.status === 'needed').length;
+      const waiting = rows.filter((row) => row.status === 'needed' || row.status === 'stale').length;
       out.push(...this.para(waiting === 0 ? 'What your agent has taken. None of them waits for you.' : `What your agent has taken. ${waiting === 1 ? 'One waits' : `${waiting} wait`} for something only you can give.`, DIM), []);
       let focus = 0;
       rows.forEach((row, i) => {
@@ -192,7 +193,7 @@ export function dialogueOf(pages: KitScreens): SetupUi {
 }
 
 /** The list and, from it, the setup of whichever kit is opened; or one kit's setup alone when it is named. Returns the exit status. */
-export async function runKitScreens(o: { root: string; kit?: string; primal?: readonly string[]; term?: Term; fetch?: typeof fetch; run?: SetupUi['run'] }, po: PagesOptions = {}): Promise<number> {
+export async function runKitScreens(o: { root: string; kit?: string; primal?: readonly string[]; term?: Term; fetch?: typeof fetch; run?: SetupUi['run']; io?: Parameters<typeof ensureKit>[0]['io'] }, po: PagesOptions = {}): Promise<number> {
   const pages = new KitScreens(o.term ?? terminal(), { ...po, ...(o.run === undefined ? {} : { run: o.run }), abort: po.abort ?? (() => { pages.close(); process.exit(1); }) });
   pages.start();
   try {
@@ -203,6 +204,8 @@ export async function runKitScreens(o: { root: string; kit?: string; primal?: re
       const chosen = await pages.list(rows, Math.min(at, Math.max(0, rows.length - 1)));
       if (chosen === null) return 0;
       at = chosen;
+      // One written for an earlier body is taken again first, as lines of text: the pages give the terminal up for it.
+      if (rows[chosen]!.status === 'stale' && o.io !== undefined) { pages.close(); const here = await ensureKit({ root: o.root, kit: rows[chosen]!.name, io: o.io }); pages.start(); if (!here) continue; }
       await setupKit({ root: o.root, kit: rows[chosen]!.name, ui: dialogueOf(pages), ...(o.fetch === undefined ? {} : { fetch: o.fetch }) });
     }
   } finally { pages.close(); }

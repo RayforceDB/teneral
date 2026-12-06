@@ -16,7 +16,7 @@ function install(kits: Record<string, { manifest: Record<string, unknown>; files
   for (const [name, kit] of Object.entries(kits)) {
     const dir = join(root, '.teneral', 'kits', name);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'kit.json'), JSON.stringify({ name, version: '1.0.0', api: 1, ...kit.manifest }));
+    writeFileSync(join(dir, 'kit.json'), JSON.stringify({ name, version: '1.0.0', api: 2, ...kit.manifest }));
     for (const [file, text] of Object.entries(kit.files ?? {})) { mkdirSync(join(dir, file, '..'), { recursive: true }); writeFileSync(join(dir, file), text, { mode: 0o755 }); }
     installed[name] = { version: '1.0.0', source: 's', commit: 'c', sha256: kitHash(dir) };
   }

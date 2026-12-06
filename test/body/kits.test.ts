@@ -472,60 +472,6 @@ test('a kit is handed the core, and one written for another kit api is not loade
 });
 
 // The real body: a board set up when Rayboard was part of the body, and no kit yet.
-test('a service that is configured has its kit taken at the start with nobody asking, and its owner is heard through it', async () => {
-  const { appendEvent, readEvents } = await import('../../brain/journal');
-  const root = join(import.meta.dir, '..', '..');
-  const dir = mkdtempSync(join(tmpdir(), 'kits-adopt-'));
-  const journal = join(dir, 'memory', 'journal.jsonl');
-  const workspace = join(dir, 'workspace');
-  mkdirSync(workspace, { recursive: true });
-  mkdirSync(join(dir, 'soul'), { recursive: true });
-  writeFileSync(join(dir, 'soul', 'identity.md'), '# Test agent\n');
-  for (const args of [['init', '-q'], ['config', 'user.name', 'test'], ['config', 'user.email', 'test@localhost'], ['commit', '--allow-empty', '-q', '-m', 'running generation']]) {
-    const run = Bun.spawnSync(['git', ...args], { cwd: workspace });
-    if (run.exitCode !== 0) throw new Error(run.stderr.toString());
-  }
-  const commitId = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: workspace }).stdout.toString().trim();
-  appendEvent(journal, commitId, { type: 'stimulus', source: 'birth', text: 'Hello.' });
-  appendEvent(journal, commitId, { type: 'assistant', text: 'Hello. I am here.', toolCalls: [] });
-  // A stand-in for the kit of that name: it reads its settings, brings the service, and its sensor hands over one message.
-  const repo = kitRepo({ rayboard: `export default (env) => {
-    const line = env.core.chat({ title: 'Rayboard', kinds: { direct: 'dm', mention: 'mention', channel: 'message', edit: 'edit' }, channels: 'channels',
-      service: { limit: 100, reply: async () => '2' } });
-    return { sensors: [() => { const t = setTimeout(() => { void line.take({ id: 1, place: 'p', kind: 'direct', sender: { id: 'u_owner', name: 'owner' }, own: false, bot: false, mentioned: false, text: 'are you there?', line: 'are you there? ' + env.core.setting('TENERAL_RAYBOARD_URL') + ' ' + env.core.setting('TENERAL_API_KEY') }); }, 50); return () => clearTimeout(t); }] };
-  };` }, { rayboard: { settings: ['TENERAL_RAYBOARD_URL'], owner: 'TENERAL_RAYBOARD_OWNER_ID' } });
-  const asked: { messages: { role: string; content: unknown }[] }[] = [];
-  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', idleTimeout: 0, async fetch(req) { asked.push(await req.json() as never); return Response.json({ choices: [{ message: { content: 'Here.' } }] }); } });
-  const body = Bun.spawn([process.execPath, join(root, 'body', 'main.ts')], {
-    cwd: dir,
-    env: {
-      PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
-      TENERAL_GEN: commitId, TENERAL_JOURNAL: journal, TENERAL_WORKSPACE: workspace, TENERAL_SOUL: join(dir, 'soul'), TENERAL_PEERS: join(dir, 'soul', 'peers.json'),
-      TENERAL_INBOX: join(dir, 'inbox'), TENERAL_OWNER: join(dir, 'owner'), TENERAL_ID: 'test', TENERAL_HEARTBEAT_MINUTES: '0', TENERAL_REFLECT_AFTER_TURN: '0',
-      TENERAL_BASE_URL: `http://127.0.0.1:${server.port}/v1`, TENERAL_API_KEY: 'none', TENERAL_MODEL: 'none', TENERAL_CONTEXT_CHARS: '140000',
-      TENERAL_KITS_REPOSITORY: repo, TENERAL_RAYBOARD_URL: 'https://board.example', TENERAL_RAYBOARD_OWNER_ID: 'u_owner',
-    },
-    stdin: 'pipe', stdout: 'ignore', stderr: 'pipe',
-  });
-  let stderr = '';
-  void (async () => { const decoder = new TextDecoder(); for await (const chunk of body.stderr) stderr += decoder.decode(chunk, { stream: true }); })().catch(() => {});
-  try {
-    while (asked.length < 1) {
-      if (body.exitCode !== null) throw new Error(`the body ended before it was asked anything\n${stderr.slice(-2000)}`);
-      await Bun.sleep(20);
-    }
-    expect(readInstalled(join(dir, 'kits')).rayboard?.version).toBe('1.0.0');
-    const heard = readEvents(journal).find((e) => e.type === 'stimulus' && e.source === 'owner:rayboard');
-    // The owner's word, by the account the settings name; the settings the kit listed, and not the agent's key.
-    expect(heard?.type === 'stimulus' ? heard.text : '').toContain('are you there? https://board.example undefined');
-    expect(stderr).toContain('rayboard is configured (TENERAL_RAYBOARD_URL) and its kit is not here; taking it');
-  } finally {
-    body.stdin.end();
-    body.kill('SIGKILL');
-    void server.stop(true);
-  }
-});
-
 test('a kit tells of what is nobody\'s word on a side line of its own, says who is in a place, and no message from the inbox arrives under its sources', async () => {
   const { bench } = await import('./kit-bench');
   const { KIT_SENSOR_NAMES } = await import('../../body/sensors');
@@ -577,7 +523,7 @@ test('a kit brings a kind of worker under its own name, with its tiers; the agen
   const dir = mkdtempSync(join(tmpdir(), 'teneral-kit-worker-'));
   try {
     const subagents = new Subagents({ journal: join(dir, 'journal.jsonl'), gen: 'g', workspace: dir, dir: join(dir, 'subagents'), tools: [], id: 'a', provider: async () => ({ text: '', toolCalls: [] }), budgetChars: 1000, tiers: { toy: { heavy: { effort: 'mine' } } } });
-    const made = kitCore('toy', {}, { api: 1, id: 'a', emit: () => null, owners: () => ({ is: () => false, claim: () => false, any: () => false }), who: () => '', peer: () => () => false, mode: () => 'ambient', heard: () => () => {}, delivered: () => [], entered: () => '', notes: { put: () => {}, all: () => [] }, keepImage: async () => '', imageMaxBytes: 0, say: () => {}, gen: 'g', species: () => null, worker: (driver, tiers) => subagents.bring(driver, tiers as never) });
+    const made = kitCore('toy', {}, { api: 2, id: 'a', emit: () => null, owners: () => ({ is: () => false, claim: () => false, any: () => false }), who: () => '', peer: () => () => false, mode: () => 'ambient', heard: () => () => {}, delivered: () => [], entered: () => '', notes: { put: () => {}, all: () => [] }, keepImage: async () => '', imageMaxBytes: 0, say: () => {}, gen: 'g', species: () => null, worker: (driver, tiers) => subagents.bring(driver, tiers as never) });
     expect(() => subagents.start('w', 'do it', undefined, undefined, { who: 'toy' })).toThrow('A kind of another maker comes with its kit');
     const hand = made.core.worker({
       ready: () => ({ ok: false, why: 'Toy is not signed in' }),

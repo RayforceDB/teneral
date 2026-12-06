@@ -245,35 +245,10 @@ async function readKits(): Promise<string> {
   ].join(' ');
 }
 await readKits();
-// A service the owner set up when it was part of the body is a kit now, and an agent that speaks with its owner there
-// must not fall silent over an update: the kit of a service that is configured is taken here, with nobody asking.
-// This is the one place a kit comes without the agent's own decision. A kit that cannot be taken now is tried at the next start.
-const ADOPTED: Record<string, () => string | null> = {
-  rayboard: () => (process.env.TENERAL_RAYBOARD_URL ? 'TENERAL_RAYBOARD_URL' : null),
-  // An account or a bot was connected with the setup, before kits had a setup of their own: what it is reached with lies in the workspace, or where the owner's setting says.
-  zulip: () => (process.env.TENERAL_ZULIP_CREDENTIALS_FILE ? 'TENERAL_ZULIP_CREDENTIALS_FILE' : existsSync(join(workspace, '.teneral', 'zulip.json')) ? '.teneral/zulip.json' : null),
-  // A key for the agent's inbox at AgentMail, in the settings or in the file of this workspace that holds it.
-  agentmail: () => {
-    if (process.env.AGENTMAIL_API_KEY?.trim()) return 'AGENTMAIL_API_KEY';
-    const file = process.env.TENERAL_MAIL_CONFIG_FILE ?? join(workspace, '.teneral', '.env');
-    try { return /^AGENTMAIL_API_KEY=\S/m.test(readFileSync(file, 'utf8')) ? 'AGENTMAIL_API_KEY in its file' : null; } catch { return null; }
-  },
-  telegram: () => (process.env.TENERAL_TELEGRAM_CREDENTIALS_FILE ? 'TENERAL_TELEGRAM_CREDENTIALS_FILE' : existsSync(join(workspace, '.teneral', 'telegram.json')) ? '.teneral/telegram.json' : null),
-};
-/**
- * A kind of worker whose kit was taken when it brought its program alone and the body drove it: the kit brings the
- * driver now, so the one that is here is taken anew. One the agent never took is its own to take.
- */
-const WORKER_KITS = ['codex', 'claude', 'kimi'];
-const programOnly = (kit: string): boolean => {
-  try { return readInstalled(kitsDir)[kit] !== undefined && (JSON.parse(readFileSync(join(kitsDir, kit, 'kit.json'), 'utf8')) as { entry?: unknown }).entry === undefined; } catch { return false; }
-};
-const taking: { kit: string; why: string; without: string }[] = [
-  // First what every agent has: one that is not here, or is here as another commit had it than the one this generation pins.
-  ...(primal === null ? [] : primal.kits.filter((kit) => readInstalled(kitsDir)[kit]?.commit !== primal.commit).map((kit) => ({ kit, why: `${kit} is primal, and is not here as your species pins it (${primal.commit.slice(0, 12)})`, without: 'you are without what every agent has' }))),
-  ...Object.entries(ADOPTED).flatMap(([kit, configured]) => { const by = configured(); return by === null || readInstalled(kitsDir)[kit] !== undefined ? [] : [{ kit, why: `${kit} is configured (${by}) and its kit is not here`, without: 'you do not hear from it' }]; }),
-  ...WORKER_KITS.filter(programOnly).map((kit) => ({ kit, why: `${kit} is here with its program alone, and its kit now brings the worker too`, without: 'you have no worker of that kind' })),
-];
+// What every agent has is taken here with nobody asking, and nothing else is: one that is not here, or is here as another
+// commit had it than the one this generation pins. A kit that cannot be taken now is tried at the next start.
+const taking: { kit: string; why: string; without: string }[] = primal === null ? [] : primal.kits.filter((kit) => readInstalled(kitsDir)[kit]?.commit !== primal.commit)
+  .map((kit) => ({ kit, why: `${kit} is primal, and is not here as your species pins it (${primal.commit.slice(0, 12)})`, without: 'you are without what every agent has' }));
 for (const { kit, why, without } of process.env.TENERAL_KITS_ADOPT === '0' ? [] : taking) {
   try { say(`[kits] ${why}; taking it. ${await coreTools.find((tool) => tool.spec.name === 'kit')!.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as ToolContext)}`); }
   catch (err) { say(`[kits] ${why}, and it could not be taken: ${err instanceof Error ? err.message : String(err)}. It is tried again at the next start, and you can take it yourself (\`kit\` with \`take\`, name \`${kit}\`); until then ${without}.`); }

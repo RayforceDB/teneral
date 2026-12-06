@@ -24,7 +24,7 @@ function install(manifest: Record<string, unknown>, files: Record<string, string
   const root = mkdtempSync(join(tmpdir(), 'kit-setup-'));
   const dir = join(root, '.teneral', 'kits', 'toy');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'kit.json'), JSON.stringify({ name: 'toy', version: '1.0.0', api: 1, ...manifest }));
+  writeFileSync(join(dir, 'kit.json'), JSON.stringify({ name: 'toy', version: '1.0.0', api: 2, ...manifest }));
   for (const [name, text] of Object.entries(files)) { mkdirSync(join(dir, name, '..'), { recursive: true }); writeFileSync(join(dir, name), text, { mode: 0o755 }); }
   writeFileSync(join(root, '.teneral', 'kits', '.installed.json'), JSON.stringify({ toy: { version: '1.0.0', source: 's', commit: 'c', sha256: kitHash(dir) } }));
   return root;
@@ -163,7 +163,7 @@ test('a kit that is not here is offered to be taken, then set up; the list as li
     const take = async (r: string, kit: string): Promise<string> => {
       const dir = join(r, '.teneral', 'kits', kit);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, 'kit.json'), JSON.stringify({ name: kit, version: '1.0.0', api: 1, setup: { title: 'Toy', steps: [{ ask: 'site', label: 'Where' }] } }));
+      writeFileSync(join(dir, 'kit.json'), JSON.stringify({ name: kit, version: '1.0.0', api: 2, setup: { title: 'Toy', steps: [{ ask: 'site', label: 'Where' }] } }));
       writeFileSync(join(r, '.teneral', 'kits', '.installed.json'), JSON.stringify({ [kit]: { version: '1.0.0', source: 's', commit: 'c', sha256: 'h' } }));
       return `Took ${kit}.`;
     };
@@ -175,5 +175,25 @@ test('a kit that is not here is offered to be taken, then set up; the list as li
     expect(said.join('\n')).toMatch(/toy\s+needs you/);
     expect(said.join('\n')).toMatch(/toy\s+set up/);
     expect(JSON.parse(readFileSync(join(root, '.teneral', 'auth', 'kits', 'toy', 'settings.json'), 'utf8'))).toEqual({ site: 'https://x.example' });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a kit written for an earlier body is offered to be taken again, and what was set up for it stays', async () => {
+  const { ensureKit, fitsBody } = await import('../../keeper/kit-setup');
+  const { KIT_API } = await import('../../body/kits');
+  const { writeKitSettings } = await import('../../body/kit-settings');
+  const root = mkdtempSync(join(tmpdir(), 'kit-setup-stale-'));
+  try {
+    const dir = join(root, '.teneral', 'kits', 'toy');
+    const put = (api: number) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'kit.json'), JSON.stringify({ name: 'toy', version: '1.0.0', api })); };
+    put(KIT_API - 1);
+    writeFileSync(join(root, '.teneral', 'kits', '.installed.json'), JSON.stringify({ toy: { version: '1.0.0', source: 's', commit: 'c', sha256: 'h' } }));
+    writeKitSettings(join(root, '.teneral', 'auth'), 'toy', { site: 'https://x.example' });
+    expect(fitsBody(root, 'toy')).toBe(false);
+    const asked: string[] = [];
+    const io = { say: () => {}, ask: async (q: string) => { asked.push(q); return ''; } };
+    expect(await ensureKit({ root, kit: 'toy', io, take: async () => { put(KIT_API); return 'Took toy.'; } })).toBe(true);
+    expect(asked[0]).toContain('written for an earlier body');
+    expect(readKitSettings(join(root, '.teneral', 'auth'), 'toy')).toEqual({ site: 'https://x.example' });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

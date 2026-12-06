@@ -111,8 +111,8 @@ export function clockTick(now: number, at: number | undefined, mayTick: () => bo
   return { source: 'clock', text: `${clockText(new Date(now))} ${todo}` };
 }
 
-/** What the body's own sensors are called in the sources they journal under (`agent:<name>`): no message from the inbox arrives under one of these. */
-const SENSOR_NAMES = new Set(['zulip', 'zulip-reaction', 'telegram', 'rayboard', 'email', 'github', 'workspace']);
+/** What the body's own sensor is called in the source it journals under (`agent:<name>`): no message from the inbox arrives under it. */
+const SENSOR_NAMES = new Set(['workspace']);
 
 /** The same for what a kit brought: the sources its service journals under, while the kit is loaded (body/kit-core.ts). */
 export const KIT_SENSOR_NAMES = new Set<string>();

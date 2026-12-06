@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { authDir } from '../brain/providers';
 import { kitProfile, kitsTouched, readKitSettings, writeKitSettings } from '../body/kit-settings';
-import { kitPrograms, readInstalled } from '../body/kits';
+import { KIT_API, kitPrograms, readInstalled } from '../body/kits';
 import { kitTool, primalOf, type Primal } from '../body/kit-tools';
 import type { ToolContext } from '../body/tools';
 
@@ -332,14 +332,23 @@ export const takeKit = (root: string, kit: string): Promise<string> =>
 /** A kit's program at the owner's terminal: it writes there itself. */
 export const runAtTerminal: SetupUi['run'] = async (argv, env, types) => Bun.spawn(argv, { env, stdin: types ? 'inherit' : 'ignore', stdout: 'inherit', stderr: 'inherit' }).exited;
 
-/** Whether the kit is here, after offering to take one that is not. */
+/** Whether a kit that is here was written for the body of this checkout: one written for another is not loaded. */
+export function fitsBody(root: string, kit: string): boolean {
+  try { return (JSON.parse(readFileSync(join(kitsOf(root), kit, 'kit.json'), 'utf8')) as { api?: unknown }).api === KIT_API; } catch { return false; }
+}
+
+/** Whether the kit is here and loads, after offering to take one that is not here, or again one written for an earlier body. */
 export async function ensureKit(o: { root: string; kit: string; io: Parameters<typeof plainUi>[0]; take?: typeof takeKit }): Promise<boolean> {
   if (!/^[a-z][a-z0-9-]{0,39}$/.test(o.kit)) { o.io.say(`${o.kit} is not the name of a kit.`); return false; }
-  if (readInstalled(kitsOf(o.root))[o.kit] !== undefined) return true;
-  const answer = await o.io.ask(`Your agent has not taken the kit \`${o.kit}\`. It takes kits itself when its work needs them; this downloads it now. Take it? [Y/n] `);
+  const here = readInstalled(kitsOf(o.root))[o.kit] !== undefined;
+  const stale = here && !fitsBody(o.root, o.kit);
+  if (here && !stale) return true;
+  const answer = await o.io.ask(stale
+    ? `The kit \`${o.kit}\` is here as it was written for an earlier body, and this one does not load it. Take it again as it is published now? What you set up for it stays. [Y/n] `
+    : `Your agent has not taken the kit \`${o.kit}\`. It takes kits itself when its work needs them; this downloads it now. Take it? [Y/n] `);
   if (answer === null || !(answer.trim() === '' || /^y/i.test(answer.trim()))) { o.io.say('Left as it was.'); return false; }
   try { o.io.say(await (o.take ?? takeKit)(o.root, o.kit)); } catch (err) { o.io.say(`The kit was not taken: ${err instanceof Error ? err.message : String(err)}`); return false; }
-  return readInstalled(kitsOf(o.root))[o.kit] !== undefined;
+  return readInstalled(kitsOf(o.root))[o.kit] !== undefined && fitsBody(o.root, o.kit);
 }
 
 /**
@@ -361,7 +370,7 @@ export async function setupKitsPlain(o: { root: string; kit?: string; io: Parame
     for (const kit of kits) {
       let setup: ReturnType<typeof setupOf> = null;
       try { setup = setupOf(JSON.parse(readFileSync(join(kitsOf(o.root), kit, 'kit.json'), 'utf8')) as Record<string, unknown>); } catch { /* shown as asking nothing */ }
-      const status = setup !== null && 'problem' in setup ? 'cannot be set up' : { none: 'asks nothing', ready: 'set up', needed: 'needs you' }[setupStatus(setup, readKitSettings(auth, kit), kitProfile(auth, kit))];
+      const status = setup !== null && 'problem' in setup ? 'cannot be set up' : !fitsBody(o.root, kit) ? 'written for an earlier body: name it here to take it again' : { none: 'asks nothing', ready: 'set up', needed: 'needs you' }[setupStatus(setup, readKitSettings(auth, kit), kitProfile(auth, kit))];
       io.say(`  ${kit.padEnd(12)} ${status}`);
     }
     const answer = await io.ask('Which one to set up? Its name, or the name of a kit to take; Enter leaves: ');

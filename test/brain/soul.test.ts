@@ -110,6 +110,4 @@ test('an empty installation does not inherit another individual\'s account or ag
   const main = await Bun.file(new URL('../../body/main.ts', import.meta.url)).text();
   expect(main).not.toContain("join(workspace, '..', 'mica-zulip.json')");
   expect(main).not.toContain("join(ownerDir, '..', 'work.json')");
-  expect(main).toContain("process.env.TENERAL_ZULIP_CREDENTIALS_FILE");
-  expect(main).toContain("process.env.TENERAL_MAIL_CONFIG_FILE");
 });

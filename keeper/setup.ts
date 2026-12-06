@@ -678,7 +678,7 @@ if (import.meta.main) {
     // A kit that is not here is offered as lines of text, before the screens take the terminal.
     if (kit !== undefined && !await ensureKit({ root, kit, io: terminalIo() })) process.exit(1);
     const { runKitScreens } = await import('./tui/kit-setup');
-    process.exit(await runKitScreens({ root, primal: primalHere()?.kits ?? [], ...(kit === undefined ? {} : { kit }) }));
+    process.exit(await runKitScreens({ root, io: terminalIo(), primal: primalHere()?.kits ?? [], ...(kit === undefined ? {} : { kit }) }));
   }
   const { realGithub } = await import('./github');
   const options = {

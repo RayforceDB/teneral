@@ -31,22 +31,22 @@ const SAYS_FAILED = /\b(failed|could not|cannot be|can not be|not seeded|not imp
  */
 export const OVER_KIND = 'body.trouble.over.v1';
 /** The lines that say a state is over, and the troubles each ends. */
-const ENDS: { where: string; says: RegExp; was: string[] }[] = [
+const ENDS: { where: string | null; says: RegExp; was: string[] }[] = [
   // The database is asked again, by this body or the next: nothing is read through the journal any more. Only the lines
   // that say it answers: that its process was started says nothing yet of whether the store in it could be opened.
   {
     where: 'memory', says: /^the database (answers\b|runs again, and is asked\b)/,
     was: ['the database failed, the journal is read through', 'the database is gone, the journal is read through', 'the database could not be used, the journal is read through'],
   },
-  // A chat service that could not be reached is reached again: what was said meanwhile was fetched from where listening stood.
-  { where: 'telegram', says: /^connected again\b/, was: ['the service could not be reached'] },
+  // A service that could not be reached is reached again, whichever it is: the line is said under the same name the trouble was.
+  { where: null, says: /^connected again\b/, was: ['the service could not be reached'] },
 ];
 
 /** What a line the body says ends, when it says that something is well again. */
 export function overOf(line: string): { where: string; was: string }[] {
   const m = /^\[([a-z][a-z ]{0,30})\]\s*([\s\S]+)$/.exec(line.trim());
   if (m === null) return [];
-  return ENDS.filter((end) => end.where === m[1] && end.says.test(m[2]!.trim())).flatMap((end) => end.was.map((was) => ({ where: end.where, was })));
+  return ENDS.filter((end) => (end.where === null ? !NOT_TROUBLE.has(m[1]!) : end.where === m[1]) && end.says.test(m[2]!.trim())).flatMap((end) => end.was.map((was) => ({ where: m[1]!, was })));
 }
 
 /** What a line the body says comes to as a trouble, or null when it only tells what the body is doing. */

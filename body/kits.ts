@@ -45,7 +45,7 @@ import type { Tool } from './tools';
 // that follows a death finds it.
 
 /** The points a kit is given, as a number. Raised when one of them changes in a way a kit can see. */
-export const KIT_API = 1;
+export const KIT_API = 2;
 /** The longest a kit may speak in the prompt: it is said in every request. */
 export const KIT_PROMPT_CAP = 2000;
 
@@ -226,7 +226,7 @@ export async function loadKits(
     const said = manifest.prompt;
     if (!NAME.test(name) || manifest.name !== name) { refuse('its kit.json names another kit than its directory, or the name is not lowercase letters, digits and hyphens'); continue; }
     if (typeof version !== 'string' || !VERSION.test(version)) { refuse('its version is not three numbers'); continue; }
-    if (api !== KIT_API) { refuse(`it was written for kit api ${String(api)}, and this body gives ${KIT_API}: a version of it for this one is needed`); continue; }
+    if (api !== KIT_API) { refuse(`it was written for kit api ${String(api)}, and this body gives ${KIT_API}: take it again (\`kit\` with \`take\`) for the one written for this body, or your owner does with ./one setup ${name}`); continue; }
     const was = broken[name];
     if (was !== undefined && was.version === version) { refuse(`${was.why}; it is not tried again at version ${version}`); continue; }
     if (was !== undefined) { delete broken[name]; keep(); }
