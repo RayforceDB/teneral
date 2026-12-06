@@ -147,9 +147,13 @@ A kit that was taken lies beside the generations, in `.teneral/kits/<name>/`, so
 
 **What a kit may ask of the agent** is one object it is handed, `env.core` (`body/kit-core.ts`), and nothing else: a kit lies outside the body and imports nothing of it. Through it a kit reads the owner's settings its manifest names, and brings a chat service under its own name. A service has two halves. How its messages are fetched and sent is the kit's. Whose word is the owner's, when talk is worth waking for and what is known of who spoke are the agent's own and stay in the body: a kit says which account wrote a message, never that the owner did. Even the owner's setting that names their account there is read by the body: the kit's manifest only says which setting it is (`owner`). The manifest's `api` names the promise a kit was written for; a body loads a kit written for any promise it still keeps.
 
-**A service that was set up before it was a kit** is not lost over an update: when its settings are there and its kit is not, the body takes the kit at its start, with nobody asking. This is the one place a kit comes without the agent's decision; `TENERAL_KITS_ADOPT=0` turns it off. Rayboard is the first such service.
+**A service that was set up before it was a kit** is not lost over an update: when its settings are there and its kit is not, the body takes the kit at its start, with nobody asking. This is the one place a kit comes without the agent's decision; `TENERAL_KITS_ADOPT=0` turns it off. Rayboard and Telegram are such services.
 
-Zulip, Telegram and mail are still in the body; moving them out, a kit at a time, is the work that follows.
+A kit that must find something again after a restart keeps its own notes in the agent's journal, of kinds that begin with its name, and reads no others; a picture it fetched it gives to the body to keep. Telegram is such a kit: an agent with a bot connected takes it at its start, and goes on from where the body that had Telegram inside it stopped reading.
+
+A kit's tests lie with the kit, and run over the body's real core by the bench the species keeps for them (`test/body/kit-bench.ts`). They run in no agent's gates.
+
+Zulip and mail are still in the body; moving them out, a kit at a time, is the work that follows.
 
 ## Packages
 

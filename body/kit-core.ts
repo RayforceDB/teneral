@@ -1,3 +1,4 @@
+import { WHO_SPEAKS } from '../brain/owned';
 import type { JournalEvent } from '../brain/journal';
 import { chat, type Chat, type ChatMessage, type ChatWords, type Mode, type Speaker } from './chat';
 import { MaybeSent, chatReply, register, unregister, type ChatService } from './chat-tools';
@@ -28,6 +29,14 @@ export interface KitChat {
   ambient?: boolean;
   /** The agent's own name there, for finding it written out. */
   ownName?: () => string;
+  /**
+   * Given, a group or channel is set down as a place the first time something is heard from it,
+   * and what the body says of that is said with its first message. The kit may add to it what only
+   * the service knows of the place.
+   */
+  entered?: (said: string, place: { id: string; name: string }) => string;
+  /** The time, for a test of the kit that must let a pause pass. */
+  now?: () => number;
   service: KitService;
 }
 
@@ -65,6 +74,18 @@ export interface KitCore {
   maybeSent: (message: string) => Error;
   /** Brings a chat service, under the kit's own name. Once for a kit. */
   chat: (spec: KitChat) => ChatLine;
+  /**
+   * The kit's own notes in the agent's journal: what it must find again after a restart and cannot
+   * ask the service, such as how far it read. A kind is the kit's own: it begins with the kit's name
+   * and a dot. `all` gives what was put, oldest first.
+   */
+  notes: (kind: string) => { put: (data: unknown) => void; all: () => unknown[] };
+  /** Keeps a picture where the agent's pictures are kept, and gives the mark that shows it in a message (`ChatMessage.more`). */
+  keepImage: (bytes: Buffer) => Promise<string>;
+  /** The largest picture that is kept. */
+  imageMaxBytes: number;
+  /** A line of the body's own, as `[<kit>] ...`. One that says something failed is shown to the agent and its owner as a trouble. */
+  say: (line: string) => void;
   /** Answers a message as `chat_reply` does: for a tool a kit keeps under an older name. */
   reply: (message: string, content: string, ctx: ToolContext, signal?: AbortSignal) => Promise<string>;
 }
@@ -81,7 +102,16 @@ export interface CoreDeps {
   mode: (service: string, channel: { id: string; name: string }) => Mode;
   heard: (service: string) => (m: ChatMessage, how: 'own' | 'dm' | 'mention' | 'quote' | 'name' | 'follow' | 'none') => void;
   delivered: (sources: string[]) => JournalEvent[];
+  /** Sets a place down as entered, and gives what is said of it (body/community.ts). */
+  entered: (service: string, place: { id: string; name: string }) => string;
+  notes: { put: (kind: string, data: unknown) => void; all: (kind: string) => JournalEvent[] };
+  keepImage: (bytes: Buffer) => Promise<string>;
+  imageMaxBytes: number;
+  say: (line: string) => void;
 }
+
+/** A stimulus as far as the service's own lines go: what the body added of who spoke is the agent's knowledge, and no kit's to read. */
+const ownLines = (text: string): string => { const at = text.indexOf(`\n${WHO_SPEAKS}`); return at < 0 ? text : text.slice(0, at); };
 
 /**
  * The core one kit is handed, and how what it brought through it is taken away again when the kit
@@ -98,6 +128,17 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
     id: deps.id,
     setting: (name) => (settings.has(name) ? process.env[name] : undefined),
     maybeSent: (message) => new MaybeSent(message),
+    notes(kind) {
+      // A kit reads and writes its own notes and no others: not the agent's memory, and not another kit's.
+      if (!kind.startsWith(`${kit}.`) || !/^[a-z0-9][a-z0-9._-]{0,80}$/.test(kind)) throw new Error(`the kit ${kit} keeps notes only of its own kinds, which begin with "${kit}."`);
+      return {
+        put: (data) => { deps.notes.put(kind, data); },
+        all: () => deps.notes.all(kind).flatMap((e) => (e.type === 'note' ? [e.data] : [])),
+      };
+    },
+    keepImage: (bytes) => deps.keepImage(bytes),
+    imageMaxBytes: deps.imageMaxBytes,
+    say: (line) => { deps.say(line.startsWith(`[${kit}] `) ? line : `[${kit}] ${line}`); },
     reply: (message, content, ctx, signal) => chatReply.run({ message, content }, ctx, signal),
     chat(spec) {
       if (brought) throw new Error(`the kit ${kit} brings one chat service, under its own name`);
@@ -121,8 +162,10 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
         emit(s);
       };
       const room = (): Chat => attention ??= chat({
-        words, emit: emitNow, ambient: spec.ambient !== false, ownName: spec.ownName ?? (() => ''),
-        who: (speakers) => deps.who(kit, speakers), peer: deps.peer(kit), mode: (channel) => deps.mode(kit, channel), heard: deps.heard(kit), owners: ownersNow(),
+        words, emit: emitNow, ...(spec.now === undefined ? {} : { now: spec.now }), ambient: spec.ambient !== false, ownName: spec.ownName ?? (() => ''),
+        who: (speakers) => deps.who(kit, speakers),
+        ...(spec.entered === undefined ? {} : { entered: async (place: { id: string; name: string }) => spec.entered!(deps.entered(kit, place), place) }),
+        peer: deps.peer(kit), mode: (channel) => deps.mode(kit, channel), heard: deps.heard(kit), owners: ownersNow(),
       });
       return {
         // Whose word it is, is never the kit's to say: what it set on the message is replaced by what the body holds.
@@ -130,7 +173,7 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
         paused: () => { attention?.paused(); },
         notify: (sender, text) => { const owner = ownersNow().is(sender); emitNow({ source: owner ? ownerSource : source, text: text(owner) }); },
         isOwner: (id) => ownersNow().is(id),
-        delivered: () => deps.delivered([source, ownerSource]).flatMap((e) => (e.type === 'stimulus' ? [{ source: e.source, text: e.text }] : [])),
+        delivered: () => deps.delivered([source, ownerSource]).flatMap((e) => (e.type === 'stimulus' ? [{ source: e.source, text: ownLines(e.text) }] : [])),
         revise: (id, line) => { attention?.revise(id, line); },
         forget: (id) => { attention?.forget(id); },
         tell: (text) => { room().tell(text); },
@@ -143,5 +186,5 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
 /** The core of a kit read where there is no agent to bring anything to: a check, a test of the loader. */
 export function noCore(api: number): KitCore {
   const no = (): never => { throw new Error('this kit is read where there is no running agent: nothing can be brought to it here'); };
-  return { api, id: '', setting: () => undefined, maybeSent: (message) => new MaybeSent(message), chat: no, reply: no };
+  return { api, id: '', setting: () => undefined, maybeSent: (message) => new MaybeSent(message), chat: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
 }

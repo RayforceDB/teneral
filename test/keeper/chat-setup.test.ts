@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connectChat, telegramFile, workspaceOf, zulipFile } from '../../keeper/chat-setup';
 import type { Io } from '../../keeper/setup';
-import { telegramCredentials } from '../../body/telegram';
 import { zulipCredentials } from '../../body/zulip';
 
 const KEY = 'zulip-key-never-shown-0123456789';
@@ -74,7 +73,7 @@ test('Telegram is connected from the setup: the token is tried, the bot is named
   expect(text).toContain('its privacy mode is on');
   expect(text).not.toContain(TOKEN);
   expect(asked.every((url) => url.startsWith('https://api.telegram.org/bot[token]/'))).toBe(true);
-  expect(telegramCredentials(telegramFile(root))).toEqual({ token: TOKEN, api: 'https://api.telegram.org' });
+  expect(JSON.parse(readFileSync(telegramFile(root), 'utf8'))).toEqual({ token: TOKEN });
   expect(statSync(telegramFile(root)).mode & 0o777).toBe(0o600);
   expect(JSON.parse(readFileSync(telegramFile(root), 'utf8'))).toEqual({ token: TOKEN });
 });

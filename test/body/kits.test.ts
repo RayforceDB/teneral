@@ -396,8 +396,14 @@ test('a kit brings a chat service through the core, and whose word is the owner\
     emit: () => (listening ? (s: { source: string; text: string }) => { emitted.push(s); } : null),
     owners: (service: string, settled: string[]) => { settledNow[service] = settled; return { is: (id: string) => settled.includes(id) || id === 'paired', claim: () => false, any: () => true }; },
     who: () => '', peer: () => () => false, mode: () => 'ambient' as const, heard: () => () => {},
-    delivered: () => [{ type: 'stimulus', source: 'agent:toy', text: 'Toy private 1\nold' }, { type: 'note', kind: 'x', data: {} }] as never,
+    delivered: () => [{ type: 'stimulus', source: 'agent:toy', text: 'Toy private 1\nold\nWho is speaking, and what you know of each:\n- someone, of whom the agent knows this' }, { type: 'note', kind: 'x', data: {} }] as never,
+    entered: (service: string, place: { name: string }) => `You are now in ${place.name} on ${service}.`,
+    notes: { put: (kind: string, data: unknown) => { noted.push({ type: 'note', kind, data }); }, all: (kind: string) => noted.filter((e) => e.kind === kind) as never },
+    keepImage: async (bytes: Buffer) => `[image of ${bytes.length} bytes]`, imageMaxBytes: 1000,
+    say: (line: string) => { lines.push(line); },
   };
+  const noted: { type: 'note'; kind: string; data: unknown }[] = [{ type: 'note', kind: 'memory.fact', data: 'the agent\'s own' }];
+  const lines: string[] = [];
   process.env.TOY_URL = 'https://toy.example'; process.env.TOY_SECRET_ELSEWHERE = 'no';
   const sent: string[] = [];
   process.env.TOY_OWNER = '7';
@@ -431,13 +437,23 @@ test('a kit brings a chat service through the core, and whose word is the owner\
   line.notify('8', (owner) => `notice, owner ${owner}`);
   expect(emitted.slice(-2)).toEqual([{ source: 'owner:toy', text: 'notice, owner true' }, { source: 'agent:toy', text: 'notice, owner false' }]);
   expect(line.isOwner('8')).toBe(false);
-  // Where it was: the stimuli of its own sources, and nothing else of the journal.
+  // Where it was: the stimuli of its own sources as far as its own lines go, and nothing else of the journal, nor of what the agent knows of who spoke.
   expect(line.delivered()).toEqual([{ source: 'agent:toy', text: 'Toy private 1\nold' }]);
   // The service is under the kit's name among the chat tools, and gone with the kit.
   const ctx = ctxOf('terminal');
   expect(await chatReply.run({ message: 'toy:3', content: 'hello' }, ctx)).toContain('99');
   expect(sent).toEqual(['3: hello']);
   expect(core.maybeSent('x')).toBeInstanceOf(Error);
+  // Its own notes, of kinds that begin with its name: never the agent's memory, and never another kit's.
+  core.notes('toy.cursor.v1').put({ at: 5 });
+  expect(core.notes('toy.cursor.v1').all()).toEqual([{ at: 5 }]);
+  expect(() => core.notes('memory.fact')).toThrow('keeps notes only of its own kinds');
+  expect(() => core.notes('toys.cursor')).toThrow('keeps notes only of its own kinds');
+  expect(await core.keepImage(Buffer.from('abc'))).toBe('[image of 3 bytes]');
+  // What it says is said under its name, whatever it calls itself.
+  core.say('the service could not be reached');
+  core.say('[toy] connected again');
+  expect(lines).toEqual(['[toy] the service could not be reached', '[toy] connected again']);
   dispose();
   expect(chatReply.run({ message: 'toy:3', content: 'again' }, ctx)).rejects.toThrow('no chat service of that name');
   delete process.env.TOY_URL; delete process.env.TOY_OWNER; delete process.env.TOY_SECRET_ELSEWHERE;

@@ -1,0 +1,67 @@
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal';
+import type { ChatMessage, Mode, Speaker } from '../../body/chat';
+import { IMAGE_MAX_BYTES } from '../../body/images';
+import { kitCore, type KitCore } from '../../body/kit-core';
+import { KIT_API } from '../../body/kits';
+import type { Stimulus } from '../../body/sensors';
+import type { ToolContext } from '../../body/tools';
+
+// A bench for a kit's own tests: the body's real core (body/kit-core.ts) over a journal in a
+// directory of its own, with no model and no other sensor. A kit lies in another repository and
+// imports nothing of the body; its tests import this file from a checkout of the species, hand the
+// kit `core`, and see what the agent would have been told (`got`), what the body would have said
+// (`logs`) and what the journal holds. The chat engine and the chat tools are the real ones, so a
+// kit is tested with the attention, the wording and the hands it will have in an agent.
+
+export interface BenchOptions {
+  /** A directory to go on in, as a body that starts again does: the journal there is read, not begun. */
+  dir?: string;
+  /** The owner's accounts and their pairing, when a test brings its own; otherwise the accounts the kit's manifest names by its setting, and those added to `paired`. */
+  owners?: { is: (id: string) => boolean; claim: (m: ChatMessage) => boolean; any: () => boolean };
+  who?: (speakers: Speaker[]) => string;
+  mode?: (channel: { id: string; name: string }) => Mode;
+  entered?: (place: { id: string; name: string }) => string;
+  heard?: (m: ChatMessage, how: 'own' | 'dm' | 'mention' | 'quote' | 'name' | 'follow' | 'none') => void;
+  keepImage?: (bytes: Buffer) => Promise<string>;
+  /** Stands in for the journal: thrown from, the stimulus was not taken. */
+  emit?: (s: Stimulus) => void;
+}
+
+export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOptions = {}) {
+  const dir = o.dir ?? mkdtempSync(join(tmpdir(), 'teneral-kit-bench-'));
+  const workspace = join(dir, 'workspace');
+  mkdirSync(workspace, { recursive: true });
+  const journal = join(dir, 'journal.jsonl');
+  if (o.dir === undefined) appendEvent(journal, 'g', { type: 'stimulus', source: 'birth', text: 'Hello.' });
+  const got: Stimulus[] = [];
+  const logs: string[] = [];
+  const paired = new Set<string>();
+  const events = (): JournalEvent[] => readEvents(journal);
+  const made = kitCore(kit, manifest, {
+    api: KIT_API, id: 'bench',
+    emit: () => (s) => { if (o.emit) o.emit(s); appendEvent(journal, 'g', { type: 'stimulus', ...s }); got.push(s); },
+    owners: (_service, settled) => o.owners ?? { is: (id) => settled.includes(id) || paired.has(id), claim: () => false, any: () => settled.length + paired.size > 0 },
+    who: (_service, speakers) => o.who?.(speakers) ?? '',
+    peer: () => () => false,
+    mode: (_service, channel) => o.mode?.(channel) ?? 'ambient',
+    heard: () => (m, how) => { o.heard?.(m, how); },
+    delivered: (sources) => events().filter((e) => e.type === 'stimulus' && sources.includes(e.source)),
+    entered: (_service, place) => o.entered?.(place) ?? '',
+    notes: { put: (kind, data) => { appendEvent(journal, 'g', { type: 'note', kind, data }); }, all: (kind) => events().filter((e) => e.type === 'note' && e.kind === kind) },
+    keepImage: o.keepImage ?? (async () => { throw new Error('this bench keeps no pictures'); }),
+    imageMaxBytes: IMAGE_MAX_BYTES,
+    say: (line) => { logs.push(line); },
+  });
+  return {
+    core: made.core as KitCore, dispose: made.dispose, dir, workspace, journal, got, logs, paired, events,
+    /** What the body's tools are run with here. */
+    ctx: { workspace, journal, gen: 'g' } as ToolContext,
+    /** What the kit set down of one kind, oldest first. */
+    notes: (kind: string): unknown[] => events().flatMap((e) => (e.type === 'note' && e.kind === kind ? [e.data] : [])),
+    /** A stimulus as the kit's sensor would have journaled it, for a test of the hands alone. */
+    shown: (text: string, owner = false): void => { appendEvent(journal, 'g', { type: 'stimulus', source: `${owner ? 'owner' : 'agent'}:${kit}`, text }); },
+  };
+}

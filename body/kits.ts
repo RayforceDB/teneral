@@ -45,7 +45,7 @@ import type { Tool } from './tools';
 // that follows a death finds it.
 
 /** The points a kit is given, as a number. Raised when one of them changes in a way a kit can see. */
-export const KIT_API: number = 2;
+export const KIT_API: number = 3;
 /** The oldest promise a kit may have been written for and still be loaded: what was promised then is promised now. */
 export const KIT_API_MIN: number = 1;
 /** The longest a kit may speak in the prompt: it is said in every request. */

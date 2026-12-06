@@ -27,7 +27,7 @@ import { PAIRED_SOURCE } from '../brain/owners';
 import { frameFrom, turnOwed } from '../brain/frame';
 import { swapped } from '../brain/logbook';
 import { assemble, needsTurn } from '../brain/memory';
-import { DEFAULT_IMAGES, imageRoute, imageStore, keepImage, rootOf } from './images';
+import { DEFAULT_IMAGES, IMAGE_MAX_BYTES, imageRoute, imageStore, keepImage, rootOf } from './images';
 import { runTurn, mayStayQuiet } from '../brain/loop';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { PATIENCE, describeDelay, failureKind, refusalNote, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
@@ -49,7 +49,6 @@ import { memoryHealth, sleep, waitingOf } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
 import { mail, mailKey, MAIL_BASELINE_KIND, MAIL_READS } from './mail';
 import { zulipCredentials, zulipLive, ZULIP_QUEUE_CURSOR_KIND, ZULIP_MESSAGE_CURSOR_KIND, type ZulipQueueCursor, ZULIP_READS } from './zulip';
-import { telegram, telegramCredentials, TELEGRAM_CHOICES_KIND, TELEGRAM_CURSOR_KIND, TELEGRAM_READS } from './telegram';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, kitsPrompt, loadKits, readInstalled, type Kits } from './kits';
@@ -174,19 +173,12 @@ const mailConfigPath = process.env.TENERAL_MAIL_CONFIG_FILE ?? join(workspace, '
 const zulipOwnerSetting = process.env.TENERAL_ZULIP_OWNER_ID?.trim() ?? '';
 const zulipOwnerNumber = /^\d+$/.test(zulipOwnerSetting) ? Number(zulipOwnerSetting) : 0;
 const zulipOwnerId = Number.isSafeInteger(zulipOwnerNumber) && zulipOwnerNumber > 0 ? zulipOwnerNumber : undefined;
-// Telegram: the bot's token in a file of this workspace, and the owner's own numeric id there when they name it.
-// Absent, an account becomes theirs by pairing (body/pairing.ts); what a message says never makes it so.
-const telegramCredentialPath = process.env.TENERAL_TELEGRAM_CREDENTIALS_FILE ?? join(workspace, '.teneral', 'telegram.json');
-const telegramOwnerSetting = process.env.TENERAL_TELEGRAM_OWNER_ID?.trim() ?? '';
-const telegramOwnerNumber = /^\d+$/.test(telegramOwnerSetting) ? Number(telegramOwnerSetting) : 0;
-const telegramOwnerId = Number.isSafeInteger(telegramOwnerNumber) && telegramOwnerNumber > 0 ? telegramOwnerNumber : undefined;
-// The owner's accounts in every chat service: what the settings name, what they typed, and what they paired (body/pairing.ts).
+// The owner's accounts in every chat service (one a kit brings names its own setting in its manifest, body/kit-core.ts): what the settings name, what they typed, and what they paired (body/pairing.ts).
 // What is known is also written beside the owner's directory, for `/owner` in their terminal to show.
 const owners = new Owners({
   events: [...ownerTyped(), ...noted(SPENT_KIND)], emit: (s) => emit(s), note: (data) => { appendEvent(journal, gen, { type: 'note', kind: SPENT_KIND, data }); }, status: join(ownerDir, '..', 'owners.json'), log: say,
   settled: {
     ...(zulipOwnerId === undefined ? {} : { zulip: [String(zulipOwnerId)] }),
-    ...(telegramOwnerId === undefined ? {} : { telegram: [String(telegramOwnerId)] }),
   },
 });
 // Who said what where, in the same database when it is at hand: made from the journal's notes at every start.
@@ -240,6 +232,9 @@ const coreOf = (kit: string, manifest: Record<string, unknown>) => {
     owners: (service, settled) => { owners.settle(service, settled); return ownersOn(service); },
     who: whoSpeaks, peer: (service) => peerOn(service), mode: listening, heard: heardOn,
     delivered: (sources) => past.picked(sources, []),
+    entered: (service, place) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), service, place, null),
+    notes: { put: (kind, data) => { appendEvent(journal, gen, { type: 'note', kind, data }); }, all: (kind) => past.notes([kind]) },
+    keepImage: keepChatImage, imageMaxBytes: IMAGE_MAX_BYTES, say,
   });
   kitDisposers.push(made.dispose);
   return made.core;
@@ -269,11 +264,16 @@ await readKits();
 // A service the owner set up when it was part of the body is a kit now, and an agent that speaks with its owner there
 // must not fall silent over an update: the kit of a service that is configured is taken here, with nobody asking.
 // This is the one place a kit comes without the agent's own decision. A kit that cannot be taken now is tried at the next start.
-const ADOPTED: Record<string, string> = { rayboard: 'TENERAL_RAYBOARD_URL' };
-for (const [kit, setting] of Object.entries(ADOPTED)) {
-  if (!process.env[setting] || readInstalled(kitsDir)[kit] !== undefined || process.env.TENERAL_KITS_ADOPT === '0') continue;
-  try { say(`[kits] ${kit} is configured (${setting}) and its kit is not here; taking it. ${await coreTools.find((tool) => tool.spec.name === 'kit')!.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as unknown as ToolContext)}`); }
-  catch (err) { say(`[kits] ${kit} is configured (${setting}) and its kit could not be taken: ${err instanceof Error ? err.message : String(err)}. It is tried again at the next start; until then you do not hear from it.`); }
+const ADOPTED: Record<string, () => string | null> = {
+  rayboard: () => (process.env.TENERAL_RAYBOARD_URL ? 'TENERAL_RAYBOARD_URL' : null),
+  // A bot was connected with `./one setup chat`: its token lies in the workspace, or where the owner's setting says.
+  telegram: () => (process.env.TENERAL_TELEGRAM_CREDENTIALS_FILE ? 'TENERAL_TELEGRAM_CREDENTIALS_FILE' : existsSync(join(workspace, '.teneral', 'telegram.json')) ? '.teneral/telegram.json' : null),
+};
+for (const [kit, configured] of Object.entries(ADOPTED)) {
+  const by = configured();
+  if (by === null || readInstalled(kitsDir)[kit] !== undefined || process.env.TENERAL_KITS_ADOPT === '0') continue;
+  try { say(`[kits] ${kit} is configured (${by}) and its kit is not here; taking it. ${await coreTools.find((tool) => tool.spec.name === 'kit')!.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as ToolContext)}`); }
+  catch (err) { say(`[kits] ${kit} is configured (${by}) and its kit could not be taken: ${err instanceof Error ? err.message : String(err)}. It is tried again at the next start, and you can take it yourself (\`kit\` with \`take\`, name \`${kit}\`); until then you do not hear from it.`); }
 }
 const ctx: ToolContext = { isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
 toolsOf = ctx;
@@ -621,21 +621,6 @@ const sensors: Sensor[] = [
       if (pending?.type === 'note' && JSON.stringify(pending.data) === JSON.stringify(cursor)) return;
       appendEvent(journal, gen, { type: 'note', kind: ZULIP_QUEUE_CURSOR_KIND, data: cursor });
     },
-  }),
-  // Telegram, by long polling. Without the credentials file it asks nobody anything.
-  // TENERAL_TELEGRAM_AMBIENT=0: talk in a group that does not address the agent never wakes it. The service sends a bot such talk only with privacy mode off.
-  telegram({
-    ambient: process.env.TENERAL_TELEGRAM_AMBIENT !== '0', credentials: () => telegramCredentials(telegramCredentialPath), events: read(TELEGRAM_READS),
-    ownerId: telegramOwnerId, owners: ownersOn('telegram'), keepImage: keepChatImage,
-    who: (speakers) => whoSpeaks('telegram', speakers),
-    mode: (group) => listening('telegram', group), heard: heardOn('telegram'), peer: peerOn('telegram'),
-    // The Bot API does not say who is in a group: the agent learns of them as they speak.
-    entered: (group) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), 'telegram', group, null),
-    // How far the updates were taken, set down before the service is told they were: a restart goes on from there.
-    reached: (cursor) => { appendEvent(journal, gen, { type: 'note', kind: TELEGRAM_CURSOR_KIND, data: cursor }); },
-    chose: (data) => { appendEvent(journal, gen, { type: 'note', kind: TELEGRAM_CHOICES_KIND, data }); },
-    // That another process holds the bot, or that the service cannot be reached, is a trouble the owner is shown.
-    log: say,
   }),
   mail({
     key: () => mailKey(process.env, mailConfigPath),
