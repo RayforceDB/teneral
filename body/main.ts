@@ -41,7 +41,7 @@ import { memoryHealth, sleep, waitingOf } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
-import { KIT_API, gitTreeOf, kitsPrompt, loadKits, readInstalled, type Kits } from './kits';
+import { KIT_API, gitTreeOf, kitsPrompt, loadKits, readInstalled, type Kits, type KitSensor } from './kits';
 import { kitCore, names } from './kit-core';
 import { primalOf, kitTool } from './kit-tools';
 import { scriptTool } from './script';
@@ -183,7 +183,7 @@ const kitsDir = join(dirname(workspace), 'kits');
 let prompt = corePrompt.trimEnd();
 let kitSensors: (() => void)[] = [];
 /** Set once the sensors have somewhere to speak to; until then a kit's sensors wait. */
-let startKitSensors: ((sensors: Sensor[]) => (() => void)[]) | null = null;
+let startKitSensors: ((sensors: KitSensor[]) => (() => void)[]) | null = null;
 let kitsNow: Kits = { loaded: [], problems: [] };
 /** The tools' context, once there is one: it names the tools the agent has. */
 let toolsOf: ToolContext | null = null;
@@ -825,7 +825,8 @@ const firstWords = birth(sinceSaid(), letter);
 if (firstWords !== null) emit(firstWords);
 const stops = sensors.map((start) => start(emit));
 // A kit's sensor that throws as it starts is left out; the rest go on.
-startKitSensors = (list) => list.flatMap((start) => { try { return [start(emit)]; } catch (err) { console.error(`[teneral] a kit's sensor did not start: ${err instanceof Error ? err.message : String(err)}`); return []; } });
+// A kit's sensor is handed nothing: what it tells, it tells through its core (body/kit-core.ts), under the kit's own source and never as anyone's word.
+startKitSensors = (list) => list.flatMap((start) => { try { return [start()]; } catch (err) { console.error(`[teneral] a kit's sensor did not start: ${err instanceof Error ? err.message : String(err)}`); return []; } });
 kitSensors = startKitSensors(kitsNow.loaded.flatMap((kit) => kit.sensors));
 stops.push(() => { for (const stop of kitSensors.splice(0)) stop(); });
 // The channels it has heard from before are ones it takes part in: each is seen to once at the start.

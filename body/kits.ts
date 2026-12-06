@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, normalize, sep } from 'node:path';
 import { noCore, type KitCore } from './kit-core';
-import type { Sensor } from './sensors';
 import type { Tool } from './tools';
 
 // Kits: equipment an agent takes, and not part of what it is.
@@ -63,9 +62,15 @@ export interface KitEnv {
   core: KitCore;
 }
 
+/**
+ * A kit's sensor: started once the body listens, it answers with how it is stopped. It is handed nothing: what a kit
+ * tells the agent, it tells through its core, under the kit's own source, so no kit can speak as the owner or as another.
+ */
+export type KitSensor = () => () => void;
+
 export interface Kit {
   tools?: Tool[];
-  sensors?: Sensor[];
+  sensors?: KitSensor[];
   prompt?: string;
 }
 
@@ -74,7 +79,7 @@ export interface LoadedKit {
   version: string;
   dir: string;
   tools: Tool[];
-  sensors: Sensor[];
+  sensors: KitSensor[];
   prompt: string;
   /** Its programs' directories: its own `bin`, and those its archives say hold programs. */
   bins: string[];
