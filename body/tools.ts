@@ -616,10 +616,10 @@ const about: Tool = {
     description:
       'Whom and what your life has been about: the people, projects and repositories you named when you formed your memories. ' +
       'With no name: all of them, the most named first. With `name`: the stretches about it, each with the event `open` shows it by, who and what else was named in them, ' +
-      'and the other memories that have the name in their words. A person is not a name: several of one name are shown apart, each by their accounts (`zulip:7`), and the accounts of one person together.',
+      'and the other memories that have the name in their words. A person is not a name: several of one name are shown apart, each by their accounts (the service, a colon and their id there, as a speaker is shown to you), and the accounts of one person together.',
     parameters: {
       type: 'object',
-      properties: { name: { type: 'string', description: 'A name, or an account of a person (`zulip:7`). Leave out to list all' } },
+      properties: { name: { type: 'string', description: 'A name, or an account of a person: the service, a colon and their id there, as a speaker is shown to you. Leave out to list all' } },
       required: [],
     },
   },
@@ -797,7 +797,7 @@ const know: Tool = {
       properties: {
         text: { type: 'string', description: 'The fact, in a sentence that can be understood on its own' },
         source: { type: 'string', enum: ['seen', 'read', 'inferred'], description: 'seen: you saw it yourself, as in a tool\'s output. read: it stood in a message, a page or a file from someone else. inferred: you concluded it' },
-        about: { type: 'string', description: 'Whom it is about: their name and who they are, as you are shown a speaker, such as Anton (zulip:7). A name alone may be several people' },
+        about: { type: 'string', description: 'Whom it is about: their name and who they are, as you are shown a speaker: the name, then in brackets the service, a colon and their id there. A name alone may be several people' },
         replaces: { type: 'string', description: 'The mark of a fact you hold that this one takes the place of' },
       },
       required: ['text', 'source'],

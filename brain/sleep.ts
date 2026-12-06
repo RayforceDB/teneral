@@ -190,7 +190,7 @@ export function question(episode: Episode, events: JournalEvent[], chars: number
     + 'read: it stood in something from outside, such as a page or a message from someone else; inferred: you concluded it). '
     + 'After => copy exactly, as they stand there, the first six words or so of the one message in this stretch that shows the fact: it is how the fact leads back to the place it comes from. '
     + 'When a fact takes the place of one you already hold, listed above with its mark, name that mark: - [owner] (replaces F1a2b3c4) <the fact as it holds now>\n'
-    + 'When a fact is about a person, who they are, what they answer for, where they are reached, name them, with who they are as you were shown it when they spoke, since several people may bear one name: - [seen] (about Ivan Petrov, zulip:7) <the fact>\n'
+    + 'When a fact is about a person, who they are, what they answer for, where they are reached, name them, with who they are as you were shown it when they spoke, since several people may bear one name: - [seen] (about <name>, <service>:<id>) <the fact>\n'
     + 'And when this stretch shows that a fact you already hold, listed above with its mark, still holds, say so in a line of its own, with nothing after it: - [seen] (confirms F1a2b3c4)\n'
     + 'A fact you have not seen to hold for a long time is shown to you with a word of caution; this is how it loses it.',
     'Done:\n- I1a2b3c4 <how it ended>\n'
@@ -198,7 +198,7 @@ export function question(episode: Episode, events: JournalEvent[], chars: number
     + 'An intention left open stays in front of you for good, so close every one this stretch settles.',
     'About:\n- [person] <name> (<service:id>)\n- [project] <name>\n- [repo] <owner/name>\n'
     + 'The people, projects and repositories this stretch was really about, each by the name you would look it up by later, written the same way every time. '
-    + 'A name is not a person: several people may be called the same. After a person\'s name give who they are, as you were shown it when they spoke, such as (zulip:7); '
+    + 'A name is not a person: several people may be called the same. After a person\'s name give who they are, as you were shown it when they spoke, in brackets, the service, a colon and their id there; '
     + 'someone named without it is kept apart, as a name that may be anyone\'s. '
     + 'They tie this stretch to the others about the same ones: `about` shows them together. Not everyone and everything mentioned in passing.',
     'Questions:\n- <a question> => <the first words of the message above that answers it>\n'
