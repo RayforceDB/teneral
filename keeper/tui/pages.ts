@@ -236,6 +236,17 @@ export class Pages {
     return clean(text).split('\n').flatMap((line) => wrap([{ text: line, style }], this.width(), lead));
   }
 
+  /**
+   * What a page says before it asks. A line of it that is nothing but an address is written in one
+   * piece from the first column, so that selecting it gives the address back whole, and is a link
+   * where the terminal knows links.
+   */
+  protected said(text: string): Row[] {
+    return clean(text).split('\n').flatMap((line): Row[] => (/^https?:\/\/[\x21-\x7e]+$/.test(line.trim())
+      ? [{ flow: line.trim(), ...(this.term.caps.links ? { link: line.trim() } : {}) }]
+      : this.para(line)));
+  }
+
   protected spinner(): Line {
     return [{ text: `  ${this.g.spinner[Math.floor(this.now() / SPIN_MS) % this.g.spinner.length]} `, style: { fg: 'accent' } }];
   }
@@ -288,7 +299,7 @@ export class Pages {
     let at = initial;
     const render = (): Page => {
       const rows: Row[] = [...this.top(title)];
-      for (const text of intro) rows.push(...this.para(text), []);
+      for (const text of intro) rows.push(...this.said(text), []);
       let focus = 0;
       options.forEach((option, i) => {
         const here = i === at;
@@ -322,7 +333,7 @@ export class Pages {
     let line: Edit = EMPTY;
     const render = (): Page => {
       const rows: Row[] = [...this.top(title)];
-      for (const text of intro) rows.push(...this.para(text), []);
+      for (const text of intro) rows.push(...this.said(text), []);
       rows.push(...this.problemRows());
       const cols = this.term.size().cols;
       const mark: Line = [{ text: `  ${this.g.prompt} `, style: { fg: 'accent', bold: true } }];

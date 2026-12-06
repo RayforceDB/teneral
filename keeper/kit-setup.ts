@@ -30,7 +30,7 @@ import type { ToolContext } from '../body/tools';
 // then holds something).
 //
 // A check is `checks.<name>` of the module the setup names, called with what was answered so far.
-// It answers `{ ok: true, values?, said?, left? }`: values to keep in place of the answers, what
+// It answers `{ ok: true, values?, forget?, said?, left? }`: values to keep in place of the answers, answers not to keep at all, what
 // to say of them, and what is left for the owner to do elsewhere; or `{ ok: false, why, stop? }`,
 // after which the questions since the last check are asked again, unless it says to stop.
 
@@ -131,7 +131,7 @@ export function setupStatus(setup: KitSetup | null, stored: Record<string, strin
 }
 
 /** What a check of the kit's answers. */
-export type Checked = { ok: true; values?: Record<string, string>; said?: string[]; left?: string[] } | { ok: false; why: string; stop?: boolean };
+export type Checked = { ok: true; values?: Record<string, string>; forget?: string[]; said?: string[]; left?: string[] } | { ok: false; why: string; stop?: boolean };
 /**
  * What a check is given besides the answers: `show` puts something before the owner while the check goes on (a code to
  * type elsewhere, with the lines that say where), and `signal` ends when the owner leaves, so that what the check
@@ -203,18 +203,18 @@ export async function setupKit(o: KitSetupOptions): Promise<number> {
   const values: Record<string, string> = {};
   const said: string[] = [];
   const left: string[] = [];
-  /** A question's words with what was answered or found so far in them: `{login}`. Never a secret the owner typed. */
+  /** A note's or a question's words with what was answered or found so far in them: `{login}`. Never a secret the owner typed. */
   const typedSecrets = new Set(setup.steps.flatMap((step) => (step.kind === 'secret' ? [step.name] : [])));
   const worded = (label: string): string => label.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (whole, name: string) => (typedSecrets.has(name) ? whole : values[name] ?? stored[name] ?? whole));
   /** The first step asked again when a check says no: the one after the check before it. */
   let since = 0;
   for (let i = 0; i < setup.steps.length; i++) {
     const step = setup.steps[i]!;
-    if (step.kind === 'note') { await ui.note(step.text); continue; }
+    if (step.kind === 'note') { await ui.note(worded(step.text)); continue; }
     if (step.kind === 'ask' || step.kind === 'secret') {
       for (;;) {
         // What was answered in this run comes back as it was; what is kept from before, only when it is no secret.
-        const answer = await ui.ask(step, step.kind === 'secret' ? undefined : values[step.name] ?? stored[step.name] ?? step.default);
+        const answer = await ui.ask({ ...step, label: worded(step.label) }, step.kind === 'secret' ? undefined : values[step.name] ?? stored[step.name] ?? step.default);
         if (answer === null) return end(false, ['Left as it was: nothing was changed.'], [], 0);
         const typed = answer.trim();
         // Nothing typed keeps what is there: an answer of before, or the secret that is kept.
@@ -265,6 +265,8 @@ export async function setupKit(o: KitSetupOptions): Promise<number> {
     catch (err) { result = { ok: false, why: (err instanceof Error ? err.message : String(err)).slice(0, 300) }; }
     if (result.ok) {
       Object.assign(values, result.values ?? {});
+      // What was asked only to get there (a one-time code, an address pasted back) is not kept.
+      for (const name of result.forget ?? []) delete values[name];
       said.push(...(result.said ?? []));
       left.push(...(result.left ?? []));
       since = i + 1;

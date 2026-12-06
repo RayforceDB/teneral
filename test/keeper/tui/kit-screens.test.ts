@@ -100,3 +100,24 @@ test('the list shows how each kit stands, those that wait for the owner first; a
     expect(await status).toBe(0);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('an address alone on a line of a note is written whole from the first column, to be selected as one line', async () => {
+  const address = `https://toy.example/sign-in?client=abc&back=${'x'.repeat(120)}`;
+  const root = install({ link: { manifest: { description: 'A toy.', setup: { title: 'Toy link', steps: [{ ask: 'client', label: 'Its client' }, { note: 'Open this address:\nhttps://toy.example/sign-in?client={client}&back=' + 'x'.repeat(120) + '\nand come back.' }, { ask: 'back', label: 'What came back' }] } } } });
+  try {
+    const term = fakeTerm(80, 24);
+    void runKitScreens({ root, primal: [], term, run: async () => 0 }, { now: () => 0, abort: () => {} });
+    const see = async (what: string): Promise<string> => { for (let i = 0; i < 1000 && !term.vt.text().includes(what); i++) await Bun.sleep(5); return term.vt.text(); };
+    await see('needs you');
+    term.type(ENTER);
+    await see('Its client');
+    term.type(`abc${ENTER}`);
+    const page = (await see('What came back')).split('\n');
+    const at = page.findIndex((line) => line.startsWith('https://'));
+    expect(at).toBeGreaterThan(0);
+    // The terminal wrapped it by itself: its rows, joined, are the address and nothing else.
+    expect(page.slice(at, at + Math.ceil(address.length / 80)).join('')).toBe(address);
+    expect(page.join('\n')).toContain('  and come back.');
+    term.type('\x03');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

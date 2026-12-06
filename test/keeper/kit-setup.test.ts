@@ -228,3 +228,26 @@ test('a check shows what it waits for and is told when the owner leaves; a quest
     expect(readKitSettings(join(root, '.teneral', 'auth'), 'toy')).toEqual({ pass: 'hunter2', token: 't0ken', login: 'morrow', own: 'yes' });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('a note and a question name what was answered so far, and a check says which answers are not kept', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kit-setup-forget-'));
+  try {
+    const dir = join(root, '.teneral', 'kits', 'toy');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'kit.json'), JSON.stringify({ name: 'toy', version: '1.0.0', api: 2, setup: { title: 'Toy', module: 'setup.ts', steps: [
+      { ask: 'client', label: 'Its client' }, { secret: 'pass', label: 'A word' },
+      { note: 'Open https://toy.example/in?client={client}&word={pass}' },
+      { ask: 'returned', label: 'What {client} was sent back', optional: true }, { check: 'signIn', says: 'Asking' },
+    ] } }));
+    writeFileSync(join(root, '.teneral', 'kits', '.installed.json'), JSON.stringify({ toy: { version: '1.0.0', source: 's', commit: 'c', sha256: 'h' } }));
+    const load = async () => ({ checks: { signIn: async (v: Record<string, string>) => ({ ok: true, values: { token: `for ${v.returned}` }, forget: ['returned'] }) } });
+    const said: string[] = [];
+    const answers = ['abc', 'hunter2', 'one-time'];
+    const io = { say: (line: string) => { said.push(line); }, ask: async (q: string) => { said.push(q); return answers.shift() ?? null; } };
+    expect(await setupKit({ root, kit: 'toy', ui: plainUi(io, async () => 1), load })).toBe(0);
+    // The secret the owner typed is never put into words.
+    expect(said.join('\n')).toContain('Open https://toy.example/in?client=abc&word={pass}');
+    expect(said.join('\n')).toContain('What abc was sent back');
+    expect(readKitSettings(join(root, '.teneral', 'auth'), 'toy')).toEqual({ client: 'abc', pass: 'hunter2', token: 'for one-time' });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
