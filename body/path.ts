@@ -10,7 +10,7 @@ import { join } from 'node:path';
 const NATIVE_PACKAGES: readonly (readonly [string, string])[] = [['@ast-grep', 'cli-']];
 
 /**
- * Where the body's own programs are, for anything it starts: the commands it carries (body/bin),
+ * Where the body's own programs are, for anything it starts: the commands it carries (body/bin, when it has any),
  * the programs of the packages it takes (immune/packages.ts: the native ones above, then
  * body/node_modules/.bin), those of its organs (immune/organs.ts), each organ's `bin` and its
  * directory, and those of its kits. They come before the image's, so a generation runs what it pins and was gated with.

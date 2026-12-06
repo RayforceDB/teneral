@@ -310,14 +310,6 @@ test('it says how to offer a change to the species, as it is checked, that publi
   expect(flat).toMatch(/not a vote/);
 });
 
-test('the agent is told of its `code` command, which is in no list of tools', () => {
-  // The command costs nothing in a request (body/code.ts); this paragraph is the only place the agent learns it exists.
-  expect(prompt).toContain('**Reading code without reading it whole.** In `bash`, `code` answers questions about source');
-  for (const form of ['code outline <file>', 'code symbol <name> [path]', 'code definition <name>', 'code references <name>', "code search '<pattern>' --lang <language>", 'code --help']) {
-    expect(prompt).toContain(form);
-  }
-});
-
 test('what is in every request whatever is said is watched: no one tool says too much, and the whole does not grow unseen', async () => {
   // The prompt and the list of tools are sent with every request and are never cut to fit. A hard ceiling on their sum
   // was here, and what it did was wrong twice: a tool nobody was told of was never called, and a description was cut

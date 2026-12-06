@@ -47,7 +47,7 @@ import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, kitsPrompt, loadKits, readInstalled, type Kits } from './kits';
 import { kitCore } from './kit-core';
-import { kitTool } from './kit-tools';
+import { primalOf, kitTool } from './kit-tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
 import { JOB_KIND, endedJob, jobNotesFrom, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
@@ -192,7 +192,9 @@ let kitsNow: Kits = { loaded: [], problems: [] };
 /** The tools' context, once there is one: it names the tools the agent has. */
 let toolsOf: ToolContext | null = null;
 const coreTools: Tool[] = [...TOOLS, ...SKILL_TOOLS, subagentTool(subagents)];
-coreTools.push(kitTool(kitsDir, { ...(process.env.TENERAL_KITS_REPOSITORY ? { repository: process.env.TENERAL_KITS_REPOSITORY } : {}), changed: () => readKits() }));
+// The kits every agent of the species has, as the stem read them from this generation's species/primal.json. A body started by nothing of the stem's has none.
+const primal = primalOf(process.env.TENERAL_PRIMAL);
+coreTools.push(kitTool(kitsDir, { ...(process.env.TENERAL_KITS_REPOSITORY ? { repository: process.env.TENERAL_KITS_REPOSITORY } : {}), changed: () => readKits(), primal }));
 // Always there, like any other tool: what a script may call is said by each tool itself (body/script.ts).
 // A kit's tools come after and are not a script's to call: nobody looks at each call of a script.
 const ownTools: Tool[] = [...coreTools, scriptTool(coreTools)];
@@ -264,6 +266,8 @@ const programOnly = (kit: string): boolean => {
   try { return readInstalled(kitsDir)[kit] !== undefined && (JSON.parse(readFileSync(join(kitsDir, kit, 'kit.json'), 'utf8')) as { entry?: unknown }).entry === undefined; } catch { return false; }
 };
 const taking: { kit: string; why: string; without: string }[] = [
+  // First what every agent has: one that is not here, or is here as another commit had it than the one this generation pins.
+  ...(primal === null ? [] : primal.kits.filter((kit) => readInstalled(kitsDir)[kit]?.commit !== primal.commit).map((kit) => ({ kit, why: `${kit} is primal, and is not here as your species pins it (${primal.commit.slice(0, 12)})`, without: 'you are without what every agent has' }))),
   ...Object.entries(ADOPTED).flatMap(([kit, configured]) => { const by = configured(); return by === null || readInstalled(kitsDir)[kit] !== undefined ? [] : [{ kit, why: `${kit} is configured (${by}) and its kit is not here`, without: 'you do not hear from it' }]; }),
   ...WORKER_KITS.filter(programOnly).map((kit) => ({ kit, why: `${kit} is here with its program alone, and its kit now brings the worker too`, without: 'you have no worker of that kind' })),
 ];

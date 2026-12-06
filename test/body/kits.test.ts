@@ -597,3 +597,29 @@ test('a kit brings a kind of worker under its own name, with its tiers; the agen
     expect((subagents as unknown as { tiers: unknown }).tiers).toEqual({ toy: { heavy: { effort: 'mine' } } });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a primal kit is taken as the species pins it, whatever was published since, and is not dropped', async () => {
+  const { primalOf } = await import('../../body/kit-tools');
+  const repo = kitRepo({ code: 'export default { prompt: "as pinned" };', other: 'export default {};' });
+  const pinned = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: repo }).stdout.toString().trim();
+  // Published since: a newer version of both.
+  put(repo, 'code', { version: '2.0.0', description: 'Newer.', keywords: [] }, 'export default { prompt: "newer" };');
+  put(repo, 'other', { version: '2.0.0', description: 'Newer.', keywords: [] }, 'export default {};');
+  commit(repo, 'newer');
+  // What the stem reads of species/primal.json; a text that pins nothing is no pin.
+  expect(primalOf(JSON.stringify({ commit: pinned, kits: ['code', 'Not A Name'] }))).toEqual({ commit: pinned, kits: ['code'] });
+  for (const none of [undefined, '', '{}', JSON.stringify({ commit: 'main', kits: ['code'] }), JSON.stringify({ commit: pinned, kits: [] })]) expect(primalOf(none)).toBeNull();
+  const dir = kitsDir();
+  const kit = kitTool(dir, { repository: repo, primal: { commit: pinned, kits: ['code'] } });
+  expect(kit.spec.description).toContain('Some are primal');
+  expect(await kit.run({ action: 'take', name: 'code' }, ctxOf('terminal'))).toContain(`took code 1.0.0 from ${repo} at ${pinned.slice(0, 12)}`);
+  expect(readInstalled(dir).code).toMatchObject({ version: '1.0.0', commit: pinned });
+  // One that is not primal comes as it is published now.
+  expect(await kit.run({ action: 'take', name: 'other' }, ctxOf('terminal'))).toContain('took other 2.0.0');
+  expect(kit.run({ action: 'drop', name: 'code' }, ctxOf('terminal'))).rejects.toThrow('code is primal');
+  expect(readInstalled(dir).code?.version).toBe('1.0.0');
+  expect(await kit.run({ action: 'drop', name: 'other' }, ctxOf('terminal'))).toContain('dropped other');
+  // A pin the repository does not hold is said, and nothing is taken in its place.
+  const lost = kitTool(kitsDir(), { repository: repo, primal: { commit: 'f'.repeat(40), kits: ['code'] } });
+  expect(lost.run({ action: 'take', name: 'code' }, ctxOf('terminal'))).rejects.toThrow('where your species pins it');
+});

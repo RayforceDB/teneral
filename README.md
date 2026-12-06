@@ -153,6 +153,8 @@ A kit that must find something again after a restart keeps its own notes in the 
 
 A kit's tests lie with the kit, and run over the body's real core by the bench the species keeps for them (`test/body/kit-bench.ts`). They run in no agent's gates.
 
+**Primal kits.** A few kits every agent has: what no individual does without, and what the species' own text relies on. `species/primal.json` names them, with the commit of the kits' repository they are taken at. The stem reads it from the generation it starts and hands it to the body, which takes what it lacks of them, or has as another commit had it; the agent cannot drop one, and a newer version comes when the species moves its pin. One that cannot be taken is said to the agent as a trouble and tried at the next start. `code`, the command an agent reads a codebase and its own code with, is the first.
+
 No chat service is in the body any more, nor AgentMail: an agent has the ones its owner connected. A kit that tells of something and brings no chat service, as the kit for AgentMail does, has a plain line into the agent: what it tells is told under the kit's own name, as nobody's word. A kit may also bring a kind of worker, as `codex`, `claude` and `kimi` do: the body runs the program and keeps the worker's journal, and the kit says what a turn of that program is.
 
 ## Packages
@@ -172,7 +174,7 @@ What is published on the npm registry the agent takes by itself: a tool it runs,
 
 **What this does not cover**: a package that works only after its install script has run, and anything not on npm. A native program published as a release archive is an [organ](#organs).
 
-**What the species takes this way.** The agent reads a codebase through its `code` command (`body/code.ts`): what a file defines, the body of one function, where a name is defined and used, code of a given shape, what a compiler says. None of the programs behind it is in the image, and none is in the seed's body: `ast-grep`, `ripgrep`, `fd`, `clangd` and the tree-sitter grammar for Rayfall (as source, which the body compiles once with the image's C compiler) are [kits](#kits), which an agent takes when a codebase needs them. With none, `code` answers what plain `grep` can. The seed pins no organ of its body; the mechanism is here for an individual that wants a native dependency to mutate and roll back with its code.
+**What the species takes this way.** The agent reads a codebase through its `code` command, which is the primal kit `code`: what a file defines, the body of one function, where a name is defined and used, code of a given shape, what a compiler says. None of the programs behind it is in the image, and none is in the seed's body: `ast-grep`, `ripgrep`, `fd`, `clangd` and the tree-sitter grammar for Rayfall (as source, which the body compiles once with the image's C compiler) are [kits](#kits), which an agent takes when a codebase needs them. With none, `code` answers what plain `grep` can. The seed pins no organ of its body; the mechanism is here for an individual that wants a native dependency to mutate and roll back with its code.
 
 ## Notes, and what the body keeps outside the journal
 

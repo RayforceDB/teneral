@@ -462,6 +462,9 @@ test('a body that pins nothing is gated exactly as before, and no cache is made 
   expect(await tryOrgans(dir, [], tmpdir())).toEqual({ dir: null });
   expect(bodyEnv({ gen: 'g', journal: 'j', workspace: 'w', id: 'i', inbox: 'in', peers: 'p', soul: 's', owner: 'o' })).not.toHaveProperty('TENERAL_ORGANS');
   expect(bodyEnv({ gen: 'g', journal: 'j', workspace: 'w', id: 'i', inbox: 'in', peers: 'p', soul: 's', owner: 'o', organs: '/x' }).TENERAL_ORGANS).toBe('/x');
+  // The kits every agent has are handed over as the generation pins them; a smoke run is handed none, and takes nothing from anywhere.
+  expect(bodyEnv({ gen: 'g', journal: 'j', workspace: 'w', id: 'i', inbox: 'in', peers: 'p', soul: 's', owner: 'o' })).not.toHaveProperty('TENERAL_PRIMAL');
+  expect(bodyEnv({ gen: 'g', journal: 'j', workspace: 'w', id: 'i', inbox: 'in', peers: 'p', soul: 's', owner: 'o', primal: '{"kits":["code"]}' }).TENERAL_PRIMAL).toBe('{"kits":["code"]}');
 });
 
 // --- archives as real tools write them ---

@@ -4,7 +4,7 @@ import {
 import { dirname, join } from 'node:path';
 import { identity } from '../body/envelope';
 import {
-  BODY_CMD, DEFAULT_CHECKS, bodyEnv, dropLeftoverGateTrees, git, linkModules, packagesAt, pinsAt, protectedDiff, runGates, sh, stemDiff, strayModules, type GateResult,
+  BODY_CMD, DEFAULT_CHECKS, bodyEnv, dropLeftoverGateTrees, git, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, sh, stemDiff, strayModules, type GateResult,
 } from '../immune/gates';
 import {
   appendEvent, isMutationRejection, isMutationRequest, journalSize, readEvents, readEventsFrom, rejectionFor, type JournalEvent,
@@ -809,6 +809,8 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
             gen, journal: p.journal, workspace: p.candidate, id: identity(join(p.root, '.teneral')),
             inbox: p.inbox, peers: p.peers, soul: p.soul, owner: p.owner,
             provider: process.env.TENERAL_PROVIDER, auth: p.auth, organs: organs ?? undefined, pulse: p.pulse,
+            // The kits every agent has, as this generation pins them: the body takes what it lacks of them (body/kit-tools.ts).
+            primal: organsAt(p.root, gen, 'species/primal.json') ?? undefined,
           }),
         },
         // stderr is passed on as it comes and its end kept, to say why if this generation has to be given up on.

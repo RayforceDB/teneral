@@ -30,12 +30,21 @@ async function git(dir: string, args: string[]): Promise<{ ok: boolean; out: str
 }
 
 /** The store of one repository, fetched to its head; the commit read from, and whether that is fresh. */
-async function fetched(kitsDir: string, source: string): Promise<{ store: string; commit: string; stale: string }> {
+async function fetched(kitsDir: string, source: string, at?: string): Promise<{ store: string; commit: string; stale: string }> {
   const store = join(kitsDir, '.source', createHash('sha256').update(source).digest('hex').slice(0, 16));
   if (!existsSync(join(store, 'HEAD'))) {
     mkdirSync(store, { recursive: true });
     const made = await git(store, ['init', '-q', '--bare']);
     if (!made.ok) throw new Error(`no store could be made for ${source}: ${made.err}`);
+  }
+  if (at !== undefined) {
+    // A pinned commit: what the species named, and nothing newer. One already in the store is read with no request.
+    const has = async (): Promise<boolean> => (await git(store, ['cat-file', '-e', `${at}^{commit}`])).ok;
+    if (!(await has())) {
+      const got = await git(store, ['fetch', '-q', '--depth', '1', source, at]);
+      if (!got.ok || !(await has())) throw new Error(`${source} could not be fetched at ${at.slice(0, 12)}, where your species pins it: ${got.err.slice(0, 300)}`);
+    }
+    return { store, commit: at, stale: '' };
   }
   const got = await git(store, ['fetch', '-q', '--depth', '1', source, 'HEAD']);
   if (got.ok) await git(store, ['update-ref', 'refs/kits/head', 'FETCH_HEAD']);
@@ -99,7 +108,22 @@ function archives(kit: string, manifest: Record<string, unknown>, arch: string):
   });
 }
 
-export function kitTool(kitsDir: string, o: { repository?: string; changed?: () => Promise<string>; get?: typeof fetch; arch?: string } = {}): Tool {
+/**
+ * The kits every agent of the species has, as the species pins them (species/primal.json): their names, and the commit
+ * of the kits' repository they are taken at. null for a text that is not of that form, or names none.
+ */
+export interface Primal { commit: string; kits: string[] }
+export function primalOf(text: string | undefined | null): Primal | null {
+  try {
+    const v = JSON.parse(text ?? '') as { commit?: unknown; kits?: unknown };
+    if (typeof v.commit !== 'string' || !/^[0-9a-f]{40}$/.test(v.commit) || !Array.isArray(v.kits)) return null;
+    const kits = v.kits.filter((k): k is string => typeof k === 'string' && NAME.test(k));
+    return kits.length === 0 ? null : { commit: v.commit, kits };
+  } catch { return null; }
+}
+
+export function kitTool(kitsDir: string, o: { repository?: string; changed?: () => Promise<string>; get?: typeof fetch; arch?: string; primal?: Primal | null } = {}): Tool {
+  const primal = o.primal ?? null;
   const arch = o.arch ?? process.arch;
   const home = o.repository ?? KITS_REPOSITORY;
   const changed = o.changed ?? (async () => '');
@@ -112,6 +136,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
         '`list` shows every kit there with what it is for, and which you have; `query` narrows it to the kits whose name, description or keywords hold all its words.',
         '`show` gives one kit\'s own description. `take` installs it, or the newer version of one you have; one that brings a large program downloads it then, which may take minutes. `drop` removes it.',
         '`from` names another repository of the same shape: only while your owner is the one asking you for it.',
+        ...(primal === null ? [] : [`Some are primal: every agent of your species has them, at the commit the species pins, and they are not dropped: ${primal.kits.join(', ')}.`]),
       ].join(' '),
       parameters: {
         type: 'object',
@@ -135,7 +160,9 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
       const installed = readInstalled(kitsDir);
       const name = typeof a.name === 'string' ? a.name.trim() : '';
 
+      const pinned = primal !== null && source === home && primal.kits.includes(name);
       if (a.action === 'drop') {
+        if (pinned) throw new Error(`${name} is primal: every agent of your species has it, and it is not dropped. What you would have otherwise is a change to the species (species/primal.json)`);
         if (installed[name] === undefined) throw new Error(`you have no kit named ${name || '(none given)'}. Yours: ${Object.keys(installed).join(', ') || 'none'}`);
         delete installed[name];
         writeInstalled(kitsDir, installed);
@@ -143,7 +170,8 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
         return `dropped ${name}. ${await changed()}`.trim();
       }
 
-      const { store, commit, stale } = await fetched(kitsDir, source);
+      // A primal kit is shown and taken as the species pins it, whatever was published since.
+      const { store, commit, stale } = await fetched(kitsDir, source, pinned && (a.action === 'take' || a.action === 'show') ? primal!.commit : undefined);
       const kits = await listed(store, commit);
       const mark = (kit: Listed): string => {
         const have = installed[kit.name];
