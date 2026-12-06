@@ -267,4 +267,3 @@ test('a sign-in provider chosen before the way back is open ends with a status o
 test('a key provider needs no way back and is set up in one run', async () => {
   expect(await run(owner(['2', 'sk-fake-key', '']), { callback: false })).toBe(0);
 });
-
