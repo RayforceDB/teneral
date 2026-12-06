@@ -2,14 +2,11 @@ import { providerFor } from '../brain/providers';
 import { dailyOwnCap } from "../brain/budget";
 import { watchJournal } from "./acceptance";
 import { REFUSED_KIND, SENT_KIND, configuredBudget, shares } from './adaptive-budget';
-import { github, sameGithubRepository, githubNotificationPoller, GITHUB_CURSOR_KIND, GITHUB_NOTIFICATION_CURSOR_KIND, type GithubCursor, type GithubNotificationCursor, GITHUB_READS, GITHUB_NOTIFICATION_READS } from './github';
 import { workspace as workspaceSensor, WORKSPACE_CURSOR_KIND, type WorkspaceCursor, WORKSPACE_READS } from './workspace';
-import { hasToken } from '../species/github';
 import { speciesRef, standing as speciesStanding } from '../species/species';
 import { gitRemote } from '../species/github';
 import { install as speciesInstall, retireStale, retiredText } from '../species/offer';
-import { repoRoot } from '../immune/gates';
-import { githubWatches } from './github-watches';
+import { git, repoRoot } from '../immune/gates';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, tiersFrom } from './subagents';
 import { program } from './path';
 import { GLANCE_SAID, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
@@ -27,7 +24,6 @@ import { DEFAULT_IMAGES, IMAGE_MAX_BYTES, imageRoute, imageStore, keepImage, roo
 import { runTurn, mayStayQuiet } from '../brain/loop';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { PATIENCE, describeDelay, failureKind, refusalNote, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
-import { GITHUB_ACCOUNT_KIND, githubAccount, GITHUB_ACCOUNT_READS } from './github-account';
 import { TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, tickAt, type Sensor, type Stimulus } from './sensors';
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, standing, type Word } from '../brain/owned';
@@ -215,6 +211,12 @@ const coreOf = (kit: string, manifest: Record<string, unknown>) => {
     entered: (service, place, members) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), service, place, members === null ? null : members.map((m) => ({ service, ...m }))),
     notes: { put: (kind, data) => { appendEvent(journal, gen, { type: 'note', kind, data }); }, all: (kind) => past.notes([kind]) },
     keepImage: keepChatImage, imageMaxBytes: IMAGE_MAX_BYTES, say,
+    species: () => {
+      const species = speciesRef(workspace, process.env.TENERAL_UPSTREAM);
+      if ('problem' in species || !species.remote) return null;
+      const url = git(workspace, 'remote', 'get-url', species.remote.name).trim();
+      return url === '' ? null : { url, branch: species.remote.branch };
+    },
     gen, worker: (driver, tiers) => subagents.bring(driver, tiersFrom({ [driver.name]: tiers ?? {} })[driver.name]),
   });
   kitDisposers.push(made.dispose);
@@ -577,33 +579,6 @@ const sensors: Sensor[] = [
     events: read(WORKSPACE_READS),
     checkpoint: (cursor: WorkspaceCursor) => appendEvent(journal, gen, { type: 'note', kind: WORKSPACE_CURSOR_KIND, data: cursor }),
   })] : []),
-  ...githubWatches(workspace, process.env).map(watch => github({
-    ...watch,
-    events: read(GITHUB_READS),
-    checkpoint: (cursor: GithubCursor) => {
-      // A stimulus emitted in this poll is already on disk. If journaling it failed, the sensor
-      // holds this checkpoint back. One note replaces all feed cursors for a repository atomically;
-      // a crash before it repeats stimuli, whose ids suppress duplicates after restart.
-      const pending = past.notes([GITHUB_CURSOR_KIND]).findLast(e => e.type === 'note' && typeof e.data === 'object' && e.data !== null && !Array.isArray(e.data) && 'repository' in e.data && sameGithubRepository(e.data.repository, watch.repository));
-      if (pending?.type === 'note' && JSON.stringify(pending.data) === JSON.stringify(cursor)) return;
-      appendEvent(journal, gen, { type: 'note', kind: GITHUB_CURSOR_KIND, data: cursor });
-    },
-  })),
-  // Which account the stored token belongs to, told to the agent when it is new (body/github-account.ts).
-  ...(process.env.TENERAL_AUTH ? [githubAccount({
-    token: () => { try { return readFileSync(join(process.env.TENERAL_AUTH!, 'github-token'), 'utf8'); } catch { return ''; } },
-    events: read(GITHUB_ACCOUNT_READS),
-    note: (login) => appendEvent(journal, gen, { type: 'note', kind: GITHUB_ACCOUNT_KIND, data: { login } }),
-  })] : []),
-  ...(process.env.TENERAL_AUTH && hasToken(process.env.TENERAL_AUTH) ? [(emit: (s: Stimulus) => void) => {
-    const worker = githubNotificationPoller({
-      events: read(GITHUB_NOTIFICATION_READS),
-      token: () => existsSync(join(process.env.TENERAL_AUTH!, 'github-token')) ? readFileSync(join(process.env.TENERAL_AUTH!, 'github-token'), 'utf8') : '',
-      checkpoint: (cursor: GithubNotificationCursor) => appendEvent(journal, gen, { type: 'note', kind: GITHUB_NOTIFICATION_CURSOR_KIND, data: cursor }),
-    }, emit);
-    const timer = setTimeout(() => { void worker.poll(); setInterval(() => { void worker.poll(); }, 60_000); }, 60_000);
-    return () => { clearTimeout(timer); worker.stop(); };
-  }] : []),
 ];
 
 /** One turn. Returns what was thrown, or null when it ran to its end. */

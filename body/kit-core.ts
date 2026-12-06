@@ -123,6 +123,11 @@ export interface KitCore {
    * `delivered` is what it told before. A kit has this or a chat service, not both.
    */
   line: () => { emit: (text: string) => void; delivered: () => { source: string; text: string }[] };
+  /**
+   * Where the species this agent comes of is published, as the agent's own checkout names it: the address
+   * of its remote and the branch there. null when nothing says, or the species is a local branch.
+   */
+  species: () => { url: string; branch: string } | null;
   /** Brings a kind of worker, under the kit's own name. Once for a kit. */
   worker: (spec: KitWorker) => WorkerHand;
   /** Brings a chat service, under the kit's own name. Once for a kit. */
@@ -161,6 +166,8 @@ export interface CoreDeps {
   keepImage: (bytes: Buffer) => Promise<string>;
   imageMaxBytes: number;
   say: (line: string) => void;
+  /** Where the species is published (species/species.ts), or null. */
+  species: () => { url: string; branch: string } | null;
   /** The generation of this body, under which a worker's journal is written. */
   gen: string;
   /** Takes a kind of worker, with what a tier is for it. */
@@ -199,6 +206,7 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
     imageMaxBytes: deps.imageMaxBytes,
     say: (line) => { deps.say(line.startsWith(`[${kit}] `) ? line : `[${kit}] ${line}`); },
     reply: (message, content, ctx, signal, everyone) => chatReply.run({ message, content, ...(everyone === true ? { everyone: true } : {}) }, ctx, signal),
+    species: () => { try { return deps.species(); } catch { return null; } },
     worker(spec) {
       if (works) throw new Error(`the kit ${kit} already brought its kind of worker`);
       if (typeof spec?.ready !== 'function' || typeof spec.turn !== 'function') throw new Error(`the kit ${kit} brings a worker without \`ready\` and \`turn\``);
@@ -292,5 +300,5 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
 /** The core of a kit read where there is no agent to bring anything to: a check, a test of the loader. */
 export function noCore(api: number): KitCore {
   const no = (): never => { throw new Error('this kit is read where there is no running agent: nothing can be brought to it here'); };
-  return { api, id: '', setting: () => undefined, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, worker: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
+  return { api, id: '', setting: () => undefined, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
 }

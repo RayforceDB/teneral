@@ -17,6 +17,8 @@ import type { ToolContext } from '../../body/tools';
 // kit is tested with the attention, the wording and the hands it will have in an agent.
 
 export interface BenchOptions {
+  /** Where the species is published, for a kit that follows it. */
+  species?: { url: string; branch: string };
   /** A directory to go on in, as a body that starts again does: the journal there is read, not begun. */
   dir?: string;
   /** The owner's accounts and their pairing, when a test brings its own; otherwise the accounts the kit's manifest names by its setting, and those added to `paired`. */
@@ -62,6 +64,7 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
     notes: { put: (kind, data) => { if (o.held) o.held.note?.(kind, data); else appendEvent(journal, 'g', { type: 'note', kind, data }); }, all: (kind) => events().filter((e) => e.type === 'note' && e.kind === kind) },
     keepImage: o.keepImage ?? (async () => { throw new Error('this bench keeps no pictures'); }),
     imageMaxBytes: IMAGE_MAX_BYTES,
+    species: () => o.species ?? null,
     gen: 'g', worker: (driver, tiers) => { workers.push({ driver, tiers }); return () => { workers.splice(0); }; },
     say: (line) => { logs.push(line); },
   });

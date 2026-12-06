@@ -33,7 +33,7 @@ const CALL_CHARS = 200_000;
 const CALLS_KEPT = 2_000;
 /** A line that names a kept image in a message, wherever in the message it stands (keeper/tui/images.ts names them so). */
 const IMAGE_LINE = /^\[image: (memory\/images\/[0-9a-f]{64}\.(?:png|jpg|jpeg|gif|webp))\]$/;
-/** The note in which the body says which account the agent is on GitHub (body/github-account.ts). */
+/** The note in which the body says which account the agent is on GitHub (the kit `github`). */
 const GITHUB_ACCOUNT = 'github.account.v1';
 /** How many of the things it was told of on GitHub are kept, the latest. */
 const GITHUB_SEEN = 40;
