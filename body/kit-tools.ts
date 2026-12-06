@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fetchMissing, provideOrgans, type Organ } from '../immune/organs';
 import { fromOwner } from '../brain/owned';
 import { pastOf } from './asked';
-import { KIT_API, kitHash, readInstalled, writeInstalled } from './kits';
+import { KIT_API, gitTreeOf, kitHash, readInstalled, writeInstalled } from './kits';
 import type { Tool, ToolContext } from './tools';
 
 // The `kit` tool: how an agent finds a kit, takes it and drops it (body/kits.ts says what a kit is).
@@ -112,13 +112,17 @@ function archives(kit: string, manifest: Record<string, unknown>, arch: string):
  * The kits every agent of the species has, as the species pins them (species/primal.json): their names, and the commit
  * of the kits' repository they are taken at. null for a text that is not of that form, or names none.
  */
-export interface Primal { commit: string; kits: string[] }
+/** `trees`: for each kit, the id git gives its directory at that commit. What is laid out here is held to it. */
+export interface Primal { commit: string; kits: string[]; trees: Record<string, string> }
 export function primalOf(text: string | undefined | null): Primal | null {
   try {
-    const v = JSON.parse(text ?? '') as { commit?: unknown; kits?: unknown };
+    const v = JSON.parse(text ?? '') as { commit?: unknown; kits?: unknown; trees?: unknown };
     if (typeof v.commit !== 'string' || !/^[0-9a-f]{40}$/.test(v.commit) || !Array.isArray(v.kits)) return null;
     const kits = v.kits.filter((k): k is string => typeof k === 'string' && NAME.test(k));
-    return kits.length === 0 ? null : { commit: v.commit, kits };
+    const given = typeof v.trees === 'object' && v.trees !== null && !Array.isArray(v.trees) ? v.trees as Record<string, unknown> : {};
+    // A kit pinned without its tree is not pinned: the commit says where to fetch, the tree says what it must be.
+    const trees = Object.fromEntries(kits.flatMap((kit) => { const tree = given[kit]; return typeof tree === 'string' && /^[0-9a-f]{40}$/.test(tree) ? [[kit, tree]] : []; }));
+    return kits.length === 0 || kits.some((kit) => trees[kit] === undefined) ? null : { commit: v.commit, kits, trees };
   } catch { return null; }
 }
 
@@ -224,6 +228,9 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
             if (ready.problem !== undefined) throw new Error(`${name} was not taken: ${ready.problem}`);
             for (const w of wanted) fetchedNow[w.part] = { sha256: w.organ.sha256, dir: w.organ.dir, ...(w.path === undefined ? {} : { path: w.path }) };
           }
+          // A primal kit is the one the species pinned or it is not taken: whatever the store or the repository gave.
+          const pinnedTree = primal?.kits.includes(name) ? primal.trees[name] : undefined;
+          if (pinnedTree !== undefined && gitTreeOf(join(stage, name)) !== pinnedTree) throw new Error(`${name} was not taken: what ${source} gave at ${commit.slice(0, 12)} is not the kit your species pins`);
           const was = installed[name];
           rmSync(join(kitsDir, name), { recursive: true, force: true });
           renameSync(join(stage, name), join(kitsDir, name));

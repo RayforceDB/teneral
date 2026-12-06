@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KIT_API, KIT_PROMPT_CAP, kitHash, kitsPrompt, loadKits, readInstalled, writeInstalled } from '../../body/kits';
+import { KIT_API, KIT_PROMPT_CAP, gitTreeOf, kitHash, kitsPrompt, loadKits, readInstalled, writeInstalled } from '../../body/kits';
 import { kitTool } from '../../body/kit-tools';
 import type { ToolContext } from '../../body/tools';
 import { commandDirs } from '../../body/path';
@@ -548,24 +548,41 @@ test('a primal kit is taken as the species pins it, whatever was published since
   const { primalOf } = await import('../../body/kit-tools');
   const repo = kitRepo({ code: 'export default { prompt: "as pinned" };', other: 'export default {};' });
   const pinned = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: repo }).stdout.toString().trim();
+  // What git itself calls the kit's directory at that commit: the pin holds it, and the body counts the same from the files.
+  const tree = Bun.spawnSync(['git', 'rev-parse', 'HEAD:code'], { cwd: repo }).stdout.toString().trim();
   // Published since: a newer version of both.
   put(repo, 'code', { version: '2.0.0', description: 'Newer.', keywords: [] }, 'export default { prompt: "newer" };');
   put(repo, 'other', { version: '2.0.0', description: 'Newer.', keywords: [] }, 'export default {};');
   commit(repo, 'newer');
   // What the stem reads of species/primal.json; a text that pins nothing is no pin.
-  expect(primalOf(JSON.stringify({ commit: pinned, kits: ['code', 'Not A Name'] }))).toEqual({ commit: pinned, kits: ['code'] });
-  for (const none of [undefined, '', '{}', JSON.stringify({ commit: 'main', kits: ['code'] }), JSON.stringify({ commit: pinned, kits: [] })]) expect(primalOf(none)).toBeNull();
+  expect(primalOf(JSON.stringify({ commit: pinned, kits: ['code', 'Not A Name'], trees: { code: tree } }))).toEqual({ commit: pinned, kits: ['code'], trees: { code: tree } });
+  // A kit pinned without its tree is not pinned.
+  for (const none of [undefined, '', '{}', JSON.stringify({ commit: 'main', kits: ['code'], trees: { code: tree } }), JSON.stringify({ commit: pinned, kits: [], trees: {} }), JSON.stringify({ commit: pinned, kits: ['code'] })]) expect(primalOf(none)).toBeNull();
   const dir = kitsDir();
-  const kit = kitTool(dir, { repository: repo, primal: { commit: pinned, kits: ['code'] } });
+  const kit = kitTool(dir, { repository: repo, primal: { commit: pinned, kits: ['code'], trees: { code: tree } } });
   expect(kit.spec.description).toContain('Some are primal');
   expect(await kit.run({ action: 'take', name: 'code' }, ctxOf('terminal'))).toContain(`took code 1.0.0 from ${repo} at ${pinned.slice(0, 12)}`);
   expect(readInstalled(dir).code).toMatchObject({ version: '1.0.0', commit: pinned });
+  expect(gitTreeOf(join(dir, 'code'))).toBe(tree);
+  // Its files changed, and what was written down of it when it was taken changed to match: the record agrees, the pin does not.
+  expect((await loadKits(dir, { workspace: dir, journal: '' }, [], undefined, undefined, { code: tree })).problems).toEqual([]);
+  writeFileSync(join(dir, 'code', 'index.ts'), 'export default { prompt: "not as pinned" };');
+  writeInstalled(dir, { ...readInstalled(dir), code: { ...readInstalled(dir).code!, sha256: kitHash(join(dir, 'code')) } });
+  expect((await loadKits(dir, { workspace: dir, journal: '' })).problems).toEqual([]);
+  const held = await loadKits(dir, { workspace: dir, journal: '' }, [], undefined, undefined, { code: tree });
+  expect(held.loaded).toEqual([]);
+  expect(held.problems[0]!.why).toContain('not the ones your species pins');
+  expect(await kit.run({ action: 'take', name: 'code' }, ctxOf('terminal'))).toContain('code 1.0.0');
+  expect(gitTreeOf(join(dir, 'code'))).toBe(tree);
+  // A repository that gives something else at the pinned commit's name is not believed.
+  const other = kitTool(kitsDir(), { repository: repo, primal: { commit: pinned, kits: ['code'], trees: { code: 'a'.repeat(40) } } });
+  expect(other.run({ action: 'take', name: 'code' }, ctxOf('terminal'))).rejects.toThrow('is not the kit your species pins');
   // One that is not primal comes as it is published now.
   expect(await kit.run({ action: 'take', name: 'other' }, ctxOf('terminal'))).toContain('took other 2.0.0');
   expect(kit.run({ action: 'drop', name: 'code' }, ctxOf('terminal'))).rejects.toThrow('code is primal');
   expect(readInstalled(dir).code?.version).toBe('1.0.0');
   expect(await kit.run({ action: 'drop', name: 'other' }, ctxOf('terminal'))).toContain('dropped other');
   // A pin the repository does not hold is said, and nothing is taken in its place.
-  const lost = kitTool(kitsDir(), { repository: repo, primal: { commit: 'f'.repeat(40), kits: ['code'] } });
+  const lost = kitTool(kitsDir(), { repository: repo, primal: { commit: 'f'.repeat(40), kits: ['code'], trees: { code: tree } } });
   expect(lost.run({ action: 'take', name: 'code' }, ctxOf('terminal'))).rejects.toThrow('where your species pins it');
 });

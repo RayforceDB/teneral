@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, normalize, sep } from 'node:path';
 import { noCore, type KitCore } from './kit-core';
 import type { Sensor } from './sensors';
@@ -131,6 +131,25 @@ export function kitHash(dir: string): string {
  * the variables that say where their archives lie. Read from what was written down when each was
  * taken, with no module loaded: for the owner's commands, which start a kit's program and are not the body.
  */
+/**
+ * The id git gives a directory as a tree: the same number the kits' repository has for the kit at a commit, counted
+ * here from the files alone (names, whether each may be run, and what each holds). A kit whose tree is the one the
+ * species pins is, to the byte, the kit the species pinned; nothing kept beside the kits is taken at its word for that.
+ */
+export function gitTreeOf(dir: string): string {
+  const object = (kind: string, body: Buffer): Buffer => createHash('sha1').update(`${kind} ${body.length}\0`).update(body).digest();
+  const tree = (at: string): Buffer => {
+    const entries = readdirSync(at, { withFileTypes: true }).map((entry) => {
+      const path = join(at, entry.name);
+      if (entry.isSymbolicLink()) return { name: entry.name, sort: entry.name, mode: '120000', id: object('blob', Buffer.from(readlinkSync(path))) };
+      if (entry.isDirectory()) return { name: entry.name, sort: `${entry.name}/`, mode: '40000', id: tree(path) };
+      return { name: entry.name, sort: entry.name, mode: (statSync(path).mode & 0o100) !== 0 ? '100755' : '100644', id: object('blob', readFileSync(path)) };
+    }).sort((a, b) => Buffer.compare(Buffer.from(a.sort), Buffer.from(b.sort)));
+    return object('tree', Buffer.concat(entries.flatMap((entry) => [Buffer.from(`${entry.mode} ${entry.name}\0`), entry.id])));
+  };
+  return tree(dir).toString('hex');
+}
+
 export function kitPrograms(dir: string): { bins: string[]; vars: Record<string, string> } {
   const bins: string[] = [];
   const vars: Record<string, string> = {};
@@ -189,6 +208,8 @@ function shaped(made: unknown, taken: Set<string>): Kit | string {
 export async function loadKits(
   dir: string, env: Omit<KitEnv, 'dir' | 'fetched' | 'core'>, taken: Iterable<string> = [], load: (file: string) => Promise<unknown> = (file) => import(file),
   coreOf: (kit: string, manifest: Record<string, unknown>) => KitCore = () => noCore(KIT_API),
+  /** The kits the species pins, each with the tree it is to be (gitTreeOf): one that is here as anything else is not loaded. */
+  pinned: Readonly<Record<string, string>> = {},
 ): Promise<Kits> {
   const out: Kits = { loaded: [], problems: [] };
   let names: string[];
@@ -216,6 +237,12 @@ export async function loadKits(
     let sum = '';
     try { sum = kitHash(kitDir); } catch { /* unreadable: no match */ }
     if (sum !== record.sha256) { refuse('its files are not what was taken; take it again'); continue; }
+    // What every agent has is held to what the species pinned, not to what was written down here when it was taken.
+    if (pinned[name] !== undefined) {
+      let tree = '';
+      try { tree = gitTreeOf(kitDir); } catch { /* unreadable: no match */ }
+      if (tree !== pinned[name]) { refuse('it is primal, and its files are not the ones your species pins; it is taken again at your next start'); continue; }
+    }
     let manifest: Record<string, unknown>;
     try {
       const raw: unknown = JSON.parse(readFileSync(join(kitDir, 'kit.json'), 'utf8'));

@@ -41,7 +41,7 @@ import { memoryHealth, sleep, waitingOf } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
-import { KIT_API, kitsPrompt, loadKits, readInstalled, type Kits } from './kits';
+import { KIT_API, gitTreeOf, kitsPrompt, loadKits, readInstalled, type Kits } from './kits';
 import { kitCore } from './kit-core';
 import { primalOf, kitTool } from './kit-tools';
 import { scriptTool } from './script';
@@ -225,7 +225,7 @@ const coreOf = (kit: string, manifest: Record<string, unknown>) => {
 };
 async function readKits(): Promise<string> {
   for (const dispose of kitDisposers.splice(0)) { try { dispose(); } catch { /* what it brought is left */ } }
-  const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name), undefined, coreOf);
+  const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name), undefined, coreOf, primal?.trees ?? {});
   for (const problem of kits.problems) console.error(`[teneral] the kit ${problem.name} is not loaded: ${problem.why}`);
   allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => kit.tools));
   const bins = kits.loaded.flatMap((kit) => kit.bins).join(':');
@@ -247,7 +247,7 @@ async function readKits(): Promise<string> {
 await readKits();
 // What every agent has is taken here with nobody asking, and nothing else is: one that is not here, or is here as another
 // commit had it than the one this generation pins. A kit that cannot be taken now is tried at the next start.
-const taking: { kit: string; why: string; without: string }[] = primal === null ? [] : primal.kits.filter((kit) => readInstalled(kitsDir)[kit]?.commit !== primal.commit)
+const taking: { kit: string; why: string; without: string }[] = primal === null ? [] : primal.kits.filter((kit) => { if (readInstalled(kitsDir)[kit]?.commit !== primal.commit) return true; try { return gitTreeOf(join(kitsDir, kit)) !== primal.trees[kit]; } catch { return true; } })
   .map((kit) => ({ kit, why: `${kit} is primal, and is not here as your species pins it (${primal.commit.slice(0, 12)})`, without: 'you are without what every agent has' }));
 for (const { kit, why, without } of process.env.TENERAL_KITS_ADOPT === '0' ? [] : taking) {
   try { say(`[kits] ${why}; taking it. ${await coreTools.find((tool) => tool.spec.name === 'kit')!.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as ToolContext)}`); }
