@@ -45,14 +45,15 @@ const SECRET_NAME = /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$/i;
 
 /**
  * What a command may see of the agent's environment: all of it but what is named as a key, a token,
- * a secret or a password. Docker hands the container every line of `.env`, so the provider's key is
+ * a secret or a password, and where the sign-ins lie. Docker hands the container every line of `.env`, so the provider's key is
  * not the only one there; and what a command prints is journaled and sent to the provider in every
- * request after. `git` and `gh` lose nothing by it: they read the token of the agent's own account from its file (Dockerfile).
+ * request after. Neither is it told where the owner's sign-ins are kept (`TENERAL_AUTH`): what a kit's program needs of
+ * its own kit's answers, it is told apart (body/main.ts), and no other kit's and no provider's sign-in with it.
  *
  * It lies here, with the rest of what a command is started with, and not among the tools: the workers of other kinds
  * need it too, and the brain reaches them, so in the tools' file it brought every tool into the brain and the tools
  * into a circle with themselves.
  */
 export function bashEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !SECRET_NAME.test(name)));
+  return Object.fromEntries(Object.entries(env).filter(([name]) => name !== 'TENERAL_AUTH' && !SECRET_NAME.test(name)));
 }

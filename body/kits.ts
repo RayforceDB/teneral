@@ -27,7 +27,8 @@ import type { Tool } from './tools';
 // given once for every machine or once for each kind it was built for (`"x64"`, `"arm64"`), and
 // unpacked in the organs' cache (immune/organs.ts), where it is shared with whatever pins the same.
 // The kit is told where each lies: in `KitEnv.fetched`, and to its programs in the variable
-// `TENERAL_KIT_<KIT>_<NAME>`. An archive that is itself programs says where in it they lie (`"path"`,
+// `TENERAL_KIT_<KIT>_<NAME>`. A kit with programs has them told as well where the owner's answers to its own
+// setup lie, in `TENERAL_KIT_<KIT>_SETTINGS` (body/main.ts). An archive that is itself programs says where in it they lie (`"path"`,
 // `""` for its root), and that directory goes on the PATH with no launcher written for it.
 //
 // A kit is taken with the `kit` tool (body/kit-tools.ts), from the species' kit repository, or from

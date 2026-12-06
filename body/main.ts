@@ -40,7 +40,8 @@ import { memoryHealth, sleep, waitingOf } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
-import { KIT_API, gitTreeOf, kitsPrompt, loadKits, readInstalled, type Kits, type KitSensor } from './kits';
+import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, readInstalled, type Kits, type KitSensor } from './kits';
+import { kitSettingsFile } from './kit-settings';
 import { kitCore, names } from './kit-core';
 import { primalOf, kitTool } from './kit-tools';
 import { scriptTool } from './script';
@@ -232,6 +233,10 @@ async function readKits(): Promise<string> {
   allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => kit.tools));
   const bins = kits.loaded.flatMap((kit) => kit.bins).join(':');
   if (bins === '') delete process.env.TENERAL_KIT_BINS; else process.env.TENERAL_KIT_BINS = bins;
+  // A kit that brings programs has them told where its own answers lie (`TENERAL_KIT_<KIT>_SETTINGS`), and no other kit's:
+  // the directory of all sign-ins is no command's to know (body/path.ts).
+  const auth = process.env.TENERAL_AUTH;
+  if (auth !== undefined && auth !== '') for (const kit of kits.loaded) if (kit.bins.length > 0) kit.vars[kitVar(kit.name, 'settings')] = kitSettingsFile(auth, kit.name);
   // Where each kit's archives lie, for its programs: said in the environment of what the body starts.
   for (const kit of kitsNow.loaded) for (const name of Object.keys(kit.vars)) delete process.env[name];
   for (const kit of kits.loaded) Object.assign(process.env, kit.vars);

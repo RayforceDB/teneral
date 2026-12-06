@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 // kit keeps what is its own and nobody else's to read: a sign-in of a program it brings, say.
 //
 // Both lie among the owner's sign-ins, under `<auth>/kits/<kit>/`, and not in the agent's
-// workspace: a command of the agent's is given no path there, and what a key is never reaches a
-// request. The setup writes the answers; the body reads them for the kit that asks (body/kit-core.ts).
+// workspace: a command of the agent's is not told where that directory is, and what a key is never
+// reaches a request. The one path said is to a kit's own answers, for the programs that kit brings (body/main.ts). The setup writes the answers; the body reads them for the kit that asks (body/kit-core.ts).
 //
 //   <auth>/kits/<kit>/settings.json   what was answered, by the names the kit's setup gave its questions
 //   <auth>/kits/<kit>/profile/        the kit's own, for whatever it or its program keeps
