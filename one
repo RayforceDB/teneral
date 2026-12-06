@@ -8,9 +8,9 @@ usage() {
 usage: ./one <command>
 
   setup           choose the model provider, sign in or enter a key, and test it; writes .env.
-                  Then sign the agent in to its own GitHub account, by a code you type in a
-                  browser. Run again to change provider or to sign in again
-  setup github    that last step alone, for an agent that is set up already; no restart
+                  Run again to change provider or to sign in again
+  setup github    sign the agent in to its own GitHub account, by a code you type in a
+                  browser; no restart. It is the setup of the kit of that name
   setup kits      the agent's kits, with what each still needs of you. A kit asks for what it
                   needs itself: an address, a key, a sign-in
   setup <kit>     set one kit up (zulip, telegram, codex, ...), taking it first when the agent

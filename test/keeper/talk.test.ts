@@ -693,7 +693,7 @@ test('a command only the full client has is not sent to the agent as the owner\'
   const pulses: string[] = [];
   const stop = heartBody(s.journal, s.owner, pulses);
   async function* typing() {
-    for (const line of ['/memory back 2', '/usage', '/login github', '/generations', '/memoryless is a word of mine', '/home/me/notes.txt', '/Memory']) yield line;
+    for (const line of ['/memory back 2', '/usage', '/generations', '/memoryless is a word of mine', '/home/me/notes.txt', '/Memory']) yield line;
     await Bun.sleep(80);
   }
   try {
@@ -703,7 +703,7 @@ test('a command only the full client has is not sent to the agent as the owner\'
   }
   const told = readEvents(s.journal).filter((e) => e.type === 'stimulus').map((e) => (e as { text: string }).text);
   expect(told).toEqual(['/memoryless is a word of mine', '/home/me/notes.txt', '/Memory']);
-  for (const name of ['/memory', '/usage', '/login', '/generations']) expect(s.notes.filter((note) => note.startsWith(`(${name} is a command of the full client`))).toHaveLength(1);
+  for (const name of ['/memory', '/usage', '/generations']) expect(s.notes.filter((note) => note.startsWith(`(${name} is a command of the full client`))).toHaveLength(1);
   // From a pipe every line is a line for the agent, as it always was.
   const piped = setup();
   const stopPiped = heartBody(piped.journal, piped.owner, []);

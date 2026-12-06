@@ -197,3 +197,34 @@ test('a kit written for an earlier body is offered to be taken again, and what w
     expect(readKitSettings(join(root, '.teneral', 'auth'), 'toy')).toEqual({ site: 'https://x.example' });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('a check shows what it waits for and is told when the owner leaves; a question that must be yes keeps nothing on no, and words itself with what was found', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kit-setup-must-'));
+  try {
+    const dir = join(root, '.teneral', 'kits', 'toy');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'kit.json'), JSON.stringify({ name: 'toy', version: '1.0.0', api: 2, setup: { title: 'Toy', module: 'setup.ts', steps: [
+      { secret: 'pass', label: 'A word' }, { check: 'signIn', says: 'Asking for a code' },
+      { confirm: 'own', label: 'It was {login}, with {pass}. Yours?', default: 'no', must: true, refused: 'Then not {login}.' },
+    ] } }));
+    writeFileSync(join(root, '.teneral', 'kits', '.installed.json'), JSON.stringify({ toy: { version: '1.0.0', source: 's', commit: 'c', sha256: 'h' } }));
+    const leaving = new AbortController();
+    let handed: AbortSignal | undefined;
+    const load = async () => ({ checks: { signIn: async (_v: unknown, o: { show: (lines: string[], code?: string) => void; signal: AbortSignal }) => { handed = o.signal; o.show(['Type this there:'], 'AB12'); return { ok: true, values: { token: 't0ken', login: 'morrow' } }; } } });
+    const go = async (answers: string[]) => {
+      const said: string[] = [];
+      const io = { say: (line: string) => { said.push(line); }, ask: async (q: string) => { said.push(q); return answers.shift() ?? null; } };
+      return { status: await setupKit({ root, kit: 'toy', ui: plainUi(io, async () => 1), load, signal: leaving.signal }), said: said.join('\n') };
+    };
+    const no = await go(['hunter2', 'n']);
+    expect(no.status).toBe(1);
+    expect(no.said).toContain('AB12');
+    // What was found is in the question's words; what the owner typed as a secret never is.
+    expect(no.said).toContain('It was morrow, with {pass}. Yours?');
+    expect(no.said).toContain('Then not morrow.');
+    expect(readKitSettings(join(root, '.teneral', 'auth'), 'toy')).toEqual({});
+    expect(handed).toBe(leaving.signal);
+    expect((await go(['hunter2', 'y'])).status).toBe(0);
+    expect(readKitSettings(join(root, '.teneral', 'auth'), 'toy')).toEqual({ pass: 'hunter2', token: 't0ken', login: 'morrow', own: 'yes' });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

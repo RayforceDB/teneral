@@ -20,23 +20,29 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # The agent's git and gh sign in to github.com as the agent's own account (./one setup github):
-# git asks the first program below, and gh is started by the second. With no token stored, or in a
-# run that is given no auth directory (the gates), both stay silent. The token is read from its file
-# at each use; it is in no configuration and no image layer.
+# git asks the second program below, and gh is started by the third; both ask the first, which reads
+# the token out of what was answered at that setup. With no token stored, or in a run that is given
+# no auth directory (the gates), all stay silent. The token is read from its file at each use; it is
+# in no configuration and no image layer.
 RUN printf '%s\n' '#!/bin/sh' \
-    '[ "$1" = get ] || exit 0' \
-    'f="${TENERAL_AUTH:-}/github-token"' \
+    'f="${TENERAL_AUTH:-}/kits/github/settings.json"' \
     '[ -s "$f" ] || exit 0' \
-    'printf "username=x-access-token\npassword=%s\n" "$(tr -d "\r\n" < "$f")"' \
+    'exec bun -e '\''try { const t = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).token; if (typeof t === "string") process.stdout.write(t.trim()); } catch {}'\'' "$f"' \
+    > /usr/local/bin/teneral-github-token \
+ && printf '%s\n' '#!/bin/sh' \
+    '[ "$1" = get ] || exit 0' \
+    't="$(/usr/local/bin/teneral-github-token)"' \
+    '[ -n "$t" ] || exit 0' \
+    'printf "username=x-access-token\npassword=%s\n" "$t"' \
     > /usr/local/bin/teneral-github-credential \
  && printf '%s\n' '#!/bin/sh' \
-    'f="${TENERAL_AUTH:-}/github-token"' \
-    'if [ -z "${GH_TOKEN:-}" ] && [ -s "$f" ]; then' \
-    '  GH_TOKEN="$(tr -d "\r\n" < "$f")"; export GH_TOKEN' \
+    'if [ -z "${GH_TOKEN:-}" ]; then' \
+    '  t="$(/usr/local/bin/teneral-github-token)"' \
+    '  if [ -n "$t" ]; then GH_TOKEN="$t"; export GH_TOKEN; fi' \
     'fi' \
     'exec /usr/bin/gh "$@"' \
     > /usr/local/bin/gh \
- && chmod 755 /usr/local/bin/teneral-github-credential /usr/local/bin/gh
+ && chmod 755 /usr/local/bin/teneral-github-token /usr/local/bin/teneral-github-credential /usr/local/bin/gh
 
 # Run as the owner's uid, so files written to the mounted repo stay theirs.
 ARG UID=1000

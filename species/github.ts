@@ -1,7 +1,7 @@
-import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { run, type Ran } from './offerkey';
 import { userAgent } from '../brain/providers';
 
@@ -17,22 +17,39 @@ import { userAgent } from '../brain/providers';
 // reaches `fetch` in a header. It is never in an environment, an argument, git's configuration,
 // the journal or anything printed.
 
-/** The token's file in the auth directory. It holds the token and nothing else. */
-export const TOKEN_FILE = 'github-token';
+/**
+ * The file the token is in, relative to the auth directory: what the owner answered at the setup of the kit `github`
+ * (`./one setup github`; body/kit-settings.ts keeps every kit's answers so). The token is `token` in it.
+ */
+export const TOKEN_FILE = join('kits', 'github', 'settings.json');
+
+/** The token the owner signed the agent in with at `./one setup github`; '' when there is none. */
+function kitToken(auth: string): string {
+  try {
+    const kept: unknown = JSON.parse(readFileSync(join(auth, TOKEN_FILE), 'utf8'));
+    const token = typeof kept === 'object' && kept !== null ? (kept as { token?: unknown }).token : undefined;
+    return typeof token === 'string' && !/\s/.test(token.trim()) ? token.trim() : '';
+  } catch { return ''; }
+}
 export const DEFAULT_API = 'https://api.github.com';
 /** The version of the REST API the requests are written for, as the pages above name it. */
 export const API_VERSION = '2026-03-10';
 
-/** Owner-only, and whole or not at all. */
+/** Sets the token among the kit's answers, leaving the others as they are. Owner-only, and whole or not at all. */
 export function saveToken(auth: string, token: string): void {
   const value = token.trim();
   if (value === '' || /\s/.test(value)) throw new Error('a token is one word, with no spaces in it');
-  mkdirSync(auth, { recursive: true, mode: 0o700 });
   const file = join(auth, TOKEN_FILE);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  let kept: Record<string, unknown> = {};
+  try {
+    const was: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (typeof was === 'object' && was !== null && !Array.isArray(was)) kept = was as Record<string, unknown>;
+  } catch { /* none yet */ }
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   const fd = openSync(tmp, 'wx', 0o600);
   try {
-    writeSync(fd, value);
+    writeSync(fd, `${JSON.stringify({ ...kept, token: value }, null, 2)}\n`);
   } finally {
     closeSync(fd);
   }
@@ -41,18 +58,11 @@ export function saveToken(auth: string, token: string): void {
 }
 
 export function hasToken(auth: string): boolean {
-  try {
-    return statSync(join(auth, TOKEN_FILE)).size > 0;
-  } catch {
-    return false;
-  }
+  return kitToken(auth) !== '';
 }
 
 function readToken(auth: string): string {
-  let token = '';
-  try {
-    token = readFileSync(join(auth, TOKEN_FILE), 'utf8').trim();
-  } catch { /* none */ }
+  const token = kitToken(auth);
   if (token === '') throw new GitHubError(0, 'you are not signed in to GitHub here. Your owner signs you in to your own account with: ./one setup github');
   return token;
 }
@@ -82,7 +92,7 @@ export class GitHubError extends Error {
 }
 
 /** What publishing takes, as the README tells the owner: the agent's own account, and somewhere it may push. */
-export const ACCOUNT_NEEDS = 'an account of your own on GitHub, which your owner signs you in to with ./one setup github (or /login github in ./one talk), and a place it may push to: its fork of the species, or the species itself where the maintainer added your account to it';
+export const ACCOUNT_NEEDS = 'an account of your own on GitHub, which your owner signs you in to with ./one setup github, and a place it may push to: its fork of the species, or the species itself where the maintainer added your account to it';
 
 function refusal(hub: Hub, status: number, said: string, limited: boolean): string {
   const tail = said === '' ? '' : `: ${said}`;
@@ -149,8 +159,8 @@ export async function api(
 
 /**
  * A git command that talks to the species' repository. When a token is stored, git is given an
- * askpass program for this one command: a two-line script in a directory of its own that prints
- * the token's file when git asks for a password. The script and the environment hold the file's
+ * askpass program for this one command: a short script in a directory of its own that prints
+ * the token out of its file when git asks for a password. The script and the environment hold the file's
  * path, never the token. Credential helpers the machine has configured are switched off for the
  * command, so none of them is handed the token to keep.
  */
@@ -162,7 +172,9 @@ export function gitRemote(dir: string, auth: string, args: string[], timeoutMs =
   const aside = mkdtempSync(join(tmpdir(), 'teneral-askpass-'));
   try {
     const script = join(aside, 'askpass');
-    writeFileSync(script, '#!/bin/sh\ncase "$1" in\n  [Uu]sername*) echo x-access-token ;;\n  *) cat "$TENERAL_ASKPASS_FILE" ;;\nesac\n', { mode: 0o700 });
+    // The token is one answer among the kit's, and the script reads that one out.
+    const print = `exec bun -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.env.TENERAL_ASKPASS_FILE, "utf8")).token.trim())'`;
+    writeFileSync(script, `#!/bin/sh\ncase "$1" in\n  [Uu]sername*) echo x-access-token ;;\n  *) ${print} ;;\nesac\n`, { mode: 0o700 });
     chmodSync(script, 0o700);
     return run(['git', ...quiet, ...args], { cwd: dir, env: { ...env, GIT_ASKPASS: script, TENERAL_ASKPASS_FILE: join(auth, TOKEN_FILE) }, timeoutMs });
   } finally {

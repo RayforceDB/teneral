@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GithubStep } from '../../../keeper/github';
 import { NEEDS_CALLBACK, setup } from '../../../keeper/setup';
 import { SetupScreens } from '../../../keeper/tui/setup';
 import { startFakeOpenAi, type FakeOpenAi } from '../../brain/fakeopenai';
@@ -36,13 +35,12 @@ interface Run {
   press: (bytes: string) => void;
 }
 
-function run(o: { term?: FakeTerm; cols?: number; rows?: number; callback?: boolean; resume?: boolean; thenStart?: boolean; fetch?: typeof fetch; lifelineMs?: number; abort?: () => void; github?: GithubStep; only?: 'github' } = {}): Run {
+function run(o: { term?: FakeTerm; cols?: number; rows?: number; callback?: boolean; resume?: boolean; thenStart?: boolean; fetch?: typeof fetch; lifelineMs?: number; abort?: () => void } = {}): Run {
   const term = o.term ?? fakeTerm(o.cols ?? 90, o.rows ?? 30);
-  const stages = o.only ? ['github', 'ready'] as const : o.github ? ['model', 'github', 'ready'] as const : undefined;
-  const ui = new SetupScreens(term, { thenStart: o.thenStart, now: () => 0, lifelineMs: o.lifelineMs, abort: o.abort, stages });
+  const ui = new SetupScreens(term, { thenStart: o.thenStart, now: () => 0, lifelineMs: o.lifelineMs, abort: o.abort });
   ui.start();
   const status = setup({
-    root, ui, signInTimeoutMs: 5000, callback: o.callback, resume: o.resume, fetch: o.fetch, github: o.github, only: o.only,
+    root, ui, signInTimeoutMs: 5000, callback: o.callback, resume: o.resume, fetch: o.fetch,
     env: { TENERAL_OPENAI_API: fake.api, TENERAL_OPENAI_AUTH: fake.url, TENERAL_CALLBACK_PORT: String(freePort()) },
   }).finally(() => ui.close(o.callback === false));
   const see = async (what: string | RegExp): Promise<string> => {
@@ -445,102 +443,6 @@ test('an address too long for the window is not shown in part: the screen says w
   expect(tight.slice(-4)).toEqual(['    ./one up starts the agent with it.', '    One that is already running takes it up within a few', '    seconds: its body is started again.', ' Enter goes on']);
   r.press('\r');
   expect(await r.status).toBe(0);
-});
-
-// --- the agent's account on GitHub ---
-
-/** A sign-in whose code is typed when the test says so. */
-function codeTyped(accounts: Record<string, { login: string; created: string; repos: number }>): { step: GithubStep; typed: (token: string) => void; refused: (why: string) => void; cancelled: () => number } {
-  let settle: { ok: (token: string) => void; no: (err: Error) => void } | null = null;
-  let cancelled = 0;
-  return {
-    typed: (token) => settle!.ok(token),
-    refused: (why) => settle!.no(new Error(why)),
-    cancelled: () => cancelled,
-    step: {
-      who: async (token) => {
-        const account = accounts[token];
-        if (!account) throw new Error('GitHub did not accept the token: it has expired or was revoked');
-        return account;
-      },
-      signIn: async () => {
-        const done = new Promise<string>((ok, no) => { settle = { ok, no }; });
-        done.catch(() => {});
-        return { code: 'AB12-CD34', url: 'https://github.com/login/device', done, cancel: () => { cancelled += 1; settle!.no(new Error('given up')); } };
-      },
-    },
-  };
-}
-
-test('after the model the agent is signed in to GitHub: the code is shown in a frame of its own, the account is named before it is stored, and the last page says who the agent is', async () => {
-  const gh = codeTyped({ gho_owner: { login: 'the-owner', created: '2012-03-01', repos: 41 }, gho_morrow: { login: 'MorrowTeneral', created: '2026-11-17', repos: 0 } });
-  const r = run({ github: gh.step });
-  const welcome = await r.see('Where does the model come from?');
-  expect(welcome.split('\n')[0]).toMatch(/^ teneral  setup +● Model ── ○ GitHub ── ○ Ready$/);
-  r.press('2');
-  await r.see('API key for');
-  r.press('sk-fake-key\r');
-  await r.see('Models this endpoint lists for you:');
-  r.press('\r');
-
-  const asked = await r.see('Sign it in now');
-  expectFrame('setup-github-90x30', steady(asked));
-  expect(asked.split('\n')[0]).toMatch(/✓ Model ── ● GitHub ── ○ Ready$/);
-  expect(flat(asked)).toContain('In a browser where you are logged in as the agent\'s account (not your own), open the address and type it.');
-  // The configuration is in place already, whatever is answered here.
-  expect(dotEnv()).toContain('TENERAL_MODEL=fake-key-large');
-  r.press('\r');
-
-  const code = await r.see('waiting for GitHub to say the code was typed');
-  expectFrame('setup-github-code-90x30', code);
-  expect(code).toContain('  ╭───────────────────────╮\n  │   A B 1 2 - C D 3 4   │\n  ╰───────────────────────╯');
-  expect(code).toContain('     https://github.com/login/device');
-  expect(code.split('\n').at(-1)).toBe(' Esc gives up');
-  // Typed while logged in as the owner: said plainly, and not stored.
-  gh.typed('gho_owner');
-  const whose = await r.see('Whose account this is');
-  expectFrame('setup-github-whose-90x30', whose);
-  expect(flat(whose)).toContain('The code was typed by the-owner, made 2012-03-01, 41 public repositories.');
-  expect(whose).toContain('  ▸ 1  Yes, the-owner is the agent\'s own account');
-  r.press('n');
-  await r.see('Sign it in now');
-  expect(existsSync(join(root, '.teneral', 'auth', 'github-token'))).toBe(false);
-
-  r.press('y');
-  await r.see('waiting for GitHub to say the code was typed');
-  gh.typed('gho_morrow');
-  await r.see('Yes, MorrowTeneral is the agent\'s own account');
-  r.press('\r');
-  const done = await r.see('\n  Ready');
-  expectFrame('setup-github-ready-90x30', steady(done));
-  expect(done.split('\n')[0]).toMatch(/✓ Model ── ✓ GitHub ── ● Ready$/);
-  expect(flat(done)).toContain('✓ GitHub: the agent is MorrowTeneral; its git and gh act as that account from now on, with no restart.');
-  expect(done).toContain('    .teneral/auth/github-token');
-  expect(readFileSync(join(root, '.teneral', 'auth', 'github-token'), 'utf8')).toBe('gho_morrow');
-  expect(r.term.vt.text()).not.toContain('gho_');
-  r.press('\r');
-  expect(await r.status).toBe(0);
-  expect(r.term.vt.text()).toContain('GitHub: the agent is MorrowTeneral');
-});
-
-test('./one setup github alone: Esc gives up a code, a failure can be left for later, and the last page says the agent has no account', async () => {
-  const gh = codeTyped({});
-  const r = run({ github: gh.step, only: 'github' });
-  const asked = await r.see('Sign it in now');
-  expect(asked.split('\n')[0]).toMatch(/^ teneral  setup +● GitHub ── ○ Ready$/);
-  expect(asked).not.toContain('Welcome');
-  r.press('\r');
-  await r.see('waiting for GitHub to say the code was typed');
-  r.press('\x1b');
-  const failed = await r.see('The sign-in at GitHub did not work');
-  expect(gh.cancelled()).toBe(1);
-  expect(failed).toContain('  given up');
-  r.press('l');
-  const done = await r.see('\n  Ready');
-  expect(flat(done)).toContain('○ GitHub: the agent has no account yet. ./one setup github signs it in.');
-  r.press('\r');
-  expect(await r.status).toBe(0);
-  expect(existsSync(join(root, '.env'))).toBe(false);
 });
 
 test('Continue with ChatGPT from a browser on another machine: the address it ended at is pasted on the screen, a wrong one is said why, and the right one signs in', async () => {

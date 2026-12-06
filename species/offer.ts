@@ -196,7 +196,7 @@ interface Secret { value: string; what: string }
 /**
  * This install's own secrets, to be looked for literally: what `.env` and the environment hold
  * under a name that says key, token, secret or password, and what the files of the auth directory
- * hold. They are compared and never shown.
+ * hold, with what was answered when a kit was set up. They are compared and never shown.
  */
 export function ownSecrets(root: string, env: Record<string, string | undefined> = process.env): Secret[] {
   const found: Secret[] = [];
@@ -210,6 +210,8 @@ export function ownSecrets(root: string, env: Record<string, string | undefined>
   const auth = authDir(root);
   let names: string[] = [];
   try { names = readdirSync(auth); } catch { /* no credentials here */ }
+  // What the owner answered when a kit was set up lies a level down, a file a kit (body/kit-settings.ts).
+  try { for (const kit of readdirSync(join(auth, 'kits'))) names.push(join('kits', kit, 'settings.json')); } catch { /* no kit was set up */ }
   for (const name of names) {
     if (name.endsWith('.pub') || name.endsWith('.tmp') || name.startsWith('.')) continue;
     let text: string;

@@ -324,8 +324,8 @@ t('the scan refuses private paths, paths outside the species\' layout, this inst
   has('body/key.ts:1', /private key/);
   has('body/key.ts:2', /password in it/);
   has('body/key.ts:3', /long literal value/);
-  has('body/token.ts:1', new RegExp(`a line of \\.teneral/auth/${TOKEN_FILE}`));
-  has('the commit message', /github-token/);
+  has('body/token.ts:1', /token from \.teneral\/auth\/kits\/github\/settings\.json/);
+  has('the commit message', /token from \.teneral\/auth\/kits\/github\/settings\.json/);
   expect(said.some((line) => line.startsWith('body/who.ts:2'))).toBe(false);
   expect(said.some((line) => line.startsWith('body/notes.ts:1'))).toBe(false);
   // A finding names where and what kind, never the value.
@@ -1100,7 +1100,7 @@ test('a request without a sign-in says who signs the agent in, and an error neve
   await expect(api(hub, auth, 'GET', '/x')).rejects.toThrow(/\.\/one setup github/);
   expect(() => saveToken(auth, 'two words')).toThrow(/one word/);
   saveToken(auth, `  ${TOKEN}\n`);
-  expect(readFileSync(join(auth, TOKEN_FILE), 'utf8')).toBe(TOKEN);
+  expect(JSON.parse(readFileSync(join(auth, TOKEN_FILE), 'utf8'))).toEqual({ token: TOKEN });
   expect(statSync(join(auth, TOKEN_FILE)).mode & 0o777).toBe(0o600);
   const err = await api(hub, auth, 'GET', '/x', undefined, (async () => { throw new Error('socket closed'); }) as unknown as typeof fetch).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(GitHubError);
@@ -1250,4 +1250,18 @@ test('the workflow that reports paths outside the body draws the line where the 
   expect(workflow).not.toContain('secrets.');
   expect(workflow).not.toContain('pull_request_target');
   expect(workflow).toMatch(/^permissions:\n {2}contents: read$/m);
+});
+
+test('the token the owner signed the agent in with at the GitHub kit\'s setup is the one git and the API are given, read out of the kit\'s answers', () => {
+  const auth = mkdtempSync(join(tmpdir(), 'teneral-kit-token-'));
+  try {
+    expect(hasToken(auth)).toBe(false);
+    mkdirSync(join(auth, 'kits', 'github'), { recursive: true });
+    writeFileSync(join(auth, 'kits', 'github', 'settings.json'), JSON.stringify({ token: 'gho_from_the_kit', login: 'morrow', own: 'yes' }), { mode: 0o600 });
+    expect(hasToken(auth)).toBe(true);
+    // git asks its askpass program for the password: what it prints is the token and nothing else of the file.
+    const asked = github.gitRemote(auth, auth, ['-c', 'alias.pw=!"$GIT_ASKPASS" Password', 'pw']);
+    expect(asked.stdout.toString()).toBe('gho_from_the_kit');
+    expect(github.gitRemote(auth, auth, ['-c', 'alias.pw=!"$GIT_ASKPASS" Username', 'pw']).stdout.toString().trim()).toBe('x-access-token');
+  } finally { rmSync(auth, { recursive: true, force: true }); }
 });

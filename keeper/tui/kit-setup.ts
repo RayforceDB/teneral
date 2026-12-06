@@ -6,6 +6,7 @@ import { readInstalled } from '../../body/kits';
 import { ensureKit, fitsBody, kitsOf, setupKit, setupOf, setupStatus, type KitSetup, type SetupUi, type Step } from '../kit-setup';
 import { ACCENT, BOLD, DIM, GOOD, WARN, Pages, isKey, type Page, type PagesOptions } from './pages';
 import { terminal, type Row, type Term } from './screen';
+import { elapsed } from './view';
 import { width as cells, type Line } from './text';
 
 // The setup of a kit as screens: the steps of keeper/kit-setup.ts, one page at a time, and before
@@ -144,6 +145,16 @@ export class KitScreens extends Pages {
     return work;
   }
 
+  /** What a check shows while it waits: its lines, the code in a frame of its own, and that it is waiting. */
+  showing(lines: string[], code?: string): void {
+    const since = this.now();
+    this.show(() => ({
+      rows: [...this.top(this.titleNow), ...lines.flatMap((line) => [...this.para(line), []]), ...(code === undefined ? [] : [...this.boxed(code), []]),
+        [...this.spinner(), { text: 'waiting' }, { text: ` ${this.g.sep} ${elapsed(this.now() - since)}`, style: DIM }]],
+      hint: ['Ctrl-C stops'],
+    }));
+  }
+
   async again(why: string): Promise<boolean | null> {
     const at = await this.choose(this.titleNow, [`It did not work: ${why}`], [{ label: 'Answer again', key: 'a' }, { label: 'Leave it as it was', key: 'l' }]);
     return at === null ? null : at === 0;
@@ -187,17 +198,19 @@ export function dialogueOf(pages: KitScreens): SetupUi {
   return {
     begin: (kit, setup, status) => pages.begin(kit, setup, status), note: (text) => pages.note(text),
     ask: (step, current) => pages.ask_(step, current), choice: (step, current) => pages.choice(step, current), confirm: (step, current) => pages.confirm(step, current),
-    problem: (why) => pages.problem(why), busy: (says, work) => pages.busy(says, work), again: (why) => pages.again(why),
+    problem: (why) => pages.problem(why), busy: (says, work) => pages.busy(says, work), showing: (lines, code) => pages.showing(lines, code), again: (why) => pages.again(why),
     runs: (step, done) => pages.runs(step, done), run: (argv, env, types) => pages.run(argv, env, types), end: (o) => pages.end(o),
   };
 }
 
 /** The list and, from it, the setup of whichever kit is opened; or one kit's setup alone when it is named. Returns the exit status. */
 export async function runKitScreens(o: { root: string; kit?: string; primal?: readonly string[]; term?: Term; fetch?: typeof fetch; run?: SetupUi['run']; io?: Parameters<typeof ensureKit>[0]['io'] }, po: PagesOptions = {}): Promise<number> {
-  const pages = new KitScreens(o.term ?? terminal(), { ...po, ...(o.run === undefined ? {} : { run: o.run }), abort: po.abort ?? (() => { pages.close(); process.exit(1); }) });
+  // Leaving ends what a check started (a sign-in waiting for its code) before the program ends.
+  const leaving = new AbortController();
+  const pages = new KitScreens(o.term ?? terminal(), { ...po, ...(o.run === undefined ? {} : { run: o.run }), abort: () => { leaving.abort(); (po.abort ?? (() => { pages.close(); process.exit(1); }))(); } });
   pages.start();
   try {
-    if (o.kit !== undefined) return await setupKit({ root: o.root, kit: o.kit, ui: dialogueOf(pages), ...(o.fetch === undefined ? {} : { fetch: o.fetch }) });
+    if (o.kit !== undefined) return await setupKit({ root: o.root, kit: o.kit, ui: dialogueOf(pages), signal: leaving.signal, ...(o.fetch === undefined ? {} : { fetch: o.fetch }) });
     let at = 0;
     for (;;) {
       const rows = kitRows(o.root, o.primal ?? []);
@@ -206,7 +219,7 @@ export async function runKitScreens(o: { root: string; kit?: string; primal?: re
       at = chosen;
       // One written for an earlier body is taken again first, as lines of text: the pages give the terminal up for it.
       if (rows[chosen]!.status === 'stale' && o.io !== undefined) { pages.close(); const here = await ensureKit({ root: o.root, kit: rows[chosen]!.name, io: o.io }); pages.start(); if (!here) continue; }
-      await setupKit({ root: o.root, kit: rows[chosen]!.name, ui: dialogueOf(pages), ...(o.fetch === undefined ? {} : { fetch: o.fetch }) });
+      await setupKit({ root: o.root, kit: rows[chosen]!.name, ui: dialogueOf(pages), signal: leaving.signal, ...(o.fetch === undefined ? {} : { fetch: o.fetch }) });
     }
   } finally { pages.close(); }
 }

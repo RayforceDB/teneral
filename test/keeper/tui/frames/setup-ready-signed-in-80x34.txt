@@ -15,14 +15,14 @@
 
   Using ChatGPT plan. Manage usage: https://chatgpt.com/settings/usage
 
+  Later
+    For an account of its own on GitHub, under which it pushes branches and
+    opens pull requests: ./one setup github.
+
   Next
     ./one up starts the agent with it.
     One that is already running takes it up within a few seconds: its body is
     started again.
-
-
-
-
 
 
 

@@ -1,6 +1,5 @@
 import { CHATGPT_USAGE_URL, PROVIDERS, type ProviderEntry } from '../../brain/providers';
-import type { GithubAccount } from '../github';
-import { GITHUB_HOW, GITHUB_OWN, GITHUB_WHY, NEEDS_CALLBACK, NEXT_STEP, PLAN_NOTICE, accountFacts, githubLine, setup, type Dialogue, type GithubOutcome, type ModelChoice, type SetupOptions, type TestResult, type TestStep } from '../setup';
+import { GITHUB_NEXT, NEEDS_CALLBACK, NEXT_STEP, PLAN_NOTICE, setup, type Dialogue, type ModelChoice, type SetupOptions, type TestResult, type TestStep } from '../setup';
 import { EMPTY, edit, layout, type Edit } from './editor';
 import { ACCENT, BOLD, DIM, GOOD, WARN, Pages, isCtrl, isKey, type Option, type Page, type PagesOptions } from './pages';
 import { KeyParser, type Key } from './keys';
@@ -14,8 +13,8 @@ import { duration, elapsed } from './view';
 // brings back the owner's answer. A key or a token is never drawn.
 
 /** The stages of the setup, as the top of every page names them. */
-type Stage = 'model' | 'github' | 'ready';
-const STAGE_NAME: Record<Stage, string> = { model: 'Model', github: 'GitHub', ready: 'Ready' };
+type Stage = 'model' | 'ready';
+const STAGE_NAME: Record<Stage, string> = { model: 'Model', ready: 'Ready' };
 /**
  * A line of the test's result with the provider's answer made readable: where it ends in the JSON
  * of an error, the message in it (and its code) stands in for the JSON. Anything else stays as it is.
@@ -319,87 +318,7 @@ export class SetupScreens extends Pages implements Dialogue {
     return chosen === null ? null : (['retry', 'choose', 'quit'] as const)[chosen]!;
   }
 
-  // --- the agent's account on GitHub ---
-
-  async github(current: GithubAccount | 'refused' | null): Promise<'signin' | 'leave' | null> {
-    this.stage = 'github';
-    // What the model's part settled has been said; this page is about something else.
-    this.facts = [];
-    const later = './one setup github does this step alone, at any time, with no restart. Until then the agent cannot publish its work on GitHub.';
-    const title = 'The agent\'s GitHub account';
-    if (current === null) {
-      const chosen = await this.choose(title, [GITHUB_WHY], [
-        { label: 'Sign it in now', key: 'y', detail: [GITHUB_HOW] },
-        { label: 'Later', key: 'n', detail: [later] },
-      ], 0, 'asking GitHub for a code');
-      return chosen === null ? null : chosen === 0 ? 'signin' : 'leave';
-    }
-    const intro = current === 'refused' ? 'A token is stored for the agent, but GitHub no longer accepts it.' : `The agent is signed in as ${accountFacts(current)}.`;
-    const chosen = await this.choose(title, [intro], [
-      { label: current === 'refused' ? 'Leave it for now' : 'Keep it', key: 'n' },
-      { label: current === 'refused' ? 'Sign in again' : 'Sign in to another account', key: 'y', detail: [GITHUB_HOW] },
-    ], current === 'refused' ? 1 : 0, 'asking GitHub for a code');
-    return chosen === null ? null : chosen === 1 ? 'signin' : 'leave';
-  }
-
-  githubCode(code: string, url: string, giveUp: () => void): void {
-    const since = this.now();
-    this.background = (key) => {
-      if (isCtrl(key, 'c') || isKey(key, 'escape')) giveUp();
-    };
-    this.show(() => {
-      const step = (n: number, text: string): Line[] => {
-        const lines = this.para(text, undefined, 5);
-        if (lines.length > 0) lines[0] = [{ text: `  ${n}  `, style: ACCENT }, ...lines[0]!.slice(1)];
-        return lines;
-      };
-      const rows: Row[] = [
-        ...this.top('The agent\'s GitHub account'),
-        ...step(1, 'In a browser where you are logged in as the agent\'s account, not your own, open:'), [],
-        [{ text: '     ' }, { text: url, style: { fg: 'accent' } }], [],
-        ...step(2, 'Type this code there, and approve:'), [],
-        ...this.boxed(code.split('').join(' ')),
-        [],
-      ];
-      rows.push([...this.spinner(), { text: 'waiting for GitHub to say the code was typed' }, { text: ` ${this.g.sep} ${elapsed(this.now() - since)}`, style: DIM }], []);
-      rows.push(...this.para('The code is good for a quarter of an hour and for one sign-in. It is asked for by GitHub\'s own command line program, gh, so that is the app GitHub names on the page.', DIM));
-      // The code is what must stay in view on a small screen.
-      return { rows, focus: rows.length - 5, hint: ['Esc gives up'] };
-    });
-  }
-
-  async githubIs(account: GithubAccount): Promise<boolean | null> {
-    const chosen = await this.choose('Whose account this is', [`The code was typed by ${accountFacts(account)}.`, GITHUB_OWN], [
-      { label: `Yes, ${clean(account.login)} is the agent's own account`, key: 'y', detail: ['Its token is stored in .teneral/auth/github-token, readable only by you and by the agent\'s own shell.'] },
-      { label: 'No, that is not the agent\'s', key: 'n', detail: ['Nothing is stored. You can sign in again, as the agent\'s account.'] },
-    ]);
-    return chosen === null ? null : chosen === 0;
-  }
-
-  async githubFailed(why: string): Promise<'retry' | 'leave' | null> {
-    const chosen = await this.choose('The sign-in at GitHub did not work', [why], [{ label: 'Try it again', key: 'r' }, { label: 'Leave it for later', key: 'l' }], 0, 'asking GitHub for a code');
-    return chosen === null ? null : chosen === 0 ? 'retry' : 'leave';
-  }
-
-  /** How the agent stands with GitHub, as one marked paragraph of the last page. */
-  private githubRows(github: GithubOutcome): Line[] {
-    if (github.account === null) return this.marked(githubLine(github), this.g.reasoning, DIM);
-    if (github.account === 'refused') return this.marked(githubLine(github), this.g.warn, WARN);
-    return this.marked(githubLine(github));
-  }
-
-  async finished(github: GithubOutcome): Promise<void> {
-    this.stage = 'ready';
-    this.facts = [];
-    await this.ask(() => {
-      const rows: Row[] = [...this.top('Ready'), ...this.githubRows(github)];
-      return { rows, focus: rows.length - 1, hint: ['Enter goes on'] };
-    }, () => true);
-    this.after.push(githubLine(github));
-    this.close();
-  }
-
-  async wrote(names: string[], entry: ProviderEntry, github?: GithubOutcome): Promise<void> {
+  async wrote(names: string[], entry: ProviderEntry): Promise<void> {
     this.stage = 'ready';
     const where = (file: string, what: string): Line[] => [[{ text: `    ${file}`, style: BOLD }], ...this.para(what, DIM, 6)];
     const next = this.o.thenStart
@@ -410,12 +329,13 @@ export class SetupScreens extends Pages implements Dialogue {
     // Laid out anew for every frame: the window may change size while the page is up.
     const page = (): Row[] => [
       ...this.top('Ready'), ...this.testRows().slice(-2),
-      ...(github ? this.githubRows(github) : []), [],
+      [],
       [{ text: '  Written', style: DIM }],
       ...where('.env', `readable only by you: ${names.join(', ')}`),
       ...(entry.auth === 'chatgpt-signin' ? where(`.teneral/auth/${entry.id}.json`, 'the sign-in, readable only by you and by the agent\'s own shell') : []),
-      ...(github?.changed ? where('.teneral/auth/github-token', 'the agent\'s account on GitHub, readable only by you and by the agent\'s own shell') : []),
       ...(entry.auth === 'chatgpt-signin' ? [[], ...this.para(`Using ChatGPT plan. Manage usage: ${CHATGPT_USAGE_URL}`, DIM)] : []),
+      [], [{ text: '  Later', style: DIM }],
+      ...this.para(GITHUB_NEXT, undefined, 4),
       [], [{ text: '  Next', style: DIM }],
       ...next.flatMap((line) => this.para(line, undefined, 4)),
     ];
@@ -423,7 +343,7 @@ export class SetupScreens extends Pages implements Dialogue {
       const rows = page();
       return { rows, focus: rows.length - 1, hint: ['Enter goes on'] };
     }, () => true);
-    this.after.push(`Wrote .env, readable only by you: ${names.join(', ')}.`, ...(github ? [githubLine(github)] : []), ...(this.o.thenStart ? [] : [NEXT_STEP]));
+    this.after.push(`Wrote .env, readable only by you: ${names.join(', ')}.`, GITHUB_NEXT, ...(this.o.thenStart ? [] : [NEXT_STEP]));
     this.close();
   }
 
@@ -435,7 +355,7 @@ export class SetupScreens extends Pages implements Dialogue {
 
 /** The setup at the process's own terminal. Returns the exit status. */
 export async function runSetupScreens(options: Omit<SetupOptions, 'io' | 'ui'>, o: SetupScreenOptions = {}): Promise<number> {
-  const stages: Stage[] = options.only === 'github' ? ['github', 'ready'] : options.github ? ['model', 'github', 'ready'] : ['model', 'ready'];
+  const stages: Stage[] = ['model', 'ready'];
   const ui = new SetupScreens(terminal(), {
     stages,
     ...o,

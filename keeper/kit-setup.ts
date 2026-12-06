@@ -41,7 +41,7 @@ export type Step =
   | { kind: 'note'; text: string }
   | ({ kind: 'ask' | 'secret' } & Question)
   | ({ kind: 'choice'; options: { value: string; label: string }[] } & Question)
-  | ({ kind: 'confirm' } & Question)
+  | ({ kind: 'confirm'; must?: boolean; refused?: string } & Question)
   | { kind: 'run'; argv: string[]; label: string; how?: string; types: boolean; env: Record<string, string>; proof?: string }
   | { kind: 'check'; name: string; says: string };
 
@@ -104,7 +104,8 @@ export function setupOf(manifest: Record<string, unknown>): KitSetup | null | { 
       }) : [];
       if (options.length < 2) return { problem: `${where} offers fewer than two options` };
       steps.push({ kind, ...question, options });
-    } else steps.push({ kind, ...question });
+    } else if (kind === 'confirm') steps.push({ kind, ...question, ...(o.must === true ? { must: true } : {}), ...(text(o.refused) === undefined ? {} : { refused: text(o.refused)! }) });
+    else steps.push({ kind, ...question });
   }
   return { title: text(s.title) ?? String(manifest.name ?? ''), about: text(s.about) ?? '', ...(module === undefined ? {} : { module }), steps };
 }
@@ -131,7 +132,13 @@ export function setupStatus(setup: KitSetup | null, stored: Record<string, strin
 
 /** What a check of the kit's answers. */
 export type Checked = { ok: true; values?: Record<string, string>; said?: string[]; left?: string[] } | { ok: false; why: string; stop?: boolean };
-export type Check = (values: Record<string, string>, o: { fetch: typeof fetch }) => Promise<Checked> | Checked;
+/**
+ * What a check is given besides the answers: `show` puts something before the owner while the check goes on (a code to
+ * type elsewhere, with the lines that say where), and `signal` ends when the owner leaves, so that what the check
+ * started does not outlive the setup.
+ */
+export interface CheckContext { fetch: typeof fetch; show: (lines: string[], code?: string) => void; signal: AbortSignal }
+export type Check = (values: Record<string, string>, o: CheckContext) => Promise<Checked> | Checked;
 
 /** How the steps are shown and answered: as lines of text (`plainUi`), or on the screens of keeper/tui/kit-setup.ts. A question answers null when the owner is gone or stops. */
 export interface SetupUi {
@@ -145,6 +152,8 @@ export interface SetupUi {
   problem: (why: string) => void | Promise<void>;
   /** A check is running; what it returns ends it. */
   busy: <T>(says: string, work: Promise<T>) => Promise<T>;
+  /** What a running check puts before the owner: lines to read and, apart from them, a few characters to type elsewhere. */
+  showing: (lines: string[], code?: string) => void;
   /** A check said no: whether to answer again. */
   again: (why: string) => Promise<boolean | null>;
   /** A program of the kit's is about to take the terminal: whether to run it. `done`: its step is proven already. */
@@ -161,6 +170,8 @@ export interface KitSetupOptions {
   ui: SetupUi;
   fetch?: typeof fetch;
   env?: Record<string, string | undefined>;
+  /** Ends when the owner leaves: a check is handed it. */
+  signal?: AbortSignal;
   /** Loads the kit's module of checks. */
   load?: (file: string) => Promise<unknown>;
 }
@@ -192,6 +203,9 @@ export async function setupKit(o: KitSetupOptions): Promise<number> {
   const values: Record<string, string> = {};
   const said: string[] = [];
   const left: string[] = [];
+  /** A question's words with what was answered or found so far in them: `{login}`. Never a secret the owner typed. */
+  const typedSecrets = new Set(setup.steps.flatMap((step) => (step.kind === 'secret' ? [step.name] : [])));
+  const worded = (label: string): string => label.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (whole, name: string) => (typedSecrets.has(name) ? whole : values[name] ?? stored[name] ?? whole));
   /** The first step asked again when a check says no: the one after the check before it. */
   let since = 0;
   for (let i = 0; i < setup.steps.length; i++) {
@@ -220,8 +234,10 @@ export async function setupKit(o: KitSetupOptions): Promise<number> {
     }
     if (step.kind === 'confirm') {
       const before = values[step.name] ?? stored[step.name] ?? step.default;
-      const answer = await ui.confirm(step, before === undefined ? undefined : before === 'yes');
+      const answer = await ui.confirm({ ...step, label: worded(step.label) }, before === undefined ? undefined : before === 'yes');
       if (answer === null) return end(false, ['Left as it was: nothing was changed.'], [], 0);
+      // A question that only yes goes on from: with no, nothing is kept.
+      if (!answer && step.must === true) return end(false, [worded(step.refused ?? 'Without that it is not set up.'), 'Nothing was changed.']);
       values[step.name] = answer ? 'yes' : 'no';
       continue;
     }
@@ -245,7 +261,7 @@ export async function setupKit(o: KitSetupOptions): Promise<number> {
     const check = checks[step.name];
     if (typeof check !== 'function') return end(false, [`The kit ${kit} names a check, ${step.name}, that its own part of the setup does not hold.`]);
     let result: Checked;
-    try { result = await ui.busy(step.says, Promise.resolve(check({ ...stored, ...values }, { fetch: o.fetch ?? fetch }))); }
+    try { result = await ui.busy(step.says, Promise.resolve(check({ ...stored, ...values }, { fetch: o.fetch ?? fetch, show: (lines, code) => ui.showing(lines, code), signal: o.signal ?? new AbortController().signal }))); }
     catch (err) { result = { ok: false, why: (err instanceof Error ? err.message : String(err)).slice(0, 300) }; }
     if (result.ok) {
       Object.assign(values, result.values ?? {});
@@ -299,6 +315,7 @@ export function plainUi(io: { say: (text: string) => void; ask: (question: strin
     },
     problem: (why) => { io.say(why); },
     busy: async (says, work) => { io.say(`${says}...`); return work; },
+    showing: (lines, code) => { for (const line of lines) io.say(line); if (code !== undefined) io.say(`\n    ${code}\n`); },
     again: async (why) => {
       io.say(`It did not work: ${why}`);
       const answer = await io.ask('Try again? Enter for yes, n to leave: ');

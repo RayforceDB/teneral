@@ -5,6 +5,7 @@ import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal'
 import type { ChatMessage, Mode, Speaker } from '../../body/chat';
 import { IMAGE_MAX_BYTES } from '../../body/images';
 import { kitCore, type KitCore } from '../../body/kit-core';
+import { writeKitSettings } from '../../body/kit-settings';
 import { KIT_API } from '../../body/kits';
 import type { Stimulus } from '../../body/sensors';
 import type { ToolContext } from '../../body/tools';
@@ -19,6 +20,8 @@ import type { ToolContext } from '../../body/tools';
 export interface BenchOptions {
   /** Where the owner's sign-ins are, with what was answered when the kit was set up. */
   auth?: string;
+  /** What the owner answered when the kit was set up: kept where the kit reads it, among sign-ins made for this bench when `auth` names none. */
+  settings?: Record<string, string>;
   /** Where the species is published, for a kit that follows it. */
   species?: { url: string; branch: string };
   /** A directory to go on in, as a body that starts again does: the journal there is read, not begun. */
@@ -47,6 +50,8 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
   mkdirSync(workspace, { recursive: true });
   const journal = join(dir, 'journal.jsonl');
   if (o.dir === undefined) appendEvent(journal, 'g', { type: 'stimulus', source: 'birth', text: 'Hello.' });
+  const auth = o.auth ?? (o.settings === undefined ? undefined : join(dir, 'auth'));
+  if (auth !== undefined && o.settings !== undefined) writeKitSettings(auth, kit, o.settings);
   const got: Stimulus[] = [];
   const logs: string[] = [];
   const paired = new Set<string>();
@@ -67,7 +72,7 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
     keepImage: o.keepImage ?? (async () => { throw new Error('this bench keeps no pictures'); }),
     imageMaxBytes: IMAGE_MAX_BYTES,
     species: () => o.species ?? null,
-    auth: o.auth,
+    auth,
     gen: 'g', worker: (driver, tiers) => { workers.push({ driver, tiers }); return () => { workers.splice(0); }; },
     say: (line) => { logs.push(line); },
   });
