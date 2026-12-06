@@ -3,7 +3,7 @@ import { requestBudget } from './budget';
 import { WORKING_KIND, countedOf } from './working';
 import { MEASURES, measure, workedOf, workingOf, type Source } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
-import { appendEvent, type EventBody, type JournalEvent, type Usage } from './journal';
+import { type EventBody, type JournalEvent, type Usage, appendEvents } from './journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
 import { DECISION_KIND, formationAnswer, formationQuestion, type Evidence } from './formation';
 import { MEMORY_MARK } from './logbook';
@@ -35,8 +35,14 @@ import type { SleepDeps, Slept } from './sleep';
 
 /** Journals what a request of the agent's own formed: at once, or through the body when the request goes on beside a turn (`append` in brain/sleep.ts). */
 export function put(d: Pick<SleepDeps, 'journal' | 'gen' | 'append'>, body: EventBody): void {
-  if (d.append) d.append(body);
-  else appendEvent(d.journal, d.gen, body);
+  putAll(d, [body]);
+}
+
+/** The same for notes that belong together: all of them are journaled, or none (`appendEvents` in brain/journal.ts). */
+export function putAll(d: Pick<SleepDeps, 'journal' | 'gen' | 'append'>, bodies: EventBody[]): void {
+  if (bodies.length === 0) return;
+  if (d.append) d.append(bodies);
+  else appendEvents(d.journal, d.gen, bodies);
 }
 
 /** Reuse a journaled question, or one just buffered in this settle pass. */

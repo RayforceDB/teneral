@@ -22,7 +22,7 @@ import { unfinished } from './quiet';
 export { unfinished };
 import { clip } from '../body/text';
 import { asText } from './stemnote';
-import { put, reflect } from './agenda';
+import { put, putAll, reflect } from './agenda';
 import { OUTDATED_KIND, WHY_CHARS, outdatedStretches, type OutdatedData, laterNoteOf } from './links';
 import type { Past } from './past';
 
@@ -94,9 +94,10 @@ export interface SleepDeps {
    * Where what is formed is written, when not straight into the journal. A request that goes on
    * beside a turn hands its notes over here, and the body journals them when the turn is over:
    * a note that changed what the turn is shown, in the middle of it, would cost the turn its
-   * provider's cache and tell it nothing it needs.
+   * provider's cache and tell it nothing it needs. What is handed over in one call belongs together:
+   * it is journaled whole or not at all.
    */
-  append?: (body: EventBody) => void;
+  append?: (bodies: EventBody[]) => void;
   /** The agent's past, to find the earlier memories nearest to a new one (see `nearest`). Without it none is shown, and none is said to be outdated. */
   past?: Pick<Past, 'find'>;
   /** The skills the agent keeps, by name and what each is for: shown to a forming memory so that it can name a way of doing something, or a fix to one. Without it none is asked for. */
@@ -633,7 +634,10 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       const judged = await judge(d.provider, 'things an agent holds: facts about its world, and the names of projects and repositories it works with', items, d.signal);
       if (d.signal?.aborted) return 'woken';
       const [ofFacts, ofAbout] = [judged.verdicts.slice(0, facts.length), judged.verdicts.slice(facts.length)];
-      put(d, {
+      // Everything the stretch left is journaled as one: a body killed in between would otherwise hold the memory
+      // without its facts, and the stretch, remembered, is never asked again.
+      const formed: EventBody[] = [];
+      formed.push({
         type: 'note', kind: EPISODE_KIND,
         data: { ...span(episode), ...kept, voices: voicesOf(lived), ...(usage ? { usage } : {}) } satisfies MemoryData & { usage?: Usage },
       });
@@ -647,7 +651,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         // Said again in other words: it is not set down twice. The one held was seen to hold, by this stretch.
         if (verdict.is === 'same' && other !== undefined) { again.add(other.mark); continue; }
         const replaces = [...fact.replaces.map((mark) => byMark(held, mark)).filter((item) => item !== null && held.facts.some((f) => f.id === item.id)).map((item) => item!.id), ...(verdict.is === 'replaces' && other !== undefined ? [other.id] : [])];
-        put(d, {
+        formed.push({
           type: 'note', kind: FACT_KIND,
           data: { text: fact.text, source: fact.source, episode: fact.at, ...(replaces.length > 0 ? { replaces } : {}), ...(fact.about === undefined ? {} : { about: fact.about }), ...(fact.who === undefined ? {} : { who: fact.who }), ...held2(fact) } satisfies FactData,
         });
@@ -655,7 +659,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       // A fact this stretch showed to hold still is known to hold as of now: only one held then, named by the mark it was shown with.
       for (const mark of new Set([...confirmed, ...again])) {
         const fact = byMark(held, mark);
-        if (fact !== null && held.facts.some((f) => f.id === fact.id)) put(d, { type: 'note', kind: CONFIRMED_KIND, data: { fact: fact.id, episode: episode.first } });
+        if (fact !== null && held.facts.some((f) => f.id === fact.id)) formed.push({ type: 'note', kind: CONFIRMED_KIND, data: { fact: fact.id, episode: episode.first } });
       }
       // What the stretch says was taken on is not set down from here. By the time a stretch is
       // remembered its promises are kept, or already held: they are set down when they are made
@@ -664,22 +668,22 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       // Only an intention that was open then, named by the mark it was shown with, is closed.
       for (const settled of done) {
         const open = held.intentions.find((i) => i.mark === settled.mark);
-        if (open !== undefined) put(d, { type: 'note', kind: DONE_KIND, data: { intention: open.id, how: settled.how, episode: episode.first } });
+        if (open !== undefined) formed.push({ type: 'note', kind: DONE_KIND, data: { intention: open.id, how: settled.how, episode: episode.first } });
       }
       // Only a memory that was shown, named by the mark it was shown with, can be said to be outdated.
       for (const said of outdated) {
         const old = near.find((one) => one.mark === said.mark);
-        if (old !== undefined) put(d, { type: 'note', kind: OUTDATED_KIND, data: { memory: old.from, by: episode.first, why: said.why.slice(0, WHY_CHARS), ...(said.now === undefined ? {} : { now: said.now.slice(0, WHY_CHARS) }) } satisfies OutdatedData });
+        if (old !== undefined) formed.push({ type: 'note', kind: OUTDATED_KIND, data: { memory: old.from, by: episode.first, why: said.why.slice(0, WHY_CHARS), ...(said.now === undefined ? {} : { now: said.now.slice(0, WHY_CHARS) }) } satisfies OutdatedData });
       }
       // Whom and what the stretch was about: a node each in the graph of the agent's life, tied to this stretch (brain/entities-table.ts).
       for (const [i, named] of about.entries()) {
         // A project or repository called by a slightly different name is the node it already is: it is set down by the name it has.
         const verdict = ofAbout[i]!;
         const one = verdict.is === 'same' ? { ...named, name: things.find((thing) => thing.mark === verdict.mark)?.name ?? named.name } : named;
-        put(d, { type: 'note', kind: ENTITY_KIND, data: { kind: one.kind, name: one.name, ...(one.who === undefined ? {} : { who: one.who }), episode: episode.first } });
+        formed.push({ type: 'note', kind: ENTITY_KIND, data: { kind: one.kind, name: one.name, ...(one.who === undefined ? {} : { who: one.who }), episode: episode.first } });
       }
       if (judged.asked > 0) {
-        put(d, { type: 'note', kind: IDENTITY_KIND, data: { episode: episode.first, asked: judged.asked, same: judged.verdicts.filter((v) => v.is === 'same').length, replaced: judged.verdicts.filter((v) => v.is === 'replaces').length, ...(judged.usage ? { usage: judged.usage } : {}) } });
+        formed.push({ type: 'note', kind: IDENTITY_KIND, data: { episode: episode.first, asked: judged.asked, same: judged.verdicts.filter((v) => v.is === 'same').length, replaced: judged.verdicts.filter((v) => v.is === 'replaces').length, ...(judged.usage ? { usage: judged.usage } : {}) } });
       }
       // A way of doing something that the stretch worked out is not written here: a skill has cases it must hold to, and
       // that takes tools. It is set before the agent as a thing of its own to do, once, with where to look.
@@ -690,8 +694,8 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         const head = op === 'new' ? `Write the skill ${one.id}` : `Mend the skill ${one.id}`;
         if (before.has(`${op} ${one.id}`)) continue;
         before.add(`${op} ${one.id}`);
-        put(d, { type: 'note', kind: PROCEDURE_KIND, data: { op, id: one.id, what: one.what, episode: episode.first } });
-        put(d, {
+        formed.push({ type: 'note', kind: PROCEDURE_KIND, data: { op, id: one.id, what: one.what, episode: episode.first } });
+        formed.push({
           type: 'note', kind: INTENTION_KIND,
           data: {
             text: `${head}: ${one.what} The stretch that showed it begins at event ${episode.first}: \`open\` it. `
@@ -707,13 +711,14 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         const topics = new Set(heldLessons.map((l) => l.topic.toLowerCase()));
         for (const one of taught) {
           if (topics.has(one.topic.toLowerCase())) continue;
-          put(d, { type: 'note', kind: LESSON_KIND, data: { text: one.text, topic: one.topic, evidence: [answering(lived, one.begins)?.id ?? episode.first], conversation: episode.first, version: 1, by: 'sleep' } });
+          formed.push({ type: 'note', kind: LESSON_KIND, data: { text: one.text, topic: one.topic, evidence: [answering(lived, one.begins)?.id ?? episode.first], conversation: episode.first, version: 1, by: 'sleep' } });
         }
       }
       for (const asked of questions) {
         const answer = answering(lived, asked.begins);
-        if (answer !== null) put(d, { type: 'note', kind: EXAM_KIND, data: { question: asked.question, events: [answer.id], episode: episode.first } });
+        if (answer !== null) formed.push({ type: 'note', kind: EXAM_KIND, data: { question: asked.question, events: [answer.id], episode: episode.first } });
       }
+      putAll(d, formed);
       return 'remembered';
     }
     problem = memory.problem;

@@ -112,30 +112,39 @@ export function isMutationRejection(e: JournalEvent): e is MutationRejection {
 
 /** Throws, with nothing written, for a note that `noteProblem` refuses. */
 export function appendEvent(path: string, gen: string, body: EventBody): JournalEvent {
-  if (body.type === 'note') {
+  return appendEvents(path, gen, [body])[0]!;
+}
+
+/**
+ * Several events that belong together, written as one: a process killed while it writes leaves all
+ * of them or none, where one append each would leave the first without the rest. Throws, with
+ * nothing written, when any is a note that `noteProblem` refuses.
+ */
+export function appendEvents(path: string, gen: string, bodies: readonly EventBody[]): JournalEvent[] {
+  for (const body of bodies) {
+    if (body.type !== 'note') continue;
     const problem = noteProblem(body.kind, body.data);
     if (problem !== null) throw new Error(problem);
   }
+  if (bodies.length === 0) return [];
   // The envelope comes last so nothing in the body can overwrite it.
-  const event = {
-    ...body, v: SCHEMA_VERSION, id: randomUUID(), ts: new Date().toISOString(), gen,
-  } as JournalEvent;
+  const events = bodies.map((body) => ({ ...body, v: SCHEMA_VERSION, id: randomUUID(), ts: new Date().toISOString(), gen }) as JournalEvent);
   mkdirSync(dirname(path), { recursive: true });
   const fd = openSync(path, 'a+');
   try {
     // A crash can leave half a line behind; start on a fresh one so only that line is lost.
     const prefix = endsWithNewline(fd) ? '' : '\n';
-    const line = Buffer.from(`${prefix}${JSON.stringify(event)}\n`, 'utf8');
+    const lines = Buffer.from(`${prefix}${events.map((event) => `${JSON.stringify(event)}\n`).join('')}`, 'utf8');
     // writeSync may write fewer bytes than asked without throwing.
     let offset = 0;
-    while (offset < line.length) {
-      offset += writeSync(fd, line, offset, line.length - offset);
+    while (offset < lines.length) {
+      offset += writeSync(fd, lines, offset, lines.length - offset);
     }
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
-  return event;
+  return events;
 }
 
 function isEventShaped(value: unknown): value is JournalEvent {

@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  appendEvent, journalSize, noteProblem, readEvents, readEventsFrom,
+  appendEvent, appendEvents, journalSize, noteProblem, readEvents, readEventsFrom,
   SCHEMA_VERSION,
 } from '../../brain/journal';
 
@@ -229,3 +229,13 @@ test('a turn the owner interrupted is an event of its own; a journal without one
 
 // --- the former names of a mutation's two events ---
 
+test('events that belong together are written as one: all of them in order, or none when one is refused', () => {
+  const path = tmpJournal();
+  appendEvent(path, 'g', { type: 'stimulus', source: 'terminal', text: 'first' });
+  const made = appendEvents(path, 'g', [{ type: 'note', kind: 'a', data: 1 }, { type: 'note', kind: 'b', data: 2 }]);
+  expect(readEvents(path).map((e) => e.id)).toEqual([expect.any(String), made[0]!.id, made[1]!.id]);
+  expect(appendEvents(path, 'g', [])).toEqual([]);
+  // One note of the lot is refused: nothing of the lot is written.
+  expect(() => appendEvents(path, 'g', [{ type: 'note', kind: 'c', data: 3 }, { type: 'note', kind: 'not a kind', data: 4 }])).toThrow('kind');
+  expect(readEvents(path)).toHaveLength(3);
+});

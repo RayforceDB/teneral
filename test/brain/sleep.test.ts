@@ -312,6 +312,20 @@ test('a forming memory may say that a fact it was shown still holds: that is jou
   expect(JSON.stringify(notes.find((e) => e.type === 'note' && e.kind === EPISODE_KIND && (e.data as { from?: unknown }).from === fact.id))).not.toContain('confirmed');
 });
 
+test('what a remembered stretch left is handed over as one, so that it is journaled whole or not at all', async () => {
+  const told = said('the staging host is alpha, remember it', LONG);
+  const noted = replied('Noted.');
+  const now = said('thanks', LONG);
+  const s = setup([told, noted, now], [answer(`${MEMORY}\n\nFacts:\n- [owner] The staging host is alpha\n- [seen] The deploy takes four minutes on alpha`)]);
+  const handed: EventBody[][] = [];
+  expect(await sleep({ ...s.deps, append: (bodies) => { handed.push(bodies); } })).toBe('remembered');
+  const whole = handed.filter((bodies) => bodies.some((b) => b.type === 'note' && b.kind === EPISODE_KIND));
+  expect(whole).toHaveLength(1);
+  // The memory and its facts are in the same hand-over, and no fact is in another.
+  expect(whole[0]!.filter((b) => b.type === 'note' && b.kind === 'memory.fact.v1')).toHaveLength(2);
+  expect(handed.filter((bodies) => bodies !== whole[0]).flat().some((b) => b.type === 'note' && b.kind === 'memory.fact.v1')).toBe(false);
+});
+
 test('whether a fact is one already held is decided apart, without the stretch: said again it is not set down twice, changed it replaces, and a different one is kept', async () => {
   const told = said('the staging host is alpha and reports go to finance on Fridays', LONG);
   const noted = replied('Noted both.');

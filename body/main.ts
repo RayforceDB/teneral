@@ -14,7 +14,7 @@ import { dueSchedule, scheduleDueAt } from './schedule';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { appendEvent, readEvents, readEventsFrom, type JournalEvent } from '../brain/journal';
+import { appendEvent, appendEvents, readEvents, readEventsFrom, type JournalEvent } from '../brain/journal';
 import { PAIRED_SOURCE } from '../brain/owners';
 import { frameFrom, turnOwed } from '../brain/frame';
 import { swapped } from '../brain/logbook';
@@ -636,9 +636,9 @@ let background: { done: Promise<boolean>; stop: AbortController } | null = null;
 const beside = process.env.TENERAL_BACKGROUND !== 'serial';
 const stopBackground = (): void => { background?.stop.abort(); };
 /** What a request beside a turn formed, waiting for the turn to end. */
-const formed: Parameters<typeof appendEvent>[2][] = [];
+const formed: Parameters<typeof appendEvent>[2][][] = [];
 function journalFormed(): void {
-  for (const body of formed.splice(0)) appendEvent(journal, gen, body);
+  for (const bodies of formed.splice(0)) appendEvents(journal, gen, bodies);
 }
 
 /**
@@ -660,7 +660,7 @@ async function rest(): Promise<boolean> {
       provider: (messages, specs, options) => provider(messages, specs, { ...options, mayPulse: () => !working }),
       system: () => composeSystem(prompt, soulDir, journal),
       signal: stop.signal,
-      append: (body) => { if (working) formed.push(body); else appendEvent(journal, gen, body); },
+      append: (bodies) => { if (working) formed.push(bodies); else appendEvents(journal, gen, bodies); },
       past,
       asked: past,
       species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind, own: s.own.length }); },
