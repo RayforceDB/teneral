@@ -19,7 +19,6 @@ const brief = (value: unknown): string => clip(asText(value), NOTE_CAP);
 
 /** What the stem did, in words the agent reads; null for events that are not news. */
 export function stemNote(e: JournalEvent): string | null {
-  // Under either of its names: the journal keeps the rejections of the time when a mutation was called a molt.
   if (isMutationRejection(e)) {
     return `[stem] Your mutation to ${e.commit} was rejected at gate "${e.gate}". You are still running generation ${e.gen}.\n${brief(e.output)}`;
   }

@@ -124,7 +124,7 @@ function toolIcon(name: string): IconName {
   if (/^(recall|timeline|about|code)/.test(name)) return 'search';
   if (/^(look)/.test(name)) return 'eye';
   if (/^(work|intend|done|allowed)$/.test(name)) return 'agenda';
-  if (/^(mutate|molt)$/.test(name)) return 'change';
+  if (name === 'mutate') return 'change';
   if (/^(send|chat|zulip|mail|rayboard)/.test(name)) return 'talk';
   if (/^(know|outdated|forget|lesson|skill)/.test(name)) return 'memory';
   if (/^(subagent|worker|peek)/.test(name)) return 'worker';

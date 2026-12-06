@@ -442,37 +442,6 @@ test('what the last request used of the context is kept from the newest reply th
   }
 });
 
-test('a mutation is read under both of its names: mutation.* and the former molt.* events, the tools mutate and molt', () => {
-  const former = (type: string, fields: object): JournalEvent => ev({ type, ...fields } as unknown as EventBody);
-  for (const [tool, requested, rejected] of [['mutate', 'mutation.requested', 'mutation.rejected'], ['molt', 'molt.requested', 'molt.rejected'], ['molt', 'molt.requested', 'mutation.rejected']] as const) {
-    const born = [started(), ready(), birth(), reply('I am here.'), said('change yourself'), calling(), intent('c', tool, {})];
-    const asked = [...born, former(requested, { commit: B, motive: 'm' }), result('c', true, 'requested')];
-    expect(word(...asked)).toBe('mutating');
-    const refused = former(rejected, { commit: B, gate: 'tests', output: '1 fail' });
-    expect(word(...asked, refused)).toBe('thinking');
-    expect(of(built([...asked, refused]).t, 'notice')[0]).toMatchObject({ tone: 'warn', title: 'mutation to bbbbbbb rejected at gate "tests"', body: '1 fail' });
-    // The tool line says what was really called.
-    expect(of(built(born).t, 'tool')[0]!.name).toBe(tool);
-    // Promoted: no longer mutating, whichever name asked.
-    expect(after(...asked, ev({ type: 'generation.promoted', commit: B, previous: A })).mutation).toBeNull();
-  }
-  expect([isMutationTool('molt'), isMutationTool('mutate'), isMutationTool('bash')]).toEqual([true, true, false]);
-  expect(of(built([ev({ type: 'generation.promoted', commit: B, previous: A })]).t, 'notice')[0]!.title).toBe('mutation accepted');
-});
-
-test('a journal that holds both names, as a lineage\'s does once its body has changed, reads as one story', () => {
-  const former = (type: string, fields: object): JournalEvent => ev({ type, ...fields } as unknown as EventBody);
-  const story = [
-    started(), ready(), birth(), reply('I am here.'),
-    former('molt.requested', { commit: B, motive: 'first' }), former('molt.rejected', { commit: B, gate: 'tests', output: 'old' }), reply('I see.'),
-    ev({ type: 'mutation.requested', commit: C, motive: 'second' }), ev({ type: 'mutation.rejected', commit: C, gate: 'types', output: 'new' }),
-  ];
-  expect(of(built(story).t, 'notice').map((n) => n.title)).toEqual(['mutation to bbbbbbb rejected at gate "tests"', 'mutation to ccccccc rejected at gate "types"']);
-  expect(after(...story).mutation).toBeNull();
-  expect(after(...story.slice(0, 5)).mutation).toBe(B);
-  expect(after(...story.slice(0, 8)).mutation).toBe(C);
-});
-
 test('the owner\'s line names its images apart from its words; the same lines from anyone else are text', () => {
   const one = `memory/images/${'1'.repeat(64)}.png`;
   const two = `memory/images/${'2'.repeat(64)}.jpg`;

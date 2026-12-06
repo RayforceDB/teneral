@@ -1,5 +1,5 @@
 import { OWNER_REASON } from '../back';
-import { eventName, type JournalEvent } from '../../brain/journal';
+import { type JournalEvent } from '../../brain/journal';
 import { AT_REST, gist, track, type Turn } from '../talk';
 import { splitMarkers } from './images';
 import { clean } from './text';
@@ -12,12 +12,8 @@ import { SUBAGENT_KIND } from '../../body/subagents';
 // client, nothing here trusts the shape of what the body journaled, and every text an entry
 // holds has been through `clean`.
 //
-// A change the agent proposes to its own body is a mutation. Journals and bodies from before it
-// had that name say `molt.requested`, `molt.rejected` and the tool `molt`; every event is read
-// here by the name `eventName` gives it (brain/journal.ts), so both are the same thing.
-
-/** Whether a tool's name is the one that asks for a mutation, under either of its names. */
-export const isMutationTool = (name: string): boolean => name === 'molt' || name === 'mutate';
+/** Whether a tool's name is the one that asks for a mutation. */
+export const isMutationTool = (name: string): boolean => name === 'mutate';
 
 /** A journal field as text, whatever was written there. */
 function asText(value: unknown): string {
@@ -140,7 +136,7 @@ export function stand(s: Standing, e: JournalEvent): Standing {
     const c = asText(commit);
     if (c !== '' && !next.known.includes(c)) next = { ...next, known: [...next.known, c] };
   };
-  switch (eventName(e.type)) {
+  switch (e.type) {
     case 'stimulus': {
       const source = asText(f.source);
       return { ...next, asked: false, background: source === 'clock' && routineClock(asText(f.text)) };
@@ -350,7 +346,7 @@ export class Transcript {
 
   private take(e: JournalEvent, before: Standing, live: boolean): void {
     const f = e as unknown as Record<string, unknown>;
-    switch (eventName(e.type)) {
+    switch (e.type) {
       case 'stimulus': {
         const source = flat(clean(asText(f.source)));
         const text = clean(asText(f.text));

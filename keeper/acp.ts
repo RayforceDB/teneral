@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
-import { eventName, journalSize, readEventsFrom, type JournalEvent } from '../brain/journal';
+import { journalSize, readEventsFrom, type JournalEvent } from '../brain/journal';
 import { quietReply } from '../brain/quiet';
 import { ownerCommand } from '../species/offer';
 import { installRoot, paths } from '../stem/supervisor';
@@ -115,7 +115,7 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
 
   /** What one journal event is to the sessions that have asked and are waiting. */
   function pass(e: JournalEvent): void {
-    const kind = eventName(e.type);
+    const kind = e.type;
     const r = e as Record<string, unknown>;
     // A prompt's own line, seen: from here on what the agent does is its answer.
     if (kind === 'stimulus' && r.source === 'terminal') {

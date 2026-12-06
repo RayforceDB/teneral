@@ -96,25 +96,6 @@ test('a rollback note reads the reasons as the supervisor and the launcher write
   expect(told('crashed 3 times without a reply')).toBe('[stem] Generation bad crashed 3 times without a reply and was rolled back. You are running good again. Your workspace still holds the code that failed.');
 });
 
-test('a rejection journaled under its former name, molt.rejected, is the same [stem] message and owes a turn the same', () => {
-  const fields = { commit: 'bbb', gate: 'tests', output: '1 fail' };
-  const now = buildMessages([ev({ type: 'mutation.rejected', ...fields }, 'aaa')], 'S', 200_000);
-  const former = buildMessages([ev({ type: 'molt.rejected', ...fields }, 'aaa')], 'S', 200_000);
-  expect(former).toEqual(now);
-  expect(former[1]).toEqual({ role: 'user', content: '[stem] Your mutation to bbb was rejected at gate "tests". You are still running generation aaa.\n1 fail' });
-  expect(needsTurn([replied('done'), ev({ type: 'molt.rejected', ...fields })])).toBe(true);
-  expect(needsTurn([replied('done'), ev({ type: 'mutation.rejected', ...fields })])).toBe(true);
-  // The requests are the body's own and are news under neither name.
-  expect(needsTurn([replied('done'), ev({ type: 'molt.requested', commit: 'bbb', motive: 'm' }), ev({ type: 'mutation.requested', commit: 'bbb', motive: 'm' })])).toBe(false);
-  // Both in one journal, as a lineage's is once its body has changed.
-  const mixed = buildMessages([
-    said('go'), ev({ type: 'molt.rejected', commit: 'b1', gate: 'tests', output: '' }), replied('again'), ev({ type: 'mutation.rejected', commit: 'b2', gate: 'types', output: '' }),
-  ], 'S', 200_000);
-  expect(mixed.map((m) => m.role)).toEqual(['system', 'user', 'user', 'assistant', 'user']);
-  expect(mixed[2]!.content).toStartWith('[stem] Your mutation to b1 was rejected at gate "tests"');
-  expect(mixed[4]!.content).toStartWith('[stem] Your mutation to b2 was rejected at gate "types"');
-});
-
 test('over budget, the oldest messages go and no orphan tool result leads', () => {
   const events = [
     said('old '.repeat(50)), called('c1'),

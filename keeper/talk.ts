@@ -1,7 +1,7 @@
 import { closeSync, openSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { commandOf, helpRows } from './commands';
-import { eventName, journalSize, readEventsFrom, type JournalEvent } from '../brain/journal';
+import { journalSize, readEventsFrom, type JournalEvent } from '../brain/journal';
 import { interrupt, tell } from './owner';
 import { ownerCommand } from '../species/offer';
 import { modelCommand } from './model';
@@ -90,7 +90,7 @@ export function gist(source: string, text: string): string {
  */
 export function render(e: JournalEvent): string | null {
   const f = e as unknown as Record<string, unknown>;
-  switch (eventName(e.type)) {
+  switch (e.type) {
     case 'assistant': {
       const text = plain(asText(f.text)).trim();
       // An idle clock tick is settled, but has no conversational reply.
@@ -153,7 +153,7 @@ const BURST_MS = 100;
  */
 export function track(t: Turn, e: JournalEvent): Turn {
   const at = Date.parse(asText(e.ts));
-  switch (eventName(e.type)) {
+  switch (e.type) {
     case 'stimulus':
     case 'mutation.rejected':
     case 'generation.promoted':

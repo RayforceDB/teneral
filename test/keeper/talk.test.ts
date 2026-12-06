@@ -141,24 +141,6 @@ test('across a mutation the agent stays busy until the new generation has replie
   expect(after(...story, said('still there?', 4310), reply('yes, and on the new generation', 5000)).busy).toBe(false);
 });
 
-test('a rejection under its former name, molt.rejected, prints and counts exactly as mutation.rejected does', () => {
-  for (const fields of [{ commit: B, gate: 'tests', output: 'line one\n1 fail' }, { commit: B, gate: 'same', output: '' }, {}]) {
-    const now = ev({ type: 'mutation.rejected', ...fields } as EventBody);
-    const former = { ...now, type: 'molt.rejected' } as JournalEvent;
-    expect(render(former)).toBe(render(now));
-    expect(render(former)).toStartWith('[stem] mutation to ');
-    expect(track(AT_REST, former)).toEqual(track(AT_REST, now));
-    expect(track(AT_REST, former).busy).toBe(true);
-  }
-  expect(render(ev({ type: 'molt.requested', commit: B, motive: 'm' }))).toBeNull();
-  expect(track(AT_REST, ev({ type: 'molt.requested', commit: B, motive: 'm' }))).toEqual(track(AT_REST, ev({ type: 'mutation.requested', commit: B, motive: 'm' })));
-  // Both in one journal, as a lineage's is once its body has changed: one line each, in order.
-  const mixed = [said('go', 0), ev({ type: 'molt.rejected', commit: A, gate: 'tests', output: '' }, 10), reply('again', 20), ev({ type: 'mutation.rejected', commit: B, gate: 'types', output: '' }, 30)];
-  expect(recent(mixed).filter((line) => line.startsWith('[stem]'))).toEqual([
-    '[stem] mutation to aaaaaaaaaaaa rejected at gate "tests"', '[stem] mutation to bbbbbbbbbbbb rejected at gate "types"',
-  ]);
-});
-
 test('a stem note by itself starts a turn, and a generation starting with nothing owed stays at rest', () => {
   expect(after(ev({ type: 'mutation.rejected', commit: B, gate: 'tests', output: '' })).busy).toBe(true);
   expect(after(ev({ type: 'generation.started', commit: A }), ev({ type: 'generation.ready', commit: A }, 300)).busy).toBe(false);

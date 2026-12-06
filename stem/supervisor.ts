@@ -7,7 +7,7 @@ import {
   BODY_CMD, DEFAULT_CHECKS, bodyEnv, dropLeftoverGateTrees, git, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, sh, stemDiff, strayModules, type GateResult,
 } from '../immune/gates';
 import {
-  appendEvent, isMutationRejection, isMutationRequest, journalSize, readEvents, readEventsFrom, rejectionFor, type JournalEvent,
+  appendEvent, isMutationRejection, isMutationRequest, journalSize, readEvents, readEventsFrom, type JournalEvent,
 } from '../brain/journal';
 import { parsePins, provideOrgans } from '../immune/organs';
 import { linkPackages, providePackages } from '../immune/packages';
@@ -18,8 +18,6 @@ import { describe, watchConfiguration, type Managed } from './configuration';
 
 /** The agent exits with this code to ask for a mutation. */
 export const MUTATION_EXIT = 75;
-/** @deprecated The name from before a mutation was called one. A lineage's own tests may still import it. */
-export const MOLT_EXIT = MUTATION_EXIT;
 /** Crashes in a row, with no reply in between, before a generation is given up on. */
 export const CRASH_LIMIT = 3;
 /** Rejections in a row of one and the same commit before the supervisor stops and leaves it to the owner. */
@@ -287,20 +285,19 @@ function reconcileJournal(p: Paths, state: State, events: JournalEvent[]): void 
   }
 }
 
-/** What the agent is told when a mutation it asked for was never judged. A body from before the tool was renamed reads this too, so the tool is not named. */
+/** What the agent is told when a mutation it asked for was never judged. */
 const INTERRUPTED = 'The stem was stopped, or the body died, before the gates finished with this commit. Nothing was decided about it. Ask for it again.';
 
 /**
  * A mutation request must not be left hanging: the agent waits for one of three answers. If the
- * latest request in `events` has none after it, say that it was interrupted, under the name the
- * request used. Returns whether it did.
+ * latest request in `events` has none after it, say that it was interrupted. Returns whether it did.
  */
 function answerPendingMutation(p: Paths, gen: string, events: JournalEvent[]): boolean {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
     if (isMutationRejection(e) || e.type === 'generation.promoted' || e.type === 'generation.rolledback') return false;
     if (isMutationRequest(e)) {
-      appendEvent(p.journal, gen, rejectionFor(e, 'interrupted', INTERRUPTED));
+      appendEvent(p.journal, gen, { type: 'mutation.rejected', commit: e.commit, gate: 'interrupted', output: INTERRUPTED });
       return true;
     }
   }
@@ -984,8 +981,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         if (stopping) return 'stopped';
       }
       if (!result.ok) {
-        // Under the name the request used, so that a body from before the change still hears it.
-        appendEvent(p.journal, gen, rejectionFor(request, result.gate, result.output));
+        appendEvent(p.journal, gen, { type: 'mutation.rejected', commit: request.commit, gate: result.gate, output: result.output });
         // Asking is never a reason to roll back, and asking for something new each time is iterating: it
         // waits one unit and is never stopped. Asking for the same rejected commit again is slowed more
         // each time and, at the limit, left to the owner. A run that was only interrupted judged nothing.
