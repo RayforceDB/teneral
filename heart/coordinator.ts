@@ -38,7 +38,7 @@ const LOOK_FLOOR_MS = 1000;
 /** How long before a tick that was due and not given is asked for again. */
 const TICK_AGAIN_MS = 60_000;
 /** The agent's own tools for its agenda: a turn that used one has kept its own account. */
-const AGENDA_TOOLS = new Set(['work', 'intend', 'done', 'allowed']);
+const AGENDA_TOOLS = new Set(['work', 'intend', 'done', 'allowed', 'withdraw_reminder']);
 
 /**
  * Milliseconds until rest begins: 0 when the agent is at rest. The owner's last word is what

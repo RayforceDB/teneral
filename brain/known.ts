@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { JournalEvent } from './journal';
 import { WITHDRAW_KIND, ownWords, standsIn } from './owned';
 
@@ -40,6 +41,7 @@ export const QUESTION_SENT_KIND = 'memory.question.sent.v1';
 export const CONFIRMED_KIND = 'memory.fact.confirmed.v1';
 /** A fact not set down, replaced or confirmed for this many days is shown with a word of caution: the world it was true of has had time to change. */
 export const UNCONFIRMED_DAYS = 60;
+export const REMINDER_WITHDRAWN_KIND = 'memory.clarification.reminder-withdrawn.v1';
 export const DONE_KIND = 'memory.intention.done.v1';
 /** The owner's, or the agent's own, word that a fact or an intention is to be left out from now on. The note it names stays in the journal. */
 export const FORGET_KIND = 'memory.forget.v1';
@@ -112,6 +114,7 @@ export interface Intention extends IntentionData {
   /** When it was last put to whom it is for, and on how many occasions so far. */
   putAt?: string;
   puts: number;
+  reminderWithdrawal?: { revision: string; reason: string };
   /** How it ended, once it is closed (`Known.closed`), when, and in which generation the record of it was written. */
   ended?: Ended;
   endedAt?: string;
@@ -203,8 +206,17 @@ export interface KnownState {
 
 export const knownStart = (): KnownState => ({ facts: new Map(), intentions: new Map(), gone: new Set() });
 
+/** A changed question, recipient or decision is not the question whose reminder was withdrawn. */
+export function clarificationRevision(i: Intention): string | undefined {
+  if (i.origin !== 'ask' || !i.waits || i.ended !== undefined || i.unsure) return undefined;
+  return createHash('sha256').update(JSON.stringify([i.text, i.to ?? null, i.decision ?? null])).digest('hex');
+}
+
+export const validReminderReason = (reason: unknown): reason is string => short(reason, 400);
+export const reminderActive = (i: Intention): boolean => i.waits && !i.reminderWithdrawal;
+
 /** The kinds of notes `knownStep` reads; beside them it reads every reply, for the marks of what waits. */
-export const KNOWN_NOTES: readonly string[] = [FACT_KIND, INTENTION_KIND, QUESTION_SENT_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, WITHDRAW_KIND, CONFIRMED_KIND];
+export const KNOWN_NOTES: readonly string[] = [REMINDER_WITHDRAWN_KIND, FACT_KIND, INTENTION_KIND, QUESTION_SENT_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, WITHDRAW_KIND, CONFIRMED_KIND];
 
 /** Takes one more event into `state`. Returns whether anything in it may have changed. Notes are the body's to write, so none is taken on trust. */
 export const knownStep = (state: KnownState, e: JournalEvent): boolean => step(state, e);
@@ -236,7 +248,7 @@ function step(state: KnownState, e: JournalEvent): boolean {
     let changed = false;
     for (const i of intentions.values()) {
       if (!i.waits || i.ended !== undefined || gone.has(i.id)) continue;
-      if (e.type === 'assistant' ? !(typeof e.text === 'string' && e.text.includes(i.mark)) : intention !== i.id) continue;
+      if (e.type === 'assistant' ? !reminderActive(i) || !(typeof e.text === 'string' && e.text.includes(i.mark)) : intention !== i.id) continue;
       if (i.putAt !== undefined && Date.parse(e.ts) <= Date.parse(i.putAt)) continue;
       if (!i.put || Date.parse(e.ts) - Date.parse(i.putAt ?? '') >= SAME_ASKING_MS) i.puts += 1;
       i.put = true;
@@ -251,6 +263,13 @@ function step(state: KnownState, e: JournalEvent): boolean {
     const fact = typeof d.fact === 'string' ? facts.get(d.fact) : undefined;
     if (fact === undefined || gone.has(fact.id)) return false;
     fact.confirmed = e.ts;
+    return true;
+  }
+  if (e.kind === REMINDER_WITHDRAWN_KIND) {
+    const i = typeof d.intention === 'string' ? intentions.get(d.intention) : undefined;
+    if (!i || gone.has(i.id) || i.reminderWithdrawal || !validReminderReason(d.reason)
+        || typeof d.revision !== 'string' || d.revision !== clarificationRevision(i)) return false;
+    i.reminderWithdrawal = { revision: d.revision, reason: d.reason };
     return true;
   }
   if (e.kind === FACT_KIND) {
@@ -360,7 +379,7 @@ export function knownText(held: Pick<Known, 'facts' | 'intentions'>, today: stri
   if (held.facts.length === 0 && held.intentions.length === 0) return null;
   const lines: string[] = [];
   const todo = held.intentions.filter((i) => !i.waits);
-  const asks = held.intentions.filter((i) => i.waits);
+  const asks = held.intentions.filter(reminderActive);
   if (todo.length > 0) {
     lines.push(`${mark} What you mean to do, each with its mark:`);
     // What was taken on for someone is always shown. Ideas of its own are the agent's to pile up, so only the newest that fit are; a tick offers the others in turn.
@@ -391,8 +410,12 @@ export function knownText(held: Pick<Known, 'facts' | 'intentions'>, today: stri
       + 'Put each, with its mark, to whom it is for, where you judge they will see it. When the answer comes: `allowed` with your owner\'s own words for an idea they say yes to, `done` for a question answered or an idea refused.');
     for (const i of asks) {
       const whom = i.unsure === true ? ' [an idea, may I? for your owner]' : ` [for ${i.to ?? 'your owner'}]`;
-      lines.push(`${i.mark}${whom}${i.put ? ` [asked ${(i.putAt ?? '').slice(0, 10)}, no answer yet]` : ' [not yet asked]'} ${i.text}${affected(i, held)}`);
+      const rev = clarificationRevision(i);
+      lines.push(`${i.mark}${whom}${i.put ? ` [asked ${(i.putAt ?? '').slice(0, 10)}, no answer yet]` : ' [not yet asked]'} ${i.text}${affected(i, held)}${rev ? ` [id ${i.id}, revision ${rev}]` : ''}`);
     }
+  }
+  for (const i of held.intentions) {
+    if (i.reminderWithdrawal) lines.push(`${mark} ${i.mark} [still open; reminder withdrawn] ${i.text}${affected(i, held)}`);
   }
   if (held.facts.length > 0) {
     // A fact long neither set down nor seen to hold again is still shown, and said to be old: it is the agent's to check, not to forget.
@@ -446,9 +469,10 @@ export function ownerSaid(events: JournalEvent[], idea: Intention, words: string
  * will ever take up if that thing does not come; and what is set to follow those.
  */
 export function waitsBadge(held: Known, now: number): string {
-  let you = 0, ready = 0, timed = 0, untimed = 0, behind = 0;
+  let withdrawn = 0, you = 0, ready = 0, timed = 0, untimed = 0, behind = 0;
   let soonest = Infinity;
   for (const i of held.intentions) {
+    if (i.reminderWithdrawal) { withdrawn += 1; continue; }
     if (i.waits) { if (i.to === undefined) you += 1; continue; }
     const w = i.work;
     if (w === undefined) continue;
@@ -462,6 +486,7 @@ export function waitsBadge(held: Known, now: number): string {
   const at = !Number.isFinite(soonest) ? '' : soonest <= now ? 'now' : new Date(soonest).toISOString().slice(11, 16) + ' UTC';
   return [
     you === 0 ? '' : `${you} for you`,
+    withdrawn === 0 ? '' : `${withdrawn} still open; reminder withdrawn`,
     ready === 0 ? '' : `${ready} ready`,
     timed === 0 ? '' : `${timed} looked at ${at}`,
     untimed === 0 ? '' : `${untimed} wait with no time set`,

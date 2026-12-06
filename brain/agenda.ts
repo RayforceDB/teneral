@@ -4,7 +4,7 @@ import { WORKING_KIND } from './working';
 import { MEASURES, measure, workedOf, type Source } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
 import { type EventBody, type JournalEvent, type Usage, appendEvents, DAY_MS } from './journal';
-import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
+import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, reminderActive, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
 import { DECISION_KIND, formationAnswer, formationQuestion, type Evidence } from './formation';
 import { MEMORY_MARK } from './logbook';
 import { requestFrom } from './frame';
@@ -101,7 +101,7 @@ export const REMIND_DAYS = [1, 3, 7];
 /** What waits for an answer and is to be put now: never asked, or asked long enough ago with no answer. */
 export function toAsk(held: Known, now: number): Intention[] {
   return held.intentions.filter((i) => {
-    if (!i.waits) return false;
+    if (!reminderActive(i)) return false;
     if (!i.put) return true;
     const days = REMIND_DAYS[i.puts - 1];
     return days !== undefined && now - Date.parse(i.putAt ?? '') >= days * DAY_MS;
@@ -133,8 +133,8 @@ export interface Initiative {
   own: { done: number; dropped: number; open: number; undone: number };
   /** Ideas it was not sure of: the owner said yes, said no, has not answered. */
   asked: { yes: number; no: number; waiting: number };
-  /** Questions: answered, still waiting. */
-  questions: { answered: number; waiting: number };
+  /** Questions: answered, actively waiting, or open with the reminder withdrawn. */
+  questions: { answered: number; waiting: number; withdrawn: number };
   /** The latest ticks in a row that ended with nothing done. */
   idle: number;
 }
@@ -156,7 +156,7 @@ export function initiativeOf(held: Known, rolled: JournalEvent[], idle: number):
       open: count((i) => sure(i) && i.ended === undefined), undone: count((i) => sure(i) && undone(i)),
     },
     asked: { yes: count((i) => i.unsure === true && i.allowed !== undefined), no: count((i) => i.ended === 'refused'), waiting: count((i) => i.unsure === true && i.waits && i.ended === undefined) },
-    questions: { answered: count((i) => i.ended === 'answered'), waiting: count((i) => i.origin === 'ask' && i.ended === undefined) },
+    questions: { answered: count((i) => i.ended === 'answered'), waiting: count((i) => i.origin === 'ask' && i.ended === undefined && !i.reminderWithdrawal), withdrawn: held.intentions.filter(i => i.reminderWithdrawal).length },
     idle,
   };
 }
@@ -168,7 +168,7 @@ export function initiativeText(m: Initiative): string {
     parts.push(`of your own ideas ${m.own.done} were done, ${m.own.dropped} given up${m.own.undone > 0 ? ` (${m.own.undone} because their generation was rolled back)` : ''}, ${m.own.open} are open`);
   }
   if (m.asked.yes + m.asked.no + m.asked.waiting > 0) parts.push(`of the ideas you asked your owner about, ${m.asked.yes} got a yes, ${m.asked.no} a no, ${m.asked.waiting} wait`);
-  if (m.questions.answered + m.questions.waiting > 0) parts.push(`of your questions ${m.questions.answered} were answered, ${m.questions.waiting} wait`);
+  if (m.questions.answered + m.questions.waiting + m.questions.withdrawn > 0) parts.push(`of your questions ${m.questions.answered} were answered, ${m.questions.waiting} wait${m.questions.withdrawn ? `, ${m.questions.withdrawn} still open with reminder withdrawn` : ''}`);
   if (m.idle >= PASSED_TICKS) parts.push(`the last ${m.idle} ticks of time of your own ended with nothing done`);
   return parts.join('; ');
 }
@@ -552,10 +552,10 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
   const brief = (text: string): string => (text.length > 120 ? `${text.slice(0, 119)}…` : text).replace(/\s+/g, ' ');
   const ended = [...held.intentions, ...held.closed].filter((i) => i.ended !== undefined && (i.endedAt ?? '') > since && ownIdea.has(i.id)).slice(-LISTED).map((i) => `- ${i.ended}${rolledBack.has(i.endedGen ?? '') ? ' (that generation was rolled back)' : ''}: ${brief(i.text)}`);
   const added = held.intentions.filter((i) => i.at > since && i.origin === 'own' && !i.waits && !ownIdea.has(i.id)).slice(-LISTED).map((i) => `- ${i.mark} ${brief(i.text)}`);
-  const waiting = held.intentions.filter((i) => i.waits && i.to === undefined).slice(-LISTED).map((i) => `- ${i.mark} ${brief(i.text)}${affected(i, held)}`);
+  const waiting = held.intentions.filter((i) => reminderActive(i) && i.to === undefined).slice(-LISTED).map((i) => `- ${i.mark} ${brief(i.text)}${affected(i, held)}`);
   // What was put to the owner and has had no answer for a day is told again with the day's report, all of it in one message,
   // whether or not anything else is to be told: after its few reminders a question would otherwise wait in silence for good.
-  const unanswered = held.intentions.filter((i) => i.waits && i.to === undefined && i.put && now - Date.parse(i.putAt ?? '') >= DAY_MS).length;
+  const unanswered = held.intentions.filter((i) => reminderActive(i) && i.to === undefined && i.put && now - Date.parse(i.putAt ?? '') >= DAY_MS).length;
   if (ended.length + added.length === 0 && worked === 0 && unanswered === 0) return '';
   const day = new Date(now).toISOString().slice(0, 10).replaceAll('-', '');
   return [

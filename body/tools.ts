@@ -16,7 +16,7 @@ import { git } from '../immune/run';
 import { appendEvent, type JournalEvent } from '../brain/journal';
 import { nearest } from '../brain/identity';
 import { suspectIn } from '../brain/suspect';
-import { ALLOWED_KIND, DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, byMark, known, named, ownerSaid, type FactData, type Intention, type IntentionData } from '../brain/known';
+import { ALLOWED_KIND, DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, REMINDER_WITHDRAWN_KIND, clarificationRevision, validReminderReason, byMark, known, named, ownerSaid, type FactData, type Intention, type IntentionData } from '../brain/known';
 import { shown, sinceLines, timeline as timelineOf, when, type Past } from '../brain/past';
 import type { Kind } from '../brain/recall';
 import { keepImage, rootOf } from './images';
@@ -722,6 +722,26 @@ function ruleFact(ctx: ToolContext, rule: string | undefined, said: { id: string
   return ` Kept as a fact, ${known([note]).facts[0]!.mark}: you need not ask about that again.`;
 }
 
+const withdrawReminder: Tool = {
+  spec: {
+    name: 'withdraw_reminder',
+    description: 'Stop reminding about one clarification you wrote. It remains open and visible. Not an answer, approval, or change to work.',
+    parameters: params({ intention: 'Exact full intention id (not its mark)', revision: 'Exact clarification revision', reason: 'Why the reminder is no longer needed (1–400 characters)' }),
+  },
+  async run(args, ctx) {
+    const id = str(args, 'intention'), revision = str(args, 'revision'), reason = str(args, 'reason').trim();
+    if (!validReminderReason(reason)) throw new Error('give a nonblank reason of at most 400 characters');
+    const item = ctx.past.known().intentions.find(i => i.id === id);
+    if (!item || clarificationRevision(item) !== revision) throw new Error('need the full id and current revision of an open clarification');
+    if (item.reminderWithdrawal) {
+      if (item.reminderWithdrawal.reason !== reason) throw new Error('reminder already withdrawn for another reason');
+      return 'Reminder already withdrawn; still open.';
+    }
+    appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: REMINDER_WITHDRAWN_KIND, data: { intention: id, revision, reason } });
+    return 'Reminder withdrawn; still open.';
+  },
+};
+
 const done: Tool = {
   spec: {
     name: 'done',
@@ -955,4 +975,4 @@ const lesson: Tool = {
 };
 
 import { schedule } from './schedule';
-export const TOOLS: Tool[] = [read, write, edit, look, bash, jobs, mutate, send, ...CHAT_TOOLS, work, recallTool, open, timeline, about, intend, schedule, done, allowed, know, forget, outdated, lesson, measureTool, eventsTool];
+export const TOOLS: Tool[] = [read, write, edit, look, bash, jobs, mutate, send, ...CHAT_TOOLS, work, recallTool, open, timeline, about, intend, withdrawReminder, schedule, done, allowed, know, forget, outdated, lesson, measureTool, eventsTool];

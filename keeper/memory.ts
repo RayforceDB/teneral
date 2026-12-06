@@ -7,7 +7,7 @@ import { healthFrom } from '../brain/health';
 import { MEASURES, ownerLines } from '../brain/measures';
 import { MEASURE_NOTES, ownList } from '../brain/own-measures';
 import { WORKING_KIND } from '../brain/working';
-import { affected, agenda } from '../brain/known';
+import { affected, agenda, reminderActive } from '../brain/known';
 import { PIN_SHARE, pinnedOf } from '../brain/logbook';
 import type { Placed } from '../brain/memory-table';
 import type { Word } from '../brain/owned';
@@ -54,7 +54,7 @@ function page(past: Past, now: number): string[] {
   }
   if (held.facts.length > 0) lines.push('', 'Facts held:', ...held.facts.map((f) => `  ${f.mark}  [${f.source}]${f.about === undefined ? '' : ` (about ${brief(f.about, 24)})`} ${brief(f.text, 90)}`));
   const todo = agenda(held, new Date(now).toISOString().slice(0, 10));
-  const asks = held.intentions.filter((i) => i.waits);
+  const asks = held.intentions.filter(reminderActive);
   if (todo.length > 0) {
     lines.push('', "Agenda, in the order a clock tick offers it (owed: taken on for someone; own: the agent's idea; yes: an idea you allowed):");
     lines.push(...todo.map((i) => `  ${i.mark}  ${i.origin !== 'own' ? 'owed' : i.allowed === undefined ? 'own ' : `yes (${i.allowedIn ?? '?'})`}${i.due === undefined ? '' : `  due ${i.due}`}  ${brief(i.text, 90)}${i.work === undefined ? '' : `\n           ${i.work.status}: ${brief(i.work.next, 110)}`}`));
@@ -70,6 +70,8 @@ function page(past: Past, now: number): string[] {
     lines.push('', 'Questions the agent has for others:');
     lines.push(...others.map((i) => `  ${i.mark}  ${asked(i).padEnd(16)}  for ${brief(i.to!, 40)}: ${brief(i.text, 70)}`));
   }
+  const withdrawn = held.intentions.filter((i) => i.reminderWithdrawal);
+  if (withdrawn.length > 0) lines.push('', 'Still open; reminder withdrawn:', ...withdrawn.map((i) => `  ${i.mark}  ${brief(i.text, 90)}${affected(i, held)}`));
   const measured = initiativeText(initiativeOf(held, past.ofType('generation.rolledback'), past.stands().idle));
   if (measured !== '') lines.push('', `What has come of the agent's initiative (said as it is said to the agent): ${measured}.`);
   // How it works, as it was last counted for the agent itself: the same counts, from the same list (brain/measures.ts).

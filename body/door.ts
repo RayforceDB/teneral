@@ -119,6 +119,7 @@ export function answer(past: Past, ask: string, raw: unknown, living: Living): u
       const held = past.known();
       const intention = (i: (typeof held.intentions)[number]): Record<string, unknown> => ({
         id: i.id, mark: i.mark, at: i.at, text: cut(i.text, 1_000), origin: i.origin ?? '', waits: i.waits, ...(i.to === undefined ? {} : { to: cut(i.to, 120) }),
+        ...(i.reminderWithdrawal ? { reminderWithdrawal: i.reminderWithdrawal } : {}),
         ...(i.work === undefined ? {} : { work: { status: i.work.status, next: cut(i.work.next, 600), attempts: i.work.attempts, ...(i.work.evidence === undefined ? {} : { evidence: cut(i.work.evidence, 600) }) } }),
         ...(i.ended === undefined ? {} : { ended: i.ended, endedAt: i.endedAt ?? '' }),
       });

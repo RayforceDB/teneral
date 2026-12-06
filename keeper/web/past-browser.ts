@@ -117,7 +117,7 @@ export function pastBrowser(): HTMLElement {
     const meant = (i: Row): HTMLElement => {
       const work = i.work as Row | undefined;
       return el('article', 'past-card', el('div', 'past-head', el('span', 'past-when', when(i.at)), el('span', 'past-kind', str(i.mark)),
-        ...(i.waits === true ? [el('span', 'past-kind o-open', 'waits for you')] : []), ...(work === undefined ? [] : [el('span', 'past-kind', str(work.status))]),
+        ...(i.waits === true ? [el('span', 'past-kind o-open', i.reminderWithdrawal ? (i.ended ? 'reminder withdrawn' : 'still open; reminder withdrawn') : 'waits for you')] : []), ...(work === undefined ? [] : [el('span', 'past-kind', str(work.status))]),
         ...(typeof i.ended === 'string' ? [el('span', `past-kind o-${i.ended}`, `${i.ended} ${when(i.endedAt)}`)] : []), button('where it was set', () => open(str(i.id)), 'past-link')),
         el('div', 'past-title', str(i.text)), ...(work === undefined ? [] : [el('div', 'past-text', `Next: ${str(work.next)}${typeof work.evidence === 'string' ? `\nSo far: ${work.evidence}` : ''}`)]));
     };

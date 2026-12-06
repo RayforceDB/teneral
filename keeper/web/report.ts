@@ -1,3 +1,4 @@
+import { known, REMINDER_WITHDRAWN_KIND } from '../../brain/known';
 import { closeSync, fstatSync, openSync, readSync, statfsSync } from 'node:fs';
 import { readEventsFrom, type JournalEvent } from '../../brain/journal';
 import { QUIET_REPLY } from '../../brain/quiet';
@@ -26,7 +27,7 @@ export interface Report {
     free: number | null; journal: number;
   };
   /** What it set itself to do, or was asked to: each with how it stands at the end of the stretch. */
-  took: { id: string; at: number; text: string; origin: string; own: boolean; state: 'done' | 'open' | 'waiting' | 'asks'; next: string }[];
+  took: { id: string; at: number; text: string; origin: string; own: boolean; state: 'done' | 'open' | 'waiting' | 'asks' | 'withdrawn'; next: string }[];
   /** What it closed, and how. */
   done: { at: number; text: string; how: string; evidence: string }[];
   /** What it decided or learned: a lesson, a skill mended or proposed, a tool kept or let go, a fact set down. */
@@ -169,6 +170,13 @@ export function reportOf(journal: string, root: string, since: number, now: numb
         }
         break;
       }
+    }
+  }
+  // Use the journal fold for revision validation, rather than trusting a withdrawal note.
+  if (events.some(e => e.type === 'note' && e.kind === REMINDER_WITHDRAWN_KIND)) {
+    for (const i of known(events).intentions) {
+      const item = took.get(i.id);
+      if (item && i.reminderWithdrawal) item.state = 'withdrawn';
     }
   }
   const newest = <T extends { at: number }>(list: T[]): T[] => list.sort((a, b) => b.at - a.at).slice(0, MOST);

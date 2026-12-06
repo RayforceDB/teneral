@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EventBody, JournalEvent } from '../../brain/journal';
-import { known, knownOf, knownStart, knownStep } from '../../brain/known';
+import { clarificationRevision, INTENTION_KIND, REMINDER_WITHDRAWN_KIND, known, knownOf, knownStart, knownStep } from '../../brain/known';
 import { knownFrom, knownProjection } from '../../brain/known-table';
 import { openStore } from '../../brain/store';
 import { library, ray } from './rayforce';
@@ -128,3 +128,22 @@ real('laying out an event does not pay for the tables made from it: they are mad
   store.settle();
   expect(inner.tables().facts).toBe(before);
 }, 30_000);
+
+real('a withdrawn reminder survives a projection restart; a colliding mark or duplicate audit cannot retarget it', () => {
+  const ask = (id: string, to: string) => ({ ...note(1, INTENTION_KIND, { origin: 'ask', text: 'Which fixture?', to }), id });
+  const first = ask('aaaaaaaa-first', 'fixture one'), other = ask('aaaaaaaa-other', 'fixture two');
+  const [a, b] = known([first, other]).intentions;
+  expect(a!.mark).toBe(b!.mark);
+  const data = { intention: a!.id, revision: clarificationRevision(a!), reason: 'Obsolete fixture question' };
+  expect(data.revision).not.toBe(clarificationRevision(b!));
+  const events = [first, other, note(2, REMINDER_WITHDRAWN_KIND, { ...data, intention: b!.id }), note(3, REMINDER_WITHDRAWN_KIND, data)];
+  const journal = join(mkdtempSync(join(tmpdir(), 'withdraw-restart-')), 'journal.jsonl');
+  writeFileSync(journal, events.map(line).join(''));
+  openStore(ray(), journal, undefined, [knownProjection()]).persist();
+  appendFileSync(journal, line(note(4, REMINDER_WITHDRAWN_KIND, { ...data, reason: 'Conflicting replay' })));
+  openStore(ray(), journal, undefined, [knownProjection()]);
+  const held = knownFrom(ray());
+  expect(held).toEqual(known(events));
+  expect(held.intentions[0]?.reminderWithdrawal?.reason).toBe(data.reason);
+  expect(held.intentions[1]).toEqual(b!);
+});

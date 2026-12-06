@@ -1,5 +1,5 @@
 import type { JournalEvent } from './journal';
-import { knownOf, knownStart, knownStep, type Fact, type Intention, type Known, type KnownState } from './known';
+import { reminderActive, knownOf, knownStart, knownStep, type Fact, type Intention, type Known, type KnownState } from './known';
 import { nums, strs, syms, bools, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
 
@@ -22,7 +22,7 @@ import { boundAs, type Projection } from './store';
 
 export const KNOWN = 'known';
 /** Changed with the step in brain/known.ts or with the columns below. */
-export const KNOWN_VERSION = 6;
+export const KNOWN_VERSION = 8;
 
 
 /** What is known, kept in tables. The store drives it (brain/store.ts). */
@@ -49,7 +49,7 @@ export function knownProjection(): Projection {
       if (state.facts.size !== facts || state.intentions.size !== intentions) seqs.set(e.id, seq);
       if (changed && e.type === 'assistant') {
         // Only what this reply put: what waited, was open, and was put at this very time.
-        const marks = [...state.intentions.values()].filter((i) => i.waits && i.ended === undefined && i.putAt === e.ts).map((i) => i.mark);
+        const marks = [...state.intentions.values()].filter((i) => reminderActive(i) && i.ended === undefined && i.putAt === e.ts).map((i) => i.mark);
         puts.push({ seq, data: JSON.stringify({ v: e.v, id: e.id, ts: e.ts, gen: e.gen, type: 'assistant', text: marks.join(' '), toolCalls: [] }) });
       }
       if (changed) made = null;

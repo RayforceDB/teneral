@@ -123,7 +123,7 @@ export type Shown =
 export interface Task {
   mark: string;
   text: string;
-  status: 'asks' | 'queued' | 'waiting' | 'open';
+  status: 'withdrawn' | 'asks' | 'queued' | 'waiting' | 'open';
   next: string;
   outcome: string;
   /** An idea of the agent's own, not something it was asked for. */
@@ -337,13 +337,13 @@ export class Session {
 
   /** The agenda as a browser is sent it: what waits for the owner first, then what is ready, then what waits for something else; the latest first among equals. */
   private agenda(): Task[] {
-    const RANK: Record<Task['status'], number> = { asks: 0, queued: 1, waiting: 2, open: 3 };
+    const RANK: Record<Task['status'], number> = { asks: 0, queued: 1, waiting: 2, open: 3, withdrawn: 3 };
     const when = (text: string | undefined): number | null => { const at = Date.parse(text ?? ''); return Number.isFinite(at) ? at : null; };
     let open;
     try { open = knownOf(this.known).intentions; } catch { return []; }
     const marks = new Map(open.map((i) => [i.id, i.mark]));
     return open.map((i): Task => ({
-      mark: i.mark, text: clean(i.text).slice(0, 600), status: i.waits ? 'asks' : i.work?.status ?? 'open',
+      mark: i.mark, text: clean(i.text).slice(0, 600), status: i.reminderWithdrawal ? 'withdrawn' : i.waits ? 'asks' : i.work?.status ?? 'open',
       next: clean(i.work?.next ?? '').slice(0, 600), outcome: clean(i.work?.outcome ?? '').slice(0, 400),
       own: i.origin === 'own', at: when(i.work?.at) ?? when(i.at),
       ...(i.work?.after !== undefined && marks.has(i.work.after) ? { after: marks.get(i.work.after)! } : {}),

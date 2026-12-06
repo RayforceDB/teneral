@@ -364,7 +364,7 @@ function drawInbox(f: Frame): void {
     inbox.append(el('h2', '', 'Agenda', el('span', '', String(f.agenda.length))));
     for (const t of f.agenda.slice(0, 12)) {
       const b = button(`task ${t.status === 'asks' ? 'needs' : t.status === 'queued' ? 'working' : 'resting'}`, '', () => { void pick(t.status === 'asks' ? 'now' : 'work'); });
-      b.append(ic(t.status === 'queued' ? 'ready' : t.status, 'kind'), el('span', 'title', t.text), el('span', 'mark', t.status === 'asks' ? 'asks you' : t.status === 'open' ? '' : t.status === 'queued' ? 'ready' : 'waits'));
+      b.append(ic(t.status === 'queued' ? 'ready' : t.status === 'withdrawn' ? 'open' : t.status, 'kind'), el('span', 'title', t.text), el('span', 'mark', t.status === 'asks' ? 'asks you' : t.status === 'withdrawn' ? STATUS.withdrawn : t.status === 'open' ? '' : t.status === 'queued' ? 'ready' : 'waits'));
       b.title = `${t.mark} · ${t.text}`;
       b.dataset.item = `task:${t.mark}`;
       inbox.append(b);
@@ -412,9 +412,9 @@ let tab: Tab = 'now';
 /** What a tab that asks the server last answered, by the tab. */
 const views = new Map<Tab, Record<string, unknown>>();
 
-const STATUS: Record<Task['status'], string> = { asks: 'Waits for you', queued: 'Ready', waiting: 'Waiting', open: 'Open' };
+const STATUS: Record<Task['status'], string> = { withdrawn: 'Open; reminder withdrawn', asks: 'Waits for you', queued: 'Ready', waiting: 'Waiting', open: 'Open' };
 function taskNode(t: Task, now: number): HTMLElement {
-  const node = el('article', `task ${t.status}`, el('div', 'top', ic(t.status === 'queued' ? 'ready' : t.status), el('span', 'chip', STATUS[t.status]), el('span', 'mark', t.mark), ...(t.own ? [el('span', 'own', 'its own idea')] : []), el('span', 'ago', ago(t.at, now))), el('div', 'what', t.text));
+  const node = el('article', `task ${t.status}`, el('div', 'top', ic(t.status === 'queued' ? 'ready' : t.status === 'withdrawn' ? 'open' : t.status), el('span', 'chip', STATUS[t.status]), el('span', 'mark', t.mark), ...(t.own ? [el('span', 'own', 'its own idea')] : []), el('span', 'ago', ago(t.at, now))), el('div', 'what', t.text));
   if (t.next !== '') node.append(el('div', 'next', el('span', 'k', 'Next'), t.next));
   const write = (text: string): void => { if (line.value === '') line.value = text; fit(); line.focus(); };
   node.append(el('div', 'acts', button(t.status === 'asks' ? 'go' : '', t.status === 'asks' ? 'Answer' : 'Ask about it', () => write(t.status === 'asks' ? `${t.mark}: ` : `About ${t.mark} (${t.text.slice(0, 60)}${t.text.length > 60 ? '…' : ''}): `))));
@@ -505,7 +505,7 @@ const OFFER_STANDS: Record<string, [string, string]> = {
 interface Report {
   from: number; to: number;
   pulse: { requests: number; input: number; cached: number; output: number; turns: number; ownerLines: number; failures: number; generations: number; free: number | null; journal: number };
-  took: { id: string; at: number; text: string; origin: string; own: boolean; state: 'done' | 'open' | 'waiting' | 'asks'; next: string }[];
+  took: { id: string; at: number; text: string; origin: string; own: boolean; state: 'done' | 'open' | 'waiting' | 'asks' | 'withdrawn'; next: string }[];
   done: { at: number; text: string; how: string; evidence: string }[];
   decided: { at: number; kind: string; title: string; text: string }[];
   shipped: { at: number; kind: string; title: string; text: string; url?: string; commit?: string }[];
@@ -528,7 +528,7 @@ function stretchQuery(): string {
 const bytes = (n: number): string => (n >= 1e9 ? `${(n / 1e9).toFixed(n >= 1e10 ? 0 : 1)} GB` : `${Math.round(n / 1e6)} MB`);
 const stamp = (at: number, wide: boolean): string => { const d = new Date(at); return wide ? `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${hour(at)}` : hour(at); };
 
-const TOOK: Record<Report['took'][number]['state'], [string, string, IconName]> = { done: ['done', 'good', 'check'], open: ['in hand', '', 'open'], waiting: ['waiting', '', 'waiting'], asks: ['asks you', 'amber', 'asks'] };
+const TOOK: Record<Report['took'][number]['state'], [string, string, IconName]> = { withdrawn: ['open; reminder withdrawn', '', 'open'], done: ['done', 'good', 'check'], open: ['in hand', '', 'open'], waiting: ['waiting', '', 'waiting'], asks: ['asks you', 'amber', 'asks'] };
 const SHIPPED: Record<string, [string, IconName]> = { offer: ['good', 'offers'], asked: ['', 'change'], refused: ['bad', 'alert'], became: ['brand', 'generations'], back: ['bad', 'back'] };
 const DECIDED: Record<string, IconName> = { lesson: 'thought', skill: 'wrench', tool: 'wrench', fact: 'file', review: 'eye' };
 
@@ -653,7 +653,7 @@ function drawHome(f: Frame): void {
     }]);
   } else if (tab === 'work') {
     if (f.agenda.length === 0) want.push(['none', '', () => el('div', 'empty', ic('agenda'), 'Nothing is on its agenda.')]);
-    for (const [status, title] of [['asks', 'Waits for you'], ['queued', 'Ready to be taken up'], ['waiting', 'Waiting for something'], ['open', 'Open, with no step set down']] as [Task['status'], string][]) {
+    for (const [status, title] of [['asks', 'Waits for you'], ['queued', 'Ready to be taken up'], ['waiting', 'Waiting for something'], ['open', 'Open, with no step set down'], ['withdrawn', STATUS.withdrawn]] as [Task['status'], string][]) {
       // What comes after another thing stands under it, in from the edge: a line of work is read as one.
       const of = f.agenda.filter((t) => t.status === status), here = new Set(of.map((t) => t.mark));
       const tops = of.filter((t) => t.after === undefined || !here.has(t.after));
