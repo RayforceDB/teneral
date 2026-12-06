@@ -554,3 +554,18 @@ test('a kit tells of what is nobody\'s word on a side line of its own, says who 
   b.dispose();
   expect([...KIT_SENSOR_NAMES]).toEqual([]);
 });
+
+test('a kit that brings no chat service tells on a plain line under its own name, and has that or a chat service, not both', async () => {
+  const { bench } = await import('./kit-bench');
+  const b = bench('toy', {});
+  const line = b.core.line();
+  line.emit('Toy notice 1\nNobody\'s word.');
+  expect(b.got).toEqual([{ source: 'agent:toy', text: 'Toy notice 1\nNobody\'s word.' }]);
+  expect(line.delivered()).toEqual([{ source: 'agent:toy', text: 'Toy notice 1\nNobody\'s word.' }]);
+  expect(() => b.core.chat({ title: 'Toy', kinds: { direct: 'd', mention: 'm', channel: 'c', edit: 'e' }, channels: 'x', service: { limit: 1, reply: async () => '1' } })).toThrow('has a plain line into the agent');
+  b.dispose();
+  const c = bench('toy', {});
+  c.core.chat({ title: 'Toy', kinds: { direct: 'd', mention: 'm', channel: 'c', edit: 'e' }, channels: 'x', service: { limit: 1, reply: async () => '1' } });
+  expect(() => c.core.line()).toThrow('tells of everything through it');
+  c.dispose();
+});

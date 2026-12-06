@@ -84,6 +84,12 @@ export interface KitCore {
   setting: (name: string) => string | undefined;
   /** An error for a send whose outcome is not known: the service may have taken it, and it is never repeated without looking. */
   maybeSent: (message: string) => Error;
+  /**
+   * A plain line into the agent, for a kit that tells of something and brings no chat service:
+   * what it emits is told under the kit's own source, `agent:<kit>`, as nobody's word, and
+   * `delivered` is what it told before. A kit has this or a chat service, not both.
+   */
+  line: () => { emit: (text: string) => void; delivered: () => { source: string; text: string }[] };
   /** Brings a chat service, under the kit's own name. Once for a kit. */
   chat: (spec: KitChat) => ChatLine;
   /**
@@ -134,7 +140,7 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
   const ownerSetting = typeof manifest.owner === 'string' && manifest.owner !== '' ? manifest.owner : undefined;
   // What says who the owner is, is not a kit's to read, even when its manifest lists it.
   if (ownerSetting !== undefined) settings.delete(ownerSetting);
-  let brought = false;
+  let brought = false, plain = false;
   const sides: string[] = [];
   const core: KitCore = {
     api: deps.api,
@@ -153,7 +159,22 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
     imageMaxBytes: deps.imageMaxBytes,
     say: (line) => { deps.say(line.startsWith(`[${kit}] `) ? line : `[${kit}] ${line}`); },
     reply: (message, content, ctx, signal, everyone) => chatReply.run({ message, content, ...(everyone === true ? { everyone: true } : {}) }, ctx, signal),
+    line() {
+      if (brought) throw new Error(`the kit ${kit} brings a chat service, and tells of everything through it`);
+      plain = true;
+      KIT_SENSOR_NAMES.add(kit);
+      const source = `agent:${kit}`;
+      return {
+        emit: (text) => {
+          const emit = deps.emit();
+          if (emit === null) throw new Error(`the kit ${kit} spoke before the body listened: a kit tells from its sensor, not while it loads`);
+          emit({ source, text });
+        },
+        delivered: () => deps.delivered([source]).flatMap((e) => (e.type === 'stimulus' ? [{ source: e.source, text: e.text }] : [])),
+      };
+    },
     chat(spec) {
+      if (plain) throw new Error(`the kit ${kit} has a plain line into the agent, and a chat service would tell under the same source`);
       if (brought) throw new Error(`the kit ${kit} brings one chat service, under its own name`);
       brought = true;
       const source = `agent:${kit}`;
@@ -216,5 +237,5 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
 /** The core of a kit read where there is no agent to bring anything to: a check, a test of the loader. */
 export function noCore(api: number): KitCore {
   const no = (): never => { throw new Error('this kit is read where there is no running agent: nothing can be brought to it here'); };
-  return { api, id: '', setting: () => undefined, maybeSent: (message) => new MaybeSent(message), chat: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
+  return { api, id: '', setting: () => undefined, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
 }

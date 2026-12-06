@@ -47,7 +47,6 @@ import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
 import { libraryAt } from '../brain/ray';
 import { memoryHealth, sleep, waitingOf } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
-import { mail, mailKey, MAIL_BASELINE_KIND, MAIL_READS } from './mail';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, kitsPrompt, loadKits, readInstalled, type Kits } from './kits';
@@ -165,7 +164,6 @@ const inboxDir = env('TENERAL_INBOX');
 const ownerDir = env('TENERAL_OWNER');
 // A fresh individual never inherits this install's personal accounts or agenda. These integrations
 // are explicitly scoped to its workspace; the former parent-directory guesses are not a fallback.
-const mailConfigPath = process.env.TENERAL_MAIL_CONFIG_FILE ?? join(workspace, '.teneral', '.env');
 // The owner's accounts in every chat service (one a kit brings names its own setting in its manifest, body/kit-core.ts): what the settings name, what they typed, and what they paired (body/pairing.ts).
 // What is known is also written beside the owner's directory, for `/owner` in their terminal to show.
 const owners = new Owners({
@@ -258,6 +256,12 @@ const ADOPTED: Record<string, () => string | null> = {
   rayboard: () => (process.env.TENERAL_RAYBOARD_URL ? 'TENERAL_RAYBOARD_URL' : null),
   // An account or a bot was connected with `./one setup chat`: what it is reached with lies in the workspace, or where the owner's setting says.
   zulip: () => (process.env.TENERAL_ZULIP_CREDENTIALS_FILE ? 'TENERAL_ZULIP_CREDENTIALS_FILE' : existsSync(join(workspace, '.teneral', 'zulip.json')) ? '.teneral/zulip.json' : null),
+  // A key for the agent's inbox at AgentMail, in the settings or in the file of this workspace that holds it.
+  agentmail: () => {
+    if (process.env.AGENTMAIL_API_KEY?.trim()) return 'AGENTMAIL_API_KEY';
+    const file = process.env.TENERAL_MAIL_CONFIG_FILE ?? join(workspace, '.teneral', '.env');
+    try { return /^AGENTMAIL_API_KEY=\S/m.test(readFileSync(file, 'utf8')) ? 'AGENTMAIL_API_KEY in its file' : null; } catch { return null; }
+  },
   telegram: () => (process.env.TENERAL_TELEGRAM_CREDENTIALS_FILE ? 'TENERAL_TELEGRAM_CREDENTIALS_FILE' : existsSync(join(workspace, '.teneral', 'telegram.json')) ? '.teneral/telegram.json' : null),
 };
 for (const [kit, configured] of Object.entries(ADOPTED)) {
@@ -595,12 +599,6 @@ const sensors: Sensor[] = [
     const timer = setTimeout(() => { void worker.poll(); setInterval(() => { void worker.poll(); }, 60_000); }, 60_000);
     return () => { clearTimeout(timer); worker.stop(); };
   }] : []),
-  mail({
-    key: () => mailKey(process.env, mailConfigPath),
-    events: read(MAIL_READS),
-    quiet: id => appendEvent(journal, gen, { type: 'note', kind: 'mail.quiet.v1', data: id }),
-    began: at => appendEvent(journal, gen, { type: 'note', kind: MAIL_BASELINE_KIND, data: at }),
-  }),
 ];
 
 /** One turn. Returns what was thrown, or null when it ran to its end. */

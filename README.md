@@ -147,13 +147,13 @@ A kit that was taken lies beside the generations, in `.teneral/kits/<name>/`, so
 
 **What a kit may ask of the agent** is one object it is handed, `env.core` (`body/kit-core.ts`), and nothing else: a kit lies outside the body and imports nothing of it. Through it a kit reads the owner's settings its manifest names, and brings a chat service under its own name. A service has two halves. How its messages are fetched and sent is the kit's. Whose word is the owner's, when talk is worth waking for and what is known of who spoke are the agent's own and stay in the body: a kit says which account wrote a message, never that the owner did. Even the owner's setting that names their account there is read by the body: the kit's manifest only says which setting it is (`owner`). The manifest's `api` names the kit api a kit was written for, and a body loads only a kit written for its own: while kits are being worked out there is one, and it changes with the species.
 
-**A service that was set up before it was a kit** is not lost over an update: when its settings are there and its kit is not, the body takes the kit at its start, with nobody asking. This is the one place a kit comes without the agent's decision; `TENERAL_KITS_ADOPT=0` turns it off. Rayboard, Telegram and Zulip are such services.
+**A service that was set up before it was a kit** is not lost over an update: when its settings are there and its kit is not, the body takes the kit at its start, with nobody asking. This is the one place a kit comes without the agent's decision; `TENERAL_KITS_ADOPT=0` turns it off. Rayboard, Telegram, Zulip and AgentMail are such services.
 
 A kit that must find something again after a restart keeps its own notes in the agent's journal, of kinds that begin with its name, and reads no others; a picture it fetched it gives to the body to keep. Telegram and Zulip are such kits: an agent with a bot or an account connected takes the kit at its start, and goes on from where the body that had the service inside it stopped reading. What a service tells of that is nobody's word, such as a reaction put on a message, a kit tells on a side line of its own, never as the owner's.
 
 A kit's tests lie with the kit, and run over the body's real core by the bench the species keeps for them (`test/body/kit-bench.ts`). They run in no agent's gates.
 
-No chat service is in the body any more: an agent has the ones its owner connected. Mail is still in the body.
+No chat service is in the body any more, nor AgentMail: an agent has the ones its owner connected. A kit that tells of something and brings no chat service, as the kit for AgentMail does, has a plain line into the agent: what it tells is told under the kit's own name, as nobody's word.
 
 ## Packages
 
