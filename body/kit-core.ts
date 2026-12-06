@@ -7,6 +7,7 @@ import type { ToolContext } from './tools';
 import type { Driver, Quota, TurnEnd, TurnSpec } from './driver';
 import { endedFromHere, promptOf, runLines, saysLimit, scribe, type Ran, type Scribe } from './driver-cli';
 import { program } from './path';
+import { kitProfile, readKitSettings } from './kit-settings';
 
 /**
  * A kind of worker a kit brings: a program somebody else makes, run a turn at a time in the worker's
@@ -113,8 +114,16 @@ export interface KitCore {
   api: number;
   /** The agent's id in its install, for what must be unique to it, such as a request id. */
   id: string;
-  /** A setting of the owner's, by its name in the environment. Only the names the kit's manifest lists in `settings` are answered. */
+  /**
+   * A setting of the owner's: what they answered when the kit was set up (`./one setup <kit>`), by the name the
+   * kit's setup gave the question, or else what the environment holds under a name the kit's manifest lists in `settings`.
+   */
   setting: (name: string) => string | undefined;
+  /**
+   * A directory that is the kit's own and outlives the body: for what it or a program it brings keeps, a
+   * sign-in say. No command of the agent's is given its path. null where the owner's sign-ins are not at hand.
+   */
+  profile: () => string | null;
   /** An error for a send whose outcome is not known: the service may have taken it, and it is never repeated without looking. */
   maybeSent: (message: string) => Error;
   /**
@@ -166,6 +175,8 @@ export interface CoreDeps {
   keepImage: (bytes: Buffer) => Promise<string>;
   imageMaxBytes: number;
   say: (line: string) => void;
+  /** Where the owner's sign-ins are kept, and with them what was answered when a kit was set up (body/kit-settings.ts). */
+  auth?: string;
   /** Where the species is published (species/species.ts), or null. */
   species: () => { url: string; branch: string } | null;
   /** The generation of this body, under which a worker's journal is written. */
@@ -192,7 +203,8 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
   const core: KitCore = {
     api: deps.api,
     id: deps.id,
-    setting: (name) => (settings.has(name) ? process.env[name] : undefined),
+    setting: (name) => (name === ownerSetting ? undefined : readKitSettings(deps.auth, kit)[name] ?? (settings.has(name) ? process.env[name] : undefined)),
+    profile: () => (deps.auth === undefined || deps.auth === '' ? null : kitProfile(deps.auth, kit)),
     maybeSent: (message) => new MaybeSent(message),
     notes(kind) {
       // A kit reads and writes its own notes and no others: not the agent's memory, and not another kit's.
@@ -243,7 +255,7 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
       const source = `agent:${kit}`;
       const ownerSource = `owner:${kit}`;
       // The owner's accounts there, as the owner's own setting names them. Which setting it is, the kit's manifest says (`owner`); the body reads it, and the kit never does.
-      const settled = ownerSetting === undefined ? [] : (process.env[ownerSetting] ?? '').split(/[\s,]+/).filter((id) => id !== '');
+      const settled = ownerSetting === undefined ? [] : (readKitSettings(deps.auth, kit)[ownerSetting] ?? process.env[ownerSetting] ?? '').split(/[\s,]+/).filter((id) => id !== '');
       const words: ChatWords = {
         title: spec.title, name: kit, kinds: spec.kinds, source, ownerSource, channels: spec.channels,
         reply: 'chat_reply', ...(spec.service.history === undefined ? {} : { history: 'chat_history' }),
@@ -300,5 +312,5 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
 /** The core of a kit read where there is no agent to bring anything to: a check, a test of the loader. */
 export function noCore(api: number): KitCore {
   const no = (): never => { throw new Error('this kit is read where there is no running agent: nothing can be brought to it here'); };
-  return { api, id: '', setting: () => undefined, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
+  return { api, id: '', setting: () => undefined, profile: () => null, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
 }

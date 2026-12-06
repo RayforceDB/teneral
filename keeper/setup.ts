@@ -652,34 +652,33 @@ export function terminalIo(input: NodeJS.ReadStream = process.stdin, output: Nod
   };
 }
 
-/** The steps of the setup that can be run alone, as `./one setup <step>`. */
-export const STEPS: readonly string[] = ['github', 'agents', 'chat', 'zulip', 'telegram'];
+/** The steps of the setup that can be run alone, as `./one setup <step>`. Any other word names a kit, whose own setup is run (keeper/kit-setup.ts). */
+export const STEPS: readonly string[] = ['github', 'kits'];
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
   // The install this setup writes to: its own checkout's, or, run from a generation's, the install that generation belongs to.
   const root = installRoot(import.meta.dir);
-  // A word that names no step is refused, not taken for the whole setup: an older setup that did so ran everything for a step it did not have.
-  const unknown = args.find((arg) => !arg.startsWith('--') && !STEPS.includes(arg));
-  if (unknown !== undefined) {
-    console.error(`The setup has no step named ${unknown}. Its steps: ${STEPS.join(', ')}; with none, the whole setup.`);
+  const words = args.filter((arg) => !arg.startsWith('--'));
+  if (words.length > 1) {
+    console.error(`The setup takes one word: ${STEPS.join(', ')}, or the name of a kit; with none, the whole setup.`);
     process.exit(2);
   }
   if (!process.stdin.isTTY) {
     console.error('The setup asks questions and needs a terminal. Run ./one setup from one.');
     process.exit(1);
   }
-  // The sign-ins of the agent's workers of other kinds are a step of their own, as lines of text: each is the
-  // program's own sign-in, which writes to this terminal itself.
-  if (args.includes('agents')) {
-    const { signInAgents } = await import('./agents');
-    process.exit(await signInAgents({ root, io: terminalIo() }));
-  }
-  // A chat the agent takes part in is a step of its own too: what the service gave the owner is asked for, tried and written.
-  const chat = args.find((arg) => arg === 'chat' || arg === 'zulip' || arg === 'telegram');
-  if (chat !== undefined) {
-    const { connectChat } = await import('./chat-setup');
-    process.exit(await connectChat({ root, io: terminalIo(), env: process.env, ...(chat === 'chat' ? {} : { only: chat as 'zulip' | 'telegram' }) }));
+  // A word that names no step of this setup names a kit: what a kit needs of the owner is the kit's own to ask,
+  // and is asked the same way for every kit. `kits` lists them with how each stands.
+  const word = words[0];
+  if (word !== undefined && word !== 'github') {
+    const { ensureKit, primalHere, setupKitsPlain } = await import('./kit-setup');
+    const kit = word === 'kits' ? undefined : word;
+    if (args.includes('--plain') || !process.stdout.isTTY || process.env.TERM === 'dumb') process.exit(await setupKitsPlain({ root, io: terminalIo(), ...(kit === undefined ? {} : { kit }) }));
+    // A kit that is not here is offered as lines of text, before the screens take the terminal.
+    if (kit !== undefined && !await ensureKit({ root, kit, io: terminalIo() })) process.exit(1);
+    const { runKitScreens } = await import('./tui/kit-setup');
+    process.exit(await runKitScreens({ root, primal: primalHere()?.kits ?? [], ...(kit === undefined ? {} : { kit }) }));
   }
   const { realGithub } = await import('./github');
   const options = {

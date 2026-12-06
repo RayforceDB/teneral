@@ -208,7 +208,7 @@ test('a body that ends in the middle of a turn leaves a worker that rests, cut o
 });
 
 test('what is not for another kind is refused in words, and a kind that is not ready says why', async () => {
-  let ready: ReturnType<Driver['ready']> = { ok: false, why: 'It is not signed in: your owner signs it in with ./one setup agents' };
+  let ready: ReturnType<Driver['ready']> = { ok: false, why: 'It is not signed in: your owner signs it in with ./one setup codex' };
   const l = life(works, () => ready);
   const start = (kind: Record<string, unknown>, hands?: string, material?: string) => l.all.start('w', 'Task.', hands, material, kind);
   expect(() => start({ who: 'other' })).toThrow('It is not signed in');

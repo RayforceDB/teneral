@@ -17,6 +17,8 @@ import type { ToolContext } from '../../body/tools';
 // kit is tested with the attention, the wording and the hands it will have in an agent.
 
 export interface BenchOptions {
+  /** Where the owner's sign-ins are, with what was answered when the kit was set up. */
+  auth?: string;
   /** Where the species is published, for a kit that follows it. */
   species?: { url: string; branch: string };
   /** A directory to go on in, as a body that starts again does: the journal there is read, not begun. */
@@ -65,6 +67,7 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
     keepImage: o.keepImage ?? (async () => { throw new Error('this bench keeps no pictures'); }),
     imageMaxBytes: IMAGE_MAX_BYTES,
     species: () => o.species ?? null,
+    auth: o.auth,
     gen: 'g', worker: (driver, tiers) => { workers.push({ driver, tiers }); return () => { workers.splice(0); }; },
     say: (line) => { logs.push(line); },
   });

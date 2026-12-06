@@ -217,6 +217,7 @@ const coreOf = (kit: string, manifest: Record<string, unknown>) => {
       const url = git(workspace, 'remote', 'get-url', species.remote.name).trim();
       return url === '' ? null : { url, branch: species.remote.branch };
     },
+    auth: process.env.TENERAL_AUTH,
     gen, worker: (driver, tiers) => subagents.bring(driver, tiersFrom({ [driver.name]: tiers ?? {} })[driver.name]),
   });
   kitDisposers.push(made.dispose);
@@ -249,7 +250,7 @@ await readKits();
 // This is the one place a kit comes without the agent's own decision. A kit that cannot be taken now is tried at the next start.
 const ADOPTED: Record<string, () => string | null> = {
   rayboard: () => (process.env.TENERAL_RAYBOARD_URL ? 'TENERAL_RAYBOARD_URL' : null),
-  // An account or a bot was connected with `./one setup chat`: what it is reached with lies in the workspace, or where the owner's setting says.
+  // An account or a bot was connected with the setup, before kits had a setup of their own: what it is reached with lies in the workspace, or where the owner's setting says.
   zulip: () => (process.env.TENERAL_ZULIP_CREDENTIALS_FILE ? 'TENERAL_ZULIP_CREDENTIALS_FILE' : existsSync(join(workspace, '.teneral', 'zulip.json')) ? '.teneral/zulip.json' : null),
   // A key for the agent's inbox at AgentMail, in the settings or in the file of this workspace that holds it.
   agentmail: () => {
@@ -588,7 +589,7 @@ async function turn(): Promise<{ error: unknown } | null> {
   const genericTyping = typingFor(workspace);
   const ownerBefore = ownerArrived;
   // To stderr, so the terminal is not silent for the minutes a reply or a tool can take.
-  // A kit taken from outside the body (`./one setup agents` takes a worker's for the owner) is the agent's from its next turn.
+  // A kit taken from outside the body (`./one setup <kit>` takes one for the owner), or set up there, is the agent's from its next turn.
   if (kitsChanged() !== kitsRead) await readKits();
   say('[thinking]');
   current = new AbortController();

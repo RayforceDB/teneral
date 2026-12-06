@@ -11,8 +11,11 @@ usage: ./one <command>
                   Then sign the agent in to its own GitHub account, by a code you type in a
                   browser. Run again to change provider or to sign in again
   setup github    that last step alone, for an agent that is set up already; no restart
-  setup chat      connect the agent to Zulip or Telegram: asks for what the service gave you,
-                  tries it, and writes it where the agent looks; no restart, no file to edit
+  setup kits      the agent's kits, with what each still needs of you. A kit asks for what it
+                  needs itself: an address, a key, a sign-in
+  setup <kit>     set one kit up (zulip, telegram, codex, ...), taking it first when the agent
+                  has not: asks for what the service gave you, tries it, and keeps it where
+                  that kit reads it; no restart, no file to edit
   up              start the agent in the background; it outlives this terminal.
                   The first time, with no .env yet, it runs the setup first
   talk            attach this terminal to it: the conversation is printed into the terminal as
