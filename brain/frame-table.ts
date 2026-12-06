@@ -1,4 +1,3 @@
-import { acceptanceStart, acceptanceStep, type AcceptanceState } from './acceptance';
 import { REPORT_MARK, idleOf, idleStart, idleStep, type IdleState } from './idle';
 import type { JournalEvent } from './journal';
 import { fromOwner } from './owned';
@@ -10,7 +9,6 @@ import { boundAs, type Projection } from './store';
 // episodes hold (brain/memory-table.ts), as tables of the database:
 //
 //   names      ord name odd     the name every call went out under, in order from the first
-//   accepted   seq id note      what the stem's acceptance of a species commit says to the agent
 //   state      data idle owner clock report    what the reading holds between two events; how many clock ticks in a row ended with
 //                                              nothing done; when the owner last spoke and the clock last ticked; and the number of
 //                                              the event a reading for the next report to the owner begins at
@@ -25,8 +23,8 @@ import { boundAs, type Projection } from './store';
 // with, so the two cannot come to differ.
 
 export const FRAME = 'frame';
-/** Changed with the naming of calls, with the acceptance step, or with the columns below. */
-export const FRAME_VERSION = 3;
+/** Changed with the naming of calls or with the columns below. */
+export const FRAME_VERSION = 4;
 
 const strs = (data: string[]): Column => ({ type: 'str', data });
 const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, BigInt) });
@@ -40,8 +38,6 @@ interface State {
   odd: boolean[];
   used: Set<string>;
   name: (id: unknown) => string;
-  acceptance: AcceptanceState;
-  accepted: { seq: number; id: string; note: string }[];
   idle: IdleState;
   /** When the owner last said something, and when the clock last ticked: '' when never. */
   owner: string;
@@ -54,10 +50,10 @@ interface State {
 function start(names: string[] = [], odd: boolean[] = []): State {
   const used = new Set(names);
   // The names so far are given as names that went out before; the namer adds its own to those.
-  return { names, odd, used, name: wireNames(names.length, (name) => used.has(name)), acceptance: acceptanceStart(), accepted: [], idle: idleStart(), owner: '', clock: '', said: 0, report: 0 };
+  return { names, odd, used, name: wireNames(names.length, (name) => used.has(name)), idle: idleStart(), owner: '', clock: '', said: 0, report: 0 };
 }
 
-/** The names of the calls and the acceptance notes, kept in tables. The store drives it (brain/store.ts). */
+/** The names of the calls and what the frame holds between events, kept in tables. The store drives it (brain/store.ts). */
 export function frameProjection(): Projection {
   let state = start();
   let made: Record<string, Record<string, Column>> | null = null;
@@ -77,9 +73,6 @@ export function frameProjection(): Projection {
           changed = true;
         }
       }
-      const pending = state.acceptance.pending;
-      if (acceptanceStep(state.acceptance, e)) state.accepted.push({ seq, id: e.id, note: state.acceptance.notes.get(e.id)! });
-      if (state.acceptance.pending !== pending) changed = true;
       if (idleStep(state.idle, e)) changed = true;
       if (e.type === 'stimulus') {
         state.said = seq;
@@ -96,9 +89,8 @@ export function frameProjection(): Projection {
     tables() {
       made ??= {
         names: { ord: nums(state.names.map((_, i) => i + 1)), name: strs(state.names), odd: bools(state.odd) },
-        accepted: { seq: nums(state.accepted.map((a) => a.seq)), id: strs(state.accepted.map((a) => a.id)), note: strs(state.accepted.map((a) => a.note)) },
         state: {
-          data: strs([JSON.stringify({ pending: state.acceptance.pending ?? null, idle: state.idle, said: state.said })]), idle: nums([idleOf(state.idle)]),
+          data: strs([JSON.stringify({ idle: state.idle, said: state.said })]), idle: nums([idleOf(state.idle)]),
           owner: strs([state.owner]), clock: strs([state.clock]), report: nums([state.report]),
         },
       };
@@ -111,17 +103,12 @@ export function frameProjection(): Projection {
       const odd = tables.names?.columns.odd as ArrayLike<unknown> | undefined ?? [];
       const order = ord.map((_, i) => i).sort((a, b) => ord[a]! - ord[b]!);
       state = start(order.map((i) => names[i]!), order.map((i) => Boolean(odd[i])));
-      const a = tables.accepted;
-      state.accepted = Array.from({ length: a?.rows ?? 0 }, (_, i) => ({ seq: Number((a!.columns.seq as BigInt64Array)[i]), id: String((a!.columns.id as string[])[i]), note: String((a!.columns.note as string[])[i]) }))
-        .sort((x, y) => x.seq - y.seq);
-      for (const one of state.accepted) state.acceptance.notes.set(one.id, one.note);
       const held = (tables.state?.columns.data as string[] | undefined)?.[0];
-      const was = held === undefined ? null : JSON.parse(held) as { pending: AcceptanceState['pending'] | null; idle: IdleState; said?: number };
+      const was = held === undefined ? null : JSON.parse(held) as { idle: IdleState; said?: number };
       state.said = was?.said ?? 0;
       state.owner = String((tables.state?.columns.owner as string[] | undefined)?.[0] ?? '');
       state.clock = String((tables.state?.columns.clock as string[] | undefined)?.[0] ?? '');
       state.report = Number((tables.state?.columns.report as BigInt64Array | undefined)?.[0] ?? 0);
-      if (was?.pending) state.acceptance.pending = was.pending;
       if (was?.idle) state.idle = was.idle;
     },
   };
@@ -144,14 +131,6 @@ export function namesBefore(ray: Ray, calls: number, ids: string[]): Set<string>
   ray.bind(ASKED, { ids: { type: 'str', data: asked } });
   for (const name of ray.table(`(select {from: ${names} where: (and (<= ord ${calls}) (in name (at ${ASKED} 'ids))) name: name})`).columns.name as string[] | undefined ?? []) out.add(name);
   return out;
-}
-
-/** What the stem's acceptance says to the agent, for the events numbered `from` and later, by the id of the event. */
-export function acceptedSince(ray: Ray, from: number): Map<string, string> {
-  const t = ray.table(`(select {from: ${boundAs(FRAME, 'accepted')} where: (>= seq ${from}) asc: seq id: id note: note})`);
-  const ids = t.columns.id as string[] | undefined ?? [];
-  const notes = t.columns.note as string[] | undefined ?? [];
-  return new Map(ids.map((id, i) => [id, notes[i]!]));
 }
 
 /** How many of the latest clock ticks in a row ended with nothing done (`idleTicks` in brain/agenda.ts). */

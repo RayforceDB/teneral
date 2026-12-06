@@ -533,12 +533,11 @@ test('piped /stop with the agent at rest sends nothing, says so, and the lines a
 
 // --- an approval in an older journal, what is said about the cage, and events a client does not know ---
 
-test('an approval or an acceptance in an older journal is not shown, and moves no turn', () => {
-  // `mutation.approved` is in no list of what a journal holds any more: an older journal's line, taken as it was written.
-  for (const type of ['mutation.approved', 'species.accepted'] as unknown as 'species.accepted'[]) {
-    expect(render(ev({ type, commit: B, route: 'talk' }))).toBeNull();
-    expect(track(AT_REST, ev({ type, commit: B, route: 'talk' }))).toEqual(AT_REST);
-    expect([said('go', 0), calling(10), ev({ type, commit: B, route: 'talk' }, 20)].reduce(track, AT_REST))
+test('an event of a type this client does not know is not shown, and moves no turn', () => {
+  for (const type of ['mutation.approved', 'from.the.future'] as unknown as 'generation.ready'[]) {
+    expect(render(ev({ type, commit: B }))).toBeNull();
+    expect(track(AT_REST, ev({ type, commit: B }))).toEqual(AT_REST);
+    expect([said('go', 0), calling(10), ev({ type, commit: B }, 20)].reduce(track, AT_REST))
       .toEqual([said('go', 0), calling(10)].reduce(track, AT_REST));
   }
 });

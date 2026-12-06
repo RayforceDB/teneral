@@ -1,7 +1,6 @@
 import { requestBudget } from './budget';
 import { ToolRefusal } from './tool-refusal';
 import { QUESTION_MAX, QUESTION_MIN, REMINDED_KIND, saidIn, type Reminder, OFFERED_KIND, type Offer } from './reminded';
-import { acceptanceNotes } from "../body/acceptance";
 import { REFUSED_KIND, SENT_KIND, type BudgetDecision } from '../body/adaptive-budget';
 import { appendEvent, journalSize, readEvents, readEventsFrom, type JournalEvent } from './journal';
 import { requestFrom } from './frame';
@@ -136,10 +135,9 @@ function leftBehind(signal: AbortSignal, ms: number): { gone: Promise<typeof LEF
   return { gone, stop: () => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); } };
 }
 
-/** Whether anything that calls for a reply was journaled after the first `shown` events. `past` answers for what the stem accepted when `events` is only the last part of the journal. */
-function arrivedSince(events: JournalEvent[], shown: number, past?: Past): boolean {
-  const accepted = past === undefined ? acceptanceNotes(events) : past.accepted();
-  return events.slice(shown).some((e: JournalEvent) => e.type === 'stimulus' || stemNote(e) !== null || accepted.has(e.id));
+/** Whether anything that calls for a reply was journaled after the first `shown` events. */
+function arrivedSince(events: JournalEvent[], shown: number): boolean {
+  return events.slice(shown).some((e: JournalEvent) => e.type === 'stimulus' || stemNote(e) !== null);
 }
 
 /**
@@ -309,7 +307,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
         if (sameRequests >= 2) {
           // As at the round limit: over something the model never saw, no finished reply is written, so that stays owed.
           journal.refresh();
-          if (arrivedSince(journal.read(), shown, asked)) return 'done';
+          if (arrivedSince(journal.read(), shown)) return 'done';
           appendEvent(d.journal, d.gen, { type: 'assistant', text: SAME_REQUEST_REPLY, toolCalls: [] });
           d.onText?.(SAME_REQUEST_REPLY);
           return 'done';
@@ -362,7 +360,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
       const usage = sumUsage(emptied?.usage, reply.usage);
       journal.refresh();
-      if (arrivedSince(journal.read(), shown, asked)) return 'done';
+      if (arrivedSince(journal.read(), shown)) return 'done';
       appendEvent(d.journal, d.gen, { type: 'assistant', text: EMPTY_REPLY, toolCalls: [], ...(usage ? { usage } : {}), ...(reply.reasoning ? { reasoning: reply.reasoning } : {}) });
       d.onText?.(EMPTY_REPLY);
       return 'done';
@@ -391,7 +389,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       // with a call in it is one whose turn is owed: without a word after it, a turn would be started for it for ever,
       // each making two full requests. Over something the model never saw nothing is written, as at the round limit.
       journal.refresh();
-      if (arrivedSince(journal.read(), shown, asked)) return 'done';
+      if (arrivedSince(journal.read(), shown)) return 'done';
       appendEvent(d.journal, d.gen, { type: 'assistant', text: CUT_CALL_REPLY, toolCalls: [] });
       d.onText?.(CUT_CALL_REPLY);
       return 'done';
@@ -399,7 +397,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     if (reply.toolCalls.length === 0) {
       // Something that arrived while the model was answering was not in what it saw; it gets a round of its own.
       journal.refresh();
-      if (arrivedSince(journal.read(), shown, asked)) continue;
+      if (arrivedSince(journal.read(), shown)) continue;
       // Queued work resumes through its sensor, never by replaying a final reply.
       return 'done';
     }
@@ -409,7 +407,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       for (const call of reply.toolCalls) appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: NO_OP_RESULT });
       // As at the round limit: over something the model never saw, no finished reply is written, so that stays owed.
       journal.refresh();
-      if (arrivedSince(journal.read(), shown, asked)) return 'done';
+      if (arrivedSince(journal.read(), shown)) return 'done';
       appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : NO_OP_REPLY, toolCalls: [] });
       return 'done';
     }
@@ -487,7 +485,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     if (d.signal?.aborted) return interrupted();
     if (stopped) {
       journal.refresh();
-      if (arrivedSince(journal.read(), shown, asked)) return 'done';
+      if (arrivedSince(journal.read(), shown)) return 'done';
       appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : stopped, toolCalls: [] });
       if (!quietTick) d.onText?.(stopped);
       return 'done';
@@ -496,7 +494,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // The note below reads as a finished reply. Written over something the model never saw, it would
   // mark that as answered; without it the turn stays owed and the caller starts another.
   journal.refresh();
-  if (arrivedSince(journal.read(), shown, asked)) return 'done';
+  if (arrivedSince(journal.read(), shown)) return 'done';
   appendEvent(d.journal, d.gen, { type: 'assistant', text: ROUND_LIMIT_REPLY, toolCalls: [] });
   return 'done';
 }

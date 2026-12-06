@@ -1621,9 +1621,8 @@ test('an approval or an acceptance in an older journal is not shown; /approve is
   expect(flowed(s)).toContain('/approve is not a command here, and was not sent.');
   expect(channel(s)).toEqual([]);
   expect(existsSync(join(s.p.root, '.teneral', 'approval.json'))).toBe(false);
-  // The stem's record of an approval, and the one still older journals hold: read past.
-  s.journal({ type: 'mutation.approved' as unknown as 'species.accepted', commit, route: 'talk' }, 2000);
-  s.journal({ type: 'species.accepted', commit, route: 'talk' }, 3000);
+  // An event of a type this client does not know is read past.
+  s.journal({ type: 'mutation.approved' as unknown as 'generation.ready', commit }, 2000);
   expect(s.all()).not.toContain(commit.slice(0, 7));
   expect(s.all()).not.toContain('by you');
 });

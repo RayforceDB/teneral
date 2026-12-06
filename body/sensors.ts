@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { archive, collect, type Arrival } from './envelope';
 import { peerName, readPeers } from './peers';
@@ -245,4 +245,18 @@ export function owner(dir: string, intervalMs = 250, onInterrupt: () => void = (
     const timer = setInterval(poll, intervalMs);
     return () => clearInterval(timer);
   };
+}
+
+/** Calls `wake` when the journal changed: for what another process wrote there, which no sensor of this one heard. It journals nothing itself. */
+export function watchJournal(path: string, wake: () => void, intervalMs = 1000): () => void {
+  let previous = '';
+  const poll = () => {
+    try {
+      const st = statSync(path);
+      const signature = `${st.size}:${st.mtimeMs}`;
+      if (signature !== previous) { previous = signature; wake(); }
+    } catch { /* Journal may not exist yet; next poll retries. */ }
+  };
+  const timer = setInterval(poll, intervalMs);
+  return () => clearInterval(timer);
 }

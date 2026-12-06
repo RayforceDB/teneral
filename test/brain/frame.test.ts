@@ -2,8 +2,7 @@ import { expect, test } from 'bun:test';
 import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { acceptanceNotes } from '../../body/acceptance';
-import { acceptedSince, frameProjection, namesBefore } from '../../brain/frame-table';
+import { frameProjection, namesBefore } from '../../brain/frame-table';
 import { episodesFrom, memoryProjection } from '../../brain/memory-table';
 import { standing } from '../../brain/owned';
 import { ownSpend, reportAsk } from '../../brain/agenda';
@@ -130,7 +129,7 @@ const real = test.skipIf(library === null);
 const line = (e: JournalEvent): string => `${JSON.stringify(e)}\n`;
 const COMMIT = 'c'.repeat(40);
 
-/** The life above with a stretch taken back in it and an acceptance of a species commit after a refusal. */
+/** The life above with a stretch taken back in it, after a refusal at the stem. */
 function fuller(): JournalEvent[] {
   const events = life(40, 30);
   const calls = events.reduce((sum, e) => sum + (e.type === 'assistant' ? e.toolCalls.length : 0), 0);
@@ -143,8 +142,8 @@ function fuller(): JournalEvent[] {
     ev({ type: 'assistant', text: 'I will try that.', toolCalls: [{ id: 'call_3', name: 'look', args: {} }] }),
     ev({ type: 'tool.intent', callId: 'call_3', name: 'look', args: {} }),
     ev({ type: 'tool.result', callId: 'call_3', ok: true, output: `there\n${image(1)}` }),
-    ev({ type: 'mutation.rejected', gate: 'species', commit: 'd'.repeat(40), output: `Your owner has not accepted that commit: it moves the species to ${COMMIT}, and with that its kernel.` } as unknown as EventBody),
-    ev({ type: 'species.accepted', commit: COMMIT } as unknown as EventBody),
+    ev({ type: 'mutation.rejected', gate: 'species', commit: 'd'.repeat(40), output: `It moves the species to ${COMMIT}.` } as unknown as EventBody),
+    ev({ type: 'note', kind: 'test.passed-over.v1', data: {} }),
     { ...forget, ts: new Date(clock += LONG).toISOString() },
     ev({ type: 'assistant', text: 'As you say.', toolCalls: [{ id: 'gone1', name: 'bash', args: {} }] }),
     ev({ type: 'note', kind: 'memory.back.v1', data: { to: forget.id } }),
@@ -159,10 +158,10 @@ function reference(all: JournalEvent[], upTo: number) {
   const names: string[] = [];
   const name = wireNames();
   for (const e of stands) if (e.type === 'assistant') for (const call of e.toolCalls as { id?: unknown }[]) names.push(name(call.id));
-  return { stands, names, episodes: counted(stands, episodes(stands, remembered(stands).spans)), accepted: acceptanceNotes(stands) };
+  return { stands, names, episodes: counted(stands, episodes(stands, remembered(stands).spans)) };
 }
 
-test('fed event by event, the tables hold what a request counts of every episode, the names of the calls and the acceptance notes', () => {
+test('fed event by event, the tables hold what a request counts of every episode, and the names of the calls', () => {
   const all = fuller();
   for (const upTo of [30, 111, 240, all.length - 9, all.length - 8, all.length - 7, all.length - 5, all.length - 2, all.length]) {
     const want = reference(all, upTo);
@@ -174,14 +173,11 @@ test('fed event by event, the tables hold what a request counts of every episode
       expect([...(episodesTable[column]!.data as BigInt64Array)].map(Number)).toEqual(want.episodes.map((e) => e[column]));
     }
     expect(frame.tables().names!.name!.data).toEqual(want.names);
-    expect(frame.tables().accepted!.id!.data).toEqual([...want.accepted.keys()]);
-    expect(frame.tables().accepted!.note!.data).toEqual([...want.accepted.values()]);
   }
   const whole = reference(all, all.length);
-  // The life has what is being counted: images in both kinds of place, names that had to be made, and an acceptance.
+  // The life has what is being counted: images in both kinds of place, and names that had to be made.
   expect(whole.episodes.reduce((sum, e) => sum + e.slots, 0)).toBeGreaterThan(10);
   expect(whole.names.some((name) => /^call_\d+_\d+$/.test(name))).toBe(true);
-  expect(whole.accepted.size).toBe(1);
   expect(whole.names).not.toContain('gone1');
 });
 
@@ -199,10 +195,8 @@ real('the database holds them, through a restart in the middle of a reply and a 
       // And every journaled id that looks like a made name, asked about or not.
       for (const name of before) if (/^call_\d+(_\d+)?$/.test(name) && got.has(name) === false) expect(want.names.indexOf(name)).toBeGreaterThan(-1);
     }
-    expect([...acceptedSince(ray(), 0)]).toEqual([...want.accepted]);
-    expect(acceptedSince(ray(), upTo).size).toBe(0);
   };
-  // It stops in the middle of a reply's results, and again between a refusal and its acceptance.
+  // It stops in the middle of a reply's results, and again just after a refusal.
   const stops = [200, all.length - 9, all.length - 6, all.length - 3, all.length];
   writeFileSync(journal, all.slice(0, stops[0]!).map(line).join(''));
   let store = openStore(ray(), journal, undefined, [memoryProjection(), frameProjection()]);
@@ -440,7 +434,7 @@ real('the request a memory is formed with, as of the end of its episode, is the 
 }, 180_000);
 
 real('whether a turn is owed is the same asked of the past as read from the whole journal, after every event of a life', () => {
-  // The end of a life, where everything that bears on it happens: late arrivals, calls and their results, a refusal and its acceptance, a stretch taken back.
+  // The end of a life, where everything that bears on it happens: late arrivals, calls and their results, a refusal, a stretch taken back.
   const all = fuller();
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-owed-')), 'journal.jsonl');
   const from = all.length - 120;

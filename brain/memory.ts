@@ -1,5 +1,4 @@
 import { requestBudget } from './budget';
-import { acceptanceNotes } from './acceptance';
 import { RESULT_END, RESULT_HEAD, RESULT_WHOLE, eventChars, shownChars } from './episodes';
 import type { JournalEvent } from './journal';
 import { known, type Known } from './known';
@@ -334,18 +333,14 @@ export interface Frame {
   before: { chars: number; calls: number; slots: number };
   /** Whether a call before `events[0]` went out under this id, so that it cannot be used again. */
   usedBefore: (id: string) => boolean;
-  /** What the stem's acceptance of a species commit says to the agent, by the id of the event (body/acceptance.ts). */
-  accepted: Map<string, string>;
   head: Head;
 }
 
 /** The frame of a journal that is held whole. */
 export function frameOf(journaled: JournalEvent[], of: Known = known(journaled)): Frame {
   // Without what the owner took back (brain/owned.ts): that is in the journal and in no request.
-  // Acceptance is derived from that same view. Stem records deliberately survive a take-back:
-  // forgetting the conversation does not cancel a candidate or consent that really happened.
   const events = standing(journaled);
-  return { events, first: 0, before: { chars: 0, calls: 0, slots: 0 }, usedBefore: () => false, accepted: acceptanceNotes(events), head: headOf(events, of) };
+  return { events, first: 0, before: { chars: 0, calls: 0, slots: 0 }, usedBefore: () => false, head: headOf(events, of) };
 }
 
 /** Episodes kept at hand before the first one a request may show as it happened: what arrived late in them is shown in the next, and a reply may be shown as one with the reply before it. */
@@ -382,7 +377,7 @@ export function narrow(whole: Frame, room: number, chosen: Sizes = {}, sees = fa
 export function assemble(frame: Frame, system: string, budgetChars: number, sight?: Sight, view: View = {}): ChatMessage[] {
   requestBudget(budgetChars);
   const { ask } = view;
-  const { events, accepted } = frame;
+  const { events } = frame;
   const last = events.at(-1);
   const continuation = last?.type === 'assistant' && reply(last).text.includes(CUT_MARK);
   const out: ChatMessage[] = [];
@@ -397,7 +392,7 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   // Positions count from the start of the journal, so cutting the front does not rename anything.
   const wireId = wireNames(frame.before.calls, frame.usedBefore);
 
-  const { after, during } = arrivals(events, e => e.type === 'stimulus' || stemNote(e) !== null || accepted.has(e.id));
+  const { after, during } = arrivals(events, e => e.type === 'stimulus' || stemNote(e) !== null);
   const show = (e: JournalEvent & { type: 'stimulus' }, i: number, at: number): void => {
     const text = stimulusText(e.source, e.text);
     const message: ChatMessage = { role: 'user', content: during.has(i) ? `${ARRIVED}\n${text}` : text };
@@ -413,7 +408,7 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
         const late = events[s]!;
         if (late.type === 'stimulus') show(late, s, after.get(s)!);
         else {
-          out.push({ role: 'user', content: `${ARRIVED}\n${stemNote(late) ?? accepted.get(late.id)}` });
+          out.push({ role: 'user', content: `${ARRIVED}\n${stemNote(late)}` });
           origin.push(after.get(s)!);
         }
       }
@@ -485,7 +480,7 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
       out.push({ role: 'user', content: STOPPED });
       origin.push(i);
     } else {
-      const note = stemNote(e) ?? accepted.get(e.id) ?? backNote(e, MEMORY_MARK) ?? remindedNote(e);
+      const note = stemNote(e) ?? backNote(e, MEMORY_MARK) ?? remindedNote(e);
       if (after.has(i)) held.push(i);
       else if (note !== null) {
         // A note of the stem's that follows a tool, as every answer to `mutate` does, is no interruption of the work: only one a reply was written without is moved and marked.
@@ -530,26 +525,25 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
 
 /** True when the last thing in the conversation is not the agent's own finished reply, nor its owner stopping the turn. */
 export function needsTurn(journaled: JournalEvent[]): boolean {
-  // What the owner took back asks for nothing any more. Derive acceptance from that same view.
-  const events = standing(journaled);
-  return owes(events, acceptanceNotes(events));
+  // What the owner took back asks for nothing any more.
+  return owes(standing(journaled));
 }
 
 /**
  * The same of a conversation as it stands, or of its last part from something said to the agent
- * on: nothing before that bears on it. `accepted` is what the stem's acceptance says, by event.
+ * on: nothing before that bears on it.
  */
-export function owes(events: JournalEvent[], accepted: Map<string, string>): boolean {
+export function owes(events: JournalEvent[]): boolean {
   // Only the last thing that bears on it decides: each such event overrides all before it. So the
   // journal is read from its end to the first one, and whether a reply is current, which goes
   // through the journal itself, is asked once and not of every reply the agent ever gave. Asked of
   // each, this took seconds on a journal a week old, and it is asked every few seconds.
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
-    if (e.type === 'assistant') return reply(e).calls.length > 0 || !replyIsCurrent(events, e, accepted);
+    if (e.type === 'assistant') return reply(e).calls.length > 0 || !replyIsCurrent(events, e);
     // The owner ended that turn. What was unanswered stays so until something else arrives.
     if (e.type === 'turn.interrupted') return false;
-    if (e.type === 'stimulus' || stemNote(e) !== null || accepted.has(e.id)) return true;
+    if (e.type === 'stimulus' || stemNote(e) !== null) return true;
   }
   return false;
 }

@@ -62,11 +62,6 @@ export type StemEvent =
   | { type: 'generation.ready'; commit: string }
   | { type: 'generation.promoted'; commit: string; previous: string }
   | { type: 'generation.rolledback'; commit: string; to: string; reason: string }
-  // From when the stem changed only by a merge of the species, and the owner accepted the species commit.
-  // Older journals hold it; nothing writes it any more, and only brain/acceptance.ts still reads it.
-  | { type: 'species.accepted'; commit: string; route: 'box' | 'talk' }
-  // Older journals also hold `mutation.approved`, and `mutation.rejected` with gate `approval`, from when a
-  // mutation outside the body waited for the owner's word. Nothing writes them and nothing shows them.
   // What this individual sent out to the species (species/offer.ts): a commit offered as a pull request,
   // and a witness report posted on somebody's. A record for the owner; neither wakes the body nor is a reply.
   | { type: 'offer.published'; commit: string; branch: string; url: string }

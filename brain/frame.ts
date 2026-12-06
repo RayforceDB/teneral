@@ -1,6 +1,5 @@
-import { acceptanceNotes } from './acceptance';
 import { episodesOf, shownChars, slimOf } from './episodes';
-import { acceptedSince, idleFrom, namesBefore } from './frame-table';
+import { idleFrom, namesBefore } from './frame-table';
 import { idleOf, idleStart, idleStep, idleTicks } from './idle';
 import { RESULT_KIND, lastResult } from './exam';
 import { countsOf, healthOf } from './health';
@@ -86,7 +85,7 @@ function framed(past: Past, room: number, chosen: Sizes, sees: boolean, end: num
   const lessons = process.env.TENERAL_LESSONS === '0' ? null : lessonsText(past, ray, events, first === 0, last, end);
   const health = healthOf({ ...past.counts(), known, exam: lastResult(past.notes([RESULT_KIND])), idle: first === 0 ? idleTicks(events) : idleFrom(ray) }, Date.parse(last) || 0);
   const head: Head = { last, knowing: knowingOf(known, last, lessons, health), told, kept, whole, pinned: held, outdated: outdatedStretches(past.notes(LINK_NOTES), told) };
-  return { events, first, before, usedBefore: (id) => used.has(id), accepted: first === 0 ? acceptanceNotes(events) : acceptedSince(ray, begin!.fromSeq), head };
+  return { events, first, before, usedBefore: (id) => used.has(id), head };
 }
 
 /** The lessons that bear on now, as they are shown (`lessonText` in brain/lessons.ts), from the notes about them the tables hold. */
@@ -245,7 +244,7 @@ export function frameAsOf(past: Past, episode: Placed, room: number, chosen: Siz
     }
   }
   const head: Head = { last, knowing: knowingOf(known, last, lessons, health), told, kept, whole, pinned: held, outdated: outdatedStretches(notes, told) };
-  return { events, first, before: counts, usedBefore: (id) => used.has(id), accepted: first === 0 ? acceptanceNotes(events) : acceptedSince(ray, begin!.fromSeq), head };
+  return { events, first, before: counts, usedBefore: (id) => used.has(id), head };
 }
 
 /**
@@ -259,7 +258,7 @@ export function turnOwed(past: Past | undefined, journal: string): boolean {
     try {
       const from = past.asked();
       const tail = from === null ? [] : readEventsFrom(journal, from);
-      if (tail[0]?.type === 'stimulus' && !tail.some((e) => e.type === 'note' && e.kind === BACK_KIND)) return owes(tail, past.accepted());
+      if (tail[0]?.type === 'stimulus' && !tail.some((e) => e.type === 'note' && e.kind === BACK_KIND)) return owes(tail);
     } catch (err) {
       console.error(`[memory] whether a turn is owed was read from the journal, not asked of the database: ${err instanceof Error ? err.message : String(err)}`);
     }

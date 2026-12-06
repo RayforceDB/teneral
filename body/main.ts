@@ -1,6 +1,5 @@
 import { providerFor } from '../brain/providers';
 import { dailyOwnCap } from "../brain/budget";
-import { watchJournal } from "./acceptance";
 import { REFUSED_KIND, SENT_KIND, configuredBudget, shares } from './adaptive-budget';
 import { workspace as workspaceSensor, WORKSPACE_CURSOR_KIND, type WorkspaceCursor, WORKSPACE_READS } from './workspace';
 import { speciesRef, standing as speciesStanding } from '../species/species';
@@ -24,7 +23,7 @@ import { DEFAULT_IMAGES, IMAGE_MAX_BYTES, imageRoute, imageStore, keepImage, roo
 import { runTurn, mayStayQuiet } from '../brain/loop';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { PATIENCE, describeDelay, failureKind, refusalNote, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
-import { TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, tickAt, type Sensor, type Stimulus } from './sensors';
+import { TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, tickAt, watchJournal, type Sensor, type Stimulus } from './sensors';
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, standing, type Word } from '../brain/owned';
 import { clockText } from './sensors';

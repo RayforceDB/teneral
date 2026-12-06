@@ -8,8 +8,7 @@ import { documentOf, FUSED, keyed, placed, recall, scanIndex, type Hit, type Ind
 import { openVectors } from './vectors';
 import { LINE_MAX, OUTDATED_KIND, links, tiesOf, type Since } from './links';
 import { FACT_KIND, known, type Known } from './known';
-import { acceptanceNotes } from './acceptance';
-import { acceptedSince, frameProjection, standsFrom, type Stands } from './frame-table';
+import { frameProjection, standsFrom, type Stands } from './frame-table';
 import { idleTicks, ownStart, ownStep } from './idle';
 import { ownSpentSince, spendProjection } from './spend-table';
 import { workedFrom, workedProjection } from './worked-table';
@@ -100,8 +99,6 @@ export interface Past {
   about(name: string): About;
   /** The tokens the agent's own time took from `since` on, in milliseconds (`ownSpend` in brain/agenda.ts). */
   ownSpent(since: number): number;
-  /** What the stem's acceptance of a species commit says to the agent, by the id of the event that records it (brain/acceptance.ts). */
-  accepted(): Map<string, string>;
   /** The numbers of the events with these ids, of those that stand. */
   places(ids: string[]): Map<string, number>;
   /** What is remembered: the memories, the stretches no memory could be formed of, and the wider memories (brain/remembered.ts). */
@@ -346,7 +343,6 @@ export function journalPast(journal: string): Past {
       return { held: lessons(events), conversation: state.conversation === '' ? undefined : state.conversation };
     },
     settled: () => lines.all().findLast((line) => line.event.type === 'assistant' || line.event.type === 'turn.interrupted')?.next ?? 0,
-    accepted: () => acceptanceNotes(lines().map((line) => line.event)),
     stands() {
       const events = lines().map((line) => line.event);
       return {
@@ -584,11 +580,6 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
     settled() {
       store.sync();
       return store.settled();
-    },
-    accepted() {
-      store.sync();
-      store.settle();
-      return acceptedSince(ray, 0);
     },
     stands() {
       store.sync();
@@ -966,7 +957,6 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
     ofType: (type) => through((past) => past.ofType(type)),
     lessons: () => through((past) => past.lessons()),
     settled: () => through((past) => past.settled()),
-    accepted: () => through((past) => past.accepted()),
     stands: () => through((past) => past.stands()),
     ownSpent: (since) => through((past) => past.ownSpent(since)),
     quiet: (source, mark, run) => through((past) => past.quiet(source, mark, run)),

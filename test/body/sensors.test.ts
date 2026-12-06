@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clockMayTick, clockTick, inbox, owner, ownerStimulus, routineClock, terminal, tickAt, type Stimulus, KIT_SENSOR_NAMES } from '../../body/sensors';
+import { clockMayTick, clockTick, inbox, owner, ownerStimulus, routineClock, terminal, tickAt, watchJournal, type Stimulus, KIT_SENSOR_NAMES } from '../../body/sensors';
 
 /**
  * The heart asks `clockTick` at rest (heart/coordinator.ts); here a short timer stands in for it,
@@ -520,4 +520,23 @@ test('a sender that calls itself what a sensor is called does not arrive under t
   stop();
   KIT_SENSOR_NAMES.delete('rayboard');
   expect(got.map((s) => s.source).sort()).toEqual(['agent:inbox-Rayboard', 'agent:inbox-workspace']);
+});
+
+test('the journal watcher wakes on an append and stops cleanly', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'journal-watch-')), 'journal');
+  let wakes = 0;
+  writeFileSync(path, '');
+  const stop = watchJournal(path, () => wakes++, 5);
+  try {
+    await Bun.sleep(25);
+    const before = wakes;
+    writeFileSync(path, 'a line');
+    await Bun.sleep(25);
+    expect(wakes).toBeGreaterThan(before);
+    const stable = wakes;
+    stop();
+    writeFileSync(path, 'two lines');
+    await Bun.sleep(20);
+    expect(wakes).toBe(stable);
+  } finally { stop(); }
 });
