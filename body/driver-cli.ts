@@ -3,8 +3,8 @@ import { appendEvent, readEvents } from '../brain/journal';
 import type { Outcome, TurnEnd, TurnSpec } from './driver';
 import { bashEnv, withCommands } from './path';
 
-// What the drivers of programs somebody else makes have in common (body/driver-codex.ts, and the
-// ones that follow): one turn of such a worker is one run of its program in the worker's copy,
+// What the drivers of programs somebody else makes have in common (the kits `codex`, `claude`
+// and `kimi`, through body/kit-core.ts): one turn of such a worker is one run of its program in the worker's copy,
 // with what it does printed as one JSON object a line. Here is the running of it, and nothing of
 // what any one program prints.
 //

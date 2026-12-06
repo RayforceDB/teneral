@@ -72,6 +72,8 @@ const TITLE_CHARS = 120;
 export const QUIET = { title: 'A quiet stretch', text: 'Nothing happened that is worth remembering.' };
 
 export interface SleepDeps {
+  /** What each kind of worker that can ask last learned of how much of its plan is left (brain/quota-view.ts). */
+  quotas?: () => import('./quota-view').WorkerQuota[];
   ownTokensDay?: number | null;
   writer?: Writer;
   journal: string;

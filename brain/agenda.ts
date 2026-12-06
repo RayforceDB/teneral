@@ -1,4 +1,4 @@
-import { DECISION, OBSERVATION, kimiConfigured, quotaView } from './quota-view';
+import { DECISION, quotaView } from './quota-view';
 import { requestBudget } from './budget';
 import { WORKING_KIND, countedOf } from './working';
 import { MEASURES, measure, workedOf, workingOf, type Source } from './measures';
@@ -393,8 +393,10 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   let turned: Turned = { review: false, outward: false };
   try { turned = turnsDue(asked === undefined ? events : asked.notes([SELF_KIND]), at); } catch { /* it is asked another day */ }
   let evidence = formation?.skipped ? formation.evidence : undefined;
-  const notes = kimiConfigured() ? asked?.notes([OBSERVATION, DECISION, 'memory.withdraw.v1']) ?? events : [];
-  const quota = quotaView(notes, when);
+  // What the kinds of worker this body has say of their plans: none of them, and nothing is read or said of it.
+  let quotas: ReturnType<NonNullable<SleepDeps['quotas']>> = [];
+  try { quotas = d.quotas?.() ?? []; } catch { /* a kind that cannot say is not asked about */ }
+  const quota = quotaView(quotas, quotas.length === 0 ? [] : asked?.notes([DECISION, 'memory.withdraw.v1']) ?? events, when);
   // Worker status is context, not a measure asking for action. Only quotaView asks for a quota choice.
   // Counted by git in the body's checkout, and only on the day the look turns to the agent itself.
   let species = '';

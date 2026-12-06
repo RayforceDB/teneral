@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { SUBAGENT_KIND } from '../brain/agenda';
 import { appendEvent, readEvents, type JournalEvent } from '../brain/journal';
 import type { Provider } from '../brain/provider';
-import type { Driver, Outcome, Spent, TurnEnd } from './driver';
+import type { Driver, Outcome, Quota, Spent, TurnEnd } from './driver';
 import { lastWords, ownDriver } from './driver-own';
 import { stopCurrentJobs } from './jobs';
 import type { Stimulus } from './sensors';
@@ -85,7 +85,7 @@ export interface Subagent {
 
 export const TIERS = ['light', 'standard', 'heavy'] as const;
 export type Tier = typeof TIERS[number];
-/** What a tier is for each kind of worker: the model, and the effort where its program takes one (`body/agents.json`). */
+/** What a tier is for each kind of worker: the model, and the effort where its program takes one. A kind's kit says it, and `body/agents.json` is the agent's to say it otherwise. */
 export type Tiers = Record<string, Partial<Record<Tier, { model?: string; effort?: string }>>>;
 
 /** `value` as the tiers of the kinds, with whatever is not of that form left out: a file an agent wrote by hand does not stop a body. */
@@ -275,7 +275,7 @@ export interface Options {
   drivers?: Driver[];
   /** The kinds there are beside the agent's own, which is always there. */
   more?: Driver[];
-  /** What a tier is for each kind (body/agents.json). */
+  /** What the agent says a tier is for a kind (body/agents.json), before what the kind's kit says. */
   tiers?: Tiers;
   /** How long one turn of a worker of another kind may last. Default: an hour. */
   agentMs?: number;
@@ -293,6 +293,7 @@ export class Subagents {
   private places: number;
   private calm = 0;
   private drivers: Map<string, Driver>;
+  private tiers: Tiers;
   constructor(private o: Options) {
     this.limits = o.limits ?? LIMITS;
     this.places = this.limits.max;
@@ -306,6 +307,25 @@ export class Subagents {
     };
     const all = o.drivers ?? [ownDriver({ gen: o.gen, provider: o.provider, tools: o.tools, id: o.id, steps: this.limits.steps, tokens: this.limits.tokens, budgetChars: o.budgetChars, rateWaitMs: o.rateWaitMs, rate }), ...(o.more ?? [])];
     this.drivers = new Map(all.map((driver) => [driver.name, driver]));
+    this.tiers = { ...(o.tiers ?? {}) };
+  }
+
+  /** A kind of worker a kit brings, with what a tier is for it; what it returns takes the kind back. The agent's own kind is never replaced. */
+  bring(driver: Driver, tiers?: Tiers[string]): () => void {
+    if (driver.name === 'own') throw new Error('the kind `own` is the agent\'s own');
+    this.drivers.set(driver.name, driver);
+    // What the agent wrote of a tier for this kind (body/agents.json) stands before what the kit says of it.
+    const own = this.o.tiers?.[driver.name];
+    if (tiers !== undefined || own !== undefined) this.tiers[driver.name] = { ...(tiers ?? {}), ...(own ?? {}) };
+    // Taken back when the kit is read again or dropped: a worker of the kind that still runs ends its turn, and is told the kind is gone at the next.
+    return () => { if (this.drivers.get(driver.name) === driver) { this.drivers.delete(driver.name); delete this.tiers[driver.name]; if (own !== undefined) this.tiers[driver.name] = own; } };
+  }
+
+  /** What each kind that can ask last learned of its plan. No request is made. */
+  quotas(): (Quota & { who: string })[] {
+    return [...this.drivers].flatMap(([who, driver]) => {
+      try { const q = driver.quota?.() ?? null; return q === null ? [] : [{ who, ...q }]; } catch { return []; }
+    });
   }
 
   // The notes of subagents, asked of the past where the body gave one (`notes`); read from the journal otherwise.
@@ -332,7 +352,7 @@ export class Subagents {
   start(nameArg: unknown, task: unknown, hands: unknown = undefined, material: unknown = undefined, kind: { who?: unknown; tier?: unknown; where?: unknown; from?: unknown } = {}): string {
     const name = this.named(nameArg);
     const who = kind.who === undefined || kind.who === '' ? 'own' : kind.who;
-    if (typeof who !== 'string' || !this.drivers.has(who)) throw new ToolRefusal(`who is one of: ${[...this.drivers.keys()].join(', ')}`);
+    if (typeof who !== 'string' || !this.drivers.has(who)) throw new ToolRefusal(`who is one of: ${[...this.drivers.keys()].join(', ')}. A kind of another maker comes with its kit (\`kit\` with \`find\`, for a worker)`);
     if (who !== 'own') return this.startOther(name, who, task, hands, material, kind);
     for (const [field, value] of Object.entries({ where: kind.where, from: kind.from })) {
       if (value !== undefined && value !== '') throw new ToolRefusal(`${field} is for a worker of another kind (who); a subagent of your own works in a copy of your workspace, on your model`);
@@ -423,7 +443,7 @@ export class Subagents {
     const journal = join(s.dir, 'journal.jsonl');
     const work = join(s.dir, 'work');
     const spent: Spent = { input: 0, output: 0, cached: 0, requests: 0 };
-    const tier = own ? undefined : this.o.tiers?.[s.who!]?.[s.tier ?? 'standard'];
+    const tier = own ? undefined : this.tiers[s.who!]?.[s.tier ?? 'standard'];
     for (;;) {
       const clock = setTimeout(() => { run.why ??= 'timed_out'; run.stop.abort(); }, Math.min(own ? this.limits.ms : this.o.agentMs ?? AGENT_MS, 2 ** 31 - 1));
       let ended: TurnEnd;

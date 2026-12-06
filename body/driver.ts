@@ -58,7 +58,12 @@ export interface Driver {
   ready(): { ok: true } | { ok: false; why: string };
   /** Runs one turn to its end. It does not throw for what goes wrong in the worker: that is a turn that `failed`, with its report. */
   turn(spec: TurnSpec): Promise<TurnEnd>;
+  /** What was last learned of how much of its plan is left, for a kind that can ask; null when nothing was. Makes no request. */
+  quota?(): Quota | null;
 }
+
+/** What a kind of worker last learned of its plan: `key` names this one learning, and what the agent chose about it is kept by it. */
+export interface Quota { key: string; status: string; observed: number; expires: number }
 
 /** What a driver that shares the agent's provider tells the keeper, which then lets fewer or more workers run at a time. */
 export interface Rate {

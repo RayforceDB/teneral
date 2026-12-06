@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { reflect } from '../../../brain/agenda.ts';
 import { appendEvent, readEvents } from '../../../brain/journal.ts';
 import { openPast } from '../../../brain/past.ts';
@@ -11,25 +10,19 @@ const dir = dirname(journal);
 const add = body => appendEvent(journal, 'g', body);
 const decisions = () => readEvents(journal).filter(e => e.kind === 'quota.decision.v1');
 const now = Date.now();
-const observe = (status, expires = now + 60_000) => add({
-  type: 'note', kind: 'quota.observation.v1', data: { provider: 'kimi', status, observed: now - 1000, expires },
-});
+// What the body's kinds of worker say of their plans (body/subagents.ts): none where the agent has no such kind.
+const quotas = [];
+const observe = (status, expires = now + 60_000) => { quotas.push({ who: 'kimi', key: 'k1', status, observed: now - 1000, expires }); };
 
 globalThis.fetch = () => { throw Error('offline fixture'); };
-process.env.TENERAL_AUTH = dir;
 process.env.TENERAL_ORGANS = '';
-process.env.PATH = dir;
-writeFileSync(join(dir, 'kimi'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-if (phase !== 'unconfigured') {
-  const credentials = join(dir, 'agents/kimi/credentials');
-  mkdirSync(credentials, { recursive: true });
-  writeFileSync(join(credentials, 'fixture'), '');
-}
 if (['absent', 'db', 'dbNear', 'cap'].includes(phase)) {
   add({ type: 'stimulus', source: 'clock', text: 'tick' });
   add({ type: 'assistant', text: 'ok', toolCalls: [], usage: { input: 80, cached: 40, output: 20 } });
 }
-if (['unconfigured', 'first', 'next'].includes(phase)) observe('exhausted');
+// The choice made at `first` is kept by the key of what was learned: `cap` and `withdraw` learn the same, and `next` something new.
+if (['first', 'cap', 'withdraw', 'next'].includes(phase)) observe('exhausted');
+if (phase === 'next') quotas[0].key = 'k2';
 if (['available', 'unavailable'].includes(phase)) observe(phase);
 if (phase === 'stale') observe('exhausted', now);
 if (phase === 'withdraw') add({ type: 'note', kind: 'memory.withdraw.v1', data: { ids: [decisions().at(-1).id] } });
@@ -41,6 +34,7 @@ const cap = phase === 'cap' ? 150 : 250;
 let prompt;
 try {
   await reflect({
+    quotas: () => quotas,
     ownTokensDay: cap, budgetChars: 200_000, journal, gen: 'g', asked, specs: [], system: () => 'synthetic',
     provider: async messages => {
       prompt ??= messages.at(-1).content;

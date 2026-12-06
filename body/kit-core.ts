@@ -4,6 +4,39 @@ import { chat, type Chat, type ChatMessage, type ChatWords, type Mode, type Spea
 import { MaybeSent, chatReply, register, unregister, type ChatService } from './chat-tools';
 import { KIT_SENSOR_NAMES, type Stimulus } from './sensors';
 import type { ToolContext } from './tools';
+import type { Driver, Quota, TurnEnd, TurnSpec } from './driver';
+import { endedFromHere, promptOf, runLines, saysLimit, scribe, type Ran, type Scribe } from './driver-cli';
+import { program } from './path';
+
+/**
+ * A kind of worker a kit brings: a program somebody else makes, run a turn at a time in the worker's
+ * copy of a repository. The agent names the kind by the kit's name.
+ */
+export interface KitWorker {
+  /** Whether one can be started now, and why not when it cannot. Makes no request. */
+  ready: Driver['ready'];
+  /** Runs one turn to its end. It does not throw for what goes wrong in the worker: that is a turn that failed, with its report. */
+  turn: (spec: TurnSpec) => Promise<TurnEnd>;
+  /** What was last learned of how much of its plan is left, when the kind can ask. Makes no request. */
+  quota?: () => Quota | null;
+  /** What `light`, `standard` and `heavy` are for this kind: a model, an effort, or both. */
+  tiers?: Record<string, { model?: string; effort?: string }>;
+}
+/** What the body does for a worker's turn, the same for every program: its running, and the worker's own journal. */
+export interface WorkerHand {
+  /** The file a program name stands for among what the agent's kits bring; null when there is none. */
+  program: (name: string) => string | null;
+  /** What a turn is to say: what was said to the worker since it last spoke, the task first of all. */
+  promptOf: (journal: string, fresh?: boolean) => string;
+  /** Sets down in the worker's journal what it said and did, so that the agent looks at it as at a subagent of its own. */
+  scribe: (journal: string) => Scribe;
+  /** Runs the program with what it prints read as one JSON object a line. It is given what a command of the agent's is given: nothing named as a key or a token. */
+  runLines: (argv: string[], cwd: string, env: Record<string, string | undefined>, signal: AbortSignal, line: (event: Record<string, unknown>) => void, idleMs?: number) => Promise<Ran>;
+  /** How a run that was ended from here is told; null when it ended by itself. */
+  endedFromHere: (ran: Ran, spec: TurnSpec, said: string, session: string | undefined) => TurnEnd | null;
+  /** Whether what a program said went wrong is a limit of the plan that pays for it. */
+  saysLimit: (message: string) => boolean;
+}
 
 // What the body promises a kit (body/kits.ts): the one object a kit's module is handed as
 // `env.core`. A kit lies outside the body and imports nothing of it, so whatever it may ask of the
@@ -90,6 +123,8 @@ export interface KitCore {
    * `delivered` is what it told before. A kit has this or a chat service, not both.
    */
   line: () => { emit: (text: string) => void; delivered: () => { source: string; text: string }[] };
+  /** Brings a kind of worker, under the kit's own name. Once for a kit. */
+  worker: (spec: KitWorker) => WorkerHand;
   /** Brings a chat service, under the kit's own name. Once for a kit. */
   chat: (spec: KitChat) => ChatLine;
   /**
@@ -126,6 +161,10 @@ export interface CoreDeps {
   keepImage: (bytes: Buffer) => Promise<string>;
   imageMaxBytes: number;
   say: (line: string) => void;
+  /** The generation of this body, under which a worker's journal is written. */
+  gen: string;
+  /** Takes a kind of worker, with what a tier is for it. */
+  worker: (driver: Driver, tiers?: Record<string, { model?: string; effort?: string }>) => () => void;
 }
 
 /** A stimulus as far as the service's own lines go: what the body added of who spoke is the agent's knowledge, and no kit's to read. */
@@ -140,7 +179,8 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
   const ownerSetting = typeof manifest.owner === 'string' && manifest.owner !== '' ? manifest.owner : undefined;
   // What says who the owner is, is not a kit's to read, even when its manifest lists it.
   if (ownerSetting !== undefined) settings.delete(ownerSetting);
-  let brought = false, plain = false;
+  let brought = false, plain = false, works = false;
+  let gone: (() => void) | null = null;
   const sides: string[] = [];
   const core: KitCore = {
     api: deps.api,
@@ -159,6 +199,21 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
     imageMaxBytes: deps.imageMaxBytes,
     say: (line) => { deps.say(line.startsWith(`[${kit}] `) ? line : `[${kit}] ${line}`); },
     reply: (message, content, ctx, signal, everyone) => chatReply.run({ message, content, ...(everyone === true ? { everyone: true } : {}) }, ctx, signal),
+    worker(spec) {
+      if (works) throw new Error(`the kit ${kit} already brought its kind of worker`);
+      if (typeof spec?.ready !== 'function' || typeof spec.turn !== 'function') throw new Error(`the kit ${kit} brings a worker without \`ready\` and \`turn\``);
+      works = true;
+      const quota = spec.quota;
+      gone = deps.worker({ name: kit, ready: () => spec.ready(), turn: (turn) => spec.turn(turn), ...(typeof quota === 'function' ? { quota: () => quota() } : {}) }, spec.tiers);
+      return {
+        program: (name) => program(name),
+        promptOf: (journal, fresh) => promptOf(journal, fresh),
+        scribe: (journal) => scribe(journal, deps.gen),
+        runLines: (argv, cwd, env, signal, line, idleMs) => runLines(argv, cwd, env, signal, line, idleMs),
+        endedFromHere: (ran, spec_, said, session) => endedFromHere(ran, spec_, said, session),
+        saysLimit: (message) => saysLimit(message),
+      };
+    },
     line() {
       if (brought) throw new Error(`the kit ${kit} brings a chat service, and tells of everything through it`);
       plain = true;
@@ -231,11 +286,11 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
       };
     },
   };
-  return { core, dispose: () => { if (brought) unregister(kit); KIT_SENSOR_NAMES.delete(kit); for (const side of sides.splice(0)) KIT_SENSOR_NAMES.delete(side); } };
+  return { core, dispose: () => { if (brought) unregister(kit); gone?.(); KIT_SENSOR_NAMES.delete(kit); for (const side of sides.splice(0)) KIT_SENSOR_NAMES.delete(side); } };
 }
 
 /** The core of a kit read where there is no agent to bring anything to: a check, a test of the loader. */
 export function noCore(api: number): KitCore {
   const no = (): never => { throw new Error('this kit is read where there is no running agent: nothing can be brought to it here'); };
-  return { api, id: '', setting: () => undefined, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
+  return { api, id: '', setting: () => undefined, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, worker: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
 }

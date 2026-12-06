@@ -401,6 +401,7 @@ test('a kit brings a chat service through the core, and whose word is the owner\
     notes: { put: (kind: string, data: unknown) => { noted.push({ type: 'note', kind, data }); }, all: (kind: string) => noted.filter((e) => e.kind === kind) as never },
     keepImage: async (bytes: Buffer) => `[image of ${bytes.length} bytes]`, imageMaxBytes: 1000,
     say: (line: string) => { lines.push(line); },
+    gen: 'g', worker: () => () => {},
   };
   const noted: { type: 'note'; kind: string; data: unknown }[] = [{ type: 'note', kind: 'memory.fact', data: 'the agent\'s own' }];
   const lines: string[] = [];
@@ -568,4 +569,31 @@ test('a kit that brings no chat service tells on a plain line under its own name
   c.core.chat({ title: 'Toy', kinds: { direct: 'd', mention: 'm', channel: 'c', edit: 'e' }, channels: 'x', service: { limit: 1, reply: async () => '1' } });
   expect(() => c.core.line()).toThrow('tells of everything through it');
   c.dispose();
+});
+
+test('a kit brings a kind of worker under its own name, with its tiers; the agent\'s own tier file stands before the kit\'s, and the kind goes with the kit', async () => {
+  const { Subagents } = await import('../../body/subagents');
+  const { kitCore } = await import('../../body/kit-core');
+  const dir = mkdtempSync(join(tmpdir(), 'teneral-kit-worker-'));
+  try {
+    const subagents = new Subagents({ journal: join(dir, 'journal.jsonl'), gen: 'g', workspace: dir, dir: join(dir, 'subagents'), tools: [], id: 'a', provider: async () => ({ text: '', toolCalls: [] }), budgetChars: 1000, tiers: { toy: { heavy: { effort: 'mine' } } } });
+    const made = kitCore('toy', {}, { api: 1, id: 'a', emit: () => null, owners: () => ({ is: () => false, claim: () => false, any: () => false }), who: () => '', peer: () => () => false, mode: () => 'ambient', heard: () => () => {}, delivered: () => [], entered: () => '', notes: { put: () => {}, all: () => [] }, keepImage: async () => '', imageMaxBytes: 0, say: () => {}, gen: 'g', worker: (driver, tiers) => subagents.bring(driver, tiers as never) });
+    expect(() => subagents.start('w', 'do it', undefined, undefined, { who: 'toy' })).toThrow('A kind of another maker comes with its kit');
+    const hand = made.core.worker({
+      ready: () => ({ ok: false, why: 'Toy is not signed in' }),
+      turn: async () => ({ outcome: 'returned', report: 'done' }),
+      quota: () => ({ key: 'k', status: 'exhausted', observed: 1, expires: 2 }),
+      tiers: { light: { effort: 'low' }, heavy: { effort: 'high' } },
+    });
+    expect(Object.keys(hand).sort()).toEqual(['endedFromHere', 'program', 'promptOf', 'runLines', 'saysLimit', 'scribe']);
+    expect(() => made.core.worker({ ready: () => ({ ok: true }), turn: async () => ({ outcome: 'returned', report: '' }) })).toThrow('already brought');
+    expect(subagents.quotas()).toEqual([{ who: 'toy', key: 'k', status: 'exhausted', observed: 1, expires: 2 }]);
+    expect((subagents as unknown as { tiers: unknown }).tiers).toEqual({ toy: { light: { effort: 'low' }, heavy: { effort: 'mine' } } });
+    // The kind is there: what keeps it from starting is now its own to say.
+    expect(() => subagents.start('w', 'do it', undefined, undefined, { who: 'toy', where: dir })).not.toThrow('who is one of');
+    made.dispose();
+    expect(subagents.quotas()).toEqual([]);
+    expect(() => subagents.start('w', 'do it', undefined, undefined, { who: 'toy' })).toThrow('who is one of: own.');
+    expect((subagents as unknown as { tiers: unknown }).tiers).toEqual({ toy: { heavy: { effort: 'mine' } } });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

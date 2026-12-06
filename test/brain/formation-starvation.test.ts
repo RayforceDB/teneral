@@ -17,24 +17,6 @@ import { MERGE_COUNT, sleep } from '../../brain/sleep';
 const valid = { text: 'Title: Sorting cards\nOutcome: done\n\nI sorted the sample cards by colour and checked the result against the list.', toolCalls: [] };
 const refusal = () => new ProviderError('fixture input refused', 400, 'content_policy_violation');
 
-// Only configuration is inspected: neither the placeholder credential nor this command can serve requests.
-function syntheticWorker() {
-  const dir = mkdtempSync(join(tmpdir(), 'formation-worker-'));
-  const credentials = join(dir, 'agents/kimi/credentials');
-  mkdirSync(credentials, { recursive: true });
-  writeFileSync(join(credentials, 'fixture'), '');
-  writeFileSync(join(dir, 'kimi'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  const env = { PATH: dir, TENERAL_AUTH: dir, TENERAL_ORGANS: '' };
-  const previous = Object.keys(env).map(key => [key, process.env[key]] as const);
-  Object.assign(process.env, env);
-  return { [Symbol.dispose]() {
-    for (const [key, value] of previous) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  } };
-}
-
 function fixture(merge: boolean, store = false) {
   const width = merge ? MERGE_COUNT : 1;
   const events: JournalEvent[] = [];
@@ -56,14 +38,16 @@ function fixture(merge: boolean, store = false) {
   add({ type: 'stimulus', source: 'terminal', text: 'Next task.' }, GAP_MS + 1);
   const journal = join(mkdtempSync(join(tmpdir(), 'formation-')), 'journal.jsonl');
   writeFileSync(journal, events.map(e => JSON.stringify(e) + '\n').join(''));
+  // What the body's kinds of worker say of their plans: none, until a test says one learned something.
+  const quotas: { who: string; key: string; status: string; observed: number; expires: number }[] = [];
   // Each call gets fresh deps and sleep's journal reader reopens the same file.
-  const run = async (gen: string, provider: Provider, signal?: AbortSignal, model = "first", budgetChars = 200_000) => {const asked=store?storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false):undefined;try {if(store)expect(asked?.by).toBe('store');return await sleep({ asked, budgetChars, writer:{provider:"fixture",model}, journal, gen, provider, signal, specs: [], system: () => 'SYS', logbookChars: 1500 });} finally {asked?.close()} };
+  const run = async (gen: string, provider: Provider, signal?: AbortSignal, model = "first", budgetChars = 200_000) => {const asked=store?storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false):undefined;try {if(store)expect(asked?.by).toBe('store');return await sleep({ quotas: () => quotas, asked, budgetChars, writer:{provider:"fixture",model}, journal, gen, provider, signal, specs: [], system: () => 'SYS', logbookChars: 1500 });} finally {asked?.close()} };
   const formed = () => {
     const all = remembered(readEvents(journal));
     return (merge ? all.merges : [...all.memories.values()]).map(({ from, to }) => [from, to]);
   };
   const span = (at: number) => [spans[at]!.from, spans[at + width - 1]!.to];
-  return { journal, run, formed, first: span(0), second: span(width) };
+  return { journal, run, formed, quotas, first: span(0), second: span(width) };
 }
 
 for (const kind of ['episode', 'merge'] as const) {
@@ -134,7 +118,6 @@ for (const store of [false, true]) test.skipIf(store && !library)(`reopened ${st
 
 for (const store of [false, true]) for (const merge of [false, true]) {
   test.skipIf(store && !library)(`look reviews only current ${merge ? 'merge' : 'episode'} skips (${store ? 'store' : 'journal'})`, async () => {
-    using worker = syntheticWorker();
     const f = fixture(merge, store);
     const note = (kind: string, data: unknown) => appendEvent(f.journal, 'g', { type: 'note', kind, data });
     const span = { from: f.first[0], to: f.first[1], level: merge ? 2 : 1, provider: 'fixture', model: 'first' };
@@ -194,9 +177,9 @@ for (const store of [false, true]) for (const merge of [false, true]) {
     await look(null, 'Nothing');
     note(REFUSAL_KIND, span);
     const observed = Date.now();
-    const exhaustion = note('quota.observation.v1', { provider: 'kimi', status: 'exhausted', observed, expires: observed + 60_000 });
+    f.quotas.push({ who: 'kimi', key: 'learned-1', status: 'exhausted', observed, expires: observed + 60_000 });
     await look(3, both, true);
-    expect(quotaDecisions()).toMatchObject([{ data: { key: exhaustion.id, choice: 'offline' } }]);
+    expect(quotaDecisions()).toMatchObject([{ data: { key: 'learned-1', choice: 'offline' } }]);
     expect(decisions()).toHaveLength(2);
     expect(decisions().at(-1)).toMatchObject({ data: { ...span, count: 3, decision: 'leave' } });
     note('memory.withdraw.v1', { ids: [decisions().at(-1)!.id] });

@@ -54,7 +54,7 @@ export const KINDS: Kind[] = [
   {
     name: 'kimi', title: 'Kimi Code', program: 'kimi', home: 'KIMI_CODE_HOME', from: '@moonshot-ai/kimi-code',
     signIn: ['login'],
-    // Its sign-in leaves files under credentials/ (body/driver-kimi.ts looks for the same).
+    // Its sign-in leaves files under credentials/ (the kit `kimi` looks for the same).
     signedIn: (profile) => { try { return readdirSync(join(profile, 'credentials')).length > 0; } catch { return false; } },
     how: 'It shows an address and a one-time code. Open the address in a browser where you are logged in to the account it is to use, and enter the code there. It may first ask which region the account is of.',
     types: true,

@@ -46,6 +46,8 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
   const got: Stimulus[] = [];
   const logs: string[] = [];
   const paired = new Set<string>();
+  /** The kind of worker the kit brought, with what a tier is for it. */
+  const workers: { driver: import('../../body/driver').Driver; tiers: unknown }[] = [];
   const events = (): JournalEvent[] => (o.held ? o.held.events() : readEvents(journal));
   const made = kitCore(kit, manifest, {
     api: KIT_API, id: 'bench',
@@ -60,12 +62,13 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
     notes: { put: (kind, data) => { if (o.held) o.held.note?.(kind, data); else appendEvent(journal, 'g', { type: 'note', kind, data }); }, all: (kind) => events().filter((e) => e.type === 'note' && e.kind === kind) },
     keepImage: o.keepImage ?? (async () => { throw new Error('this bench keeps no pictures'); }),
     imageMaxBytes: IMAGE_MAX_BYTES,
+    gen: 'g', worker: (driver, tiers) => { workers.push({ driver, tiers }); return () => { workers.splice(0); }; },
     say: (line) => { logs.push(line); },
   });
   return {
     core: made.core as KitCore, dispose: made.dispose,
     /** Where the bench lies. The test that made it takes it away when it is done. */
-    dir, workspace, journal, got, logs, paired, events,
+    dir, workspace, journal, got, logs, paired, events, workers,
     /** What the body's tools are run with here. */
     ctx: { workspace, journal, gen: 'g' } as ToolContext,
     /** What the kit set down of one kind, oldest first. */

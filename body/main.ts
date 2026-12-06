@@ -1,4 +1,3 @@
-import {kimiUsageCheck} from "./kimi-usage";
 import { providerFor } from '../brain/providers';
 import { dailyOwnCap } from "../brain/budget";
 import { watchJournal } from "./acceptance";
@@ -12,9 +11,6 @@ import { install as speciesInstall, retireStale, retiredText } from '../species/
 import { repoRoot } from '../immune/gates';
 import { githubWatches } from './github-watches';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, tiersFrom } from './subagents';
-import { claudeDriver } from './driver-claude';
-import { codexDriver } from './driver-codex';
-import { kimiDriver } from './driver-kimi';
 import { program } from './path';
 import { GLANCE_SAID, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
 import { dueWorkOf, heldByInterrupt, importLegacyWork, workDueAtOf } from './work';
@@ -178,14 +174,8 @@ const subagents = new Subagents({
   journal, gen, workspace, dir: join(dirname(workspace), 'subagents'), tools: TOOLS, id,
   provider: process.env.TENERAL_SUBAGENT_MODEL?.trim() ? connect({ ...process.env, TENERAL_MODEL: process.env.TENERAL_SUBAGENT_MODEL.trim() }) : provider,
   limits: limitsFrom(process.env), budgetChars: budgetChoice.budgetChars,
-  // The kinds of worker beside its own (body/driver.ts). Each program is a kit (body/kits.ts), so each kind is always
-  // there and its program is looked for when a worker is started: one the agent has not taken says so, and how to take it.
-  // Whether it is signed in, its driver says then too.
-  more: process.env.TENERAL_AUTH ? [
-    codexDriver({ gen, program: () => [program('codex') ?? '/no/codex'], home: join(process.env.TENERAL_AUTH, 'agents', 'codex') }),
-    claudeDriver({ gen, program: () => [program('claude') ?? '/no/claude'], home: join(process.env.TENERAL_AUTH, 'agents', 'claude') }),
-    kimiDriver({ gen, quotaJournal: journal, quotaStatus: kimiUsageCheck(() => [program('kimi') ?? '/no/kimi'], join(process.env.TENERAL_AUTH, 'agents', 'kimi')), program: () => [program('kimi') ?? '/no/kimi'], home: join(process.env.TENERAL_AUTH, 'agents', 'kimi') }),
-  ] : [],
+  // The kinds of worker beside its own come with kits (body/kit-core.ts): each brings its own, with what a tier is for it.
+  // What the agent wrote of a tier in body/agents.json stands before that.
   tiers: (() => { try { return tiersFrom(JSON.parse(readFileSync(join(import.meta.dir, 'agents.json'), 'utf8'))); } catch { return {}; } })(),
   ...(Number(process.env.TENERAL_AGENT_MINUTES) > 0 ? { agentMs: Math.floor(Number(process.env.TENERAL_AGENT_MINUTES) * 60_000) } : {}),
   // The heart finds its note at the next beat. End sleep or work at rest as an arrival would.
@@ -223,6 +213,7 @@ const coreOf = (kit: string, manifest: Record<string, unknown>) => {
     entered: (service, place, members) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), service, place, members === null ? null : members.map((m) => ({ service, ...m }))),
     notes: { put: (kind, data) => { appendEvent(journal, gen, { type: 'note', kind, data }); }, all: (kind) => past.notes([kind]) },
     keepImage: keepChatImage, imageMaxBytes: IMAGE_MAX_BYTES, say,
+    gen, worker: (driver, tiers) => subagents.bring(driver, tiersFrom({ [driver.name]: tiers ?? {} })[driver.name]),
   });
   kitDisposers.push(made.dispose);
   return made.core;
@@ -264,11 +255,21 @@ const ADOPTED: Record<string, () => string | null> = {
   },
   telegram: () => (process.env.TENERAL_TELEGRAM_CREDENTIALS_FILE ? 'TENERAL_TELEGRAM_CREDENTIALS_FILE' : existsSync(join(workspace, '.teneral', 'telegram.json')) ? '.teneral/telegram.json' : null),
 };
-for (const [kit, configured] of Object.entries(ADOPTED)) {
-  const by = configured();
-  if (by === null || readInstalled(kitsDir)[kit] !== undefined || process.env.TENERAL_KITS_ADOPT === '0') continue;
-  try { say(`[kits] ${kit} is configured (${by}) and its kit is not here; taking it. ${await coreTools.find((tool) => tool.spec.name === 'kit')!.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as ToolContext)}`); }
-  catch (err) { say(`[kits] ${kit} is configured (${by}) and its kit could not be taken: ${err instanceof Error ? err.message : String(err)}. It is tried again at the next start, and you can take it yourself (\`kit\` with \`take\`, name \`${kit}\`); until then you do not hear from it.`); }
+/**
+ * A kind of worker whose kit was taken when it brought its program alone and the body drove it: the kit brings the
+ * driver now, so the one that is here is taken anew. One the agent never took is its own to take.
+ */
+const WORKER_KITS = ['codex', 'claude', 'kimi'];
+const programOnly = (kit: string): boolean => {
+  try { return readInstalled(kitsDir)[kit] !== undefined && (JSON.parse(readFileSync(join(kitsDir, kit, 'kit.json'), 'utf8')) as { entry?: unknown }).entry === undefined; } catch { return false; }
+};
+const taking: { kit: string; why: string; without: string }[] = [
+  ...Object.entries(ADOPTED).flatMap(([kit, configured]) => { const by = configured(); return by === null || readInstalled(kitsDir)[kit] !== undefined ? [] : [{ kit, why: `${kit} is configured (${by}) and its kit is not here`, without: 'you do not hear from it' }]; }),
+  ...WORKER_KITS.filter(programOnly).map((kit) => ({ kit, why: `${kit} is here with its program alone, and its kit now brings the worker too`, without: 'you have no worker of that kind' })),
+];
+for (const { kit, why, without } of process.env.TENERAL_KITS_ADOPT === '0' ? [] : taking) {
+  try { say(`[kits] ${why}; taking it. ${await coreTools.find((tool) => tool.spec.name === 'kit')!.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as ToolContext)}`); }
+  catch (err) { say(`[kits] ${why}, and it could not be taken: ${err instanceof Error ? err.message : String(err)}. It is tried again at the next start, and you can take it yourself (\`kit\` with \`take\`, name \`${kit}\`); until then ${without}.`); }
 }
 const ctx: ToolContext = { isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
 toolsOf = ctx;
@@ -691,6 +692,7 @@ async function rest(): Promise<boolean> {
       writer: formationWriter,
       skills: () => keptSkills(ctx),
       ownTokensDay,
+      quotas: () => subagents.quotas(),
       journal, gen, specs: TOOLS.map((t) => t.spec), budgetChars: budgetChoice.budgetChars, tailChars, logbookChars,
       // While a turn runs, the pulse file says what the turn is doing, not this.
       provider: (messages, specs, options) => provider(messages, specs, { ...options, mayPulse: () => !working }),
