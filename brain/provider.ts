@@ -30,6 +30,7 @@ export interface ChatMessage {
 }
 
 export interface ToolSpec {
+  strict?: boolean;
   name: string;
   description: string;
   parameters: Record<string, unknown>;
@@ -369,7 +370,7 @@ export function toResponsesInput(messages: ChatMessage[], namespace?: string): {
 }
 
 export function toResponsesTools(tools: ToolSpec[], namespace?: string): Item[] {
-  const flat = tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters }));
+  const flat = tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, ...(t.strict === undefined ? {} : { strict: t.strict }) }));
   if (!namespace || flat.length === 0) return flat;
   return [{ type: 'namespace', name: namespace, description: 'The tools of the teneral agent.', tools: flat }];
 }

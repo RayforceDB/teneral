@@ -580,3 +580,10 @@ test('a stream that goes silent is given up after that silence, and one that nev
   // Both pass by themselves: the retry rules treat them as any request that got no answer.
   expect(failureKind(err)).toBe('passing');
 });
+
+test('Responses work calls can omit optional selectors, including inside the namespace', async () => {
+  const { work } = await import('../../body/work');
+  const tool = { name: 'work', strict: false, parameters: expect.objectContaining({ required: ['status', 'task', 'next'] }) };
+  expect(toResponsesTools([work.spec])[0]).toMatchObject(tool);
+  expect(toResponsesTools([work.spec], 'teneral')[0]).toMatchObject({ tools: [expect.objectContaining(tool)] });
+});
