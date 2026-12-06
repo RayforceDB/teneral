@@ -130,8 +130,15 @@ export interface KitCore {
    * A plain line into the agent, for a kit that tells of something and brings no chat service:
    * what it emits is told under the kit's own source, `agent:<kit>`, as nobody's word, and
    * `delivered` is what it told before. A kit has this or a chat service, not both.
+   *
+   * `about` is the address of the one thing an event concerns, where it has one: a pull request, an
+   * issue, a task (`https://github.com/owner/repo/pull/12`). Which of them matter is the agent's to
+   * say and not the kit's: such an event begins a turn only when that address stands in a commitment
+   * the agent holds open or is of something it published. Otherwise it is set down (a note of
+   * QUIET_KIND, which the agent may ask its journal for) and wakes nobody; `delivered` holds it all
+   * the same, so that it is not told twice. An event with no `about` is always told.
    */
-  line: () => { emit: (text: string) => void; delivered: () => { source: string; text: string }[] };
+  line: () => { emit: (text: string, o?: { about?: string }) => void; delivered: () => { source: string; text: string }[] };
   /**
    * Where the species this agent comes of is published, as the agent's own checkout names it: the address
    * of its remote and the branch there. null when nothing says, or the species is a local branch.
@@ -157,6 +164,29 @@ export interface KitCore {
   reply: (message: string, content: string, ctx: ToolContext, signal?: AbortSignal, everyone?: boolean) => Promise<string>;
 }
 
+/** What a kit told of that concerned nothing the agent holds: `{ source, about, text }`. Set down, and no turn began for it. */
+export const QUIET_KIND = 'kit.quiet.v1';
+
+/** An address as a kit may give it for `about`: https, of a sane length, with nothing after the path. null for anything else, which is then told as an event about nothing. */
+function aboutOf(given: unknown): string | null {
+  if (typeof given !== 'string' || given.length > 500 || !/^https:\/\/[^\s?#]+$/.test(given)) return null;
+  return given.replace(/\/+$/, '');
+}
+
+/**
+ * Whether `text` names `address`: the address whole, and not the beginning of a longer one
+ * (`/pull/12` is not named by `/pull/123`, and is by `/pull/12/files` and `/pull/12#discussion`).
+ */
+export function names(text: string, address: string): boolean {
+  const hay = text.toLowerCase(), needle = address.replace(/\/+$/, '').toLowerCase();
+  if (needle === '') return false;
+  for (let at = hay.indexOf(needle); at !== -1; at = hay.indexOf(needle, at + 1)) {
+    const next = hay[at + needle.length];
+    if (next === undefined || !/[a-z0-9_%-]/.test(next)) return true;
+  }
+  return false;
+}
+
 /** What the body gives for a kit's core to be made of. Each is asked when it is used, not when the kit loads. */
 export interface CoreDeps {
   api: number;
@@ -169,6 +199,8 @@ export interface CoreDeps {
   mode: (service: string, channel: { id: string; name: string }) => Mode;
   heard: (service: string) => (m: ChatMessage, how: 'own' | 'dm' | 'mention' | 'quote' | 'name' | 'follow' | 'none') => void;
   delivered: (sources: string[]) => JournalEvent[];
+  /** Whether this address is of something the agent holds as its own work: it stands in an open commitment, or is of what it published. */
+  concerns: (address: string) => boolean;
   /** Sets a place down as entered, and gives what is said of it (body/community.ts). */
   entered: (service: string, place: { id: string; name: string }, members: { id: string; name: string; bot?: boolean }[] | null) => string;
   notes: { put: (kind: string, data: unknown) => void; all: (kind: string) => JournalEvent[] };
@@ -240,12 +272,20 @@ export function kitCore(kit: string, manifest: Record<string, unknown>, deps: Co
       KIT_SENSOR_NAMES.add(kit);
       const source = `agent:${kit}`;
       return {
-        emit: (text) => {
+        emit: (text, o) => {
           const emit = deps.emit();
           if (emit === null) throw new Error(`the kit ${kit} spoke before the body listened: a kit tells from its sensor, not while it loads`);
+          const about = aboutOf(o?.about);
+          if (about !== null && !deps.concerns(about)) { deps.notes.put(QUIET_KIND, { source, about, text }); return; }
           emit({ source, text });
         },
-        delivered: () => deps.delivered([source]).flatMap((e) => (e.type === 'stimulus' ? [{ source: e.source, text: e.text }] : [])),
+        delivered: () => [
+          ...deps.delivered([source]).flatMap((e) => (e.type === 'stimulus' ? [{ source: e.source, text: e.text }] : [])),
+          ...deps.notes.all(QUIET_KIND).flatMap((e) => {
+            const d = e.type === 'note' ? e.data as { source?: unknown; text?: unknown } | null : null;
+            return d !== null && typeof d === 'object' && d.source === source && typeof d.text === 'string' ? [{ source, text: d.text }] : [];
+          }),
+        ],
       };
     },
     chat(spec) {

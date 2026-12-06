@@ -42,7 +42,7 @@ import { birth, composeSystem } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, gitTreeOf, kitsPrompt, loadKits, readInstalled, type Kits } from './kits';
-import { kitCore } from './kit-core';
+import { kitCore, names } from './kit-core';
 import { primalOf, kitTool } from './kit-tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
@@ -208,6 +208,9 @@ const coreOf = (kit: string, manifest: Record<string, unknown>) => {
     owners: (service, settled) => { owners.settle(service, settled); return ownersOn(service); },
     who: whoSpeaks, peer: (service) => peerOn(service), mode: listening, heard: heardOn,
     delivered: (sources) => past.picked(sources, []),
+    // The agent's own work, as it wrote it down itself: what it holds open and does not wait for its owner's word on, and what it published.
+    concerns: (address) => past.known().intentions.some((i) => !i.waits && [i.text, i.work?.next, i.work?.outcome, i.work?.evidence, i.work?.recovery].some((said) => said !== undefined && names(said, address)))
+      || past.ofType('offer.published').some((e) => e.type === 'offer.published' && names(e.url, address)),
     entered: (service, place, members) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), service, place, members === null ? null : members.map((m) => ({ service, ...m }))),
     notes: { put: (kind, data) => { appendEvent(journal, gen, { type: 'note', kind, data }); }, all: (kind) => past.notes([kind]) },
     keepImage: keepChatImage, imageMaxBytes: IMAGE_MAX_BYTES, say,

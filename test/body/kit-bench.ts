@@ -22,6 +22,8 @@ export interface BenchOptions {
   auth?: string;
   /** What the owner answered when the kit was set up: kept where the kit reads it, among sign-ins made for this bench when `auth` names none. */
   settings?: Record<string, string>;
+  /** The addresses that are of the agent's own work: an event about any other is set down and not told. Left out, every event is told. */
+  concerns?: (address: string) => boolean;
   /** Where the species is published, for a kit that follows it. */
   species?: { url: string; branch: string };
   /** A directory to go on in, as a body that starts again does: the journal there is read, not begun. */
@@ -67,6 +69,7 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
     mode: (_service, channel) => o.mode?.(channel) ?? 'ambient',
     heard: () => (m, how) => { o.heard?.(m, how); },
     delivered: (sources) => events().filter((e) => e.type === 'stimulus' && sources.includes(e.source)),
+    concerns: (address) => o.concerns?.(address) ?? true,
     entered: (_service, place, members) => o.entered?.(place, members) ?? '',
     notes: { put: (kind, data) => { if (o.held) o.held.note?.(kind, data); else appendEvent(journal, 'g', { type: 'note', kind, data }); }, all: (kind) => events().filter((e) => e.type === 'note' && e.kind === kind) },
     keepImage: o.keepImage ?? (async () => { throw new Error('this bench keeps no pictures'); }),

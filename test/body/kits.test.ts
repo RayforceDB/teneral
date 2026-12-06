@@ -396,6 +396,7 @@ test('a kit brings a chat service through the core, and whose word is the owner\
     emit: () => (listening ? (s: { source: string; text: string }) => { emitted.push(s); } : null),
     owners: (service: string, settled: string[]) => { settledNow[service] = settled; return { is: (id: string) => settled.includes(id) || id === 'paired', claim: () => false, any: () => true }; },
     who: () => '', peer: () => () => false, mode: () => 'ambient' as const, heard: () => () => {},
+    concerns: () => true,
     delivered: () => [{ type: 'stimulus', source: 'agent:toy', text: 'Toy private 1\nold\nWho is speaking, and what you know of each:\n- someone, of whom the agent knows this' }, { type: 'note', kind: 'x', data: {} }] as never,
     entered: (service: string, place: { name: string }) => `You are now in ${place.name} on ${service}.`,
     notes: { put: (kind: string, data: unknown) => { noted.push({ type: 'note', kind, data }); }, all: (kind: string) => noted.filter((e) => e.kind === kind) as never },
@@ -523,7 +524,7 @@ test('a kit brings a kind of worker under its own name, with its tiers; the agen
   const dir = mkdtempSync(join(tmpdir(), 'teneral-kit-worker-'));
   try {
     const subagents = new Subagents({ journal: join(dir, 'journal.jsonl'), gen: 'g', workspace: dir, dir: join(dir, 'subagents'), tools: [], id: 'a', provider: async () => ({ text: '', toolCalls: [] }), budgetChars: 1000, tiers: { toy: { heavy: { effort: 'mine' } } } });
-    const made = kitCore('toy', {}, { api: 2, id: 'a', emit: () => null, owners: () => ({ is: () => false, claim: () => false, any: () => false }), who: () => '', peer: () => () => false, mode: () => 'ambient', heard: () => () => {}, delivered: () => [], entered: () => '', notes: { put: () => {}, all: () => [] }, keepImage: async () => '', imageMaxBytes: 0, say: () => {}, gen: 'g', species: () => null, worker: (driver, tiers) => subagents.bring(driver, tiers as never) });
+    const made = kitCore('toy', {}, { api: 2, id: 'a', emit: () => null, owners: () => ({ is: () => false, claim: () => false, any: () => false }), who: () => '', peer: () => () => false, mode: () => 'ambient', heard: () => () => {}, delivered: () => [], concerns: () => true, entered: () => '', notes: { put: () => {}, all: () => [] }, keepImage: async () => '', imageMaxBytes: 0, say: () => {}, gen: 'g', species: () => null, worker: (driver, tiers) => subagents.bring(driver, tiers as never) });
     expect(() => subagents.start('w', 'do it', undefined, undefined, { who: 'toy' })).toThrow('A kind of another maker comes with its kit');
     const hand = made.core.worker({
       ready: () => ({ ok: false, why: 'Toy is not signed in' }),
@@ -585,4 +586,35 @@ test('a primal kit is taken as the species pins it, whatever was published since
   // A pin the repository does not hold is said, and nothing is taken in its place.
   const lost = kitTool(kitsDir(), { repository: repo, primal: { commit: 'f'.repeat(40), kits: ['code'], trees: { code: tree } } });
   expect(lost.run({ action: 'take', name: 'code' }, ctxOf('terminal'))).rejects.toThrow('where your species pins it');
+});
+
+test('an event a kit tells about one thing begins a turn only when that thing is the agent\'s own work; otherwise it is set down, and told once all the same', async () => {
+  const { kitCore, names, QUIET_KIND } = await import('../../body/kit-core');
+  const { bench } = await import('./kit-bench');
+  // Whole addresses: a longer number is another thing, what follows a slash or a mark is the same thing.
+  const pull = 'https://github.com/Owner/Repo/pull/12';
+  expect(names('review at https://github.com/owner/repo/pull/12.', pull)).toBe(true);
+  expect(names('see https://github.com/owner/repo/pull/12/files and more', pull)).toBe(true);
+  expect(names('(https://github.com/owner/repo/pull/12#discussion_r1)', `${pull}/`)).toBe(true);
+  expect(names('https://github.com/owner/repo/pull/123', pull)).toBe(false);
+  expect(names('https://github.com/owner/repo-two/pull/12', 'https://github.com/owner/repo')).toBe(false);
+  expect(names('nothing', pull)).toBe(false);
+  void kitCore;
+  const mine = new Set<string>();
+  const b = bench('toy', {}, { concerns: (address) => mine.has(address) });
+  try {
+    const line = b.core.line();
+    line.emit('Toy event 1\nabout nothing in particular');
+    line.emit('Toy event 2\nsomebody else\'s pull request', { about: 'https://github.com/owner/repo/pull/7' });
+    mine.add('https://github.com/owner/repo/pull/12');
+    line.emit('Toy event 3\na review of the agent\'s own', { about: 'https://github.com/owner/repo/pull/12/' });
+    // What is no address is no reason to keep an event from the agent.
+    line.emit('Toy event 4\nwith something that is no address', { about: 'pull 7' });
+    expect(b.got.map((s) => s.text.split('\n')[0])).toEqual(['Toy event 1', 'Toy event 3', 'Toy event 4']);
+    expect(b.got.every((s) => s.source === 'agent:toy')).toBe(true);
+    const quiet = b.events().filter((e) => e.type === 'note' && e.kind === QUIET_KIND);
+    expect(quiet.map((e) => (e as { data: unknown }).data)).toEqual([{ source: 'agent:toy', about: 'https://github.com/owner/repo/pull/7', text: 'Toy event 2\nsomebody else\'s pull request' }]);
+    // The kit is told of all four as delivered: the quiet one is not told again after a restart.
+    expect(line.delivered().map((d) => d.text.split('\n')[0]).sort()).toEqual(['Toy event 1', 'Toy event 2', 'Toy event 3', 'Toy event 4']);
+  } finally { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); }
 });
