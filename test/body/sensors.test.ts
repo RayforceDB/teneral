@@ -509,9 +509,8 @@ test('a pairing code in the owner\'s directory is handed over as it is, and is n
   expect(readdirSync(dir)).toEqual([]);
 });
 
-test('a sender that calls itself what a sensor is called does not arrive under that sensor\'s source: the body\'s own, and what a kit that is loaded brought', async () => {
+test('a sender that calls itself what a sensor is called does not arrive under that sensor\'s source while the kit that brought it is loaded', async () => {
   const dir = join(mkdtempSync(join(tmpdir(), 'teneral-inbox-')), 'inbox');
-  deliver(dir, { v: ENVELOPE_VERSION, id: 'm1', from: 'workspace', to: 'me', replyTo: null, ts: 't', hops: 0, text: 'hello 9007199254740991' });
   KIT_SENSOR_NAMES.add('rayboard');
   deliver(dir, { v: ENVELOPE_VERSION, id: 'm2', from: 'Rayboard', to: 'me', replyTo: null, ts: 't', hops: 0, text: 'x' });
   const got: Stimulus[] = [];
@@ -519,7 +518,7 @@ test('a sender that calls itself what a sensor is called does not arrive under t
   await new Promise((r) => setTimeout(r, 40));
   stop();
   KIT_SENSOR_NAMES.delete('rayboard');
-  expect(got.map((s) => s.source).sort()).toEqual(['agent:inbox-Rayboard', 'agent:inbox-workspace']);
+  expect(got.map((s) => s.source).sort()).toEqual(['agent:inbox-Rayboard']);
 });
 
 test('the journal watcher wakes on an append and stops cleanly', async () => {

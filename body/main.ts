@@ -1,7 +1,6 @@
 import { providerFor } from '../brain/providers';
 import { dailyOwnCap } from "../brain/budget";
 import { REFUSED_KIND, SENT_KIND, configuredBudget, shares } from './adaptive-budget';
-import { workspace as workspaceSensor, WORKSPACE_CURSOR_KIND, type WorkspaceCursor, WORKSPACE_READS } from './workspace';
 import { speciesRef, standing as speciesStanding } from '../species/species';
 import { gitRemote } from '../species/github';
 import { install as speciesInstall, retireStale, retiredText } from '../species/offer';
@@ -86,8 +85,6 @@ const noted = (...kinds: string[]): JournalEvent[] => past.notes(kinds);
 const ownerTyped = (): JournalEvent[] => past.stimuli(['terminal', PAIRED_SOURCE]);
 // A job is stopped by its notes, which are asked of the past.
 jobNotesFrom(() => noted(JOB_KIND));
-/** What a sensor reads to know where it was (its `…_READS`), asked for each time it looks. */
-const read = (of: { sources: string[]; kinds: string[] }) => (): JournalEvent[] => past.picked(of.sources, of.kinds);
 const sinceSaid = (): JournalEvent[] => {
   if (past.by === 'store') {
     try {
@@ -549,12 +546,6 @@ const sensors: Sensor[] = [
   // The owner's lines from `./one talk`, which may come and go while this process lives.
   owner(ownerDir, undefined, interrupt, ownerWord, ownerPairing),
   inbox(inboxDir, ctx.id, 2000, ctx.peers),
-  // Opt-in: the smoke gate has no workspace watcher. Paths/hashes only; an edit is never owner's word.
-  ...(process.env.TENERAL_WORKSPACE_WATCH === '1' ? [workspaceSensor({
-    root: workspace,
-    events: read(WORKSPACE_READS),
-    checkpoint: (cursor: WorkspaceCursor) => appendEvent(journal, gen, { type: 'note', kind: WORKSPACE_CURSOR_KIND, data: cursor }),
-  })] : []),
 ];
 
 /** One turn. Returns what was thrown, or null when it ran to its end. */

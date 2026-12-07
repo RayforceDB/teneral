@@ -112,10 +112,7 @@ export function clockTick(now: number, at: number | undefined, mayTick: () => bo
   return { source: 'clock', text: `${clockText(new Date(now))} ${todo}` };
 }
 
-/** What the body's own sensor is called in the source it journals under (`agent:<name>`): no message from the inbox arrives under it. */
-const SENSOR_NAMES = new Set(['workspace']);
-
-/** The same for what a kit brought: the sources its service journals under, while the kit is loaded (body/kit-core.ts). */
+/** What a kit's sensors are called in the source they journal under (`agent:<name>`), while the kit is loaded (body/kit-core.ts): no message from the inbox arrives under such a name. */
 export const KIT_SENSOR_NAMES = new Set<string>();
 
 /** Messages other agents and programs dropped into this agent's inbox directory. */
@@ -148,7 +145,7 @@ export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: st
       // Journal first, archive second: a crash in between repeats the message rather than losing it.
       // A sender that calls itself what a sensor of this body is called does not get that sensor's source: each of
       // those reads its own place back from what was journaled under it (body/kit-core.ts).
-      emit({ source: `agent:${SENSOR_NAMES.has(label.toLowerCase()) || KIT_SENSOR_NAMES.has(label.toLowerCase()) ? `inbox-${label}` : label}`, text: `(message ${e.id}${identity}${reply}) ${e.text}` });
+      emit({ source: `agent:${KIT_SENSOR_NAMES.has(label.toLowerCase()) ? `inbox-${label}` : label}`, text: `(message ${e.id}${identity}${reply}) ${e.text}` });
       archive(dir, arrival.file, 'seen');
     };
     // This runs in a timer, where anything thrown ends the process: a file that vanished between
