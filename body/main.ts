@@ -13,7 +13,7 @@ import { dueSchedule, scheduleDueAt } from './schedule';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { appendEvent, appendEvents, readEvents, readEventsFrom, type JournalEvent } from '../brain/journal';
+import { appendEvent, appendEvents, readEventsFrom, type JournalEvent } from '../brain/journal';
 import { PAIRED_SOURCE } from '../brain/owners';
 import { frameFrom, turnOwed } from '../brain/frame';
 import { swapped } from '../brain/logbook';
@@ -87,8 +87,11 @@ const ownerTyped = (): JournalEvent[] => past.stimuli(['terminal', PAIRED_SOURCE
 const sinceSaid = (): JournalEvent[] => {
   const from = past.asked();
   const tail = from === null ? [] : readEventsFrom(journal, from);
-  // Nothing was said yet, or the place leads to something else than a thing said: the journal whole.
-  return tail[0]?.type === 'stimulus' ? tail : readEvents(journal);
+  if (tail[0]?.type === 'stimulus') return tail;
+  // Nothing was said yet, or the place leads to something else than a thing said: the past is asked for the latest
+  // thing said that stands and what stands from there on, as for whether a turn is owed (`turnOwed` in brain/frame.ts).
+  const said = past.chosen({ type: 'stimulus' }, true, 1)[0];
+  return past.standingFrom(said === undefined ? 0 : past.places([said.id]).get(said.id) ?? 0);
 };
 const workspace = env('TENERAL_WORKSPACE');
 // Which provider, over which protocol, with which credentials: brain/provider.ts reads that from the environment.

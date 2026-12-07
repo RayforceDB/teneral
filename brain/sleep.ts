@@ -6,7 +6,6 @@ import { frameAsOf, knownAsOf, notesAsOf } from './frame';
 import { assemble, buildMessages } from './memory';
 import { DEFAULT_LOGBOOK_CHARS, MEMORY_MARK, entries, sizeOf, type Entry, pinnedOf } from './logbook';
 import { episodes, thin, type Episode } from './episodes';
-import { standing } from './owned';
 import { LESSON_KIND, LESSON_LIMIT, type Lesson } from './lessons';
 import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
 import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, keyOf, named, type EntityKind } from './entities-table';
@@ -453,9 +452,9 @@ function fromPast(past: Past): Read {
       return [...then.map((n) => n.event), ...earlier];
     },
     // With the database gone the past is the journal read through, and what was known then is made of it.
-    knownAsOf: (episode) => (past.ray === undefined ? known(asOfEvents(standing(past.standingFrom(0)), episode)) : knownAsOf(past, episode as Seqs)),
+    knownAsOf: (episode) => (past.ray === undefined ? known(asOfEvents(past.standingFrom(0), episode)) : knownAsOf(past, episode as Seqs)),
     // Only when the database could not give the request: then the journal is read for it, once.
-    asOf: (episode) => asOfEvents(standing(past.standingFrom(0)), episode),
+    asOf: (episode) => asOfEvents(past.standingFrom(0), episode),
     remembered() {
       const all = past.remembered();
       const kept = past.kept();
@@ -470,8 +469,8 @@ function fromPast(past: Past): Read {
 /**
  * The request a memory of `episode` is formed with. Asked of the database where the body has a
  * past (`frameAsOf` in brain/frame.ts): the same request, with nothing of the journal read but the
- * end of it that is shown. Made from `asOf` when there is no past, when the database cuts the
- * conversation otherwise just now, or when asking it fails.
+ * end of it that is shown. Made from `asOf` when there is no database, when the database cuts the
+ * conversation otherwise just now, or when the database went away while it was asked.
  */
 function asOfRequest(d: SleepDeps, asOf: () => JournalEvent[], episode: Episode, budget: number, ask: string, resultsChars = Number.MAX_SAFE_INTEGER): { messages: ChatMessage[]; from: number | null; cut: boolean } {
   const system = d.system();
@@ -482,6 +481,9 @@ function asOfRequest(d: SleepDeps, asOf: () => JournalEvent[], episode: Episode,
       const placed = d.asked.episodes().find((e) => e.first === episode.first && e.last === episode.last && e.from === episode.from);
       if (placed !== undefined) return { messages: assemble(frameAsOf(d.asked, placed, budget - system.toWellFormed().length, view), system, budget, undefined, view), ...shown };
     } catch (err) {
+      // Only the database going away in the middle of it (brain/past.ts says so, and reads the journal through from then on) is
+      // answered from the journal, as a frame is (brain/frame.ts). Any other error is this request's own, and is not hidden.
+      if (d.asked.ray !== undefined) throw err;
       console.error(`[memory] the request for a memory was made from the journal, not the database: ${err instanceof Error ? err.message : String(err)}`);
     }
   }

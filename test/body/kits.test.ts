@@ -520,6 +520,10 @@ test('a kit that brings no chat service tells on a plain line under its own name
   line.emit('Toy notice 1\nNobody\'s word.');
   expect(b.got).toEqual([{ source: 'agent:toy', text: 'Toy notice 1\nNobody\'s word.' }]);
   expect(line.delivered()).toEqual([{ source: 'agent:toy', text: 'Toy notice 1\nNobody\'s word.' }]);
+  // What it tells is words: nothing, or something that is no text, is refused and not shown to the agent.
+  expect(() => line.emit('  \n')).toThrow('the kit toy told of nothing');
+  expect(() => line.emit(undefined as unknown as string)).toThrow('the kit toy told of nothing');
+  expect(b.got).toHaveLength(1);
   expect(() => b.core.chat({ title: 'Toy', kinds: { direct: 'd', mention: 'm', channel: 'c', edit: 'e' }, channels: 'x', service: { limit: 1, reply: async () => '1' } })).toThrow('has a plain line into the agent');
   b.dispose();
   const c = bench('toy', {});

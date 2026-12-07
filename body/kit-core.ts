@@ -1,9 +1,9 @@
 import { WHO_SPEAKS } from '../brain/owned';
 import type { JournalEvent } from '../brain/journal';
 import { chat, type Chat, type ChatMessage, type ChatWords, type Mode, type Speaker } from './chat';
-import { MaybeSent, chatReply, register, unregister, type ChatService } from './chat-tools';
+import { MaybeSent, register, unregister, type ChatService } from './chat-tools';
 import { KIT_SENSOR_NAMES, type Stimulus } from './sensors';
-import type { ToolContext } from './tools';
+import type { } from './tools';
 import type { Driver, Quota, TurnEnd, TurnSpec } from './driver';
 import { endedFromHere, promptOf, runLines, saysLimit, scribe, type Ran, type Scribe } from './driver-cli';
 import { program } from './path';
@@ -158,8 +158,6 @@ export interface KitCore {
   imageMaxBytes: number;
   /** A line of the body's own, as `[<kit>] ...`. One that says something failed is shown to the agent and its owner as a trouble. */
   say: (line: string) => void;
-  /** Answers a message as `chat_reply` does: for a tool a kit keeps under an older name. */
-  reply: (message: string, content: string, ctx: ToolContext, signal?: AbortSignal, everyone?: boolean) => Promise<string>;
 }
 
 /** What a kit told of that concerned nothing the agent holds: `{ source, about, text }`. Set down, and no turn began for it. */
@@ -243,7 +241,6 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
     keepImage: (bytes) => deps.keepImage(bytes),
     imageMaxBytes: deps.imageMaxBytes,
     say: (line) => { deps.say(line.startsWith(`[${kit}] `) ? line : `[${kit}] ${line}`); },
-    reply: (message, content, ctx, signal, everyone) => chatReply.run({ message, content, ...(everyone === true ? { everyone: true } : {}) }, ctx, signal),
     species: () => { try { return deps.species(); } catch { return null; } },
     worker(spec) {
       if (works) throw new Error(`the kit ${kit} already brought its kind of worker`);
@@ -267,6 +264,8 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
       const source = `agent:${kit}`;
       return {
         emit: (text, o) => {
+          // What a kit tells is shown to the agent as it is: it is words, and there are some.
+          if (typeof text !== 'string' || text.trim() === '') throw new Error(`the kit ${kit} told of nothing: what it tells is text`);
           const emit = deps.emit();
           if (emit === null) throw new Error(`the kit ${kit} spoke before the body listened: a kit tells from its sensor, not while it loads`);
           const about = aboutOf(o?.about);
@@ -344,5 +343,5 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
 /** The core of a kit read where there is no agent to bring anything to: a check, a test of the loader. */
 export function noCore(api: number): KitCore {
   const no = (): never => { throw new Error('this kit is read where there is no running agent: nothing can be brought to it here'); };
-  return { api, id: '', setting: () => undefined, profile: () => null, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
+  return { api, id: '', setting: () => undefined, profile: () => null, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
 }

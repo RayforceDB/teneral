@@ -86,6 +86,8 @@ export function lessonsOf(records: LessonRecord[], placeOf: (id: string) => numb
   for (const { event: e, conversation, within } of records) {
     if (e.type !== 'note' || typeof e.data !== 'object' || e.data === null) continue;
     const d = e.data as Record<string, unknown>;
+    // A note whose time cannot be read says nothing of when anything runs out: it is passed over like any other malformed one.
+    if (!Number.isFinite(Date.parse(e.ts))) continue;
     if (e.kind === LESSON_KIND) {
       if (!validText(d.text) || !validText(d.topic, 120) || !validIds(d.evidence) || typeof d.conversation !== 'string' || d.version !== 1) continue;
       const atMs = Date.parse(e.ts);
