@@ -179,7 +179,7 @@ async function command(root: string, session: Session, line: string, env: Record
 export async function web(o: WebOptions): Promise<Web> {
   const secret = o.secret ?? randomBytes(24).toString('base64url');
   const base = new URL(o.url ?? `http://${o.host === '0.0.0.0' || o.host === '::' ? '127.0.0.1' : o.host}:${o.port}`);
-  const session = new Session(o.root, o.env ?? process.env);
+  const session = await Session.over(o.root, o.env ?? process.env);
   const js = await script();
   const encoder = new TextEncoder();
   const streams = new Set<{ send: () => void }>();

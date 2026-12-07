@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { JournalEvent } from '../../brain/journal';
 import { journalPast, projections, storePast } from '../../brain/past';
 import { openStore } from '../../brain/store';
+import { answer } from '../../body/door';
 import { library, ray } from './rayforce';
 
 // What the requests cost and the generations lived in, asked of the database: the sums it makes and
@@ -96,4 +97,23 @@ test.skipIf(library === null)('what was taken back is told alike by the database
   }
   expect(read.around(wrong.id, 2, 2)?.events.map((e) => e.id)).toContain(wrong.id);
   expect(read.around(wrong.id, 2, 2)?.events.map((e) => e.id)).not.toContain(after.id);
+});
+
+test.skipIf(library === null)('what lies before a client\'s window is told alike by the database and by the journal read through', () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-test-before-')), 'journal.jsonl');
+  const all = life();
+  writeFileSync(journal, all.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  const past = storePast(journal, ray(), openStore(ray(), journal, undefined, projections(), () => NOW), false);
+  const read = journalPast(journal);
+  const living = { gen: 'g2', budget: () => 100_000 };
+  for (const until of [all[8]!.ts, all.at(-1)!.ts, all[0]!.ts, '2000-01-01T00:00:00Z']) {
+    const args = { until, kinds: ['memory.episode.v1', 'body.subagent.v1'], sources: ['terminal'] };
+    expect(answer(past, 'before', args, living)).toEqual(answer(read, 'before', args, living));
+  }
+  const whole = answer(read, 'before', { until: all.at(-1)!.ts, kinds: ['memory.episode.v1'] }, living) as { generations: JournalEvent[]; notes: JournalEvent[]; stimuli: JournalEvent[]; spoke: boolean };
+  expect(whole.generations.map((e) => e.type)).toEqual(['generation.started', 'generation.ready', 'generation.promoted', 'generation.started', 'generation.ready', 'generation.rolledback']);
+  expect(whole.notes.length).toBeGreaterThan(0);
+  expect(whole.stimuli).toEqual([]);
+  expect(whole.spoke).toBe(true);
+  expect((answer(read, 'before', { until: all[1]!.ts }, living) as { spoke: boolean }).spoke).toBe(false);
 });

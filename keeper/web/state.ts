@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { JOB_KIND, jobHistory, type JobRecord } from '../../body/jobs';
 import { SUBAGENT_KIND, subagents, type Subagent } from '../../body/subagents';
@@ -10,7 +10,8 @@ import { bodyRunning, holder, paths, readState, type Paths } from '../../stem/su
 import { Follower } from '../talk';
 import { describe, look } from '../tui/images';
 import { Transcript, UNBORN, shortSha, stand, stateWord, type Alive, type Entry, type Standing } from '../tui/model';
-import { lineage } from '../tui/talk';
+import { askBefore, standingBefore, type Before } from '../before';
+import type { askBody } from '../door';
 import { clean } from '../tui/text';
 import { beatOf, cacheUse } from '../tui/view';
 
@@ -198,15 +199,34 @@ export class Session {
   /** Bumped whenever anything a frame is made of may have changed. */
   version = 0;
 
-  constructor(readonly root: string, private readonly env: Record<string, string | undefined> = process.env, private readonly now: () => number = Date.now) {
+  /**
+   * A session over the install at `root`, with what lies before the part of the conversation it shows asked of the
+   * body first: the agenda as it stood there, the agent on GitHub, what failed, the generations. With no body to
+   * ask, the session knows what its window says.
+   */
+  static async over(root: string, env: Record<string, string | undefined> = process.env, ask?: typeof askBody): Promise<Session> {
+    const journal = paths(root).journal;
+    const from = Math.max(0, journalSize(journal) - HISTORY_BYTES);
+    let shown: JournalEvent[] = [];
+    try { shown = from === 0 ? [] : readEventsFrom(journal, from); } catch { /* nothing is shown, so nothing lies before it */ }
+    const kinds = [...KNOWN_NOTES, GITHUB_ACCOUNT, TROUBLE_KIND, OVER_KIND];
+    return new Session(root, env, Date.now, await askBefore(journal, shown[0], new Set(shown.map((e) => e.id)), kinds, ['agent:github'], ask));
+  }
+
+  constructor(readonly root: string, private readonly env: Record<string, string | undefined> = process.env, private readonly now: () => number = Date.now, earlier: Before | null = null) {
     this.p = paths(root);
     const size = journalSize(this.p.journal);
     const from = Math.max(0, size - HISTORY_BYTES);
     let before: JournalEvent[] = [];
     try { before = readEventsFrom(this.p.journal, from); } catch { /* a journal that cannot be read has no history to show */ }
     if (from > 0) {
-      this.agendaBefore(from);
-      this.standing = { ...UNBORN, ...lineage(this.p.journal, from) };
+      if (earlier !== null) {
+        // In the order they were journaled: the two lists are each in order, and are told apart by their time.
+        for (const e of [...earlier.notes, ...earlier.stimuli].sort((x, y) => (x.ts < y.ts ? -1 : x.ts > y.ts ? 1 : 0))) {
+          try { knownStep(this.known, e); this.onGitHub(e); this.onTrouble(e); } catch { /* a note of a shape nobody foresaw changes nothing */ }
+        }
+        this.standing = { ...UNBORN, ...standingBefore(earlier) };
+      }
       this.transcript.truncated = true;
     }
     for (const e of before) this.take(e, false);
@@ -277,33 +297,6 @@ export class Session {
     this.transcript.say(message);
     for (const e of this.transcript.entries) if (e.id > before) this.came.set(e.id, this.now());
     this.version += 1;
-  }
-
-  /**
-   * The agenda as it stood where the conversation shown begins: the notes it is made of, read from
-   * the part of the journal that is not shown. Only the lines that are such notes are parsed, so a
-   * journal of months is passed over at the speed it is read. (Whether a question was already put to
-   * the owner is told by the replies, which are not read here: the page does not show that.)
-   */
-  private agendaBefore(end: number): void {
-    const marks = [...KNOWN_NOTES, GITHUB_ACCOUNT, TROUBLE_KIND, OVER_KIND].map((kind) => `"kind":"${kind}"`);
-    let fd: number;
-    try { fd = openSync(this.p.journal, 'r'); } catch { return; }
-    try {
-      const chunk = Buffer.alloc(4 * 1024 * 1024), decoder = new TextDecoder();
-      let at = 0, rest = '';
-      while (at < end) {
-        const n = readSync(fd, chunk, 0, Math.min(chunk.length, end - at), at);
-        if (n <= 0) break;
-        at += n;
-        const lines = (rest + decoder.decode(chunk.subarray(0, n), { stream: true })).split('\n');
-        rest = lines.pop() ?? '';
-        for (const line of lines) {
-          if (!(line.includes('"type":"note"') && marks.some((mark) => line.includes(mark))) && !line.includes('"source":"agent:github"')) continue;
-          try { const e = JSON.parse(line) as JournalEvent; knownStep(this.known, e); this.onGitHub(e); this.onTrouble(e); } catch { /* a line that is no event is passed over */ }
-        }
-      }
-    } catch { /* what could be read stands */ } finally { closeSync(fd); }
   }
 
   private onTrouble(e: JournalEvent): void {

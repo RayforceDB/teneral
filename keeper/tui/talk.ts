@@ -4,6 +4,7 @@ import { formatList, generations } from '../back';
 import { helpRows, takes, type Command } from '../commands';
 import { formatUsage, type UsageAnswer } from '../usage';
 import { askBody } from '../door';
+import { askBefore, standingBefore, type Before } from '../before';
 import type { Answer as MemoryAnswer } from '../memory';
 import type { LivedRow } from '../../brain/lived-table';
 import { journalSize, readEventsFrom, type JournalEvent } from '../../brain/journal';
@@ -93,43 +94,6 @@ const HELP = [
   '',
   'While the agent is doing something, the line over the input box says what: waking (its first start, before its first words), thinking, running <tool>, mutating (it proposed a change to its own body and the stem is checking it), starting (between two runs). At other times it is resting, not running, or waiting for you: its last finished reply ended with a question mark and nothing has arrived since. While it is thinking, the same line says what the model itself is doing, as the agent reports it: waiting for its first word and for how long, reasoning or writing, with the last words that arrived, and how long nothing new has come when that is long. A line that keeps changing is thought; a body from before this says nothing there. While nothing is asked of it, the agent may be remembering: forming a memory of an episode that is over, which the same line then says.',
 ];
-
-/**
- * What the part of the journal before `upTo` says of the things that outlive any window onto it:
- * the generations it names, and whether this individual has ever spoken. Read in pieces; only
- * lines that can matter are parsed.
- */
-export function lineage(path: string, upTo: number): Pick<Standing, 'spoke' | 'known' | 'current'> {
-  let s = UNBORN;
-  let fd: number;
-  try {
-    fd = openSync(path, 'r');
-  } catch {
-    return s;
-  }
-  try {
-    const chunk = Buffer.alloc(1 << 20);
-    let rest = Buffer.alloc(0);
-    for (let offset = 0; offset < upTo;) {
-      const n = readSync(fd, chunk, 0, Math.min(chunk.length, upTo - offset), offset);
-      if (n === 0) break;
-      offset += n;
-      const data = Buffer.concat([rest, chunk.subarray(0, n)]);
-      const end = data.lastIndexOf(0x0a);
-      rest = Buffer.from(data.subarray(end + 1));
-      for (const line of data.toString('utf8', 0, end + 1).split('\n')) {
-        if (!line.includes('"generation.') && (s.spoke || !line.includes('"assistant"'))) continue;
-        try {
-          const e = JSON.parse(line) as JournalEvent;
-          if (typeof e?.type === 'string' && (e.type.startsWith('generation.') || e.type === 'assistant')) s = stand(s, e);
-        } catch { /* a torn line */ }
-      }
-    }
-  } catch { /* what was read so far stands */ } finally {
-    closeSync(fd);
-  }
-  return { spoke: s.spoke, known: s.known, current: s.current };
-}
 
 const tidyName = (raw: string | undefined): string | null => {
   const name = (raw ?? '').replace(/[*_`#[\]]/g, '').replace(/\s+/g, ' ').replace(/[.,;:!]+$/, '').trim();
@@ -333,16 +297,12 @@ export class TalkScreen {
   }
 
   /** Print the welcome panel, where things stand and the recent history, then keep the live region under it. */
-  open(): void {
+  open(earlier: Before | null = null): void {
     const { journal } = this.o.paths;
-    const size = journalSize(journal);
-    const from = Math.max(0, size - HISTORY_BYTES);
-    let before: JournalEvent[] = [];
-    try {
-      before = readEventsFrom(journal, from);
-    } catch { /* a journal that cannot be read has no history to show */ }
+    const { size, from, events: before } = this.window();
     if (from > 0) {
-      this.standing = { ...UNBORN, ...lineage(journal, from) };
+      // What lies before the window is the body's to say (keeper/before.ts): with no body, only the window is known.
+      if (earlier !== null) this.standing = { ...UNBORN, ...standingBefore(earlier) };
       this.transcript.truncated = true;
     }
     for (const e of before) this.take(e, false);
@@ -385,9 +345,27 @@ export class TalkScreen {
     this.tick();
   }
 
+  /** The end of the journal that is shown at the start, and where in the journal it begins. */
+  private window(): { size: number; from: number; events: JournalEvent[] } {
+    const { journal } = this.o.paths;
+    const size = journalSize(journal), from = Math.max(0, size - HISTORY_BYTES);
+    try { return { size, from, events: readEventsFrom(journal, from) }; } catch { return { size, from, events: [] }; /* a journal that cannot be read has no history to show */ }
+  }
+
+  /** What lies before the window, asked of the body: null when the window is the whole journal, or no body answers. */
+  async lifeBefore(): Promise<Before | null> {
+    const { from, events } = this.window();
+    return from === 0 ? null : askBefore(this.o.paths.journal, events[0], new Set(events.map((e) => e.id)), [], [], this.o.ask ?? askBody);
+  }
+
   /** Until the owner leaves. Returns the exit status. */
   run(): Promise<number> {
-    this.open();
+    // A window that is the whole journal has nothing before it: it is opened at once, with nothing asked.
+    if (this.window().from === 0) { this.open(); return this.live(); }
+    return this.lifeBefore().then((earlier) => { this.open(earlier); return this.live(); });
+  }
+
+  private live(): Promise<number> {
     const timer = setInterval(() => this.tick(), TICK_MS);
     this.lifeline.start();
     this.stops.push(() => clearInterval(timer), () => this.lifeline.stop());

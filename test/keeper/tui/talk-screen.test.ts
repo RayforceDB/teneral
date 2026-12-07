@@ -9,7 +9,8 @@ import { trackBackground } from '../../../body/jobs';
 import { clockText } from '../../../body/sensors';
 import { IMAGE_MAX_BYTES } from '../../../keeper/tui/images';
 import { ENTRY_LIMIT } from '../../../keeper/tui/model';
-import { ago, lineage } from '../../../keeper/tui/talk';
+import { ago } from '../../../keeper/tui/talk';
+import { standingBefore } from '../../../keeper/before';
 import { offersApart, surveyOffers, type MemorySurvey, type OffersSurvey } from '../../../keeper/tui/survey';
 import { waitsBadge } from '../../../brain/known';
 import { answer, openDoor } from '../../../body/door';
@@ -1370,7 +1371,7 @@ test('only the rows of the live region that changed are written, and nothing at 
   expect(s.term.written.at(-1)).not.toMatch(/╭|╰|gpt-6/);
 });
 
-test('a long life: what is kept and what a tick costs are bounded, whatever the size of the journal', () => {
+test('a long life: what is kept and what a tick costs are bounded, whatever the size of the journal', async () => {
   const s = stage(100, 30, { open: false });
   s.journal({ type: 'generation.started', commit: A }, -900_000);
   s.journal({ type: 'generation.ready', commit: A }, -899_000);
@@ -1386,13 +1387,15 @@ test('a long life: what is kept and what a tick costs are bounded, whatever the 
     s.journal({ type: 'stimulus', source: 'clock', text: `tick ${i}` }, -600_000 + i * 100, C);
     s.journal({ type: 'assistant', text: `old reply ${i} ${filler}`, toolCalls: [] }, -600_000 + i * 100 + 50, C);
   }
-  s.app.open();
+  // What lies before the window is asked of the body, as `run` does it.
+  const earlier = await s.app.lifeBefore();
+  expect(standingBefore(earlier!)).toEqual({ spoke: true, known: [A, B, C], current: C });
+  s.app.open(earlier);
   s.clock.at = 0;
   const all = s.all();
   // The generations and the first words are known though they are outside what was read back; only the last of the history is printed.
   expect(all).toMatch(/Generation {3}3rd · 0c9d8e7 · has lived in 3/);
   expect(all).toMatch(/Born {9}2027-01-15 07:45 UTC · 15 min ago/);
-  expect(lineage(s.p.journal, 4096 * 1024)).toMatchObject({ spoke: true, known: [A, B, C], current: C });
   expect(all).toContain('old reply 599');
   expect(all).not.toContain('old reply 560 ');
   expect(all.replace(/\n {2}/g, ' ')).toContain('◆ Showing the last of the conversation. /history prints what came before; memory/journal.jsonl has all of it.');

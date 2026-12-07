@@ -64,6 +64,9 @@ function chosen(raw: unknown): Chosen {
   return out;
 }
 
+/** More events than a life names generations in: `before` is answered with all of them. */
+const LIFE = 1_000_000;
+
 /** What one question is answered with. Throws for one that is not understood. */
 /** What the body says of itself to what it answers: the generation it lives, and the characters of a request it works with now. */
 export interface Living { gen: string; budget: () => number }
@@ -156,6 +159,20 @@ export function answer(past: Past, ask: string, raw: unknown, living: Living): u
         badge: [healthBadge(healthFrom(past, now, held)) || 'memory well · exam pending', workingBadge(past.notes([WORKING_KIND]))].filter((part) => part !== '').join(' · '),
         waits: waitsBadge(held, now),
         troubled: troubles(past.notes([TROUBLE_KIND, OVER_KIND]), now - 24 * 3_600_000),
+      };
+    }
+    case 'before': {
+      // What lies before the part of the conversation a client shows (keeper/before.ts): up to a moment, oldest first.
+      if (typeof a.until !== 'string' || !Number.isFinite(Date.parse(a.until))) throw new Error('before takes `until`, a time');
+      // The moment itself is included: an event's time is told to the millisecond, and what is chosen ends before `until`.
+      const until = new Date(Date.parse(a.until) + 1).toISOString();
+      const upTo = (events: JournalEvent[]): JournalEvent[] => events.filter((e) => e.ts < until);
+      const kinds = texts(a.kinds, 40) ?? [], sources = texts(a.sources, 12) ?? [];
+      return {
+        generations: past.chosen({ types: ['generation.started', 'generation.ready', 'generation.promoted', 'generation.rolledback'], until }, false, LIFE),
+        notes: kinds.length === 0 ? [] : upTo(past.notes(kinds)),
+        stimuli: sources.length === 0 ? [] : upTo(past.stimuli(sources)),
+        spoke: past.chosen({ type: 'assistant', until }, false, 1).length > 0,
       };
     }
     case 'lived':
