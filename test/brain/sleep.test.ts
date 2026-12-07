@@ -39,7 +39,7 @@ function setup(events: JournalEvent[], replies: (Reply | Error)[]) {
     if (next instanceof Error) throw next;
     return next;
   };
-  return { journal, seen, deps: { budgetChars: 200_000, journal, gen: 'g2', provider, specs: [], system: () => 'SYS' } };
+  return { journal, seen, deps: { budgetChars: 200_000, journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS' } };
 }
 
 const MEMORY = 'Title: Setting up the mail\nOutcome: done\n\nMy owner asked me to set up the mail and said "use the work address". I did, and it works.';
@@ -201,7 +201,7 @@ test('something that arrives while the model is asked wakes the agent: nothing i
     stop.abort();
     return answer(MEMORY);
   };
-  expect(await sleep({ budgetChars: 200_000, journal, gen: 'g2', provider, specs: [], system: () => 'SYS', signal: stop.signal })).toBe('woken');
+  expect(await sleep({ budgetChars: 200_000, journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS', signal: stop.signal })).toBe('woken');
   expect(readEvents(journal)).toHaveLength(4);
 });
 
@@ -461,9 +461,9 @@ for (const store of [false, true]) for (const logbookChars of [20_000, 80_000]) 
   }
   history.push(said('Target conversation', LONG), replied('Checked the target.'), ...notes);
   const s = setup([...history, said('Later message outside boundary', LONG)], [answer(MEMORY)]);
-  const asked = store ? storePast(s.journal, ray(), openStore(ray(), s.journal, undefined, projections()), false) : undefined;
+  const asked = store ? storePast(s.journal, ray(), openStore(ray(), s.journal, undefined, projections()), false) : journalPast(s.journal);
   try {
-    if (asked) {
+    if (store) {
       expect(asked.by).toBe('store');
       const standing = asked.standingFrom.bind(asked);
       asked.standingFrom = (from, ...args) => {

@@ -85,10 +85,10 @@ test('a pinned stretch is never taken into a wider memory', async () => {
   const notes = stretches.map((s, i) => memoryOf(s[0]!, s[1]!, `Thing ${i} ${'d'.repeat(300)}`));
   const journal = journalOf([...stretches.flat(), ...notes, note(PIN_KIND, { event: stretches[2]![0]!.id }), note(REFLECTION_KIND, {}), said('now', LONG)]);
   const provider: Provider = async () => ({ text: 'Title: Wide\nOutcome: done\n\nSeveral things in a row were asked of me and I did each of them.', toolCalls: [] });
-  expect(await sleep({ budgetChars: 200_000, journal, gen: 'g', provider, specs: [], system: () => 'S', logbookChars: 1500, now: () => clock })).toBe('nothing');
+  expect(await sleep({ budgetChars: 200_000, journal, asked: journalPast(journal), gen: 'g', provider, specs: [], system: () => 'S', logbookChars: 1500, now: () => clock })).toBe('nothing');
   // With the pin elsewhere there is a run of six, and it is made into one.
   const other = journalOf([...stretches.flat(), ...notes, note(PIN_KIND, { event: stretches[7]![0]!.id }), said('now', LONG)]);
-  expect(await sleep({ budgetChars: 200_000, journal: other, gen: 'g', provider, specs: [], system: () => 'S', logbookChars: 1500 })).toBe('merged');
+  expect(await sleep({ budgetChars: 200_000, journal: other, asked: journalPast(other), gen: 'g', provider, specs: [], system: () => 'S', logbookChars: 1500 })).toBe('merged');
 });
 
 test('a withdrawn memory does not stand: its stretch waits to be remembered again, and nothing after it is disturbed', async () => {
@@ -106,7 +106,7 @@ test('a withdrawn memory does not stand: its stretch waits to be remembered agai
   const journal = journalOf(all);
   const seen: string[] = [];
   const provider: Provider = async (messages) => { seen.push(JSON.stringify(messages)); return { text: 'Title: The first thing, again\nOutcome: done\n\nMy owner asked for the first thing and I did it as asked.', toolCalls: [] }; };
-  expect(await sleep({ budgetChars: 200_000, journal, gen: 'g', provider, specs: [], system: () => 'S' })).toBe('remembered');
+  expect(await sleep({ budgetChars: 200_000, journal, asked: journalPast(journal), gen: 'g', provider, specs: [], system: () => 'S' })).toBe('remembered');
   expect(remembered(readEvents(journal)).memories.get(a[0]!.id)!.title).toBe('The first thing, again');
   // Formed as of then: what followed that stretch is not in the request, neither as it happened nor as a memory.
   expect(seen[0]).not.toContain('bbbb');

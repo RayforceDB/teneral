@@ -39,7 +39,7 @@ function life(count: number, chars = 300, asked = '') {
 function asleep(journal: string, replies: Reply[], logbookChars: number) {
   const seen: ChatMessage[][] = [];
   const provider: Provider = async (messages) => { seen.push(messages); return replies.shift() ?? { text: 'no', toolCalls: [] }; };
-  return { seen, deps: { budgetChars: 200_000, journal, gen: 'g2', provider, specs: [], system: () => 'SYS', logbookChars } };
+  return { seen, deps: { budgetChars: 200_000, journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS', logbookChars } };
 }
 const WIDE = 'Title: The first six things\nOutcome: done\n\nOver these days my owner asked for six things in a row and I did each of them as asked.';
 const said = (text: string): Reply => ({ text, toolCalls: [] });
@@ -118,7 +118,7 @@ test('a memory of wider memories is formed from the memories of the single episo
   const seen: ChatMessage[][] = [];
   let i = 0;
   const provider: Provider = async (messages) => { seen.push(messages); return said(WIDE.replace('The first six things', `Wide ${i++}`)); };
-  const deps = { journal, gen: 'g2', provider, specs: [], system: () => 'SYS', logbookChars: 2500, budgetChars: 100_000 };
+  const deps = { journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS', logbookChars: 2500, budgetChars: 100_000 };
   while (await sleep(deps) !== 'nothing' && seen.length < 30);
   const third = remembered(readEvents(journal)).merges.find((m) => m.level === 3)!;
   expect(third).toBeDefined();
@@ -187,7 +187,7 @@ test('something that arrives while the model is asked wakes the agent, and nothi
   const stop = new AbortController();
   const before = readEvents(journal).length;
   const provider: Provider = async () => { stop.abort(); return said(WIDE); };
-  expect(await sleep({ budgetChars: 200_000, journal, gen: 'g2', provider, specs: [], system: () => 'SYS', logbookChars: 1500, signal: stop.signal })).toBe('woken');
+  expect(await sleep({ budgetChars: 200_000, journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS', logbookChars: 1500, signal: stop.signal })).toBe('woken');
   expect(readEvents(journal)).toHaveLength(before);
 });
 

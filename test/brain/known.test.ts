@@ -161,7 +161,7 @@ function asleep(before: JournalEvent[], replies: Reply[]) {
   const journal = journalOf([...before, ...first, said('thanks', LONG)]);
   const seen: ChatMessage[][] = [];
   const provider: Provider = async (messages) => { seen.push(messages); return replies.shift()!; };
-  return { journal, first, seen, deps: { budgetChars: 200_000, journal, gen: 'g2', provider, specs: [], system: () => 'SYS' } };
+  return { journal, first, seen, deps: { budgetChars: 200_000, journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS' } };
 }
 
 test('a memory sets down its facts as notes of their own, each naming its episode, and takes on nothing', async () => {

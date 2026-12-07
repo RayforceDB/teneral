@@ -13,6 +13,7 @@ import { readEvents, type EventBody, type JournalEvent } from '../../brain/journ
 import { ProviderError, type Provider } from '../../brain/provider';
 import { EPISODE_KIND, remembered } from '../../brain/remembered';
 import { MERGE_COUNT, sleep } from '../../brain/sleep';
+import { journalPast } from '../../brain/past';
 
 const valid = { text: 'Title: Sorting cards\nOutcome: done\n\nI sorted the sample cards by colour and checked the result against the list.', toolCalls: [] };
 const refusal = () => new ProviderError('fixture input refused', 400, 'content_policy_violation');
@@ -41,7 +42,7 @@ function fixture(merge: boolean, store = false) {
   // What the body's kinds of worker say of their plans: none, until a test says one learned something.
   const quotas: { who: string; key: string; status: string; observed: number; expires: number }[] = [];
   // Each call gets fresh deps and sleep's journal reader reopens the same file.
-  const run = async (gen: string, provider: Provider, signal?: AbortSignal, model = "first", budgetChars = 200_000) => {const asked=store?storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false):undefined;try {if(store)expect(asked?.by).toBe('store');return await sleep({ quotas: () => quotas, asked, budgetChars, writer:{provider:"fixture",model}, journal, gen, provider, signal, specs: [], system: () => 'SYS', logbookChars: 1500 });} finally {asked?.close()} };
+  const run = async (gen: string, provider: Provider, signal?: AbortSignal, model = "first", budgetChars = 200_000) => {const asked=store?storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false):journalPast(journal);try {if(store)expect(asked.by).toBe('store');return await sleep({ quotas: () => quotas, asked, budgetChars, writer:{provider:"fixture",model}, journal, gen, provider, signal, specs: [], system: () => 'SYS', logbookChars: 1500 });} finally {asked.close()} };
   const formed = () => {
     const all = remembered(readEvents(journal));
     return (merge ? all.merges : [...all.memories.values()]).map(({ from, to }) => [from, to]);

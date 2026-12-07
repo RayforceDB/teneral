@@ -1,13 +1,13 @@
 import { requestBudget } from './budget';
 import { policyRefusal, refusedFor, DECISION_KIND, type Blocked, REFUSAL_KIND, type Writer } from './formation';
 import { WITHDRAW_KIND as refusalWithdrawal } from './owned';
-import { readEvents, type EventBody, type JournalEvent, type Usage } from './journal';
+import { type EventBody, type JournalEvent, type Usage } from './journal';
 import { frameAsOf, knownAsOf, notesAsOf } from './frame';
 import { assemble, buildMessages } from './memory';
-import { DEFAULT_LOGBOOK_CHARS, MEMORY_MARK, entries, pinnedAmong, sizeOf, type Entry } from './logbook';
+import { DEFAULT_LOGBOOK_CHARS, MEMORY_MARK, entries, sizeOf, type Entry } from './logbook';
 import { episodes, thin, type Episode } from './episodes';
 import { PIN_KIND, UNPIN_KIND, pinned, standing } from './owned';
-import { LESSON_KIND, LESSON_LIMIT, lessons as lessonsHeld, type Lesson } from './lessons';
+import { LESSON_KIND, LESSON_LIMIT, type Lesson } from './lessons';
 import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
 import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, keyOf, named, type EntityKind } from './entities-table';
 import { suspectIn } from './suspect';
@@ -104,8 +104,8 @@ export interface SleepDeps {
   past?: Pick<Past, 'find'>;
   /** The skills the agent keeps, by name and what each is for: shown to a forming memory so that it can name a way of doing something, or a fix to one. Without it none is asked for. */
   skills?: () => KeptSkill[];
-  /** The past whole, where the body has one: the requests that look over the agenda are asked of it (`requestFrom` in brain/frame.ts). */
-  asked?: Past;
+  /** The past: everything sleep reads of the agent's life is asked of it. */
+  asked: Past;
   /** Where the agent stands with its species, as the look at itself is told it (`standingText` in brain/agenda.ts); '' when there is nothing to say. */
   species?: () => string;
 }
@@ -434,8 +434,7 @@ export function asOfEvents(events: JournalEvent[], episode: Pick<Episode, 'from'
 }
 
 /**
- * What sleep reads of the agent's life: asked of the past where the body has one (`fromPast`), read
- * from the journal otherwise (`fromJournal`). The same answers either way.
+ * What sleep reads of the agent's life, each asked of the past (`fromPast`).
  */
 interface Read {
   /** The oldest episode that is over and has neither a memory nor a record of there being none. */
@@ -461,26 +460,6 @@ interface Read {
 
 const proposedIn = (events: JournalEvent[]): Set<string> => new Set(events.flatMap((e) => (e.type === 'note' && e.kind === PROCEDURE_KIND ? [`${String((e.data as { op?: unknown }).op)} ${String((e.data as { id?: unknown }).id)}`] : [])));
 
-function fromJournal(raw: JournalEvent[]): Read {
-  const events = standing(raw);
-  return {
-    waiting: () => waiting(events),
-    refusals: () => standing(raw, e => e.type === 'note' && (e.kind === REFUSAL_KIND || e.kind === DECISION_KIND)),
-    stretch: (first, last) => events.slice(first.from, last.to),
-    notesAsOf: (episode) => asOfEvents(events, episode),
-    asOf: (episode) => asOfEvents(events, episode),
-    knownAsOf: (episode) => known(asOfEvents(events, episode)),
-    remembered() {
-      const all = remembered(events);
-      const kept = episodes(events, all.spans).filter((e) => e.why === 'kept');
-      return { all, kept, pinned: pinnedAmong(events, kept) };
-    },
-    last: () => events,
-    proposed: () => proposedIn(events),
-    lessons: () => lessonsHeld(events),
-  };
-}
-
 function fromPast(past: Past): Read {
   type Seqs = Episode & { fromSeq: number; toSeq: number };
   return {
@@ -491,7 +470,8 @@ function fromPast(past: Past): Read {
       const { then, earlier } = notesAsOf(past, episode as Seqs);
       return [...then.map((n) => n.event), ...earlier];
     },
-    knownAsOf: (episode) => knownAsOf(past, episode as Seqs),
+    // With the database gone the past is the journal read through, and what was known then is made of it.
+    knownAsOf: (episode) => (past.ray === undefined ? known(asOfEvents(standing(past.standingFrom(0)), episode)) : knownAsOf(past, episode as Seqs)),
     // Only when the database could not give the request: then the journal is read for it, once.
     asOf: (episode) => asOfEvents(standing(past.standingFrom(0)), episode),
     remembered() {
@@ -523,7 +503,7 @@ function asOfRequest(d: SleepDeps, asOf: () => JournalEvent[], episode: Episode,
   const system = d.system();
   let shown: { from: number | null; cut: boolean } = { from: null, cut: true };
   const view = { ask, tailChars: 0, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }), resultsChars, shownFrom: (from: number | null, cut: boolean): void => { shown = { from, cut }; } };
-  if (d.asked?.by === 'store') {
+  if (d.asked.by === 'store') {
     try {
       const placed = d.asked.episodes().find((e) => e.first === episode.first && e.last === episode.last && e.from === episode.from);
       if (placed !== undefined) return { messages: assemble(frameAsOf(d.asked, placed, budget - system.toWellFormed().length, view), system, budget, undefined, view), ...shown };
@@ -543,7 +523,7 @@ export const DID_NOT_FIT = 'the stretch did not fit a request from its beginning
  */
 export async function sleep(d: SleepDeps): Promise<Slept> {
   requestBudget(d.budgetChars);
-  const read = d.asked?.by === 'store' ? fromPast(d.asked) : fromJournal(readEvents(d.journal));
+  const read = fromPast(d.asked);
   const { blocked, look } = refusedFor(read.refusals(), d.writer);
   const episode = read.waiting().find(e => !blocked(e.first, e.last, 1));
   if (episode === undefined) {
@@ -622,7 +602,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         return place !== null ? { ...fact, at: place.id } : { ...fact, text: whole ?? fact.text, at: episode.first };
       });
       const heldFacts: Held[] = held.facts.map((f) => ({ mark: f.mark, text: f.text }));
-      const things = (d.asked?.entities() ?? []).filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));
+      const things = d.asked.entities().filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));
       const items = [
         // A fact that names the one it replaces has said what it is.
         ...facts.map((fact) => ({ text: fact.text, near: fact.replaces.length > 0 ? [] : nearestHeld(fact.text, heldFacts) })),
