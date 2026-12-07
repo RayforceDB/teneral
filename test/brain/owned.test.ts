@@ -85,7 +85,7 @@ test('a pinned stretch is never taken into a wider memory', async () => {
   const notes = stretches.map((s, i) => memoryOf(s[0]!, s[1]!, `Thing ${i} ${'d'.repeat(300)}`));
   const journal = journalOf([...stretches.flat(), ...notes, note(PIN_KIND, { event: stretches[2]![0]!.id }), note(REFLECTION_KIND, {}), said('now', LONG)]);
   const provider: Provider = async () => ({ text: 'Title: Wide\nOutcome: done\n\nSeveral things in a row were asked of me and I did each of them.', toolCalls: [] });
-  expect(await sleep({ budgetChars: 200_000, journal, gen: 'g', provider, specs: [], system: () => 'S', logbookChars: 1500 })).toBe('nothing');
+  expect(await sleep({ budgetChars: 200_000, journal, gen: 'g', provider, specs: [], system: () => 'S', logbookChars: 1500, now: () => clock })).toBe('nothing');
   // With the pin elsewhere there is a run of six, and it is made into one.
   const other = journalOf([...stretches.flat(), ...notes, note(PIN_KIND, { event: stretches[7]![0]!.id }), said('now', LONG)]);
   expect(await sleep({ budgetChars: 200_000, journal: other, gen: 'g', provider, specs: [], system: () => 'S', logbookChars: 1500 })).toBe('merged');

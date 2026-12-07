@@ -90,6 +90,8 @@ export interface SleepDeps {
   tailChars?: number;
   /** Aborts the request: nothing is written, and the memory is formed another time. */
   signal?: AbortSignal;
+  /** The time, for what is due by the passing of time alone (a look ahead a day after the last). The machine's clock when not given. */
+  now?: () => number;
   /**
    * Where what is formed is written, when not straight into the journal. A request that goes on
    * beside a turn hands its notes over here, and the body journals them when the turn is over:

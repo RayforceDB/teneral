@@ -141,6 +141,8 @@ export interface HeartDeps {
   tick?: () => Stimulus | null;
   /** Milliseconds until the next tick is due, 0 or less when one is overdue; undefined with no clock. */
   nextTick?: () => number | undefined;
+  /** Milliseconds until the work of rest has something to do by the passing of time alone (a look ahead that is due a day after the last); undefined when it has not. */
+  nextRest?: () => number | undefined;
   now?: () => number;
   /** Milliseconds of the owner's silence after which rest begins. */
   restMs?: number;
@@ -173,8 +175,12 @@ export class Heart {
     try { look = this.d.nextLook?.(); } catch { look = undefined; }
     let tick: number | undefined;
     try { tick = this.d.nextTick?.(); } catch { tick = undefined; }
+    let own: number | undefined;
+    try { own = this.d.nextRest?.(); } catch { own = undefined; }
     const times = [
       ...(rest > 0 ? [rest + 1000] : []),
+      // Due already and not yet done: something holds it (a limit of the day, a provider that failed) that time changes. Asked again in a while, not at once.
+      ...(own === undefined ? [] : [own > 0 ? own + 1000 : rest > 0 ? rest + 1000 : TICK_AGAIN_MS]),
       ...(look === undefined ? [] : [Math.max(this.d.lookFloorMs ?? LOOK_FLOOR_MS, look)]),
       // A tick that is overdue and still not given is held by something a new arrival or the passing of time changes: asked again in a while, not at once.
       ...(tick === undefined ? [] : [tick > 0 ? tick : TICK_AGAIN_MS]),

@@ -191,6 +191,10 @@ test('the body sleeps until rest or until what it waits for may have come, which
   const heart = new Heart(deps(journal, { restMs: 600_000, now: () => now, nextLook: () => look }));
   // At rest with nothing awaited: until something arrives.
   expect(heart.waitFor()).toBeUndefined();
+  // A look ahead that is due by the day alone wakes it by itself; one that is overdue and not yet done is asked for again in a while, not at once.
+  const daily = new Heart(deps(journal, { restMs: 600_000, now: () => now, nextRest: () => 3_600_000 }));
+  expect(daily.waitFor()).toBe(3_601_000);
+  expect(new Heart(deps(journal, { restMs: 600_000, now: () => now, nextRest: () => -5 })).waitFor()).toBe(60_000);
   look = 2000;
   expect(heart.waitFor()).toBe(2000);
   look = -5000;

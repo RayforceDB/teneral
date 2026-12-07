@@ -27,7 +27,7 @@ import { TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, ter
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, standing, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { followUps, lookedAt, offered, reportAsk, settle, standingText, tickDueOf, worthATick } from '../brain/agenda';
+import { REFLECTION_KIND, followUps, lookDueAt, lookedAt, offered, reportAsk, settle, standingText, tickDueOf, worthATick } from '../brain/agenda';
 import { WORK_KIND, known } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -817,6 +817,11 @@ const heart = new Heart({
   },
   nextTick: () => {
     const at = nextTickAt();
+    return at === undefined ? undefined : at - Date.now();
+  },
+  // The look ahead that is due a day after the last, whatever happened: the body wakes for it by itself.
+  nextRest: () => {
+    const at = lookDueAt(past.notes([REFLECTION_KIND]).at(-1)?.ts);
     return at === undefined ? undefined : at - Date.now();
   },
   backlog: () => past.counts().waiting,

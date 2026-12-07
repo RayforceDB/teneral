@@ -197,9 +197,23 @@ export function ownSpend(events: JournalEvent[], now: number): number {
   return spent;
 }
 
-/** Whether it is time to look ahead: enough memories, or an idle agenda with no own idea to carry it. */
-export function reflectionDue(events: JournalEvent[]): boolean {
-  return reflectionDueOf(events, known(events), (last) => idleTicks(events.filter((e) => e.ts > last)));
+/**
+ * A look ahead is due once this many days have passed since the last, whatever happened or did not. Without it an
+ * agent whose agenda is empty and to whom nobody writes is given no time of its own at all: no tick comes for an
+ * empty agenda, no memory is formed of a day in which nothing happened, and the look at itself that is to come once
+ * a day and the look outward once a week never come. It costs one request a day of an agent that does nothing else.
+ */
+export const LOOK_DAYS = 1;
+
+/** When the next look ahead is due by the passing of time alone: a day after the last. Undefined for one that never looked: its first comes of what it lives through. */
+export function lookDueAt(lastLook: string | undefined): number | undefined {
+  const at = lastLook === undefined ? NaN : Date.parse(lastLook);
+  return Number.isFinite(at) ? at + LOOK_DAYS * DAY_MS : undefined;
+}
+
+/** Whether it is time to look ahead: enough memories, an idle agenda with no own idea to carry it, or a day since the last look. */
+export function reflectionDue(events: JournalEvent[], now = Date.now()): boolean {
+  return reflectionDueOf(events, known(events), (last) => idleTicks(events.filter((e) => e.ts > last)), now);
 }
 
 /**
@@ -207,7 +221,7 @@ export function reflectionDue(events: JournalEvent[]): boolean {
  * memory of an episode; other events among them are passed over), what is known, and the idle
  * ticks in a row since a time, asked for only when it is needed.
  */
-export function reflectionDueOf(notes: JournalEvent[], held: Known, idleSince: (last: string) => number): boolean {
+export function reflectionDueOf(notes: JournalEvent[], held: Known, idleSince: (last: string) => number, now = Date.now()): boolean {
   let since = 0;
   let last = '';
   for (let i = notes.length - 1; i >= 0; i--) {
@@ -220,6 +234,8 @@ export function reflectionDueOf(notes: JournalEvent[], held: Known, idleSince: (
     if (e.kind === EPISODE_KIND && (e.data as { outcome?: unknown } | null)?.outcome !== 'quiet') since += 1;
   }
   if (since >= REFLECT_EVERY) return true;
+  const byTime = lookDueAt(last === '' ? undefined : last);
+  if (byTime !== undefined && now >= byTime) return true;
   if (held.intentions.some((i) => i.origin === 'own' && !i.waits)) return false;
   // Only idle ticks since the last look can make another one due. That look itself, or a reflection
   // reached through new memories, is a fresh boundary: three new idle ticks are needed, not a loop.
@@ -352,11 +368,11 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   requestBudget(d.budgetChars);
   // With a past to ask, `events` need be only the journal's last event: everything else is asked.
   const asked = d.asked;
-  const due = asked === undefined ? reflectionDue(events) : reflectionDueOf(asked.notes([REFLECTION_KIND, EPISODE_KIND]), asked.known(), (last) => {
+  const due = asked === undefined ? reflectionDue(events, d.now?.() ?? Date.now()) : reflectionDueOf(asked.notes([REFLECTION_KIND, EPISODE_KIND]), asked.known(), (last) => {
     if (last === '') return asked.stands().idle;
     const at = asked.notesAt([REFLECTION_KIND]).at(-1)!.seq;
     return idleTicks(asked.standingFrom(at + 1).filter((e) => e.ts > last));
-  });
+  }, d.now?.() ?? Date.now());
   if (!now && !due) return 'nothing';
   const held = asked === undefined ? known(events) : asked.known();
   const counted = asked === undefined ? initiative(events) : initiativeOf(held, asked.ofType('generation.rolledback'), asked.stands().idle);

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, STALE_DAYS, followUps, idleTicks, initiative, initiativeText, lookedAt, offered, ownSpend, parseLook, parseSettle, reflectQuestion, reflectionDue, reportAsk, settle, settleQuestion, tickDue, worthATick } from '../../brain/agenda';
+import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, STALE_DAYS, followUps, idleTicks, initiative, lookDueAt, initiativeText, lookedAt, offered, ownSpend, parseLook, parseSettle, reflectQuestion, reflectionDue, reportAsk, settle, settleQuestion, tickDue, worthATick } from '../../brain/agenda';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { ALLOWED_KIND, DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, known, knownText, ownerSaid } from '../../brain/known';
@@ -49,7 +49,14 @@ test('the agent looks ahead only once enough has been remembered since it last d
   expect(reflectionDue(life(REFLECT_EVERY - 1))).toBe(false);
   const events = life(REFLECT_EVERY);
   expect(reflectionDue(events)).toBe(true);
-  expect(reflectionDue([...events, ev({ type: 'note', kind: REFLECTION_KIND, data: {} })])).toBe(false);
+  const looked = ev({ type: 'note', kind: REFLECTION_KIND, data: {} });
+  expect(reflectionDue([...events, looked], clock)).toBe(false);
+  // A day after the last look another is due, whatever happened or did not: an agent with an empty agenda that nobody writes to still has time of its own.
+  expect(reflectionDue([...events, looked], Date.parse(looked.ts) + DAY - 1000)).toBe(false);
+  expect(reflectionDue([...events, looked], Date.parse(looked.ts) + DAY)).toBe(true);
+  expect(lookDueAt(looked.ts)).toBe(Date.parse(looked.ts) + DAY);
+  // One that never looked is not sent to by the clock: its first look comes of what it lives through.
+  expect(lookDueAt(undefined)).toBeUndefined();
 });
 
 test('an idle agenda with no own ideas gets a bounded look ahead, and a fresh look is not repeated', () => {
@@ -61,13 +68,13 @@ test('an idle agenda with no own ideas gets a bounded look ahead, and a fresh lo
   expect(reflectionDue(events)).toBe(true);
 
   const looked = ev({ type: 'note', kind: REFLECTION_KIND, data: {} });
-  expect(reflectionDue([...events, looked])).toBe(false);
+  expect(reflectionDue([...events, looked], clock)).toBe(false);
   // The look is an idle wake; ticks after it must reach the threshold again.
   expect(reflectionDue([...events, looked, ...idle(), ...idle(), ...idle()])).toBe(true);
 
   // New memories keep the old trigger even when an existing own idea is open. With only waiting
   // commitments there is no own idea to advance, so the idle path remains available.
-  expect(reflectionDue([...events, looked, intention('An open own idea', { origin: 'own' })])).toBe(false);
+  expect(reflectionDue([...events, looked, intention('An open own idea', { origin: 'own' })], clock)).toBe(false);
   const remembered = Array.from({ length: REFLECT_EVERY }, () => ev({ type: 'note', kind: EPISODE_KIND, data: { outcome: 'done' } }));
   expect(reflectionDue([...events, looked, ...remembered, intention('An open own idea', { origin: 'own' })])).toBe(true);
 });
