@@ -1,3 +1,4 @@
+import { addressed, questionDelivery, visibleQuestions } from './question-delivery';
 import { OUTDATED_KIND, WHY_CHARS, type OutdatedData } from '../brain/links';
 import { pastOf } from './asked';
 import { measureTool } from './measure-tool';
@@ -68,7 +69,7 @@ export interface Tool {
    */
   scripted?: boolean;
   /** `signal`, when given, aborts when the owner interrupts the turn: a tool that can take long stops what it started. One that ignores it is left behind (brain/loop.ts). `call` is the call of the reply being run. */
-  run(args: unknown, ctx: ToolContext, signal?: AbortSignal, call?: { id: string }): Promise<string>;
+  run(args: unknown, ctx: ToolContext, signal?: AbortSignal, call?: { id: string; intent?: string }): Promise<string>;
 }
 
 const OUTPUT_CAP = 20_000;
@@ -457,7 +458,7 @@ const send: Tool = {
       required: ['to', 'text'],
     },
   },
-  async run(args, ctx) {
+  async run(args, ctx, _signal, call) {
     const to = str(args, 'to');
     const text = str(args, 'text');
     const rawReply = (args as Record<string, unknown>).replyTo;
@@ -482,7 +483,13 @@ const send: Tool = {
     const envelope: Envelope = { v: ENVELOPE_VERSION, id: randomUUID(), from: ctx.id, to: peers[to]?.id ?? to, replyTo, ts: new Date().toISOString(), hops, text };
     // Refuse here what the receiver would refuse, so the sender hears about it.
     parseEnvelope(JSON.stringify(envelope));
+    const resolve = visibleQuestions(ctx, text, i => {
+      const matches = Object.entries(peers).filter(([alias, peer]) =>
+        addressed(i.to, 'peer:' + alias) || (peer.id !== undefined && addressed(i.to, 'peer:' + peer.id)));
+      return matches.length === 1 && matches[0]![0] === to;
+    });
     deliver(target, envelope);
+    questionDelivery(ctx, call?.intent ?? envelope.id)(resolve(text));
     return `sent ${envelope.id} to ${to}`;
   },
 };

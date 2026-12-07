@@ -179,9 +179,12 @@ test('a memory sets down its facts as notes of their own, each naming its episod
 });
 
 test('the request shows the facts already held with their marks, and a new fact can replace one by its mark', async () => {
-  const old = fact('Reports go to old@example.org');
+  const prior = said('Send reports to old@example.org.');
+  const saved = ev({ type: 'note', kind: 'memory.episode.v1', data: { from: prior.id, to: prior.id, start: prior.ts, end: prior.ts,
+    title: 'Reports', outcome: 'done', text: 'I noted the report address.' } });
+  const old = ev({ type: 'note', kind: FACT_KIND, data: { episode: prior.id, source: 'owner', text: 'Reports go to old@example.org' } });
   const mark = known([old]).facts[0]!.mark;
-  const s = asleep([old], [{ text: `${MEMORY}\n\nFacts:\n- [owner] (replaces ${mark}, Fnothing0) Reports go to new@example.org`, toolCalls: [] }]);
+  const s = asleep([prior, saved, old], [{ text: `${MEMORY}\n\nFacts:\n- [owner] (replaces ${mark}, Fnothing0) Reports go to new@example.org`, toolCalls: [] }]);
   await sleep(s.deps);
   expect(s.seen[0]!.map((m) => m.content).join('\n')).toContain(`${mark} [owner] Reports go to old@example.org`);
   const held = known(readEvents(s.journal));

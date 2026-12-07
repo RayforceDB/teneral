@@ -1,5 +1,5 @@
 import { toAsk } from '../../brain/agenda';
-import { known, INTENTION_KIND, QUESTION_SENT_KIND } from '../../brain/known';
+import { known, INTENTION_KIND, QUESTION_DELIVERY_KIND } from '../../brain/known';
 import { expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -188,20 +188,33 @@ function waiting(ctx: ToolContext) {
   return { service: 'parley', user: 'u7', content: 'Which address?', question_mark: mark };
 }
 
-test('only a complete owner DM records the private question, once on replay', async () => {
+test('only a complete owner DM records the private question, with a stable delivery on replay', async () => {
   const { ctx, sent } = parley({ limit: 8 });
   const args = waiting(ctx);
   await expect(chatSend.run({ ...args, user: 'other' }, ctx)).rejects.toThrow('verified owner');
   await expect(chatSend.run({ ...args, content: args.question_mark }, ctx)).rejects.toThrow('privately');
   expect(sent).toEqual([]);
-  await chatSend.run(args, ctx);
+  const intent = { id: 'tool-call', intent: 'immutable intent' };
+  await chatSend.run(args, ctx, undefined, intent);
   expect(sent).toEqual(parts(args.content, 8).map(content => ({ to: { user: 'u7' }, content })));
   const events = readEvents(ctx.journal);
-  const receipts = events.filter(e => e.type === 'note' && e.kind === QUESTION_SENT_KIND);
+  const receipts = events.filter(e => e.type === 'note' && e.kind === QUESTION_DELIVERY_KIND);
   expect(receipts).toHaveLength(1);
-  expect(receipts[0]).toMatchObject({ data: { receipt: `sent as ${sent.map((_, n) => `parley:${101 + n}`).join(", ")} (${sent.length} parts)` } });
-  expect(toAsk(known(events), Date.parse(receipts[0]!.ts))).toEqual([]);
-  expect(known([...events, ...receipts]).intentions[0]).toMatchObject({ put: true, puts: 1, putAt: receipts[0]!.ts });
+  const id = known(events).intentions[0]!.id;
+  expect(receipts[0]).toMatchObject({ data: { intention: id, delivery: expect.any(String) } });
+  await chatSend.run(args, ctx, undefined, intent);
+  expect(proofs(ctx)).toEqual([proofs(ctx)[0]!, proofs(ctx)[0]!]);
+});
+
+test('confirmed private question leaves the agenda, once on replay', async () => {
+  const { ctx } = parley();
+  const args = waiting(ctx);
+  args.question_mark = ask(ctx, 'the owner, in the terminal').mark;
+  await chatSend.run(args, ctx);
+  const events = readEvents(ctx.journal);
+  const receipts = events.filter(e => e.type === 'note' && e.kind === QUESTION_DELIVERY_KIND);
+  expect(toAsk(known(events), Date.parse(receipts[0]!.ts)).map(i => i.mark)).not.toContain(args.question_mark);
+  expect(known([...events, ...receipts]).intentions.find(i => i.mark === args.question_mark)).toMatchObject({ put: true, puts: 1, putAt: receipts[0]!.ts });
 });
 
 for (const outcome of ['error', 'partial', 'unknown', 'empty receipt']) {
@@ -215,6 +228,7 @@ for (const outcome of ['error', 'partial', 'unknown', 'empty receipt']) {
       throw new Error('refused');
     } });
     await expect(chatSend.run(waiting(ctx), ctx)).rejects.toThrow(outcome === 'partial' ? 'do not send those again' : outcome === 'error' ? 'not sent' : 'Read the conversation');
+    expect(proofs(ctx)).toEqual([]);
     expect(calls).toBe(outcome === 'partial' ? 2 : 1);
     expect(known(readEvents(ctx.journal)).intentions[0]).toMatchObject({ put: false, puts: 0 });
   });
@@ -278,4 +292,88 @@ test('arguments a model sends empty are arguments left out: a message with an em
   // Something that is given and is not choices is still refused, and real choices where there is no form for them too.
   await expect(chatReply.run({ message: 'parley:1', content: 'x', choices: ['Yes', ''] } as never, plain.ctx)).rejects.toThrow('choices is a list of 1 to 8');
   await expect(chatReply.run({ message: 'parley:1', content: 'x', choices: ['Yes', 'No'] }, plain.ctx)).rejects.toThrow('shows no choices under a message');
+});
+
+function ask(ctx: ToolContext, to: string) {
+  const { id } = appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: INTENTION_KIND, data: { origin: 'ask', text: 'Which day?', to } });
+  return known(readEvents(ctx.journal)).intentions.find(i => i.id === id)!;
+}
+function proofs(ctx: ToolContext) {
+  return readEvents(ctx.journal).flatMap(e => e.type === 'note' && e.kind === QUESTION_DELIVERY_KIND ? [e.data] : []);
+}
+
+test('owner prose is never a proof; only the private recipient-bound link counts', async () => {
+  const { ctx } = parley();
+  const args = waiting(ctx), other = ask(ctx, 'parley:u8'), incidental = ask(ctx, 'parley:u7');
+  const content = `Other notes: ${other.mark} and ${incidental.mark}`;
+  await expect(chatSend.run({ ...args, question_mark: other.mark }, ctx)).rejects.toThrow('does not address');
+  await chatSend.run({ ...args, question_mark: '', content }, ctx);
+  await chatSend.run({ ...args, content }, ctx);
+  expect(proofs(ctx)).toEqual([{ intention: known(readEvents(ctx.journal)).intentions[0]!.id, delivery: expect.any(String) }]);
+});
+
+test('multiple marks require their own exact recipient and the same confirmed intent', async () => {
+  const { ctx } = parley({ limit: 150 });
+  const a = ask(ctx, 'Sam (parley:u7)'), b = ask(ctx, 'parley:u7'), c = ask(ctx, 'parley:u8'), embedded = ask(ctx, 'parley:u7');
+  const content = `${a.mark} ${b.mark} ${a.mark} ${c.mark} ${embedded.mark}x`;
+  const args = { service: 'parley', user: 'u7', content };
+  await chatReply.run({ message: 'parley:7', content }, ctx); // opaque message reference, no recipient
+  expect(proofs(ctx)).toEqual([]);
+  await chatSend.run(args, ctx);
+  const first = proofs(ctx) as { delivery: string }[];
+  expect(first).toEqual([a,b].map(i => ({ intention: i.id, delivery: first[0]!.delivery })));
+  await chatSend.run(args, ctx);
+  expect(proofs(ctx)[2]).not.toEqual(first[0]);
+});
+
+for (const unknown of [false, true]) test(`confirmed visible part only (unknown=${unknown})`, async () => {
+  let calls = 0;
+  const { ctx } = parley({ limit: 19, send: async () => {
+    if (++calls === 2) throw unknown ? new MaybeSent('unknown') : new Error('failed');
+    return 'opaque';
+  } });
+  const a = ask(ctx, 'parley:u7'), b = ask(ctx, 'parley:u7');
+  await expect(chatSend.run({ service: 'parley', user: 'u7', content: `${a.mark}\n\n${b.mark}` }, ctx)).rejects.toThrow('part 2');
+  expect(proofs(ctx)).toEqual([{ intention: a.id, delivery: expect.any(String) }]);
+});
+
+test('a named DM must resolve to one account in that service', async () => {
+  const { ctx } = parley(), a = ask(ctx, 'Maple, in a Parley DM');
+  const args = { service: 'parley', user: 'u7', content: a.mark };
+  const meet = (id: string, name: string) => appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: 'chat.participant.v1', data: { service: 'parley', id, name } });
+  await chatSend.run(args, ctx);
+  meet('u8', 'MAPLE'); await chatSend.run(args, ctx);
+  meet('u7', 'Maple'); await chatSend.run(args, ctx);
+  expect(proofs(ctx)).toEqual([]);
+  meet('u8', 'Birch'); await chatSend.run(args, ctx);
+  expect(proofs(ctx)).toEqual([{ intention: a.id, delivery: expect.any(String) }]);
+});
+
+test('a split mark and a mark removed before sending are not links', async () => {
+  for (const hush of [false, true]) {
+    const { ctx } = parley({ limit: hush ? 100 : 12, hush: s => hush ? s.replace(/I\w{8}/g, '') : s });
+    const i = ask(ctx, 'parley:u7');
+    await chatSend.run({ service: 'parley', user: 'u7', content: `${i.mark} Which?` }, ctx);
+    expect(proofs(ctx)).toEqual([]);
+  }
+});
+
+test('connector punctuation joins identifiers; ordinary punctuation delimits a visible question', async () => {
+  const { ctx } = parley({ limit: 150 });
+  const [left, right, whole] = Array.from({ length: 3 }, () => ask(ctx, 'parley:u7'));
+  await chatSend.run({ service: 'parley', user: 'u7', content: `x‿${left!.mark} ${right!.mark}⁀y (${whole!.mark})` }, ctx);
+  expect(proofs(ctx)).toEqual([{ intention: whole!.id, delivery: expect.any(String) }]);
+});
+
+test('a cut before a connector cannot turn an embedded copy into delivery proof', async () => {
+  const sent: string[] = [];
+  const { ctx } = parley({ limit: 17, send: async (_ctx, _to, part) => {
+    if (sent.length) throw new Error('failed');
+    sent.push(part);
+    return 'opaque';
+  } });
+  const { mark } = ask(ctx, 'parley:u7');
+  await expect(chatSend.run({ service: 'parley', user: 'u7', content: `${mark}‿x (${mark})` }, ctx)).rejects.toThrow('part 2');
+  expect(sent).toEqual([mark]);
+  expect(proofs(ctx)).toEqual([]);
 });

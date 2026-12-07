@@ -1,3 +1,4 @@
+import { ENTITY_KIND } from './entities-table';
 import { episodesOf, shownChars, slimOf } from './episodes';
 import { idleFrom, namesBefore } from './frame-table';
 import { idleOf, idleStart, idleStep, idleTicks } from './idle';
@@ -8,7 +9,7 @@ import { putsFrom } from './known-table';
 import { RECENT, lessonPlaces, lessonTextOf, lessonsOf, windowWhole } from './lessons';
 import { conversationBefore, lessonsBefore, lessonsFrom } from './lessons-table';
 import type { Placed } from './memory-table';
-import { LATER_NOTES, LINK_NOTES, laterNoteOf, outdatedStretches } from './links';
+import { LATER_NOTES, LINK_NOTES, historicalAnchor, laterNoteOf, outdatedStretches } from './links';
 import { MEMORY_MARK, knowingOf, swapped, type Head, type Sizes } from './logbook';
 import { OVERLAP_EPISODES, assemble, buildMessages, frameOf, narrow, needsTurn, owes, type Frame, type Sight, type View } from './memory';
 import type { ChatMessage } from './provider';
@@ -134,7 +135,7 @@ export function requestFrom(past: Past | undefined, events: JournalEvent[], syst
  */
 export function notesAsOf(past: Past, episode: Pick<Placed, 'fromSeq' | 'toSeq'>): { then: { event: JournalEvent; seq: number }[]; earlier: JournalEvent[] } {
   const end = episode.toSeq;
-  const kinds = [...new Set([EPISODE_KIND, QUARANTINE_KIND, MERGE_KIND, WITHDRAW_KIND, ...KNOWN_NOTES, ...LINK_NOTES, ...LATER_NOTES, PIN_KIND, UNPIN_KIND, RESULT_KIND])];
+  const kinds = [...new Set([EPISODE_KIND, QUARANTINE_KIND, MERGE_KIND, WITHDRAW_KIND, ...KNOWN_NOTES, ...LINK_NOTES, ...LATER_NOTES, ENTITY_KIND, PIN_KIND, UNPIN_KIND, RESULT_KIND])];
   const noted = past.notesAt(kinds);
   // The notes written after the episode that are about what came before it.
   const after = noted.filter((n) => n.seq >= end && n.event.type === 'note' && LATER_NOTES.includes(n.event.kind));
@@ -142,9 +143,17 @@ export function notesAsOf(past: Past, episode: Pick<Placed, 'fromSeq' | 'toSeq'>
     const about = (n.event as { data?: { from?: unknown; episode?: unknown } | null }).data;
     return [about?.from, about?.episode].filter((id): id is string => typeof id === 'string');
   });
+  const then = noted.filter(n => n.seq < end);
+  for (const n of then) { const id = historicalAnchor(n.event); if (id !== undefined) named.push(id); }
   const places = named.length === 0 ? new Map<string, number>() : past.places([...new Set(named)]);
   const before = (id: unknown): boolean => typeof id === 'string' && (places.get(id) ?? Infinity) < episode.fromSeq;
-  return { then: noted.filter((n) => n.seq < end), earlier: after.filter((n) => laterNoteOf(n.event, before)).map((n) => n.event) };
+  return {
+    then: then.filter(n => {
+      const id = historicalAnchor(n.event);
+      return id === undefined || (places.get(id) ?? Infinity) < end;
+    }),
+    earlier: after.filter(n => laterNoteOf(n.event, before)).map(n => n.event),
+  };
 }
 
 /** What was known as of the end of `episode` (`known` of `asOfEvents`), asked of the database. */
@@ -196,12 +205,14 @@ export function frameAsOf(past: Past, episode: Placed, room: number, chosen: Siz
   }
 
   // Everything after what was remembered then, up to the end of the episode: read once, for what it counts for and for what is shown of it.
-  const rest = [...past.standingFrom(keptSeq, end), ...earlier];
+  const anchored = new Set(then.filter(n => historicalAnchor(n.event) !== undefined).map(n => n.event.id));
+  const visibleFrom = (from: number, to: number) => past.standingFrom(from, to).filter(e => historicalAnchor(e) === undefined || anchored.has(e.id));
+  const rest = [...visibleFrom(keptSeq, end), ...earlier];
   const whole = lies + rest.reduce((sum, e) => sum + shownChars(e), 0);
   const count = swapped({ kept, whole }, room, chosen);
   const begin = count === 0 || held.size > 0 ? null : kept[Math.max(0, count - 1 - OVERLAP_EPISODES)]!;
   const first = begin === null ? 0 : begin.from;
-  const events = first === keptTo ? rest : [...past.standingFrom(first === 0 ? 0 : begin!.fromSeq, keptSeq), ...rest];
+  const events = first === keptTo ? rest : [...visibleFrom(first === 0 ? 0 : begin!.fromSeq, keptSeq), ...rest];
   const counts = { chars: 0, calls: 0, slots: 0 };
   for (const e of cut) {
     if (e.to > first) break;

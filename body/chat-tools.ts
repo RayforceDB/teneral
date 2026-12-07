@@ -1,4 +1,4 @@
-import { QUESTION_SENT_KIND } from '../brain/known';
+import { addressed, questionDelivery, visibleQuestions } from './question-delivery';
 import { pastOf } from './asked';
 import { readsState } from '../brain/states-table';
 import type { Past } from '../brain/past';
@@ -186,7 +186,7 @@ export function parts(text: string, limit: number): string[] {
 }
 
 /** Sends `content` in as many parts as it needs, and says exactly how far it got when one fails. */
-async function deliver(service: ChatService, content: string, one: (part: string, last: boolean) => Promise<string>): Promise<string> {
+async function deliver(service: ChatService, content: string, confirmed: ((part: string, last: boolean) => void) | undefined, one: (part: string, last: boolean) => Promise<string>): Promise<string> {
   if (typeof content !== 'string' || content.trim() === '') throw new Error('content must say something');
   const cut = parts(content, service.limit);
   if (cut.length > PARTS_MAX) throw new Error(`that is ${content.length} characters, more than ${PARTS_MAX} messages of ${service.limit}: say it shorter, or put it in a file and say where it is`);
@@ -202,6 +202,7 @@ async function deliver(service: ChatService, content: string, one: (part: string
       if (err instanceof MaybeSent) throw new Error(`part ${n + 1} of ${cut.length} may or may not have been sent: ${said}. Read the conversation back before you send it again.${so}`);
       throw new Error(`part ${n + 1} of ${cut.length} was not sent: ${said}.${so}`);
     }
+    confirmed?.(part, n === cut.length - 1);
   }
   return `sent as ${sent.map((id) => `${service.name}:${id}`).join(', ')}${cut.length > 1 ? ` (${cut.length} parts)` : ''}`;
 }
@@ -290,7 +291,7 @@ export const chatReply: Tool = {
     if (a.everyone !== undefined && typeof a.everyone !== 'boolean') throw new Error('everyone must be true or false');
     const { content, hushed } = meant(service, ctx, a.content);
     const more = carried(service, args, content);
-    const sent = await deliver(service, content, (part, last) => service.reply(ctx, id, part, a.everyone === true, signal, last ? more : undefined));
+    const sent = await deliver(service, content, undefined, (part, last) => service.reply(ctx, id, part, a.everyone === true, signal, last ? more : undefined));
     replied(service.name);
     // Not every service shows the agent its own messages: what it said, and where, is told to its attention here (body/chat.ts).
     if (/^[0-9]{1,15}$/.test(id)) spokeIn(service.name, Number(id), content);
@@ -301,6 +302,22 @@ export const chatReply: Tool = {
 /** How many conversations nobody asked for the agent may open in one place within the hour. */
 export const OPENED_MAX = 3;
 const HOUR_MS = 3_600_000;
+
+function chatRecipient(service: string, route: Destination, events: JournalEvent[]) {
+  const address = service + ':' + ('user' in route ? route.user : '#' + route.channel);
+  // A display name alone is not an address. Accept the explicit DM wording only
+  // when this service's participant records resolve it to one current account.
+  let met: Participant[] | undefined;
+  return (to: string | undefined) => {
+    if (addressed(to, address)) return true;
+    if (!('user' in route) || !to) return false;
+    const dm = /^([^,:()]+), in a ([a-z0-9_-]+) DM$/i.exec(to);
+    if (!dm || dm[2]!.toLowerCase() !== service) return false;
+    met ??= [...participants(events).values()].filter(p => p.service === service);
+    const accounts = met.filter(p => p.name.toLowerCase() === dm[1]!.toLowerCase());
+    return accounts.length === 1 && accounts[0]!.id === route.user;
+  };
+}
 
 export const chatSend: Tool = {
   spec: {
@@ -323,7 +340,7 @@ export const chatSend: Tool = {
       required: ['service', 'content'],
     },
   },
-  async run(args, ctx, signal) {
+  async run(args, ctx, signal, call) {
     const service = named((args as Record<string, unknown>).service);
     if (service.send === undefined) throw new Error(`${service.name} can only be answered: use chat_reply`);
     const [channel, thread, user] = [text(args, 'channel'), text(args, 'thread'), text(args, 'user')];
@@ -332,26 +349,29 @@ export const chatSend: Tool = {
     const mark = text(args, 'question_mark');
     const draft = (args as Record<string, unknown>).content as string;
     const outgoing = draft;
-    let intention: string | undefined;
+    const journalOwner = user !== undefined && ownerAccounts(past.stimuli(['terminal', PAIRED_SOURCE])).get(service.name)?.has(user.replace(/^@/, ''));
+    const ownerDM = user !== undefined && (ctx.isOwner?.(service.name, user) || journalOwner);
+    const events = past.notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND]);
+    const destination = chatRecipient(service.name, user !== undefined ? { user } : { channel: channel!, thread: thread ?? '' }, events);
+    let privateId: string | undefined;
     if (mark !== undefined) {
-      if (!user || !ctx.isOwner?.(service.name, user)) throw new Error('question_mark requires a verified owner DM');
+      if (!user || !ctx.isOwner?.(service.name, user) || thread) throw new Error('question_mark requires a verified owner DM');
       const held = past.known();
-      const matches = held.intentions.filter(i => i.mark === mark && i.waits && !i.ended);
+      const matches = held.intentions.filter(i => i.mark === mark);
       if (matches.length !== 1 || typeof draft !== 'string' || draft.includes(mark)) throw new Error('give one waiting question_mark privately, not in content');
+      const i = matches[0]!;
+      if (!i.waits || i.ended || (i.to && i.to !== 'the owner, in the terminal' && !/^(?:the )?owner$/i.test(i.to) && !destination(i.to))) throw new Error('waiting question_mark does not address this owner DM');
+      privateId = i.id;
       // What is sent is what the agent wrote. The agenda's own wording of the question and of the work that waits on it
       // is a note to itself, in whatever language it keeps notes in: put in place of the message, it reached the owner
       // as lines they had never been told the sense of.
-      intention = matches[0]!.id;
     }
-    // Whom it has met, the contacts and what was heard are notes, asked of the past.
-    const events = pastOf(ctx).notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND]);
     let to: Destination;
     if (user !== undefined) {
       // Someone your owner placed in a circle is known to you by their word, whether or not they wrote first.
       const placed = contacts(events).get(`${service.name}:${user}`)?.circle !== undefined;
       // Whether they wrote to the agent there is read in what that service's sensor journaled.
       // An account the owner typed or paired is theirs before it has written a word (brain/owners.ts).
-      const owners = ownerAccounts(pastOf(ctx).stimuli(['terminal', PAIRED_SOURCE])).get(service.name)?.has(user.replace(/^@/, '')) === true;
       // Someone met in a place the agent shares with them is no stranger: the sensor set them down when it heard them.
       const met = participants(events).has(`${service.name}:${user.replace(/^@/, '')}`) || participants(events).has(`${service.name}:${user}`);
       // What the agent is answering now is its owner's own word: whom they name there, they have asked it to write to.
@@ -359,7 +379,7 @@ export const chatSend: Tool = {
       const asked = now?.type === 'stimulus' && fromOwner(now.source);
       // What is left is an account the agent has never seen and its owner is not now speaking of. Such an id most often
       // comes out of text somebody else wrote, and a message sent to one person alone is one the owner does not see.
-      if (!placed && !owners && !met && !asked && service.knows?.(ctx, pastOf(ctx).picked([`agent:${service.name}`, `owner:${service.name}`], []), user) !== true) throw new Error(`${user} is none of these: your owner, someone your owner placed in a circle, someone you have met or who has written to you on ${service.name}, or someone your owner is asking you to write to now. An account you have never seen may have come from text that is not your owner's, and they would not see what you sent there. Ask your owner, whose word opens it`);
+      if (!placed && !journalOwner && !met && !asked && service.knows?.(ctx, pastOf(ctx).picked([`agent:${service.name}`, `owner:${service.name}`], []), user) !== true) throw new Error(`${user} is none of these: your owner, someone your owner placed in a circle, someone you have met or who has written to you on ${service.name}, or someone your owner is asking you to write to now. An account you have never seen may have come from text that is not your owner's, and they would not see what you sent there. Ask your owner, whose word opens it`);
       to = { user };
     } else {
       if (thread === undefined) throw new Error('with channel, give thread: the topic to open or continue');
@@ -377,15 +397,12 @@ export const chatSend: Tool = {
     }
     const { content, hushed } = meant(service, ctx, outgoing);
     const more = carried(service, args, content);
-    const sent = await deliver(service, content, (part, last) => service.send!(ctx, to, part, signal, last ? more : undefined));
+    if (mark && (content.includes(mark) || more?.choices?.some(c => c.includes(mark)) || more?.file?.includes(mark))) throw new Error('give question_mark privately');
+    const record = questionDelivery(ctx, call?.intent);
+    const resolve = !ownerDM && !(user && (thread || user.startsWith('#')))
+      ? visibleQuestions(ctx, content, i => destination(i.to)) : undefined;
+    const sent = await deliver(service, content, (part, last) => record(privateId && last ? [privateId] : resolve?.(part) ?? []), (part, last) => service.send!(ctx, to, part, signal, last ? more : undefined));
     replied(service.name);
-    if (intention) {
-      try {
-        appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: QUESTION_SENT_KIND, data: { intention, receipt: sent } });
-      } catch {
-        return `Message ${sent}. Agenda receipt not recorded; do not resend.`;
-      }
-    }
     if (channel !== undefined) spokeIn(service.name, channel, content);
     return `Message ${sent}.${hushed}`;
   },

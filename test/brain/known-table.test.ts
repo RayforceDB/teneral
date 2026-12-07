@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EventBody, JournalEvent } from '../../brain/journal';
 import { known, knownOf, knownStart, knownStep } from '../../brain/known';
+import { toAsk } from '../../brain/agenda';
+import { knownAsOf } from '../../brain/frame';
+import { asOfEvents } from '../../brain/sleep';
+import { projections, storePast } from '../../brain/past';
 import { knownFrom, knownProjection } from '../../brain/known-table';
 import { openStore } from '../../brain/store';
 import { library, ray } from './rayforce';
@@ -128,3 +132,59 @@ real('laying out an event does not pay for the tables made from it: they are mad
   store.settle();
   expect(inner.tables().facts).toBe(before);
 }, 30_000);
+
+function proofHistory(reverse: boolean) {
+  const ask = { ...note(0, 'memory.intention.v1', { text: 'Which glaze?', origin: 'ask', to: 'Mira' }), id: 'opaque-question-full-id' };
+  const proof = (hour: number, delivery: string) => note(hour, 'memory.question.delivery.v1', { intention: ask.id, delivery });
+  const first = proof(1, 'batch-A'), second = proof(2, 'batch-B'), duplicate = proof(99, 'batch-A');
+  const events = [ask, ...(reverse ? [duplicate, second, first] : [first, second, duplicate])];
+  const due = Date.parse(second.ts) + 3 * 86400_000;
+  return { events, first, second, duplicate, due };
+}
+
+for (const reverse of [false, true]) {
+  test(`delivery replay (${reverse ? 'reversed' : 'chronological'}): earliest proof per send sets the reminder`, () => {
+    const { events, second, due } = proofHistory(reverse);
+    for (let end = 1; end <= events.length; end++) {
+      expect(known(asOfEvents(events, { from: 0, to: end }))).toEqual(known(events.slice(0, end)));
+    }
+    const held = known(events);
+    expect(held.intentions[0]).toMatchObject({ puts: 2, putAt: second.ts });
+    expect(toAsk(held, due - 1)).toHaveLength(0);
+    expect(toAsk(held, due)).toHaveLength(1);
+  });
+  real(`database proof replay at each cutoff (${reverse ? 'reversed' : 'chronological'})`, () => {
+    const { events, second, due } = proofHistory(reverse);
+    const journal = join(mkdtempSync(join(tmpdir(), 'known-proofs-')), 'events');
+    writeFileSync(journal, events.map(line).join(''));
+    const past = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
+    for (let end = 1; end <= events.length; end++) {
+      expect(knownAsOf(past, { fromSeq: 0, toSeq: end })).toEqual(known(events.slice(0, end)));
+    }
+    const held = knownFrom(ray());
+    expect(held.intentions[0]).toMatchObject({ puts: 2, putAt: second.ts });
+    expect(toAsk(held, due - 1)).toHaveLength(0);
+    expect(toAsk(held, due)).toHaveLength(1);
+  });
+}
+
+test('terminal credits whole owner marks in a final batch, not incidental, peer or tool mentions', () => {
+  const ask = (id: string, to?: string) => ({ ...note(0, 'memory.intention.v1', { text: 'Which?', origin: 'ask', to }), id });
+  const qs = [ask('aaaaaaaa-id'), ask('bbbbbbbb-id', 'the owner, in the terminal'), ask('cccccccc-id', 'peer'), ask('dddddddd-id')];
+  const reply = (text: string) => ev(1, { type: 'assistant', text, toolCalls: [] });
+  const tool = ev(1, { type: 'assistant', text: 'Idddddddd', toolCalls: [{ id: 'c', name: 'read', args: {} }] });
+  const events = [...qs, tool, reply('Idddddddd\n[teneral: no reply]'), reply('Iaaaaaaaa, (Ibbbbbbbb); Icccccccc xIdddddddd Idddddddd_tail prefix‿Idddddddd Idddddddd⁀suffix Idddddddd0')];
+  expect(known(events).intentions.map(i => i.puts)).toEqual([1, 1, 0, 0]);
+  const p = knownProjection();
+  events.forEach((e, seq) => p.step(e, seq));
+  const before = p.tables();
+  const result = ev(3, { type: 'tool.result', callId: 'c', ok: true, output: 'Idddddddd' });
+  expect(p.step(result, events.length)).toBe(false);
+  expect(p.tables().intentions).toBe(before.intentions);
+  expect(before.puts!.data!.data).toHaveLength(1);
+  const invalid = [note(4, 'memory.question.delivery.v1', { marks: ['Idddddddd'], delivery: 'send' }),
+    note(5, 'memory.question.delivery.v1', { intention: 'Idddddddd', delivery: 'send' })];
+  const legacy = note(6, 'memory.question.sent.v1', { intention: qs[3]!.id });
+  expect(known([...events, ...invalid]).intentions.map(i => i.puts)).toEqual([1, 1, 0, 0]);
+  expect(known([...events, ...invalid, legacy]).intentions[3]).toMatchObject({ puts: 1, putAt: legacy.ts });
+});

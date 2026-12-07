@@ -1,4 +1,5 @@
 import type { JournalEvent } from './journal';
+import { cutReason, quietEnd } from './quiet';
 import { WITHDRAW_KIND, fromOwner, ownWords, standsIn } from './owned';
 
 // What the agent knows and what it means to do, as they lie in the journal. Beside the memory of
@@ -32,8 +33,10 @@ import { WITHDRAW_KIND, fromOwner, ownWords, standsIn } from './owned';
 
 export const FACT_KIND = 'memory.fact.v1';
 export const INTENTION_KIND = 'memory.intention.v1';
-/** A fact seen to hold still: `{ fact, episode }`, the fact's id and the stretch that showed it. Written with a memory (brain/sleep.ts). */
 export const QUESTION_SENT_KIND = 'memory.question.sent.v1';
+/** Attested by the sender: `{ delivery, intention }`, both opaque full ids. */
+export const QUESTION_DELIVERY_KIND = 'memory.question.delivery.v1';
+/** A fact seen to hold still: `{ fact, episode }`, the fact's id and the stretch that showed it. Written with a memory (brain/sleep.ts). */
 export const CONFIRMED_KIND = 'memory.fact.confirmed.v1';
 /** A fact not set down, replaced or confirmed for this many days is shown with a word of caution: the world it was true of has had time to change. */
 export const UNCONFIRMED_DAYS = 60;
@@ -109,6 +112,8 @@ export interface Intention extends IntentionData {
   /** When it was last put to whom it is for, and on how many occasions so far. */
   putAt?: string;
   puts: number;
+  /** Proofs in event time: one earliest observation per named delivery. */
+  askProofs?: { at: string; delivery?: string }[];
   /** How it ended, once it is closed (`Known.closed`), when, and in which generation the record of it was written. */
   ended?: Ended;
   endedAt?: string;
@@ -165,6 +170,15 @@ export interface Known {
 
 /** The first characters of a note's id, with a letter saying what it is: a mark the agent can type. */
 const markOf = (letter: 'F' | 'I', id: string): string => `${letter}${id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`;
+
+const identifier = String.raw`[\p{L}\p{M}\p{N}\p{Pc}]`;
+const markToken = 'I[A-Za-z0-9]{1,8}';
+const whole = new RegExp(`(?<!${identifier})${markToken}(?!${identifier})`, 'gu');
+export const wholeQuestionMarks = (s: string) => new Set(s.match(whole));
+// mark comes from wholeQuestionMarks and contains only ASCII alphanumerics.
+export const hasEmbeddedQuestionMark = (s: string, mark: string) =>
+  new RegExp(`(?<=${identifier})${mark}|${mark}(?=${identifier})`, 'u').test(s);
+
 const text = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const short = (value: unknown, most = 2000): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= most;
@@ -201,12 +215,43 @@ export interface KnownState {
 export const knownStart = (): KnownState => ({ facts: new Map(), intentions: new Map(), gone: new Set() });
 
 /** The kinds of notes `knownStep` reads; beside them it reads every reply, for the marks of what waits. */
-export const KNOWN_NOTES: readonly string[] = [FACT_KIND, INTENTION_KIND, QUESTION_SENT_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, WITHDRAW_KIND, CONFIRMED_KIND];
+export const KNOWN_NOTES: readonly string[] = [FACT_KIND, INTENTION_KIND, QUESTION_SENT_KIND, QUESTION_DELIVERY_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, WITHDRAW_KIND, CONFIRMED_KIND];
 
 /** Takes one more event into `state`. Returns whether anything in it may have changed. Notes are the body's to write, so none is taken on trust. */
-export const knownStep = (state: KnownState, e: JournalEvent): boolean => step(state, e);
+export const knownStep = step;
 
-function step(state: KnownState, e: JournalEvent): boolean {
+/** A delayed observation can move one send earlier, even after newer sends were counted. */
+function asking(i: Intention, at: string, delivery?: string): boolean {
+  const time = Date.parse(at);
+  if (!Number.isFinite(time)) return false;
+  const proofs = i.askProofs ??= [];
+  const previous = proofs.find(p => p.delivery === delivery && (delivery !== undefined || Date.parse(p.at) === time));
+  if (previous) {
+    if (Date.parse(previous.at) < time || (Date.parse(previous.at) === time && previous.at <= at)) return false;
+    previous.at = at;
+  } else proofs.push(delivery === undefined ? { at } : { at, delivery });
+  // Named sends count independently, including simultaneous sends. An unkeyed mention
+  // at the same instant comes last, so it cannot double-count a confirmed send.
+  proofs.sort((a, b) => {
+    const elapsed = Date.parse(a.at) - Date.parse(b.at);
+    if (elapsed || a.delivery === b.delivery) return elapsed;
+    if (a.delivery === undefined) return 1;
+    if (b.delivery === undefined) return -1;
+    return a.delivery < b.delivery ? -1 : 1;
+  });
+  i.puts = 0;
+  let last = -Infinity;
+  for (const proof of proofs) {
+    const t = Date.parse(proof.at);
+    if (proof.delivery !== undefined || t - last >= SAME_ASKING_MS) i.puts++;
+    last = t;
+  }
+  i.put = true;
+  i.putAt = proofs[proofs.length - 1]!.at;
+  return true;
+}
+
+function step(state: KnownState, e: JournalEvent, terminalMark?: (mark: string) => void): boolean {
   const { facts, intentions, gone } = state;
   // What the owner withdrew is gone like what was replaced or forgotten.
   if (e.type === 'note' && e.kind === WITHDRAW_KIND) {
@@ -228,17 +273,29 @@ function step(state: KnownState, e: JournalEvent): boolean {
     }
     return true;
   }
-  if (e.type === 'assistant' || (e.type === 'note' && e.kind === QUESTION_SENT_KIND)) {
-    const intention = e.type === 'note' ? (e.data as { intention?: unknown } | null)?.intention : undefined;
-    let changed = false;
+  if (e.type === 'note' && (e.kind === QUESTION_DELIVERY_KIND || e.kind === QUESTION_SENT_KIND)) {
+    const d = e.data as { intention?: unknown; delivery?: unknown } | null;
+    const i = typeof d?.intention === 'string' ? intentions.get(d.intention) : undefined;
+    if (!i || !i.waits || i.ended || gone.has(i.id)) return false;
+    if (e.kind === QUESTION_SENT_KIND) return asking(i, e.ts);
+    return text(d?.delivery) && asking(i, e.ts, d.delivery);
+  }
+  if (e.type === 'assistant') {
+    if (e.toolCalls?.length !== 0 || typeof e.text !== 'string') return false;
+    if (quietEnd(e.text) !== null || cutReason(e) !== null || e.text.trimStart().startsWith('[not from the model]')) return false;
+    const marks = wholeQuestionMarks(e.text);
+    if (!marks.size) return false;
+    const matches = new Map<string, Intention | null>();
     for (const i of intentions.values()) {
-      if (!i.waits || i.ended !== undefined || gone.has(i.id)) continue;
-      if (e.type === 'assistant' ? !(typeof e.text === 'string' && e.text.includes(i.mark)) : intention !== i.id) continue;
-      if (i.putAt !== undefined && Date.parse(e.ts) <= Date.parse(i.putAt)) continue;
-      if (!i.put || Date.parse(e.ts) - Date.parse(i.putAt ?? '') >= SAME_ASKING_MS) i.puts += 1;
-      i.put = true;
-      i.putAt = e.ts;
-      changed = true;
+      if (!marks.has(i.mark) || (i.to !== undefined && i.to !== 'the owner, in the terminal') || !i.waits || i.ended || gone.has(i.id)) continue;
+      matches.set(i.mark, matches.has(i.mark) ? null : i);
+    }
+    let changed = false;
+    for (const i of matches.values()) {
+      if (i && asking(i, e.ts)) {
+        terminalMark?.(i.mark);
+        changed = true;
+      }
     }
     return changed;
   }

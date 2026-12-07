@@ -147,7 +147,7 @@ test('an idea the agent is not sure it may do waits for its owner: it is put to 
   expect(knownText(held, '2026-11-10', '[memory]')).toContain(`[asked ${asked.ts.slice(0, 10)}, no answer yet] Write to the hosting company`);
   // With no answer for a day it is put again; then after three more, then seven; after that it is asked no more and stays where the owner sees it.
   expect(offered(held, at + REMIND_DAYS[0]! * DAY)).toContain('no answer yet: remind them] Write to the hosting company');
-  const mention = (after: number) => ev({ type: 'note', kind: 'memory.question.sent.v1', data: { intention: idea.id, receipt: 'fixture-confirmed' } }, after);
+  const mention = (after: number) => ev({ type: 'note', kind: 'memory.question.delivery.v1', data: { intention: idea.id, delivery: String(after).padStart(64, '0') } }, after);
   const second = mention(DAY);
   const twice = known([...events, second]);
   expect(offered(twice, Date.parse(second.ts) + 2 * DAY)).not.toContain('Write to the hosting company');

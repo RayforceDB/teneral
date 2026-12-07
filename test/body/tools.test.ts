@@ -626,3 +626,14 @@ test('a command that is running when the body is killed does not outlive it', { 
     }
   }
 });
+
+test('peer delivery links only a marked ask addressed to the receiving peer', async () => {
+  const ctx = context('/unused');
+  withPeer(ctx);
+  const ask = (to: string) => appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: 'memory.intention.v1', data: { origin: 'ask', text: 'Which?', to } });
+  const bob = ask('peer:bob'), other = ask('peer:carol');
+  await tool('send').run({ to: 'bob', text: `I${other.id.slice(0,8)} I${bob.id.slice(0,8)}` }, ctx);
+  const proof = readEvents(ctx.journal).filter(e => e.type === 'note' && e.kind === 'memory.question.delivery.v1');
+  expect(proof).toHaveLength(1);
+  expect(proof[0]).toMatchObject({ data: { delivery: expect.any(String), intention: bob.id } });
+});

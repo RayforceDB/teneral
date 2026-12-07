@@ -3,13 +3,13 @@ import { policyRefusal, refusedFor, DECISION_KIND, type Blocked, REFUSAL_KIND, t
 import { WITHDRAW_KIND as refusalWithdrawal } from './owned';
 import { readEvents, type EventBody, type JournalEvent, type Usage } from './journal';
 import { frameAsOf, knownAsOf, notesAsOf } from './frame';
-import { assemble, buildMessages } from './memory';
+import { assemble, buildMessages, frameOf } from './memory';
 import { DEFAULT_LOGBOOK_CHARS, MEMORY_MARK, entries, pinnedAmong, sizeOf, type Entry } from './logbook';
 import { episodes, thin, type Episode } from './episodes';
-import { PIN_KIND, UNPIN_KIND, pinned, standing } from './owned';
+import { PIN_KIND, UNPIN_KIND, pinned, standing, withdrawn } from './owned';
 import { LESSON_KIND, LESSON_LIMIT, lessons as lessonsHeld, type Lesson } from './lessons';
 import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
-import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, keyOf, named, type EntityKind } from './entities-table';
+import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, entitiesOf, read as readEntities, keyOf, named, type EntityKind } from './entities-table';
 import { suspectIn } from './suspect';
 import { IDENTITY_KIND, judge, nearest as nearestHeld, type Held } from './identity';
 import { EXAM_KIND } from './exam';
@@ -23,7 +23,7 @@ export { unfinished };
 import { clip } from '../body/text';
 import { asText } from './stemnote';
 import { put, putAll, reflect } from './agenda';
-import { OUTDATED_KIND, WHY_CHARS, outdatedStretches, type OutdatedData, laterNoteOf } from './links';
+import { OUTDATED_KIND, WHY_CHARS, outdatedStretches, type OutdatedData, historicalAnchor, laterNoteOf } from './links';
 import type { Past } from './past';
 
 // Sleep is when the agent forms its memories. While nothing is asked of it, it takes the oldest
@@ -430,7 +430,11 @@ export function asOfEvents(events: JournalEvent[], episode: Pick<Episode, 'from'
   const place = new Map(events.map((e, i) => [e.id, i]));
   const before = (named: unknown): boolean => typeof named === 'string' && (place.get(named) ?? Infinity) < episode.from;
   const earlier = events.slice(episode.to).filter((e) => laterNoteOf(e, before));
-  return [...events.slice(0, episode.to), ...earlier];
+  const then = events.slice(0, episode.to).filter(e => {
+    const id = historicalAnchor(e);
+    return id === undefined || (place.get(id) ?? Infinity) < episode.to;
+  });
+  return [...then, ...earlier];
 }
 
 /**
@@ -461,6 +465,25 @@ interface Read {
 
 const proposedIn = (events: JournalEvent[]): Set<string> => new Set(events.flatMap((e) => (e.type === 'note' && e.kind === PROCEDURE_KIND ? [`${String((e.data as { op?: unknown }).op)} ${String((e.data as { id?: unknown }).id)}`] : [])));
 
+/** Knowledge includes confirmed deliveries even in conversation later taken back. Use raw
+ * episode boundaries for the fold, but never render the hidden conversation. */
+export function journalKnownAsOf(raw: JournalEvent[], episode: Pick<Episode, 'first' | 'last'>): Known {
+  const from = raw.findIndex(e => e.id === episode.first);
+  const last = raw.findIndex(e => e.id === episode.last);
+  if (from < 0 || last < from) throw new Error('episode is not in the journal');
+  // Determine visibility over the whole journal: even a later taking-back can hide an anchor.
+  const visible = new Set(standing(raw));
+  const before = new Set(raw.slice(0, from).filter(e => visible.has(e)).map(e => e.id));
+  const prefix = raw.slice(0, last + 1);
+  const anchors = new Set(prefix.filter(e => visible.has(e)).map(e => e.id));
+  // Replay terminal mentions even if later taken back. Remote sends have only
+  // the sender's per-intention delivery note; neither intent nor result is proof.
+  return known([...prefix.filter(e => {
+    const id = historicalAnchor(e);
+    return id === undefined || anchors.has(id);
+  }), ...raw.slice(last + 1).filter(e => laterNoteOf(e, id => typeof id === 'string' && before.has(id)))]);
+}
+
 function fromJournal(raw: JournalEvent[]): Read {
   const events = standing(raw);
   return {
@@ -469,7 +492,7 @@ function fromJournal(raw: JournalEvent[]): Read {
     stretch: (first, last) => events.slice(first.from, last.to),
     notesAsOf: (episode) => asOfEvents(events, episode),
     asOf: (episode) => asOfEvents(events, episode),
-    knownAsOf: (episode) => known(asOfEvents(events, episode)),
+    knownAsOf: (episode) => journalKnownAsOf(raw, episode),
     remembered() {
       const all = remembered(events);
       const kept = episodes(events, all.spans).filter((e) => e.why === 'kept');
@@ -481,7 +504,7 @@ function fromJournal(raw: JournalEvent[]): Read {
   };
 }
 
-function fromPast(past: Past): Read {
+function fromPast(past: Past, journal: string): Read {
   type Seqs = Episode & { fromSeq: number; toSeq: number };
   return {
     waiting: () => waitingOf(past.episodes(), past.remembered()),
@@ -491,9 +514,15 @@ function fromPast(past: Past): Read {
       const { then, earlier } = notesAsOf(past, episode as Seqs);
       return [...then.map((n) => n.event), ...earlier];
     },
-    knownAsOf: (episode) => knownAsOf(past, episode as Seqs),
+    knownAsOf(episode) {
+      if (past.by === 'store') {
+        try { return knownAsOf(past, episode as Seqs); }
+        catch (err) { if (past.by === 'store') throw err; }
+      }
+      return journalKnownAsOf(readEvents(journal), episode);
+    },
     // Only when the database could not give the request: then the journal is read for it, once.
-    asOf: (episode) => asOfEvents(standing(past.standingFrom(0)), episode),
+    asOf: (episode) => asOfEvents(standing(readEvents(journal)), episode),
     remembered() {
       const all = past.remembered();
       const kept = past.kept();
@@ -519,7 +548,7 @@ function fromPast(past: Past): Read {
  * end of it that is shown. Made from `asOf` when there is no past, when the database cuts the
  * conversation otherwise just now, or when asking it fails.
  */
-function asOfRequest(d: SleepDeps, asOf: () => JournalEvent[], episode: Episode, budget: number, ask: string, resultsChars = Number.MAX_SAFE_INTEGER): { messages: ChatMessage[]; from: number | null; cut: boolean } {
+function asOfRequest(d: SleepDeps, asOf: () => JournalEvent[], held: () => Known, episode: Episode, budget: number, ask: string, resultsChars = Number.MAX_SAFE_INTEGER): { messages: ChatMessage[]; from: number | null; cut: boolean } {
   const system = d.system();
   let shown: { from: number | null; cut: boolean } = { from: null, cut: true };
   const view = { ask, tailChars: 0, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }), resultsChars, shownFrom: (from: number | null, cut: boolean): void => { shown = { from, cut }; } };
@@ -531,7 +560,7 @@ function asOfRequest(d: SleepDeps, asOf: () => JournalEvent[], episode: Episode,
       console.error(`[memory] the request for a memory was made from the journal, not the database: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return { messages: buildMessages(asOf(), system, budget, undefined, view), ...shown };
+  return { messages: assemble(frameOf(asOf(), held()), system, budget, undefined, view), ...shown };
 }
 
 /** Why a stretch that is not in the request from its beginning gets no memory: said in the record that none could be formed. */
@@ -543,7 +572,7 @@ export const DID_NOT_FIT = 'the stretch did not fit a request from its beginning
  */
 export async function sleep(d: SleepDeps): Promise<Slept> {
   requestBudget(d.budgetChars);
-  const read = d.asked?.by === 'store' ? fromPast(d.asked) : fromJournal(readEvents(d.journal));
+  const read = d.asked?.by === 'store' ? fromPast(d.asked, d.journal) : fromJournal(readEvents(d.journal));
   const { blocked, look } = refusedFor(read.refusals(), d.writer);
   const episode = read.waiting().find(e => !blocked(e.first, e.last, 1));
   if (episode === undefined) {
@@ -559,7 +588,8 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
 
   const chars = targetChars(episode.chars);
   let budget = d.budgetChars - JSON.stringify(d.specs).length;
-  const near = nearest(d.past, read.notesAsOf(episode), episode, lived);
+  const historicalNotes = read.notesAsOf(episode);
+  const near = nearest(d.past, historicalNotes, episode, lived);
   // Asked for a way of doing something only where much was done.
   const keptSkills = lived.filter((e) => e.type === 'tool.intent').length >= PROCEDURE_CALLS ? (d.skills?.() ?? null) : null;
   // A lesson is asked for unless lessons are switched off or as many are held as may be.
@@ -575,7 +605,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
   const made = (room: number): ReturnType<typeof asOfRequest> | null => {
     if (room <= 0) return null;
     for (const results of [Number.MAX_SAFE_INTEGER, 0]) {
-      const request = asOfRequest(d, () => read.asOf(episode), episode, room, ask, results);
+      const request = asOfRequest(d, () => read.asOf(episode), () => read.knownAsOf(episode), episode, room, ask, results);
       if (whole(request)) return request;
     }
     return null;
@@ -622,7 +652,8 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         return place !== null ? { ...fact, at: place.id } : { ...fact, text: whole ?? fact.text, at: episode.first };
       });
       const heldFacts: Held[] = held.facts.map((f) => ({ mark: f.mark, text: f.text }));
-      const things = (d.asked?.entities() ?? []).filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));
+      const gone = withdrawn(historicalNotes);
+      const things = entitiesOf(readEntities(historicalNotes.filter(e => !gone.has(e.id)))).filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));
       const items = [
         // A fact that names the one it replaces has said what it is.
         ...facts.map((fact) => ({ text: fact.text, near: fact.replaces.length > 0 ? [] : nearestHeld(fact.text, heldFacts) })),

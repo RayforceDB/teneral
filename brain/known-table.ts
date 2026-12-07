@@ -22,7 +22,7 @@ import { boundAs, type Projection } from './store';
 
 export const KNOWN = 'known';
 /** Changed with the step in brain/known.ts or with the columns below. */
-export const KNOWN_VERSION = 6;
+export const KNOWN_VERSION = 8;
 
 const strs = (data: string[]): Column => ({ type: 'str', data });
 const syms = (data: string[]): Column => ({ type: 'sym', data });
@@ -48,12 +48,11 @@ export function knownProjection(): Projection {
     },
     step(e: JournalEvent, seq: number): boolean {
       const [facts, intentions] = [state.facts.size, state.intentions.size];
-      const changed = knownStep(state, e);
+      const marks: string[] = [];
+      const changed = knownStep(state, e, mark => marks.push(mark));
       // A fact or an intention is set down by the note that has its id.
       if (state.facts.size !== facts || state.intentions.size !== intentions) seqs.set(e.id, seq);
-      if (changed && e.type === 'assistant') {
-        // Only what this reply put: what waited, was open, and was put at this very time.
-        const marks = [...state.intentions.values()].filter((i) => i.waits && i.ended === undefined && i.putAt === e.ts).map((i) => i.mark);
+      if (marks.length) {
         puts.push({ seq, data: JSON.stringify({ v: e.v, id: e.id, ts: e.ts, gen: e.gen, type: 'assistant', text: marks.join(' '), toolCalls: [] }) });
       }
       if (changed) made = null;
