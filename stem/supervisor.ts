@@ -4,8 +4,9 @@ import {
 import { dirname, join } from 'node:path';
 import { identity } from '../body/envelope';
 import {
-  BODY_CMD, DEFAULT_CHECKS, bodyEnv, dropLeftoverGateTrees, git, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, sh, stemDiff, strayModules, type GateResult,
+  BODY_CMD, DEFAULT_CHECKS, allowance, bodyEnv, dropLeftoverGateTrees, git, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, sh, stemDiff, strayModules, type GateResult,
 } from '../immune/gates';
+export { allowance };
 import {
   appendEvent, isMutationRejection, isMutationRequest, journalSize, readEvents, readEventsFrom, type JournalEvent,
 } from '../brain/journal';
@@ -369,16 +370,6 @@ export const SET_ASIDE = 'was set aside by your owner';
  */
 export function rolledBack(commit: string, events: JournalEvent[]): number {
   return events.filter((e) => e.type === 'generation.rolledback' && e.commit === commit && e.reason !== SET_ASIDE).length;
-}
-
-/**
- * How long a gate may take, from the owner's setting `value` in `unit` milliseconds: undefined when it is not
- * set or says nothing usable, so the gate's own default holds; 0 means no limit, which a timer takes as its longest wait.
- */
-export function allowance(value: string | undefined, unit: number): number | undefined {
-  const n = Number((value ?? '').trim() || NaN);
-  if (!Number.isFinite(n) || n < 0) return undefined;
-  return n === 0 ? 2_147_483_647 : Math.min(Math.round(n * unit), 2_147_483_647);
 }
 
 /** Locks this process holds, so a lock file naming our own pid can be told from one a dead process with the same pid left. */

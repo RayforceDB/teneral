@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { identity } from '../body/envelope';
-import { DEFAULT_CHECKS, dropLeftoverGateTrees, repoRoot, runGates, type Check, type GateResult } from '../immune/gates';
+import { DEFAULT_CHECKS, allowance, dropGateTree, repoRoot, runGates, type Check, type GateResult } from '../immune/gates';
 import { DEFAULT_API, GitHubError, ACCOUNT_NEEDS, api, gitRemote, githubRemote, hasToken, remoteFailure, type Hub } from './github';
 import { appendEvent } from '../brain/journal';
 import { GIT_NAMESPACE, KEY_FILE, WITNESS_NAMESPACE, commitSigner, ensureKey, run, signCommits, signText, signerOf, type Key } from './offerkey';
@@ -362,17 +362,17 @@ const GATES = ['body', 'organs', 'packages', 'types', 'tests-stem', 'tests-body'
 async function seedGates(root: string, commit: string, o: { provider?: string; signal?: AbortSignal; checks?: readonly Check[]; smoke?: boolean }): Promise<GateResult> {
   // Named like a gate checkout, so one left behind by a kill is cleared with those at the next start.
   const tree = join(root, '.teneral', `gate-offer-${short(commit)}`);
-  const drop = () => {
-    if (existsSync(tree)) run(['git', 'worktree', 'remove', '--force', tree], { cwd: root });
-    rmSync(tree, { recursive: true, force: true });
-    // Remove only this offer's registration; never prune the repository's other worktrees.
-    dropLeftoverGateTrees(root);
-  };
+  // This offer's checkout and no other: a gate run of the stem's on a mutation may have its own beside it at this moment.
+  const drop = () => dropGateTree(root, tree);
   mkdirSync(join(root, '.teneral'), { recursive: true });
   drop();
   try {
     git(root, 'worktree', 'add', '--detach', tree, commit);
-    return await runGates(tree, commit, commit, o.checks ?? DEFAULT_CHECKS, { signal: o.signal, provider: o.provider, ...(o.smoke === undefined ? {} : { smoke: o.smoke }) });
+    return await runGates(tree, commit, commit, o.checks ?? DEFAULT_CHECKS, {
+      signal: o.signal, provider: o.provider, ...(o.smoke === undefined ? {} : { smoke: o.smoke }),
+      // As long as the owner gave the gates of a mutation on this machine: an offer runs the same checks on the same disk.
+      checkTimeoutMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000), smokeTimeoutMs: allowance(process.env.TENERAL_SMOKE_SECONDS, 1000),
+    });
   } catch (err) {
     return { ok: false, gate: 'immune', output: reasonOf(err) };
   } finally {

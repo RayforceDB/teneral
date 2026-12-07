@@ -289,7 +289,17 @@ export function repoRoot(dir: string): string {
   return dirname(git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
 }
 
-/** Removes every gate checkout a killed gate run left under the repo's .teneral/. Never throws. */
+/**
+ * How long a gate may take, from the owner's setting `value` in `unit` milliseconds: undefined when it is not
+ * set or says nothing usable, so the gate's own default holds; 0 means no limit, which a timer takes as its longest wait.
+ */
+export function allowance(value: string | undefined, unit: number): number | undefined {
+  const n = Number((value ?? '').trim() || NaN);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return n === 0 ? 2_147_483_647 : Math.min(Math.round(n * unit), 2_147_483_647);
+}
+/** Removes every gate checkout a killed gate run left
+ under the repo's .teneral/. Never throws. */
 export function dropLeftoverGateTrees(root: string): string[] {
   const home = join(root, '.teneral');
   let names: string[] = [];
@@ -303,7 +313,7 @@ export function dropLeftoverGateTrees(root: string): string[] {
 }
 
 /** Never throws: whatever is at `tree` is gone afterwards, or was never there. */
-function dropGateTree(root: string, tree: string): void {
+export function dropGateTree(root: string, tree: string): void {
   // What a check left closed to writing would stay, and the checkout with it, and the next gate run
   // on this commit would find its place taken: a test of a tree that is closed on purpose
   // (immune/packages.ts) leaves just that. So everything here is opened first. Links are not followed.

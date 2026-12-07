@@ -454,14 +454,16 @@ t('the gates run on the branch as on a fresh seed: a stem change is no obstacle,
     // An interrupted repair can leave the directory and registration, but no back-pointer.
     rmSync(join(tree, '.git'), { force: true });
   }
+  // A gate checkout that is not this offer's: the stem's, judging a mutation at the same moment.
+  mkdirSync(join(w.root, '.teneral', 'gate-of-a-mutation'), { recursive: true });
   expect((await checkBranch(i, 'offer/good')).report.ok).toBe(true);
   expect((await checkBranch(i, 'offer/types')).report.ok).toBe(false);
   for (const name of ['candidate', 'live']) {
     expect(existsSync(join(w.root, '.git', 'worktrees', name))).toBe(true);
     expect(existsSync(join(w.root, '.teneral', name))).toBe(true);
   }
-  // Nothing of a gate run is left behind.
-  expect(readdirSync(join(w.root, '.teneral')).filter((name) => name.startsWith('gate-'))).toEqual([]);
+  // Nothing of this gate run is left behind, and another's is not touched.
+  expect(readdirSync(join(w.root, '.teneral')).filter((name) => name.startsWith('gate-'))).toEqual(['gate-of-a-mutation']);
   expect(git(w.root, 'worktree', 'list').split('\n')).toHaveLength(3);
 }, SLOW);
 
