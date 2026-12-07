@@ -123,8 +123,6 @@ export interface Limits {
 export const LIMITS: Limits = { max: 3, steps: 80, ms: 40 * 60_000, tokens: 2_000_000 };
 /** How long one turn of a worker of another kind may last: it works by itself for longer than a subagent's forty minutes. */
 export const AGENT_MS = 60 * 60_000;
-/** How many workers of other kinds may rest at a time: each keeps a copy of a repository. */
-export const RESTING_MAX = 8;
 /** What a worker of another kind is told of the one it takes over from, before its task. */
 const HANDED = '--- what the worker before you reported; it is a worker\'s word, checked by nobody ---';
 
@@ -535,9 +533,6 @@ export class Subagents {
     } catch { return []; }
   }
 
-  /** Those of other kinds that rest: each has a copy. */
-  private resting(): Subagent[] { return [...this.known().values()].filter((s) => s.resting === true && !this.running.has(s.name) && this.waiting(s.name) === undefined); }
-
   private startOther(name: string, who: string, task: unknown, hands: unknown, material: unknown, kind: { tier?: unknown; where?: unknown; from?: unknown }): string {
     if ((hands !== undefined && hands !== '' && hands !== 'all') || (material !== undefined && material !== '')) throw new Error('a reader with no hands is a subagent of your own (who: own): a worker of another kind works in a copy of a repository');
     const tier = kind.tier === undefined || kind.tier === '' ? 'standard' : kind.tier;
@@ -562,8 +557,6 @@ export class Subagents {
     if (from !== undefined && realpathSync(this.whereOf(from)) !== realpathSync(where)) throw new Error(`${from.name} worked in ${this.whereOf(from)}: a worker that takes over from it works there too`);
     const branch = branchOf(name);
     if (git(where, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).ok) throw new Error(`the branch ${branch} in ${where} still holds what an earlier worker of that name changed: take it or delete it (git branch -D ${branch}), or choose another name`);
-    const rests = this.resting();
-    if (rests.length >= RESTING_MAX) throw new Error(`${rests.length} workers rest, each with a copy of a repository, which is as many as may: close those you are done with (${rests.map((s) => s.name).join(', ')})`);
     const full = this.running.size >= this.places;
     if (full && this.queue.length >= QUEUE_MAX) throw new Error(`${this.running.size} subagents run and ${this.queue.length} wait for a place, which is as many as may wait: let some end first`);
     const dir = join(this.o.dir, `${name}-${randomUUID().slice(0, 8)}`);

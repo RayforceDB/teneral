@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Driver, TurnEnd, TurnSpec } from '../../body/driver';
-import { RESTING_MAX, Subagents, endedSubagent, subagentTool, subagents, tiersFrom } from '../../body/subagents';
+import { Subagents, endedSubagent, subagentTool, subagents, tiersFrom } from '../../body/subagents';
 import { TOOLS } from '../../body/tools';
 import { appendEvent, readEvents } from '../../brain/journal';
 import type { Provider } from '../../brain/provider';
@@ -224,15 +224,4 @@ test('what is not for another kind is refused in words, and a kind that is not r
   expect(await tool.run({ action: 'start', name: 'viatool', task: 'Task.', who: 'other', tier: 'light' }, {} as never)).toContain('Started viatool. It is other at the tier light');
   await l.rests('viatool', 1);
   expect(await tool.run({ action: 'close', name: 'viatool', outcome: 'dropped', why: 'Only a trial.' }, {} as never)).toContain('Closed viatool as dropped');
-});
-
-test('only so many rest at a time, since each keeps a copy', async () => {
-  const l = life(() => ({ outcome: 'returned', report: 'ok', session: 's' }));
-  for (let i = 0; i < RESTING_MAX; i++) {
-    l.all.start(`w${i}`, 'Task.', undefined, undefined, { who: 'other' });
-    await l.rests(`w${i}`, 1);
-  }
-  expect(() => l.all.start('onemore', 'Task.', undefined, undefined, { who: 'other' })).toThrow(`${RESTING_MAX} workers rest, each with a copy of a repository, which is as many as may`);
-  l.all.close('w0', 'dropped', 'Making room.');
-  expect(l.all.start('onemore', 'Task.', undefined, undefined, { who: 'other' })).toContain('Started onemore');
 });

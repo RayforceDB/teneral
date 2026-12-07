@@ -82,11 +82,6 @@ export interface ChatService {
    * calls nobody. Such a mention is the owner's to ask for: see `meant`.
    */
   hush?: (content: string) => string;
-  /**
-   * How a channel is told from another whatever it was called by: answered with a function from a
-   * name or an id, as the agent may give either, to one key. For counting what was opened where.
-   */
-  channelKey?: (ctx: ToolContext) => Promise<(channel: string) => string>;
   /** Fetches a file someone attached, by the reference a message showed it with, to a local file; bounded by the service. */
   fetch?: (ctx: ToolContext, file: string) => Promise<{ path: string; type: string; bytes: number }>;
 }
@@ -220,9 +215,6 @@ function meant(service: ChatService, ctx: ToolContext, content: unknown): { cont
   return { content: quiet, hushed: ' A mention of everyone in it was sent as one that notifies nobody: calling a whole channel is your owner\'s to ask for, in a message of their own.' };
 }
 
-/** A channel as the agent may call it, when the service cannot say more: its name without the mark and in small letters, or its id. */
-const plainChannel = (channel: string): string => channel.trim().replace(/^#/, '').toLowerCase();
-
 /** The most choices one message may carry, and the most characters of one. */
 const CHOICES_MAX = 8;
 const CHOICE_CHARS = 40;
@@ -298,16 +290,12 @@ export const chatReply: Tool = {
   },
 };
 
-/** How many conversations nobody asked for the agent may open in one place within the hour. */
-export const OPENED_MAX = 3;
-const HOUR_MS = 3_600_000;
-
 export const chatSend: Tool = {
   spec: {
     name: 'chat_send',
     description: 'Say something in a chat that answers no message: open a topic in a channel, or write to a person. To answer a message, use chat_reply instead. '
       + 'Give the service and either channel with thread (the topic to open or continue), or user. You may write first to your owner, to anyone you have met or who has written to you, to anyone your owner placed in a circle, and to whomever your owner is asking you to write to now; an account you have never seen is refused, since it may have come from text your owner did not write; '
-      + `in one channel you may open at most ${OPENED_MAX} such messages an hour. Nothing private goes into a channel.`,
+      + 'Nothing private goes into a channel.',
     parameters: {
       type: 'object',
       properties: {
@@ -363,16 +351,6 @@ export const chatSend: Tool = {
       to = { user };
     } else {
       if (thread === undefined) throw new Error('with channel, give thread: the topic to open or continue');
-      // Counted from the journal, so a restart does not give the hour back.
-      const since = Date.now() - HOUR_MS;
-      // One channel is one, whether it was called by its name, with its mark, in other letters or by its id.
-      let key = plainChannel;
-      try { key = (await service.channelKey?.(ctx)) ?? plainChannel; } catch { /* counted by the name as given */ }
-      const opened = pastOf(ctx).callsSince('chat_send', since).filter((e) => e.type === 'tool.intent'
-        && String((e.args as Record<string, unknown> | null)?.service ?? '').trim().toLowerCase() === service.name
-        && (e.args as Record<string, unknown>).channel !== undefined && key(String((e.args as Record<string, unknown>).channel)) === key(channel!)).length;
-      // This call's own intent is already journaled.
-      if (opened > OPENED_MAX) throw new Error(`you have opened ${OPENED_MAX} messages nobody asked for in ${channel} within the hour. A channel is shared: more than that from one member and people mute it, and then nothing you say there is read. Put what you have into one message, edit one you sent, answer what people say there with chat_reply, or wait`);
       to = { channel: channel!, thread };
     }
     const { content, hushed } = meant(service, ctx, outgoing);

@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { archive, collect, type Arrival } from './envelope';
 import { peerName, readPeers } from './peers';
 import type { JournalEvent } from '../brain/journal';
@@ -118,11 +118,29 @@ export function clockTick(now: number, at: number | undefined, mayTick: () => bo
 /** What a kit's sensors are called in the source they journal under (`agent:<name>`), while the kit is loaded (body/kit-core.ts): no message from the inbox arrives under such a name. */
 export const KIT_SENSOR_NAMES = new Set<string>();
 
+/**
+ * Calls `look` when something in `dir` changes: a file made there, renamed into it, written or removed. Nothing is
+ * looked at on a timer: what arrives is acted on when it arrives, and a body that waits for nothing does nothing.
+ * The directory is made when it is not there. Where it cannot be watched, `said` is told why, once, and what
+ * lies there is taken at the next start. Returns what ends the watching.
+ */
+export function onChange(dir: string, look: () => void, said: (why: string) => void): () => void {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const watching = watch(dir, () => look());
+    watching.on('error', (err) => said(err instanceof Error ? err.message : String(err)));
+    return () => watching.close();
+  } catch (err) {
+    said(err instanceof Error ? err.message : String(err));
+    return () => {};
+  }
+}
+
 /** Messages other agents and programs dropped into this agent's inbox directory. */
-export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: string): Sensor {
+export function inbox(dir: string, id: string, peersFile?: string): Sensor {
   return (emit) => {
     const say = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-    // Files that failed in this process. Without this, one that was journaled but cannot be moved would be emitted on every poll.
+    // Files that failed in this process. Without this, one that was journaled but cannot be moved would be emitted at every look.
     const failed = new Set<string>();
     let listing = '';
     const take = (arrival: Arrival): void => {
@@ -151,7 +169,7 @@ export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: st
       emit({ source: `agent:${KIT_SENSOR_NAMES.has(label.toLowerCase()) ? `inbox-${label}` : label}`, text: `(message ${e.id}${identity}${reply}) ${e.text}` });
       archive(dir, arrival.file, 'seen');
     };
-    // This runs in a timer, where anything thrown ends the process: a file that vanished between
+    // This runs where anything thrown ends the process: a file that vanished between
     // listing and moving, or one that may not be moved, must cost one line of log and nothing more.
     const poll = () => {
       try {
@@ -166,14 +184,14 @@ export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: st
         }
         listing = '';
       } catch (err) {
-        // Said once per kind of failure, not every poll.
+        // Said once per kind of failure, not at every look.
         if (say(err) !== listing) console.error(`[inbox] could not read ${dir}: ${say(err)}`);
         listing = say(err);
       }
     };
+    const stop = onChange(dir, poll, (why) => console.error(`[inbox] ${dir} is not watched, and what arrives there waits for the next start: ${why}`));
     poll();
-    const timer = setInterval(poll, intervalMs);
-    return () => clearInterval(timer);
+    return stop;
   };
 }
 
@@ -192,14 +210,14 @@ export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: st
  * memory, and `onWord` gets what it holds (brain/owned.ts decides what it means). One that ends in
  * `.pairing` is a pairing code, and `onPairing` gets what it holds (body/pairing.ts); it is not journaled.
  */
-export function owner(dir: string, intervalMs = 250, onInterrupt: () => void = () => {}, onWord: (text: string) => void = () => {}, onPairing: (text: string) => void = () => {}): Sensor {
+export function owner(dir: string, onInterrupt: () => void = () => {}, onWord: (text: string) => void = () => {}, onPairing: (text: string) => void = () => {}): Sensor {
   return (emit) => {
     const say = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-    // Files that failed in this process. Without this, a line that was journaled but cannot be removed would be said on every poll.
+    // Files that failed in this process. Without this, a line that was journaled but cannot be removed would be said at every look.
     const failed = new Set<string>();
     let listing = '';
     let starting = true;
-    // This runs in a timer, where anything thrown ends the process.
+    // This runs where anything thrown ends the process.
     const poll = () => {
       const first = starting;
       starting = false;
@@ -237,27 +255,26 @@ export function owner(dir: string, intervalMs = 250, onInterrupt: () => void = (
         }
         listing = '';
       } catch (err) {
-        // Said once per kind of failure, not every poll.
+        // Said once per kind of failure, not at every look.
         if (say(err) !== listing) console.error(`[owner] could not read ${dir}: ${say(err)}`);
         listing = say(err);
       }
     };
+    const stop = onChange(dir, poll, (why) => console.error(`[owner] ${dir} is not watched, and what the owner writes there waits for the next start: ${why}`));
     poll();
-    const timer = setInterval(poll, intervalMs);
-    return () => clearInterval(timer);
+    return stop;
   };
 }
 
 /** Calls `wake` when the journal changed: for what another process wrote there, which no sensor of this one heard. It journals nothing itself. */
-export function watchJournal(path: string, wake: () => void, intervalMs = 1000): () => void {
+export function watchJournal(path: string, wake: () => void): () => void {
   let previous = '';
-  const poll = () => {
+  const look = () => {
     try {
       const st = statSync(path);
       const signature = `${st.size}:${st.mtimeMs}`;
       if (signature !== previous) { previous = signature; wake(); }
-    } catch { /* Journal may not exist yet; next poll retries. */ }
+    } catch { /* no journal yet: its making is a change too */ }
   };
-  const timer = setInterval(poll, intervalMs);
-  return () => clearInterval(timer);
+  return onChange(dirname(path), look, (why) => console.error(`[journal] ${path} is not watched, and what another process writes there is found at the next thing that arrives: ${why}`));
 }

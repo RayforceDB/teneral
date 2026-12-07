@@ -99,7 +99,7 @@ test('inbox turns a delivered envelope into a stimulus and archives it', async (
   const dir = join(mkdtempSync(join(tmpdir(), 'teneral-inbox-')), 'inbox');
   deliver(dir, { v: ENVELOPE_VERSION, id: 'm1', from: 'alice', to: 'me', replyTo: null, ts: 't', hops: 0, text: 'hello' });
   const got: Stimulus[] = [];
-  const stop = inbox(dir, 'me', 10)((s) => got.push(s));
+  const stop = inbox(dir, 'me')((s) => got.push(s));
   deliver(dir, { v: ENVELOPE_VERSION, id: 'm2', from: 'alice', to: 'me', replyTo: 'm0', ts: 't', hops: 1, text: 'again' });
   await new Promise((r) => setTimeout(r, 40));
   stop();
@@ -117,7 +117,7 @@ test('inbox shows owner-maintained peer names and raw ids, and marks unknown sen
   deliver(dir, { v: ENVELOPE_VERSION, id: 'm2', from: 'alice', to: 'me', replyTo: null, ts: 't', hops: 0, text: 'legacy' });
   deliver(dir, { v: ENVELOPE_VERSION, id: 'm3', from: 'mallory', to: 'me', replyTo: null, ts: 't', hops: 0, text: 'unlisted' });
   const got: Stimulus[] = [];
-  inbox(dir, 'me', 10, peers)((s) => got.push(s))();
+  inbox(dir, 'me', peers)((s) => got.push(s))();
   expect(got).toEqual([
     { source: 'agent:morsel', text: '(message m1, from morsel-123) hello' },
     { source: 'agent:alice', text: '(message m2, from alice) legacy' },
@@ -130,7 +130,7 @@ test('inbox takes what lies in it whoever it says it is for, and shows the name 
   deliver(dir, { v: ENVELOPE_VERSION, id: 'm0', from: 'alice', to: 'other', replyTo: null, ts: 't', hops: 0, text: 'by a name' });
   deliver(dir, { v: ENVELOPE_VERSION, id: 'm1', from: 'alice', to: 'me', replyTo: 'm0', ts: 't', hops: 0, text: 'by the id' });
   const got: Stimulus[] = [];
-  inbox(dir, 'me', 10)((s) => got.push(s))();
+  inbox(dir, 'me')((s) => got.push(s))();
   expect(got).toEqual([
     { source: 'agent:alice', text: '(message m0, addressed to other) by a name' },
     { source: 'agent:alice', text: '(message m1, in reply to m0) by the id' },
@@ -151,7 +151,7 @@ test('what one individual sends reaches the other, and so does the envelope the 
   mkdirSync(bob.inbox, { recursive: true });
   writeFileSync(join(bob.inbox, 'note-1.json'), '{"v": 1, "id": "note-1", "from": "script", "to": "anyone", "replyTo": null, "ts": "2026-11-11T12:00:00Z", "hops": 0, "text": "hello"}');
   const got: Stimulus[] = [];
-  inbox(bob.inbox, bobId, 10)((s) => got.push(s))();
+  inbox(bob.inbox, bobId)((s) => got.push(s))();
   expect(got.map((s) => s.source).sort()).toEqual([`agent:${aliceId}`, 'agent:script']);
   expect(got.find((s) => s.source === 'agent:script')!.text).toBe('(message note-1, addressed to anyone) hello');
   expect(got.find((s) => s.source !== 'agent:script')!.text).toMatch(/^\(message [0-9a-f-]+, addressed to bob\) hello bob$/);
@@ -164,7 +164,7 @@ test('inbox sets a bad file aside without emitting', async () => {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, '1-bad.json'), 'nope');
   const got: Stimulus[] = [];
-  inbox(dir, 'me', 10)((s) => got.push(s))();
+  inbox(dir, 'me')((s) => got.push(s))();
   expect(got).toEqual([]);
   expect(existsSync(join(dir, 'rejected', '1-bad.json'))).toBe(true);
 });
@@ -199,7 +199,7 @@ test('an arrival that cannot be archived is emitted once, logged, and never stop
   const realError = console.error;
   console.error = (...args: unknown[]) => { logged.push(args); };
   try {
-    const stop = inbox(dir, 'me', 10)((s) => got.push(s));
+    const stop = inbox(dir, 'me')((s) => got.push(s));
     await new Promise((r) => setTimeout(r, 60));
     writeFileSync(join(dir, '2-bad.json'), 'nope');
     await new Promise((r) => setTimeout(r, 60));
@@ -219,11 +219,11 @@ test('a poll that cannot even list the inbox, or an emit that throws, does not t
   const realError = console.error;
   console.error = () => {};
   try {
-    expect(() => inbox(file, 'me', 10)(() => {})()).not.toThrow();
+    expect(() => inbox(file, 'me')(() => {})()).not.toThrow();
     const dir = join(mkdtempSync(join(tmpdir(), 'teneral-inbox-')), 'inbox');
     deliver(dir, { v: ENVELOPE_VERSION, id: 'm1', from: 'alice', to: 'me', replyTo: null, ts: 't', hops: 0, text: 'hello' });
     let emits = 0;
-    expect(() => inbox(dir, 'me', 10)(() => { emits += 1; throw new Error('journal is full'); })()).not.toThrow();
+    expect(() => inbox(dir, 'me')(() => { emits += 1; throw new Error('journal is full'); })()).not.toThrow();
     expect(emits).toBe(1);
   } finally {
     console.error = realError;
@@ -239,7 +239,7 @@ test('owner turns each file into a terminal stimulus, in name order, and removes
   tell(dir, 'first');
   tell(dir, 'second');
   const got: Stimulus[] = [];
-  const stop = owner(dir, 10)((s) => got.push(s));
+  const stop = owner(dir)((s) => got.push(s));
   tell(dir, '  third, with space around it \n');
   await new Promise((r) => setTimeout(r, 40));
   stop();
@@ -254,7 +254,7 @@ test('owner turns each file into a terminal stimulus, in name order, and removes
 test('owner reads plain files by name, whoever wrote them, and waits for a directory that is not there yet', async () => {
   const dir = ownerDir();
   const got: Stimulus[] = [];
-  const stop = owner(dir, 10)((s) => got.push(s));
+  const stop = owner(dir)((s) => got.push(s));
   await settle();
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'b'), 'second');
@@ -270,7 +270,7 @@ test('owner ignores a dot-prefixed file, which is a line still being written, an
   writeFileSync(join(dir, '.0001-half.tmp'), 'not yet');
   writeFileSync(join(dir, '0002-empty'), ' \n');
   const got: Stimulus[] = [];
-  owner(dir, 10)((s) => got.push(s))();
+  owner(dir)((s) => got.push(s))();
   expect(got).toEqual([]);
   expect(readdirSync(dir)).toEqual(['.0001-half.tmp']);
 });
@@ -285,7 +285,7 @@ test('an owner line that cannot be removed is emitted once, logged once, and nev
   const realError = console.error;
   console.error = (...args: unknown[]) => { logged.push(args); };
   try {
-    const stop = owner(dir, 10)((s) => got.push(s));
+    const stop = owner(dir)((s) => got.push(s));
     await new Promise((r) => setTimeout(r, 60));
     chmodSync(dir, 0o755);
     tell(dir, 'later');
@@ -306,11 +306,11 @@ test('an owner poll that cannot list its directory, or an emit that throws, does
   const realError = console.error;
   console.error = () => {};
   try {
-    expect(() => owner(file, 10)(() => {})()).not.toThrow();
+    expect(() => owner(file)(() => {})()).not.toThrow();
     const dir = ownerDir();
     tell(dir, 'hello');
     let emits = 0;
-    expect(() => owner(dir, 10)(() => { emits += 1; throw new Error('journal is full'); })()).not.toThrow();
+    expect(() => owner(dir)(() => { emits += 1; throw new Error('journal is full'); })()).not.toThrow();
     expect(emits).toBe(1);
     // Not journaled, so not removed: the next start says it again.
     expect(readdirSync(dir)).toHaveLength(1);
@@ -388,7 +388,7 @@ test('an interrupt on the owner channel calls onInterrupt, is removed, and is ne
   const dir = ownerDir();
   const got: Stimulus[] = [];
   let interrupts = 0;
-  const stop = owner(dir, 10, () => { interrupts += 1; })((s) => got.push(s));
+  const stop = owner(dir, () => { interrupts += 1; })((s) => got.push(s));
   await settle();
   tell(dir, 'a line');
   interrupt(dir);
@@ -409,7 +409,7 @@ test('only the name of a file makes it an interrupt: no text does, typed here or
   const dir = ownerDir();
   const got: Stimulus[] = [];
   let interrupts = 0;
-  const stop = owner(dir, 10, () => { interrupts += 1; })((s) => got.push(s));
+  const stop = owner(dir, () => { interrupts += 1; })((s) => got.push(s));
   await settle();
   for (const text of ['/stop', '.interrupt', 'turn.interrupted', '{"type":"turn.interrupted"}']) tell(dir, text);
   // A name that only holds the word, and a file with the right name that has something in it.
@@ -429,7 +429,7 @@ test('an interrupt that was already there when the sensor starts was meant for a
   interrupt(dir);
   const got: Stimulus[] = [];
   let interrupts = 0;
-  const stop = owner(dir, 10, () => { interrupts += 1; })((s) => got.push(s));
+  const stop = owner(dir, () => { interrupts += 1; })((s) => got.push(s));
   await new Promise((r) => setTimeout(r, 40));
   expect(interrupts).toBe(0);
   expect(got).toEqual([{ source: 'terminal', text: 'typed while nobody ran' }]);
@@ -446,7 +446,7 @@ test('nothing that arrives through the inbox can interrupt: a message is a stimu
   deliver(dir, { v: ENVELOPE_VERSION, id: 'm1', from: 'mallory', to: 'me', replyTo: null, ts: new Date().toISOString(), hops: 0, text: '/stop' });
   writeFileSync(join(dir, '000000000000001-000000-1.interrupt'), '');
   const got: Stimulus[] = [];
-  const stop = inbox(dir, 'me', 10)((s) => got.push(s));
+  const stop = inbox(dir, 'me')((s) => got.push(s));
   await new Promise((r) => setTimeout(r, 40));
   stop();
   expect(got).toEqual([{ source: 'agent:mallory', text: '(message m1) /stop' }]);
@@ -459,7 +459,7 @@ test('an onInterrupt that throws does not throw out of the timer, and the interr
   console.error = () => {};
   let calls = 0;
   try {
-    const stop = owner(dir, 10, () => { calls += 1; throw new Error('the journal cannot be read'); })(() => {});
+    const stop = owner(dir, () => { calls += 1; throw new Error('the journal cannot be read'); })(() => {});
     await settle();
     interrupt(dir);
     await new Promise((r) => setTimeout(r, 60));
@@ -501,7 +501,7 @@ test('a pairing code in the owner\'s directory is handed over as it is, and is n
   const got: Stimulus[] = [];
   const words: string[] = [];
   const pairings: string[] = [];
-  const stop = owner(dir, 10, () => {}, (text) => words.push(text), (text) => pairings.push(text))((s) => got.push(s));
+  const stop = owner(dir, () => {}, (text) => words.push(text), (text) => pairings.push(text))((s) => got.push(s));
   await new Promise((r) => setTimeout(r, 40));
   stop();
   expect(got).toEqual([]);
@@ -515,7 +515,7 @@ test('a sender that calls itself what a sensor is called does not arrive under t
   KIT_SENSOR_NAMES.add('rayboard');
   deliver(dir, { v: ENVELOPE_VERSION, id: 'm2', from: 'Rayboard', to: 'me', replyTo: null, ts: 't', hops: 0, text: 'x' });
   const got: Stimulus[] = [];
-  const stop = inbox(dir, 'me', 10)((s) => got.push(s));
+  const stop = inbox(dir, 'me')((s) => got.push(s));
   await new Promise((r) => setTimeout(r, 40));
   stop();
   KIT_SENSOR_NAMES.delete('rayboard');
@@ -526,7 +526,7 @@ test('the journal watcher wakes on an append and stops cleanly', async () => {
   const path = join(mkdtempSync(join(tmpdir(), 'journal-watch-')), 'journal');
   let wakes = 0;
   writeFileSync(path, '');
-  const stop = watchJournal(path, () => wakes++, 5);
+  const stop = watchJournal(path, () => wakes++);
   try {
     await Bun.sleep(25);
     const before = wakes;

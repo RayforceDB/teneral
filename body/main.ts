@@ -26,7 +26,7 @@ import { TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, ter
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { REFLECTION_KIND, followUps, lookDueAt, lookedAt, offered, reportAsk, settle, standingText, tickDueOf, worthATick } from '../brain/agenda';
+import { REFLECTION_KIND, followUps, shownToLook, lookDueAt, lookedAt, offered, reportAsk, settle, standingText, tickDueOf, worthATick } from '../brain/agenda';
 import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -551,8 +551,8 @@ const sensors: Sensor[] = [
     wake?.();
   }),
   // The owner's lines from `./one talk`, which may come and go while this process lives.
-  owner(ownerDir, undefined, interrupt, ownerWord, ownerPairing),
-  inbox(inboxDir, ctx.id, 2000, ctx.peers),
+  owner(ownerDir, interrupt, ownerWord, ownerPairing),
+  inbox(inboxDir, ctx.id, ctx.peers),
 ];
 
 /** One turn. Returns what was thrown, or null when it ran to its end. */
@@ -733,7 +733,8 @@ function mayTick(now: number): boolean {
 /** What a tick offers; what waits and is offered for a look is not offered again before a wait that doubles. */
 function tickAgenda(now: number): string {
   const text = agendaNow(now);
-  for (const item of followUps(past.known(), now).slice(0, 5)) {
+  const shown = shownToLook(followUps(past.known(), now));
+  for (const item of [...shown.untimed, ...shown.waiting]) {
     if (item.work !== undefined) appendEvent(journal, gen, { type: 'note', kind: WORK_KIND, data: { intention: item.id, work: lookedAt(item.work, now) } });
   }
   return text;
@@ -830,7 +831,7 @@ stops.push(() => { for (const stop of kitSensors.splice(0)) stop(); });
   for (const e of noted(HEARD_KIND)) {
     if (e.type !== 'note' || e.kind !== HEARD_KIND || typeof e.data !== 'object' || e.data === null || Array.isArray(e.data)) continue;
     const d = e.data as Partial<Heard>;
-    if (typeof d.service === 'string' && typeof d.where === 'string' && d.how !== 'dm' && known.size < 50) known.add(`${d.service}\n${d.where}`);
+    if (typeof d.service === 'string' && typeof d.where === 'string' && d.how !== 'dm') known.add(`${d.service}\n${d.where}`);
   }
   for (const key of known) { const [service, channel] = key.split('\n'); hearIn(service!, channel!); }
 }

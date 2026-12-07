@@ -592,11 +592,18 @@ export function lookedAt(work: WorkState, now: number): WorkState {
   return { ...kept, attempts: work.attempts + 1, checkAt: now + Math.min(DAY_MS, LOOK_FIRST_MS * 2 ** Math.min(work.attempts, 6)) };
 }
 
-function look(all: Intention[], line: (text: string) => string): string {
-  const rows = (of: Intention[]): string => of.slice(0, OFFERED).map((i) => `${i.mark} ${line(i.text)}\nIt waits for: ${i.work?.next ?? ''}`).join('\n');
+/**
+ * Of what waits and is worth a look (`followUps`), what one tick shows: so many of those with no time set, and so many
+ * of those whose time has come. Whoever marks them as looked at marks these, and the rest are shown at the next.
+ */
+export function shownToLook(all: Intention[]): { untimed: Intention[]; waiting: Intention[] } {
   // What has no time set was never promised a look: it is looked over, not checked.
-  const untimed = all.filter((i) => i.work?.checkAt === undefined);
-  const waiting = all.filter((i) => i.work?.checkAt !== undefined);
+  return { untimed: all.filter((i) => i.work?.checkAt === undefined).slice(0, OFFERED), waiting: all.filter((i) => i.work?.checkAt !== undefined).slice(0, OFFERED) };
+}
+
+function look(all: Intention[], line: (text: string) => string): string {
+  const rows = (of: Intention[]): string => of.map((i) => `${i.mark} ${line(i.text)}\nIt waits for: ${i.work?.next ?? ''}`).join('\n');
+  const { untimed, waiting } = shownToLook(all);
   const over = untimed.length === 0 ? '' : `These wait for something to arrive and have no time set to look again, and have stood so for a day or more:\n${rows(untimed)}\n`
     + 'Look each over once. Does what it waits for still exist, and can it still come? If it waits on a question you put to your owner, it is the question that waits: say so as its next step, and the question is put to them again by itself. '
     + 'If it is settled or no longer worth doing, close it with `done`. Otherwise record with `work` when to look again; left as it is, it comes round later by itself.\n';

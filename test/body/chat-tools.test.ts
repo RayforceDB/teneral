@@ -4,7 +4,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MaybeSent, OPENED_MAX, chatHistory, chatReply, chatSend, parts, reference, register, type ChatService, type Destination } from '../../body/chat-tools';
+import { MaybeSent, chatHistory, chatReply, chatSend, parts, reference, register, type ChatService, type Destination } from '../../body/chat-tools';
 import { appendEvent } from '../../brain/journal';
 import type { ToolContext } from '../../body/tools';
 
@@ -80,14 +80,13 @@ test('chat_send opens a topic or writes to a person, but first only to those who
   await expect(chatSend.run({ service: 'parley', channel: 'lobby', thread: 't', user: 'u7', content: 'hello' }, p.ctx)).rejects.toThrow('give either channel with thread, or user');
   await expect(chatSend.run({ service: 'parley', content: 'hello' }, p.ctx)).rejects.toThrow('give either channel with thread, or user');
 
-  // The loop journals the intent before the tool runs; the count is of those, so a restart does not give the hour back.
+  // As many as it has to say: nothing counts what it opened in a channel.
   const open = async (channel: string): Promise<unknown> => {
     const args = { service: 'parley', channel, thread: 'news', content: 'something new' };
     appendEvent(p.ctx.journal, 'g', { type: 'tool.intent', callId: 'c', name: 'chat_send', args });
     return chatSend.run(args, p.ctx);
   };
-  for (let i = 0; i < OPENED_MAX; i++) expect(await open('lobby')).toContain('Message sent as');
-  await expect(open('lobby')).rejects.toThrow(`you have opened ${OPENED_MAX} messages nobody asked for in lobby within the hour`);
+  for (let i = 0; i < 6; i++) expect(await open('lobby')).toContain('Message sent as');
   expect(await open('other')).toContain('Message sent as');
   expect(p.sent.at(-1)).toEqual({ to: { channel: 'other', thread: 'news' }, content: 'something new' });
 });
