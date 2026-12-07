@@ -757,18 +757,60 @@ t('both talk clients answer /offers and /publish themselves and never send them 
 
 // --- publish ---
 
-/** Everything this process starts as `git` is noted, with its arguments and its environment, and then run. */
-function watchGit(base: string): { log: () => string; done: () => void } {
+/** Record only the observations asserted below, not arbitrary arguments or environment values. */
+function watchGit(base: string, auth?: string): { log: () => string; done: () => void } {
   const bin = join(base, 'bin');
   const log = join(base, 'git.log');
   mkdirSync(bin, { recursive: true });
   writeFileSync(log, '');
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\n{ echo "ARGV: $*"; env; } >> '${log}'\nexec '${Bun.which('git')}' "$@"\n`);
+  const path = process.env.PATH!;
+  const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+  writeFileSync(join(bin, 'git'), `#!/bin/sh
+{
+  echo git
+  case "$*" in '-c credential.helper= -c core.askPass= push '*) echo push;; esac
+  ${auth ? `[ "$TENERAL_ASKPASS_FILE" != ${quote(join(auth, TOKEN_FILE))} ] || echo askpass` : ''}
+  if printf '%s\\n' "$@" | grep -Fq ${quote(TOKEN)} || env | grep -Fq ${quote(TOKEN)}; then echo leaked-test-token; fi
+} >> ${quote(log)}
+export PATH=${quote(path)}
+exec ${quote(Bun.which('git', { PATH: path })!)} "$@"
+`);
   chmodSync(join(bin, 'git'), 0o755);
-  const path = process.env.PATH;
   process.env.PATH = `${bin}:${path}`;
   return { log: () => readFileSync(log, 'utf8'), done: () => { process.env.PATH = path; } };
 }
+
+test('watchGit delegates once through a PATH-forwarding git', () => {
+  const base = mkdtempSync(join(tmpdir(), 'teneral-watch-'));
+  const saved = process.env.PATH;
+  try {
+    const forward = join(base, 'forward');
+    const end = join(base, 'end');
+    mkdirSync(forward);
+    mkdirSync(end);
+    // Fail immediately rather than recurse if our own directory isn't first.
+    writeFileSync(join(forward, 'git'), `#!/bin/sh
+[ "\${PATH%%:*}/git" = "$0" ] || exit 91
+export PATH=\${PATH#*:}
+echo forwarded
+exec git "$@"
+`, { mode: 0o700 });
+    writeFileSync(join(end, 'git'), '#!/bin/sh\nprintf "arg:%s\\n" "$@"\n', { mode: 0o700 });
+    const path = `${forward}:${end}:/usr/bin:/bin`;
+    process.env.PATH = path;
+    const watch = watchGit(base);
+    try {
+      const result = Bun.spawnSync(['/bin/sh', '-c', 'exec git "$@"', 'sh', 'two words', 'last'], { cwd: base, env: { PATH: process.env.PATH } });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.toString()).toBe('forwarded\narg:two words\narg:last\n');
+      expect(watch.log()).toBe('git\n');
+    } finally { watch.done(); }
+    expect(process.env.PATH).toBe(path);
+  } finally {
+    if (saved === undefined) delete process.env.PATH; else process.env.PATH = saved;
+    rmSync(base, { recursive: true, force: true });
+  }
+});
 
 // --- the owner's fork ---
 
@@ -902,7 +944,7 @@ t('publish pushes the checked commit to contrib/<individual>/<name>, opens the p
   const i = install(w.root);
   const commit = offer(w.root, 'greeting', GREETING);
   await checkBranch(i, 'offer/greeting', { gates: passes });
-  const watch = watchGit(w.base);
+  const watch = watchGit(w.base, i.auth);
   let out;
   try {
     out = await publish(i, 'offer/greeting');
@@ -944,9 +986,9 @@ t('publish pushes the checked commit to contrib/<individual>/<name>, opens the p
 
   // The token: in its file, and in no argument, no environment, no configuration, no record and nothing said.
   const log = watch.log();
-  expect(log).toContain('ARGV: -c credential.helper= -c core.askPass= push');
-  expect(log).toContain(`TENERAL_ASKPASS_FILE=${join(i.auth, TOKEN_FILE)}`);
-  expect(log).not.toContain(TOKEN);
+  expect(log.split('\n')).toContain('push');
+  expect(log.split('\n')).toContain('askpass');
+  expect(log).not.toContain('leaked-test-token');
   expect(statSync(join(i.auth, TOKEN_FILE)).mode & 0o777).toBe(0o600);
   const places = [
     out.text, again.text, readFileSync(join(w.root, 'memory', 'journal.jsonl'), 'utf8'), readFileSync(join(w.root, '.git', 'config'), 'utf8'),
