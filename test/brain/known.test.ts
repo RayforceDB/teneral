@@ -357,3 +357,12 @@ test('a fact replaces only facts, and a record of doing closes only intentions',
   expect(now.facts.map((f) => f.text)).toEqual(['The report is due on Fridays.', 'The report is weekly.']);
   expect(now.facts[1]!.replaces).toBeUndefined();
 });
+
+test('an idea the agent itself let go of while it waited for a word is dropped, not refused by its owner', () => {
+  const idea = ev({ type: 'note', kind: INTENTION_KIND, data: { text: 'Write to the hosting company', origin: 'own', unsure: true } });
+  const let_go = ev({ type: 'note', kind: DONE_KIND, data: { intention: idea.id, how: 'no longer worth asking', ended: 'dropped' } });
+  expect(known([idea, let_go]).closed.map((i) => i.ended)).toEqual(['dropped']);
+  // Closed without that word, it ended by the word it waited for.
+  const said = ev({ type: 'note', kind: DONE_KIND, data: { intention: idea.id, how: 'the owner said no' } });
+  expect(known([idea, said]).closed.map((i) => i.ended)).toEqual(['refused']);
+});

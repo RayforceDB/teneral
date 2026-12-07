@@ -297,7 +297,8 @@ function step(state: KnownState, e: JournalEvent): boolean {
           task.work = { ...work, status: 'queued', next: `Review the owner's answer: ${d.answer}. Reassess the task within existing permissions.`.slice(0, 4000), attempts: 0, resumeAt: Date.parse(e.ts), at: e.ts };
         }
       }
-      ended.ended = ended.waits ? (ended.unsure === true ? 'refused' : 'answered') : d.ended === 'dropped' ? 'dropped' : 'done';
+      // What the agent itself let go of is dropped, also while it waited for a word: only a word that came makes it refused or answered.
+      ended.ended = d.ended === 'dropped' ? 'dropped' : ended.waits ? (ended.unsure === true ? 'refused' : 'answered') : 'done';
       ended.endedAt = e.ts;
       ended.endedGen = e.gen;
       // Closed commitments no longer have an executable state. Keeping the checkpoint as
