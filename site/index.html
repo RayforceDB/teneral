@@ -19,6 +19,7 @@
 <meta name="theme-color" content="#000000">
 <link rel="preload" href="fonts/orbitron.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
@@ -57,7 +58,6 @@
   code, pre { font-family: var(--mono); font-size: .88em; }
   code { background: var(--card); padding: .1em .4em; }
   .wrap { max-width: var(--max); margin: 0 auto; padding: 0 28px; }
-  .logo, .mark { filter: invert(1); }
 
   /* Labels: small, monospaced, spaced out. */
   .label, header.top nav a, .btn, .card .n, .strip b, .model text.nm, footer { font-family: var(--mono); text-transform: uppercase; letter-spacing: .08em; }
@@ -66,7 +66,7 @@
 
   header.top { position: sticky; top: 0; z-index: 10; background: rgba(0, 0, 0, .82); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
   header.top .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; gap: 24px; }
-  header.top .wordmark { height: 20px; width: auto; display: block; }
+  header.top .wordmark { height: 26px; width: auto; display: block; color: var(--ink); }
   header.top nav { display: flex; gap: 26px; font-size: 12px; align-items: center; }
   header.top nav a { text-decoration: none; color: var(--soft); }
   header.top nav a:hover { color: var(--ink); }
@@ -208,7 +208,7 @@
 
 <header class="top">
   <div class="wrap">
-    <a href="#top" aria-label="teneral"><img class="wordmark" src="wordmark.png" alt="teneral" width="2018" height="226"></a>
+    <a href="#top" aria-label="teneral"><svg class="wordmark" role="img" aria-label="teneral" xmlns="http://www.w3.org/2000/svg" viewBox="263 362 1144 182" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M275 428H330Q366 428 366 464V532"/><path d="M366 470C366 447 373 433 387 428"/><path d="M387 428C384 396 410 376 446 374C447 408 422 431 387 428Z"/><path d="M522 430H595M558.500 430V513"/><path d="M722 430H664V513H722M664 471.500H712"/><path d="M791 513V430L865 513V430"/><path d="M996 430H938V513H996M938 471.500H986"/><path d="M1080 430H1108A21 21 0 0 1 1108 472H1080M1104 472L1130 513"/><path d="M1195 513L1236.500 430L1278 513M1209 486H1264"/><path d="M1345 430V513H1395"/></svg></a>
     <nav>
       <a href="#memory">Memory</a>
       <a class="wide" href="#foundation">Foundation</a>
@@ -778,7 +778,7 @@ cd teneral
 
 <footer>
   <div class="wrap">
-    <span><img class="mark" src="mark.png" alt="">teneral · © 2026 Rayforce Technologies Inc. · MIT</span>
+    <span><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="263 362 196 182" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"><path d="M275 428H330Q366 428 366 464V532"/><path d="M366 470C366 447 373 433 387 428"/><path d="M387 428C384 396 410 376 446 374C447 408 422 431 387 428Z"/></svg>teneral · © 2026 Rayforce Technologies Inc. · MIT</span>
     <span><a href="https://github.com/RayforceDB/teneral">GitHub</a> · <a href="https://kits.teneral.rayforcedb.com/">Kits</a> · <a href="https://rayforcedb.com/">RayforceDB</a></span>
   </div>
 </footer>
