@@ -1,6 +1,6 @@
 import type { JournalEvent } from './journal';
 import { LINK_NOTES, links } from './links';
-import type { Column, Table } from './ray';
+import { nums, strs, type Column, type Table } from './ray';
 import type { Projection } from './store';
 
 // The ties between memories and between facts (brain/links.ts), as a table of edges in the
@@ -17,8 +17,6 @@ import type { Projection } from './store';
 export const TIES = 'ties';
 export const TIES_VERSION = 3;
 
-const strs = (data: string[]): Column => ({ type: 'str', data });
-const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, BigInt) });
 
 type Tables = Record<string, Record<string, Column>>;
 

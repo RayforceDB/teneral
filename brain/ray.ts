@@ -586,3 +586,10 @@ export function openRay(options: RayOptions): Ray {
       if (status !== 0) throw new RayError('env', `the table could not be bound to ${name}`);
   }
 }
+
+// Columns as the tables make them (brain/*-table.ts), written once.
+/** Whole numbers. What is no finite number is 0: a value the journal holds is whatever somebody wrote there, and one of them must not stop a table being made. */
+export const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, (n) => (Number.isFinite(n) ? BigInt(Math.trunc(n)) : 0n)) });
+export const strs = (data: string[]): Column => ({ type: 'str', data });
+export const syms = (data: string[]): Column => ({ type: 'sym', data });
+export const bools = (data: boolean[]): Column => ({ type: 'bool', data: Uint8Array.from(data, (b) => (b ? 1 : 0)) });

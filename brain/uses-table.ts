@@ -1,5 +1,5 @@
 import type { JournalEvent } from './journal';
-import type { Column, Ray, Table } from './ray';
+import { nums, strs, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
 
 // What of its past the agent went back to, as a table of the database: a row for every time it
@@ -30,8 +30,6 @@ export function openedBy(e: JournalEvent): string | null {
 /** What a score is multiplied by for an event opened `n` times. */
 export const useLift = (n: number): number => 1 + USE_WEIGHT * Math.min(Math.max(n, 0), USE_FULL) / USE_FULL;
 
-const strs = (data: string[]): Column => ({ type: 'str', data });
-const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, BigInt) });
 
 /** The opens, kept in a table. The store drives it (brain/store.ts). */
 export function usesProjection(): Projection {

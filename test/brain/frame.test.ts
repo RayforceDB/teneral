@@ -14,7 +14,7 @@ import { remembered } from '../../brain/remembered';
 import { asOfEvents, sleep } from '../../brain/sleep';
 import type { Tool, ToolContext } from '../../body/tools';
 import { frameAsOf, frameFrom, requestFrom, turnOwed } from '../../brain/frame';
-import { journalSuffixReads, runTurn } from '../../brain/loop';
+import { runTurn } from '../../brain/loop';
 import type { ChatMessage, Provider, Reply } from '../../brain/provider';
 import { idleStart, idleStep, idleOf } from '../../brain/idle';
 import { journalPast, projections, storePast } from '../../brain/past';
@@ -323,7 +323,7 @@ real('a turn with the database at hand sends, round for round, the requests a tu
   ];
   const echo: Tool = { spec: { name: 'echo', description: '', parameters: {} }, async run(args) { return `echo:${JSON.stringify(args)}`; } };
   let places = 0;
-  const before = journalSuffixReads.length;
+  let suffixReads = 0;
   const turn = async (withPast: boolean): Promise<{ seen: ChatMessage[][]; asked: number[] }> => {
     const journal = join(mkdtempSync(join(tmpdir(), 'teneral-turn-')), 'journal.jsonl');
     writeFileSync(journal, seeded.map(line).join(''));
@@ -334,7 +334,7 @@ real('a turn with the database at hand sends, round for round, the requests a tu
     const seen: ChatMessage[][] = [];
     const replies = script();
     const provider: Provider = async (messages) => { seen.push(structuredClone(messages)); return replies.shift()!; };
-    expect(await runTurn({ journal, gen: 'g1', provider, tools: [echo], system: () => 'SYS', ctx, budgetChars: 30_000, tailChars: 4_000 })).toBe('done');
+    expect(await runTurn({ journal, gen: 'g1', provider, tools: [echo], system: () => 'SYS', ctx, budgetChars: 30_000, tailChars: 4_000, onJournalRead: () => { suffixReads += 1; } })).toBe('done');
     return { seen, asked };
   };
   const held = await turn(false);
@@ -347,7 +347,7 @@ real('a turn with the database at hand sends, round for round, the requests a tu
   expect(served.asked.every((end) => end > seeded.length - 1)).toBe(true);
   // The turn asked where the latest thing said lies, once, and held the journal from there on only.
   expect(places).toBe(1);
-  expect(journalSuffixReads.length).toBeGreaterThan(before);
+  expect(suffixReads).toBeGreaterThan(0);
   // The requests were made from the last part: they open with memories, not with the first thing ever said.
   expect(JSON.stringify(served.seen[0])).not.toContain('matter 0 ');
 }, 120_000);

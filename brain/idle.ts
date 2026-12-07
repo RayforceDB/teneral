@@ -66,9 +66,11 @@ const SETTLE_NOTE = 'memory.settle.v1';
 /** The mark of an intention as the agent is shown it: `markOf` in brain/known.ts, said again here so that this file needs nothing else. */
 export const intentionMark = (id: string): string => `I${id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`;
 
+/** A count of tokens as the journal has it, whole: what is no finite number, or is under nothing, counts for nothing. */
+export const tokenCount = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0);
 const usageOf = (usage: unknown): number => {
   const u = (typeof usage === 'object' && usage !== null ? usage : {}) as { input?: unknown; output?: unknown };
-  return (Number(u.input) || 0) + (Number(u.output) || 0);
+  return tokenCount(u.input) + tokenCount(u.output);
 };
 
 /**
@@ -88,7 +90,7 @@ export function ownStep(state: OwnState, e: JournalEvent): number {
     state.own = e.source === 'clock' || (mark !== undefined && (state.marks ?? []).includes(mark));
     return 0;
   }
-  if (state.own && e.type === 'assistant' && e.usage !== undefined) return (Number(e.usage.input) || 0) + (Number(e.usage.output) || 0);
+  if (state.own && e.type === 'assistant' && e.usage !== undefined) return usageOf(e.usage);
   if (e.type !== 'note' || typeof e.data !== 'object' || e.data === null) return 0;
   if (e.kind === SUBAGENT_KIND) {
     const d = e.data as { name?: unknown; state?: unknown; usage?: { input?: unknown; output?: unknown } };
@@ -96,7 +98,7 @@ export function ownStep(state: OwnState, e: JournalEvent): number {
     if (d.state === 'running' || d.state === 'queued') { if (state.own && !state.started.includes(d.name)) state.started.push(d.name); }
     else if (d.state === 'ended' && state.started.includes(d.name)) {
       state.started = state.started.filter((name) => name !== d.name);
-      return (Number(d.usage?.input) || 0) + (Number(d.usage?.output) || 0);
+      return usageOf(d.usage);
     }
     return 0;
   }

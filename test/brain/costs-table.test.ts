@@ -47,15 +47,25 @@ test.skipIf(!library)('the database sums what the requests cost, and keeps the g
   };
   same();
   for (const e of all.slice(9)) { appendFileSync(journal, line(e)); same(); }
+  // Numbers that are none, as a line written by hand may hold them: no table fails to be made of them, and they count for nothing.
+  for (const raw of [
+    `{"v":1,"id":"odd1","ts":"${new Date(NOW - 60_000).toISOString()}","gen":"g2","type":"assistant","text":"ok","toolCalls":[],"usage":{"input":1e999,"output":1.5}}`,
+    `{"v":1,"id":"odd2","ts":"${new Date(NOW - 50_000).toISOString()}","gen":"g2","type":"note","kind":"budget.sent.v1","data":{"input":1e999,"cached":1e999,"windowTokens":-1e999}}`,
+    `{"v":1,"id":"odd3","ts":"${new Date(NOW - 40_000).toISOString()}","gen":"g2","type":"stimulus","source":"clock","text":"Clock tick."}`,
+    `{"v":1,"id":"odd4","ts":"${new Date(NOW - 30_000).toISOString()}","gen":"g2","type":"assistant","text":"ok","toolCalls":[],"usage":{"input":1e999,"output":7}}`,
+  ]) { appendFileSync(journal, `${raw}\n`); same(); }
+  expect(past.ownSpent(0)).toBe(read.ownSpent(0));
+  // The table of how it works is made of the same lines: it is made, and is not what stops.
+  expect(() => past.worked()).not.toThrow();
   // Opened again from what it wrote.
   past.persist();
   past = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
   same();
   const costs = past.costs(NOW, 'g2');
-  expect(Object.fromEntries(costs.spans.map((s) => [s.name, s.spent.requests]))).toEqual({ 'the last hour': 10, 'the last 24 hours': 11, 'this generation': 11, 'this whole life': 12 });
-  expect(costs.sources.map((s) => s.name)).toEqual(['terminal', 'subagents', "agent:it's \"quoted\" (and) {odd}", 'remembering', 'looking ahead', 'glancing']);
+  expect(Object.fromEntries(costs.spans.map((s) => [s.name, s.spent.requests]))).toEqual({ 'the last hour': 12, 'the last 24 hours': 13, 'this generation': 13, 'this whole life': 14 });
+  expect(costs.sources.map((s) => s.name)).toEqual(['terminal', 'subagents', "agent:it's \"quoted\" (and) {odd}", 'remembering', 'looking ahead', 'glancing', 'clock']);
   expect(past.lived()).toEqual([
-    { commit: 'g1', readyAt: all[1]!.ts, replies: 1 }, { commit: 'g2', readyAt: all[6]!.ts, replies: 6 }, { commit: 'g3', readyAt: null, replies: 0 },
+    { commit: 'g1', readyAt: all[1]!.ts, replies: 1 }, { commit: 'g2', readyAt: all[6]!.ts, replies: 8 }, { commit: 'g3', readyAt: null, replies: 0 },
   ]);
 }, 120_000);
 

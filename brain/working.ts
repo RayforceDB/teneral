@@ -1,6 +1,7 @@
 import type { JournalEvent } from './journal';
 import type { Lesson } from './lessons';
 import { QUIET_REPLY } from './quiet';
+import { tokenCount } from './idle';
 
 // How the agent works, in numbers it can act on: which of its tools it calls and which it never
 // does, and what has come of its lessons. The agent is shown this when it looks ahead
@@ -175,7 +176,7 @@ export function wokeOf(events: JournalEvent[], since: number): Woke[] {
       turn.turns += 1;
       did = false; said = false;
     } else if (e.type === 'assistant' && turn !== null) {
-      turn.input += Number(e.usage?.input) || 0;
+      turn.input += tokenCount(e.usage?.input);
       if ((e.toolCalls?.length ?? 0) > 0) did = true;
       const words = e.text.trim();
       said = words !== '' && words !== QUIET_REPLY;

@@ -1,6 +1,6 @@
 import type { JournalEvent } from './journal';
 import { FACT_KIND, WHO, named } from './known';
-import type { Column, Ray, Table } from './ray';
+import { nums, strs, syms, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
 
 // Whom and what the agent's life is about, as a graph in the database: people, projects and
@@ -100,9 +100,6 @@ export function mentionOf(e: JournalEvent, seq: number): Mention | null {
   return null;
 }
 
-const strs = (data: string[]): Column => ({ type: 'str', data });
-const syms = (data: string[]): Column => ({ type: 'sym', data });
-const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, BigInt) });
 
 /** What makes two namings one node: the kind, whether it is known by an account, and the key; an account its owner joined to another is that other. */
 export const nodeOf = (m: Pick<Mention, 'kind' | 'key' | 'who'>, alias?: Map<string, string>): string => `${m.kind}\n${m.who === '' ? 'name' : 'id'}\n${m.who === '' ? m.key : alias?.get(m.who) ?? m.who}`;

@@ -4,9 +4,10 @@ import {
   type Again, type Asked, type Changes, type Failures, type Requests, type Waits, type Worked,
 } from './measures';
 import { QUIET_REPLY } from './quiet';
-import type { Column, Ray, Table } from './ray';
+import { nums, strs, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
 import { wakeOf, type Woke } from './working';
+import { tokenCount } from './idle';
 
 // How the agent worked, as tables of the database. The measures of that (brain/measures.ts) pair
 // one event with another, a call with its result, a thing said with the first word back, and read
@@ -44,10 +45,7 @@ interface State {
   open: number[];
 }
 const start = (): State => ({ turn: null, named: [], open: [] });
-
-const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, (n) => BigInt(Math.trunc(n))) });
 const syms = (data: string[]): Column => ({ type: 'sym', data: data.map((s) => (s === '' ? '-' : s.slice(0, 64))) });
-const strs = (data: string[]): Column => ({ type: 'str', data });
 
 /** How the agent worked, kept in tables. The store drives it (brain/store.ts). */
 export function workedProjection(): Projection {
@@ -100,7 +98,7 @@ export function workedProjection(): Projection {
           const words = e.text.trim();
           const calls = e.toolCalls ?? [];
           if (state.turn !== null) {
-            state.turn.input += Number(e.usage?.input) || 0;
+            state.turn.input += tokenCount(e.usage?.input);
             if (calls.length > 0) state.turn.did = true;
             state.turn.said = words !== '' && words !== QUIET_REPLY;
             changed = true;
@@ -136,8 +134,9 @@ export function workedProjection(): Projection {
           const d = e.data as Record<string, unknown> | null;
           if (typeof d !== 'object' || d === null) break;
           if (e.kind === SENT_NOTE) {
-            if (typeof d.input !== 'number' || d.input <= 0) break;
-            sent.push({ seq, ms, input: d.input, cached: typeof d.cached === 'number' ? Math.min(d.cached, d.input) : 0, window: typeof d.windowTokens === 'number' && d.windowTokens > 0 ? d.windowTokens : 0 });
+            const input = tokenCount(d.input);
+            if (input <= 0) break;
+            sent.push({ seq, ms, input, cached: Math.min(tokenCount(d.cached), input), window: tokenCount(d.windowTokens) });
             changed = true;
           } else if (e.kind === ASK_NOTE && d.origin === 'ask') {
             asks.push({ id: e.id, seq, ms, other: typeof d.to === 'string' && d.to.trim() !== '' ? 1 : 0, answered: 0 });

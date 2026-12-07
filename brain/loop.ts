@@ -29,6 +29,8 @@ interface TurnInputs {
   /** Called with a tool's name just before it runs. */
   onTool?: (name: string) => void;
   maxRounds?: number;
+  /** Told how many bytes each reading of what the journal gained during the turn took: none of them is the journal again from its start. */
+  onJournalRead?: (bytes: number) => void;
   /** Who stopped the turn when `signal` aborts, as the results of the calls it cut read. Without it, the owner: only they interrupt the agent's own turns. */
   stoppedBy?: { cut: string; notRun: string };
   /** Characters of the conversation shown as it happened; what is older is shown as memories. Default: brain/logbook.ts. */
@@ -81,16 +83,13 @@ export function mayStayQuiet(source: string | undefined): boolean {
 /** How far back a refresh looks for an event it already holds: what one read can overlap the next by is a line or two. */
 const KEPT_IDS = 64;
 
-/** For tests: count only incremental suffix reads, not the one full read at turn start. */
-export const journalSuffixReads: { path: string; bytes: number }[] = [];
-
 /**
  * One turn's view of the journal: from the latest thing said to the agent on, which is all a turn
  * reads of it, and what is added while the turn runs. The place of that thing is asked of the past
  * and the journal is read from there; it is read whole only when nothing was said yet. `whole`
  * says which. Only the small suffix added during the turn is reparsed.
  */
-function turnJournal(journal: string, past: Past): { read: () => JournalEvent[]; refresh: () => void; whole: boolean } {
+function turnJournal(journal: string, past: Past, onRead?: (bytes: number) => void): { read: () => JournalEvent[]; refresh: () => void; whole: boolean } {
   let from = past.asked();
   let events = from === null ? readEvents(journal) : readEventsFrom(journal, from);
   // What the place led to is the thing said, or the journal is another than the past knows: then it is read whole.
@@ -104,7 +103,7 @@ function turnJournal(journal: string, past: Past): { read: () => JournalEvent[];
       const size = journalSize(journal);
       // A journal only grows. Replacing or truncating it falls back to the full reader.
       if (size < offset) { events = whole ? readEvents(journal) : readEventsFrom(journal, from!); offset = size; return; }
-      journalSuffixReads.push({ path: journal, bytes: size - offset });
+      onRead?.(size - offset);
       // The read goes to the file's end as it is then, which may be past the size just measured: a line the stem
       // appended in between is read now, and would be read again at the next refresh. No event stands twice in a turn's view.
       const have = new Set(events.slice(-KEPT_IDS).map((e) => e.id));
@@ -228,7 +227,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // An empty reply to someone owed words is asked for once more; what the first one cost is counted with the second.
   let emptied: { usage?: Usage } | null = null;
   const route = d.imageRoute;
-  const journal = turnJournal(d.journal, d.ctx.past);
+  const journal = turnJournal(d.journal, d.ctx.past, d.onJournalRead);
   const request = (events: JournalEvent[], system: string, budgetChars: number, sight: Sight | undefined, view: View): ChatMessage[] => requestFrom(d.ctx.past, events, system, budgetChars, sight, view, journal.whole ? undefined : () => readEvents(d.journal));
   // A clock turn that decides to do nothing still needs a terminal assistant event. Store the
   // internal marker in that case, not its streamed words; keeper hides it in both clients.

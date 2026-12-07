@@ -3,7 +3,7 @@ import { idleStart, idleTake, type IdleState } from './idle';
 import type { JournalEvent } from './journal';
 import { imagePlaces, reply, showsImages, stimulusText } from './wire';
 import { WITHDRAW_KIND } from './owned';
-import type { Column, Ray, Table } from './ray';
+import { nums, strs, syms, bools, type Column, type Ray, type Table } from './ray';
 import { EPISODE_KIND, MERGE_KIND, QUARANTINE_KIND, remembered, type Memory, type Merge, type QuarantineData, type Remembered } from './remembered';
 import { asText } from './stemnote';
 import { boundAs, type Projection } from './store';
@@ -44,10 +44,6 @@ export const MEMORY_VERSION = 4;
 
 const NOTES: readonly string[] = [EPISODE_KIND, QUARANTINE_KIND, MERGE_KIND, WITHDRAW_KIND];
 
-const strs = (data: string[]): Column => ({ type: 'str', data });
-const syms = (data: string[]): Column => ({ type: 'sym', data });
-const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, BigInt) });
-const bools = (data: boolean[]): Column => ({ type: 'bool', data: Uint8Array.from(data, (b) => (b ? 1 : 0)) });
 
 /** An episode with the numbers of its events (`to_seq` is the number after its last) and what a request counts of it. */
 export interface Placed extends Episode { fromSeq: number; toSeq: number; shown: number; calls: number; slots: number; idle: IdleState }

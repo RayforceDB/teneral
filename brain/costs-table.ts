@@ -1,6 +1,6 @@
-import { GLANCE_KIND, SUBAGENT_KIND } from './idle';
+import { GLANCE_KIND, SUBAGENT_KIND, tokenCount } from './idle';
 import type { JournalEvent } from './journal';
-import type { Column, Ray, Table } from './ray';
+import { nums, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
 
 // What the requests cost, as a table of the database: a row for every journaled usage, with when
@@ -46,7 +46,6 @@ export interface Cost { ms: number; gen: string; name: string; input: number; ca
 export interface CostState { source: string }
 export const costStart = (): CostState => ({ source: 'the start' });
 
-const count = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0);
 
 /** Takes one event in: the usage it carries, or null. A reply carries what its request cost; so do a memory, the end of a subagent and a glance. */
 export function costStep(state: CostState, e: JournalEvent): Cost | null {
@@ -63,12 +62,12 @@ export function costStep(state: CostState, e: JournalEvent): Cost | null {
   const told = memory || subagent || glanced ? (f.data as Record<string, unknown>).usage : e.type === 'assistant' ? f.usage : null;
   if (typeof told !== 'object' || told === null) return null;
   const u = told as Record<string, unknown>;
-  const input = count(u.input);
+  const input = tokenCount(u.input);
   const at = Date.parse(typeof f.ts === 'string' ? f.ts : '');
   return {
     ms: Number.isFinite(at) ? at : 0, gen: typeof f.gen === 'string' ? f.gen : '',
     name: glanced ? GLANCING : subagent ? SUBAGENTS : memory ? (f.kind === 'memory.reflection.v1' ? LOOKING_AHEAD : REMEMBERING) : state.source,
-    input, cached: Math.min(count(u.cached), input), output: count(u.output), requests: subagent ? Math.max(1, count(u.requests)) : 1,
+    input, cached: Math.min(tokenCount(u.cached), input), output: tokenCount(u.output), requests: subagent ? Math.max(1, tokenCount(u.requests)) : 1,
   };
 }
 
@@ -100,7 +99,6 @@ export function costsProjection(): Projection {
   let state = costStart();
   let rows: (Cost & { seq: number })[] = [];
   let made: Record<string, Record<string, Column>> | null = null;
-  const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, (n) => BigInt(Math.trunc(n))) });
   return {
     name: COSTS,
     version: COSTS_VERSION,

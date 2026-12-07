@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runTurn, journalSuffixReads, noOpCall, NO_OP_RESULT } from '../../brain/loop';
+import { runTurn, noOpCall, NO_OP_RESULT } from '../../brain/loop';
 import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, SAME_REQUEST_REPLY } from '../../brain/quiet';
 import { HANDED_OVER } from '../../brain/loop';
 import { ProviderError, type ChatMessage, type Provider, type Reply } from '../../brain/provider';
@@ -160,9 +160,8 @@ test('later rounds parse only the journal suffix, with requests identical to a f
   for (let i = 0; i < 1000; i++) {
     appendEvent(s.journal, 'g1', { type: 'note', kind: 'fixture.large.v1', data: { i, text: 'unchanged-prefix'.repeat(100) } });
   }
-  journalSuffixReads.length = 0;
-  expect(await runTurn(s.deps)).toBe('done');
-  const reads = journalSuffixReads.filter(read => read.path === s.journal);
+  const reads: { bytes: number }[] = [];
+  expect(await runTurn({ ...s.deps, onJournalRead: (bytes) => { reads.push({ bytes }); } })).toBe('done');
   // Three requests and one final late-stimulus check. None reparses the unchanged prefix.
   expect(reads).toHaveLength(4);
   expect(reads.every(read => read.bytes < 2000)).toBe(true);
