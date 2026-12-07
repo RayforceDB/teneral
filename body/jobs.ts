@@ -120,6 +120,9 @@ export function jobStatus(job: JobRecord): 'running' | 'stopped' | 'gone' | 'unv
   return members.some((p) => p.pid === job.pgid) ? 'gone' : 'unverified';
 }
 
+/** Why a job was closed that had ended by itself before a body that was ending, or a new one, came to stop it: its ending was told to nobody. */
+const ENDED_UNSEEN = 'ended-unseen';
+
 function stop(journal: string, gen: string, job: JobRecord, reason: string): string {
   if (job.state === 'stopped') return 'stopped';
   const status = jobStatus(job);
@@ -129,7 +132,9 @@ function stop(journal: string, gen: string, job: JobRecord, reason: string): str
     // Never signal a reused or otherwise unproven group. Keep the record open for inspection.
     return 'unverified';
   }
-  appendEvent(journal, gen, { type: 'note', kind: JOB_KIND, data: { ...job, state: 'stopped', reason: status === 'gone' ? 'gone' : reason } });
+  // Found ended by whoever came to stop it: nobody stopped it. When the agent asked, it hears so in the answer; when its
+  // body was ending or beginning, nobody hears, and it is told as an ending at the next start (`stoppedUnder`).
+  appendEvent(journal, gen, { type: 'note', kind: JOB_KIND, data: { ...job, state: 'stopped', reason: status !== 'gone' ? reason : reason === 'requested' ? 'gone' : ENDED_UNSEEN } });
   return status === 'gone' ? 'gone' : 'stopped';
 }
 
@@ -260,7 +265,7 @@ export function stoppedUnder(events: JournalEvent[], now = Date.now()): JobRecor
     if (j !== null) last.set(j.name, { job: j, at: Date.parse(e.ts) });
   }
   return [...last.values()]
-    .filter(({ job, at }) => job.state === 'stopped' && !job.told && (job.reason === 'process-exit' || job.reason === 'generation-exit') && now - at < STOPPED_TOLD_MS)
+    .filter(({ job, at }) => job.state === 'stopped' && !job.told && (job.reason === 'process-exit' || job.reason === 'generation-exit' || job.reason === ENDED_UNSEEN) && now - at < STOPPED_TOLD_MS)
     .map(({ job }) => job);
 }
 
@@ -268,10 +273,14 @@ export function stoppedUnder(events: JournalEvent[], now = Date.now()): JobRecor
 export function tellStopped(journal: string, gen: string, jobs: JobRecord[]): Stimulus | null {
   if (jobs.length === 0) return null;
   for (const job of jobs) appendEvent(journal, gen, { type: 'note', kind: JOB_KIND, data: { ...job, told: true } });
+  // One that had ended by itself is told as any ending is, with how it went; only the others were cut short.
+  const ended = jobs.filter((j) => j.reason === ENDED_UNSEEN).map((j) => endedText(j));
+  jobs = jobs.filter((j) => j.reason !== ENDED_UNSEEN);
+  if (jobs.length === 0) return { source: 'work', text: ended.join('\n\n') };
   const rows = jobs.map((j) => `${j.name}: ${j.command}`).join('\n');
   return {
     source: 'work',
-    text: `${jobs.length === 1 ? 'A background job you left running was' : `${jobs.length} background jobs you left running were`} stopped when your body was started again, before ${jobs.length === 1 ? 'it' : 'they'} had ended:\n${rows}\n`
+    text: `${ended.length === 0 ? '' : `${ended.join('\n\n')}\n\n`}${jobs.length === 1 ? 'A background job you left running was' : `${jobs.length} background jobs you left running were`} stopped when your body was started again, before ${jobs.length === 1 ? 'it' : 'they'} had ended:\n${rows}\n`
       + 'Nothing they were to produce can be relied on, and no word of their ending will come. For each, look at what waits for it among your commitments: start it again if its result is still needed, and record with `work` what now holds, so that nothing is left waiting for an ending that has already happened.',
   };
 }

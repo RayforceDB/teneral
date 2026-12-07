@@ -241,3 +241,30 @@ test('a command started as a job is given the environment any other command is g
   expect(printed).not.toContain('TENERAL_JOB');
   expect(printed.split('\n')).toEqual(direct.split('\n').slice(1).filter((l) => l !== ''));
 });
+
+test('a job that had ended by itself when the body came to stop it is told at the next start as an ending, with how it went', async () => {
+  const { ctx } = setup();
+  await tool('bash').run({ name: 'suite', background: true, command: 'sleep 0.2; echo "12 pass"; exit 0' }, ctx);
+  await tool('bash').run({ name: 'long', command: 'sleep 300 >/dev/null 2>&1 &' }, ctx);
+  await Bun.sleep(600);
+  // The body ends (a mutation) before anything looked whether the job had: nobody stopped it, and nobody was told.
+  stopCurrentJobs(ctx.journal, ctx.gen);
+  expect(jobHistory(readEvents(ctx.journal)).get('suite')).toMatchObject({ state: 'stopped', reason: 'ended-unseen' });
+  expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))).toBeNull();
+  const under = stoppedUnder(readEvents(ctx.journal));
+  expect(under.map((j) => j.name).sort()).toEqual(['long', 'suite']);
+  const told = tellStopped(ctx.journal, ctx.gen, under)!;
+  expect(told.text).toStartWith('The background job suite has ended. It ran: sleep 0.2; echo "12 pass"');
+  expect(told.text).toContain('It exited with status 0.');
+  // The one that was cut short is told as cut short, and the ended one is not among those.
+  expect(told.text).toContain('A background job you left running was stopped');
+  expect(told.text).toContain('long: sleep 300');
+  expect(told.text).not.toContain('suite: sleep');
+  expect(stoppedUnder(readEvents(ctx.journal))).toEqual([]);
+  // Asked for by the agent, a job already gone is answered as gone and not told again.
+  await tool('bash').run({ name: 'quick', background: true, command: 'sleep 0.1' }, ctx);
+  await Bun.sleep(400);
+  await tool('jobs').run({ action: 'stop', name: 'quick' }, ctx);
+  expect(jobHistory(readEvents(ctx.journal)).get('quick')).toMatchObject({ state: 'stopped', reason: 'gone' });
+  expect(stoppedUnder(readEvents(ctx.journal))).toEqual([]);
+});
