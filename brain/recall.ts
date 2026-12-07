@@ -141,7 +141,7 @@ export function currentMemoryIds(events: JournalEvent[]): Set<string> {
   // malformed notes, replacement, withdrawal and re-remembering identical in every reader.
   const held = known(events).facts.map((fact) => fact.id);
   const told = remembered(events);
-  const withdrawnMerges = new Set(events.flatMap((event) => event.type === 'note' && event.kind === 'memory.withdraw.v1'
+  const withdrawnMerges = new Set(events.flatMap((event) => event.type === 'note' && event.kind === WITHDRAW_KIND
     ? ((event.data as { ids?: unknown } | null)?.ids ?? []) : []).filter((id): id is string => typeof id === 'string'));
   const validMerges = events.flatMap((event) => event.type === 'note' && event.kind === MERGE_KIND && !withdrawnMerges.has(event.id) && documentOf(event) !== null ? [event.id] : []);
   return new Set([...held, ...[...told.memories.values()].map((memory) => memory.id), ...validMerges]);

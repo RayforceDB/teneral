@@ -18,7 +18,7 @@ import { boundAs, type Projection } from './store';
 //   puts         seq data          the replies that put to the owner something that waited, each as a reply holding only the marks it put
 //
 // What was known at an earlier moment is the same step taken over the notes up to then and those
-// replies (`knownBefore`): of every other reply the step reads nothing.
+// replies (`knownThen`): of every other reply the step reads nothing.
 
 export const KNOWN = 'known';
 /** Changed with the step in brain/known.ts or with the columns below. */

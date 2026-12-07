@@ -124,12 +124,6 @@ export interface Failures { calls: number; failed: number; again: Again[] }
 /** A failure is remarked on when it came at least this often in the day. */
 export const AGAIN_MIN = 4;
 
-/**
- * The calls of the last day that failed, and of those the ones that failed the same way more than
- * once: a call the tool refused, and a command the shell did not find or could not run (exit 127,
- * 126). A command that ran and ended otherwise is not counted: a failing test is the answer that
- * was asked for.
- */
 /** What a call's failure said, with what differs from one time to the next taken out of it; null for a call that did not fail. */
 export function failureOf(tool: string, ok: boolean, output: string): string | null {
   const lines = output.split('\n').map((l) => l.trim()).filter((l) => l !== '');
@@ -141,6 +135,12 @@ export function failureOf(tool: string, ok: boolean, output: string): string | n
 /** Of the failures counted by tool and by what was said, the ones that came often enough to remark on, the commonest first. */
 export const againOf = (all: Again[]): Again[] => all.filter((a) => a.times >= AGAIN_MIN).sort((a, b) => b.times - a.times || a.tool.localeCompare(b.tool) || a.said.localeCompare(b.said)).slice(0, 6);
 
+/**
+ * The calls of the last day that failed, and of those the ones that failed the same way more than
+ * once: a call the tool refused, and a command the shell did not find or could not run (exit 127,
+ * 126). A command that ran and ended otherwise is not counted: a failing test is the answer that
+ * was asked for.
+ */
 export function failuresOf(events: JournalEvent[], since: number): Failures {
   const named = new Map<string, string>();
   const by = new Map<string, Again>();

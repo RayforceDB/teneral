@@ -6,7 +6,6 @@ import type { Health } from '../brain/health';
 import { rate } from '../brain/exam';
 import type { Costs, Spent } from '../brain/costs-table';
 
-export { GLANCING, LOOKING_AHEAD, REMEMBERING, SUBAGENTS, type Spent } from '../brain/costs-table';
 
 /** The share of the input that came from the provider's cache, as `87%`; empty when nothing was asked. */
 export const share = (s: Spent): string => (s.input > 0 ? `${Math.round((s.cached / s.input) * 100)}%` : '');

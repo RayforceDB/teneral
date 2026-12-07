@@ -12,7 +12,7 @@ export interface MemorySurvey { badge: string; waits: string; troubled: Trouble[
 export interface OffersSurvey { waiting: number }
 
 /** Asked of the offers' own files, here and now. Only what waits for the owner is counted. */
-export function surveyOffers(root: string, _env: Record<string, string | undefined>): OffersSurvey {
+export function surveyOffers(root: string): OffersSurvey {
   let waiting = 0;
   try { waiting = pending(install(root)).length; } catch { /* nothing to count */ }
   return { waiting };
@@ -41,7 +41,7 @@ export const offersApart = (root: string, env: Record<string, string | undefined
 
 if (import.meta.main) {
   const [what, where = ''] = process.argv.slice(2);
-  const found = what === 'offers' ? surveyOffers(where, process.env) : null;
+  const found = what === 'offers' ? surveyOffers(where) : null;
   if (found === null) process.exit(2);
   process.stdout.write(`${JSON.stringify(found)}\n`);
 }

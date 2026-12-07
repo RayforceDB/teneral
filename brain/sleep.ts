@@ -258,7 +258,6 @@ export function nearest(past: Pick<Past, 'find'>, asOf: JournalEvent[], episode:
 /** A line of the answer without the marks a model may put around a label. */
 const plain = (line: string): string => line.replace(/^[\s#*_>-]+/, '').replace(/[*_]+/g, '').trim();
 
-/** A fact as the agent set it down: the fact it replaces is still only a mark. */
 /** A fact as a reply gives it. `begins` is how the message that shows it begins, when the reply says; `whole` is then the line as it was written, for when no message begins so. */
 export interface NotedFact { text: string; source: Source; replaces: string[]; about?: string; who?: string; begins?: string; whole?: string }
 export interface Formed {
@@ -431,7 +430,7 @@ interface Read {
   asOf(episode: Episode): JournalEvent[];
   /** What is remembered, the remembered episodes, and which of them hold a pinned event. */
   remembered(): { all: Remembered; kept: Episode[]; pinned: Set<number> };
-  /** What the look ahead is handed: the journal, or its last event alone where the rest is asked. */
+  /** What the look ahead is handed: the last event that stands. The rest is asked of the past. */
   last(): JournalEvent[];
   /** The procedures stretches have named so far, as `new release-it`: one is not set before the agent twice. */
   proposed(): Set<string>;

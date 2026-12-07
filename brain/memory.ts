@@ -30,7 +30,6 @@ const STOPPED =
   '[interrupted] Your owner interrupted your turn here. The request to the model was cancelled and any tool that was running was stopped. ' +
   'Do not take that work up again unless your owner asks; when you next reply, say in a line where it stopped.';
 
-/** An assistant event's text and calls. Older generations may have written it without one or the other. */
 /** A tool name in the characters every provider accepts. */
 function wireName(name: unknown): string {
   const clean = typeof name === 'string' ? name.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) : '';

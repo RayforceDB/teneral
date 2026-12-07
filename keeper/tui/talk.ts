@@ -31,6 +31,7 @@ import { SPIN_MS, glyphs, type Glyphs } from './theme';
 import { TROUBLE_KIND, type Trouble } from '../../brain/trouble';
 import { offersApart, surveyOffers, type MemorySurvey, type OffersSurvey } from './survey';
 import { beatOf, beatWords, cacheUse, contextUse, elapsed, entryRows, gap, liveRows, shortDir, status, welcome, type BarAction, type Look, type Offered } from './view';
+import { envAt } from '../../stem/configuration';
 
 // The talk client: `./one talk` at a terminal. The owner's lines go out through the owner channel
 // (keeper/owner.ts) and everything shown is read back from the journal, exactly as the plain
@@ -42,7 +43,6 @@ import { beatOf, beatWords, cacheUse, contextUse, elapsed, entryRows, gap, liveR
 // with its outcome, a notice) is printed once and scrolls away into the terminal's own
 // scrollback; only the live region at the bottom is redrawn (see `Inline` in screen.ts).
 
-/** How far back the journal is read on attaching, as in the plain client. */
 /** How much of that is shown at once: the last few things the owner said, and what came of them. */
 const SHOWN_EXCHANGES = 3;
 const SHOWN_ENTRIES = 40;
@@ -57,12 +57,11 @@ const STALE_PULSE_MS = 120_000;
 const MEMORY_BADGE_MS = 30_000;
 /** How long what the memory's state was worked out from may stand while the journal has not grown: only the passing of time could change it then. */
 const MEMORY_STALE_MS = 5 * 60_000;
-/** Entries still under way that the live region lays out; older ones wait unseen. */
 /** One thing a menu offers: what it is called, what it does, and the command line it stands for; null for a line that only says something. */
 interface MenuItem { name: string; about: string; run: string | null }
-/** One of the actions under the footer, with the menu it opens. */
 /** A commit as the stem and the agent name it to the owner (mutation to 202b3cf6c50e): the same letters here, so that one is found by the other. */
 const SHORT = 12;
+/** One of the actions under the footer, with the menu it opens. */
 interface Action extends BarAction { items: () => MenuItem[] }
 /** How many troubles a menu lists. */
 const TROUBLES_LISTED = 8;
@@ -148,13 +147,9 @@ export function ago(ms: number): string {
   return `${Math.floor(min / 60 / 24)} days ago`;
 }
 
-/** A value from `.env`, for the few settings worth showing where the environment does not have them. Never a secret. */
+/** A value from `.env`, read as the stem reads it, for the few settings worth showing where the environment does not have them. Never a secret. */
 function envLine(root: string, key: 'TENERAL_MODEL' | 'TENERAL_PROVIDER' | 'TENERAL_HEARTBEAT_MINUTES'): string | undefined {
-  try {
-    return new RegExp(`^${key}=(.*)$`, 'm').exec(readFileSync(join(root, '.env'), 'utf8'))?.[1]?.trim();
-  } catch {
-    return undefined;
-  }
+  return envAt(root)?.[key]?.trim();
 }
 
 export interface TalkScreenOptions {
@@ -171,10 +166,11 @@ export interface TalkScreenOptions {
   /** How often the terminal is asked whether it is still there. Default 15 s. */
   lifelineMs?: number;
   /**
-   * How the status line learns what only the whole journal and git can tell (keeper/tui/survey.ts).
-   * Default: worked out here, at once, which is for a test and a small journal. The client at a
-   * terminal gives the ones that work it out in a program of their own, so that no key waits for
-   * a journal to be read; an answer that comes later is painted when it comes.
+   * How the status line learns what only the agent's past and git can tell (keeper/tui/survey.ts).
+   * The memory's state is asked of the running body (`ask`); `memory` stands in for the body in a
+   * test. What waits to go out is by default worked out here, at once, which is for a test: the
+   * client at a terminal gives one that works it out in a program of its own, so that no key
+   * waits for git; an answer that comes later is painted when it comes.
    */
   survey?: {
     memory?: (journal: string, now: number) => MemorySurvey | Promise<MemorySurvey>;

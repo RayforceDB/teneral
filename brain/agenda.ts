@@ -217,7 +217,6 @@ export function reflectionDueOf(notes: JournalEvent[], held: Known, idleSince: (
   return idleSince(last) >= PASSED_TICKS;
 }
 
-/** What the agent is asked, after everything a turn would show it. */
 /**
  * Where the agent stands with its species, said so that each count asks a decision. Both were counted for the owner's
  * screen alone (`/update`, `/publish`), and the agent took the species and offered its own only when reminded.
@@ -231,6 +230,7 @@ export function standingText(s: { name: string; behind: number; own: number }): 
   ].filter(Boolean).join(' ');
 }
 
+/** What the agent is asked, after everything a turn would show it. */
 export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false, outward: false }, species = ''): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
   const stale = held.intentions.filter((i) => !i.waits && i.work?.status === 'waiting' && !i.work.ownerDecision && now - Date.parse(i.work.at ?? i.at) >= STALE_DAYS * DAY_MS);
@@ -460,8 +460,6 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   return 'reflected';
 }
 
-/** The mark a report to the owner carries, so that it is known to have been made: `R` and the day. */
-
 const LISTED = 8;
 
 /**
@@ -562,7 +560,6 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
   ].join('\n');
 }
 
-/** How long after it was recorded a commitment that waits for something to arrive is looked at all the same: it may have been missed. */
 /** Work that waits for something to arrive, with no time set to look again, is looked over once it has stood so this long: nothing waits for ever in silence. */
 const MISSED_MS = DAY_MS;
 /** The first look at something that waits comes this long after it was offered, and each later one twice as long after, up to a day. */

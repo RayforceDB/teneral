@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import type { JournalEvent } from '../brain/journal';
+import { DAY_MS, type JournalEvent } from '../brain/journal';
 import type { Past } from '../brain/past';
 import { healthBadge, healthFrom } from '../brain/health';
 import { waitsBadge } from '../brain/known';
@@ -12,9 +12,9 @@ import { subagents } from './subagents';
 import { memoryCommand } from '../keeper/memory';
 import type { Chosen, TalliedBy } from '../brain/store';
 
-// A door in the body for its owner's tools. The agent asks its past through the database, and its
-// owner's page and terminal read the journal's file whole, for every view: another reading of the
-// same life, by other code, which could show an owner something else than the agent sees. A
+// A door in the body for its owner's tools. The agent asks its past through the database. Its
+// owner's page and terminal once read the journal's file whole, for every view: another reading of
+// the same life, by other code, which could show an owner something else than the agent sees. A
 // second client of the database would be no better: a question binds what it compares against
 // under names the whole server shares, and two that ask at once would write over each other.
 //
@@ -67,10 +67,10 @@ function chosen(raw: unknown): Chosen {
 /** More events than a life names generations in: `before` is answered with all of them. */
 const LIFE = 1_000_000;
 
-/** What one question is answered with. Throws for one that is not understood. */
 /** What the body says of itself to what it answers: the generation it lives, and the characters of a request it works with now. */
 export interface Living { gen: string; budget: () => number }
 
+/** What one question is answered with. Throws for one that is not understood. */
 export function answer(past: Past, ask: string, raw: unknown, living: Living): unknown {
   const a = record(raw);
   switch (ask) {
@@ -158,7 +158,7 @@ export function answer(past: Past, ask: string, raw: unknown, living: Living): u
       return {
         badge: [healthBadge(healthFrom(past, now, held)) || 'memory well · exam pending', workingBadge(past.notes([WORKING_KIND]))].filter((part) => part !== '').join(' · '),
         waits: waitsBadge(held, now),
-        troubled: troubles(past.notes([TROUBLE_KIND, OVER_KIND]), now - 24 * 3_600_000),
+        troubled: troubles(past.notes([TROUBLE_KIND, OVER_KIND]), now - DAY_MS),
       };
     }
     case 'before': {

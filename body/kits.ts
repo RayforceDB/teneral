@@ -133,11 +133,6 @@ export function kitHash(dir: string): string {
 }
 
 /**
- * What the kits of an install put before a program that is started: their programs' directories and
- * the variables that say where their archives lie. Read from what was written down when each was
- * taken, with no module loaded: for the owner's commands, which start a kit's program and are not the body.
- */
-/**
  * The id git gives a directory as a tree: the same number the kits' repository has for the kit at a commit, counted
  * here from the files alone (names, whether each may be run, and what each holds). A kit whose tree is the one the
  * species pins is, to the byte, the kit the species pinned; nothing kept beside the kits is taken at its word for that.
@@ -156,6 +151,11 @@ export function gitTreeOf(dir: string): string {
   return tree(dir).toString('hex');
 }
 
+/**
+ * What the kits of an install put before a program that is started: their programs' directories and
+ * the variables that say where their archives lie. Read from what was written down when each was
+ * taken, with no module loaded: for the owner's commands, which start a kit's program and are not the body.
+ */
 export function kitPrograms(dir: string): { bins: string[]; vars: Record<string, string> } {
   const bins: string[] = [];
   const vars: Record<string, string> = {};

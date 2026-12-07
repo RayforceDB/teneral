@@ -139,6 +139,10 @@ export function pinnedAmong(events: JournalEvent[], kept: Episode[]): Set<number
   return held;
 }
 
+/** What is said under a memory that a later one made outdated: the agent's own words for what no longer holds, and from when. */
+const outdatedLine = (o: { why: string; since: string }): string =>
+  ` Something in it no longer holds since ${when(o.since)}${o.why === '' ? '' : `, as you said then: ${o.why}`}. Where the two differ, the later one is how things are.`;
+
 /**
  * The first `count` remembered episodes as the logbook shows them: each as its own memory, or
  * several as the one memory that stands for them. Where memories of several nest, the widest is
@@ -147,10 +151,6 @@ export function pinnedAmong(events: JournalEvent[], kept: Episode[]): Set<number
  * shown as it happened, for as long as the pinned stretches together fit their share of the room,
  * and is never taken into a wider memory.
  */
-/** What is said under a memory that a later one made outdated: the agent's own words for what no longer holds, and from when. */
-const outdatedLine = (o: { why: string; since: string }): string =>
-  ` Something in it no longer holds since ${when(o.since)}${o.why === '' ? '' : `, as you said then: ${o.why}`}. Where the two differ, the later one is how things are.`;
-
 export function entries(kept: Episode[], count: number, { memories, quarantined, merges }: Remembered, pins?: Pins, outdated?: Map<string, { why: string; since: string }>): Entry[] {
   const endsAt = new Map(kept.map((e, i) => [e.last, i]));
   const out: Entry[] = [];

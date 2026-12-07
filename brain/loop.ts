@@ -93,7 +93,10 @@ function turnJournal(journal: string, past: Past, onRead?: (bytes: number) => vo
   let from = past.asked();
   let events = from === null ? readEvents(journal) : readEventsFrom(journal, from);
   // What the place led to is the thing said, or the journal is another than the past knows: then it is read whole.
-  if (from !== null && events[0]?.type !== 'stimulus') { from = null; events = readEvents(journal); }
+  if (from !== null && events[0]?.type !== 'stimulus') {
+    console.error(`[turn] the place the past gave for the latest thing said (${from}) leads to no thing said: the journal is read whole for this turn`);
+    from = null; events = readEvents(journal);
+  }
   let offset = journalSize(journal);
   const whole = from === null;
   return {
@@ -138,15 +141,6 @@ function arrivedSince(events: JournalEvent[], shown: number): boolean {
   return events.slice(shown).some((e: JournalEvent) => e.type === 'stimulus' || stemNote(e) !== null);
 }
 
-/**
- * Model, tools, model, ... until a reply with no tool calls. 'mutation' means: exit with 75 now.
- *
- * 'interrupted' means the owner stopped the turn (`signal`). The request to the model is cancelled
- * and its reply, if any was on the way, is lost; a running tool is told to stop. Every call that was
- * journaled still gets a result, and the journal ends with `turn.interrupted`, after which no turn
- * is owed. Two things an interruption does not undo: a reply with no tool calls that had already
- * arrived ends the turn as 'done', and a mutation already requested stays requested.
- */
 /**
  * The arguments of a call, with what a model wrote in the wrong shape put right where it can only
  * mean one thing: text that is JSON where the tool takes an object, a list, a number or a yes or
@@ -195,6 +189,15 @@ export function noOpCall(call: { name: string; args: unknown }): boolean {
 export const HANDED_OVER = 'error: not run. Your mutation is already requested, and this body hands over to the stem as soon as this turn ends: no tool runs before that. Answer in words now, with no tool call, or with nothing if there is nothing to say; what needs a tool waits for the generation that follows.';
 export const NO_OP_RESULT = 'Not run: this call does nothing. A turn ends with a reply that has no tool call in it; on a clock turn with nothing to do, that reply is exactly ' + QUIET_REPLY + '. A second round of calls like this ends the turn for you.';
 
+/**
+ * Model, tools, model, ... until a reply with no tool calls. 'mutation' means: exit with 75 now.
+ *
+ * 'interrupted' means the owner stopped the turn (`signal`). The request to the model is cancelled
+ * and its reply, if any was on the way, is lost; a running tool is told to stop. Every call that was
+ * journaled still gets a result, and the journal ends with `turn.interrupted`, after which no turn
+ * is owed. Two things an interruption does not undo: a reply with no tool calls that had already
+ * arrived ends the turn as 'done', and a mutation already requested stays requested.
+ */
 export async function runTurn(d: TurnDeps): Promise<'done' | 'mutation' | 'interrupted'> {
   // The thing just said, asked of the past where the turn has one: the journal is not read through for it.
   const said = d.signal?.aborted ? undefined : d.ctx.past.latest('stimulus') ?? undefined;

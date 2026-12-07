@@ -13,7 +13,7 @@ import { dueSchedule, scheduleDueAt } from './schedule';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { appendEvent, appendEvents, readEventsFrom, type JournalEvent } from '../brain/journal';
+import { DAY_MS, appendEvent, appendEvents, readEventsFrom, type JournalEvent } from '../brain/journal';
 import { PAIRED_SOURCE } from '../brain/owners';
 import { frameFrom, turnOwed } from '../brain/frame';
 import { swapped } from '../brain/logbook';
@@ -141,8 +141,6 @@ const glanceProvider = process.env.TENERAL_GLANCE_MODEL?.trim() ? connect({ ...p
 const soulHead = (): string => { try { return readFileSync(join(soulDir, 'identity.md'), 'utf8'); } catch { return ''; } };
 const inboxDir = env('TENERAL_INBOX');
 const ownerDir = env('TENERAL_OWNER');
-// A fresh individual never inherits this install's personal accounts or agenda. These integrations
-// are explicitly scoped to its workspace; the former parent-directory guesses are not a fallback.
 // The owner's accounts in every chat service: what they typed in their terminal, and what they paired (body/pairing.ts).
 // What is known is also written beside the owner's directory, for `/owner` in their terminal to show.
 const owners = new Owners({
@@ -421,7 +419,6 @@ function heardOn(service: string): (m: ChatMessage, how: How) => void {
   };
 }
 
-// A stimulus is on disk before anything reacts to it, so a crash right after cannot lose it.
 // A glance reads the overheard talk and what was decided of it, what the agent last said, and its agenda: each asked of the past.
 const glanceDeps = () => ({
   journal, gen, provider: glanceProvider, who: soulHead, emit,
@@ -447,6 +444,7 @@ function glanceBeside(): Promise<unknown> {
   return glancing;
 }
 
+// A stimulus is on disk before anything reacts to it, so a crash right after cannot lose it.
 function emit(s: Stimulus): void {
   if (s.source === 'terminal') terminalPrompt.submitted();
   if (s.source === 'terminal' && heartCommand(s.text)) {
@@ -736,7 +734,7 @@ function nextTickAt(): number | undefined {
 /** Whether time of its own may be given now. Heartbeat and /heart share the same pulse construction; only the owner command is manual. */
 function mayTick(now: number): boolean {
   // Past what the owner allows a day for time of its own, there is no tick: whatever arrives is still answered.
-  if (!clockMayTick(sinceSaid(), soulDir) || (ownTokensDay !== null && past.ownSpent(now - 24 * 3_600_000) >= ownTokensDay)) return false;
+  if (!clockMayTick(sinceSaid(), soulDir) || (ownTokensDay !== null && past.ownSpent(now - DAY_MS) >= ownTokensDay)) return false;
   // Time of its own is time at rest: no tick while the owner is in conversation, none when the
   // agenda holds nothing that can be acted on now, and fewer when the last ones came to nothing.
   const stands = past.stands();

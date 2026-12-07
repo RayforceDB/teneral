@@ -74,10 +74,10 @@ export interface KitChat {
   service: KitService;
 }
 
-/** One service's line into the agent, as its kit holds it. */
 /** A message as a kit hands it over: all the engine takes, but for whose word it is. A kit has no place to say that. */
 export type KitMessage = Omit<ChatMessage, 'owner'>;
 
+/** One service's line into the agent, as its kit holds it. */
 export interface ChatLine {
   /** A message, in order. Thrown from: nothing was taken, and the kit gives the message again. */
   take: (m: KitMessage) => Promise<void>;

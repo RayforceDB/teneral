@@ -885,7 +885,7 @@ test('a survey asked of the body through its door says what the body answers, an
     expect(asked).toEqual(surveyMemory(s.p.journal, now));
     expect(asked.troubled.map((t) => t.where)).toEqual(['memory']);
   } finally { door.close(); }
-  expect(await offersApart(s.p.root, {})).toEqual(surveyOffers(s.p.root, {}));
+  expect(await offersApart(s.p.root, {})).toEqual(surveyOffers(s.p.root));
   // With no body running there is nobody to ask: an answer that fails, never one that hangs.
   expect(await askBody(join(s.p.root, 'nowhere', 'journal.jsonl'), 'survey').then(() => 'answered', () => 'failed')).toBe('failed');
 }, 30_000);

@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import type { JournalEvent } from '../../brain/journal';
 import { cacheUse } from '../../keeper/tui/view';
-import { GLANCING, LOOKING_AHEAD, REMEMBERING, formatUsage as format, memoryLine as line, share, type UsageAnswer } from '../../keeper/usage';
+import { GLANCING, LOOKING_AHEAD, REMEMBERING } from '../../brain/costs-table';
+import { formatUsage as format, memoryLine as line, share, type UsageAnswer } from '../../keeper/usage';
 import { usageReport } from './costs-of';
 
 const NOW = Date.parse('2027-01-15T12:00:00Z');

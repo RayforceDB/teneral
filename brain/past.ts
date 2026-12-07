@@ -99,7 +99,7 @@ export interface Past {
   entities(): Entity[];
   /** What is tied to one of them, by name: the stretches that named it, who was named beside it, and the memories that have the name in their words. */
   about(name: string): About;
-  /** The tokens the agent's own time took from `since` on, in milliseconds (`ownSpend` in brain/agenda.ts). */
+  /** The tokens the agent's own time took from `since` on, in milliseconds (`ownSpentSince` in brain/spend-table.ts). */
   ownSpent(since: number): number;
   /** What the requests cost as of `now`: by span of time, and over the last day by what woke the agent (brain/costs-table.ts). `generation` is the one being lived, null when none is. */
   costs(now: number, generation: string | null): Costs;
@@ -262,7 +262,6 @@ function finder(
   };
 }
 
-/** The past of `journal`, asked of the journal itself. */
 /** What the events' column `source` holds of an event: for a stimulus where it came from, for a note its kind, for a call of a tool its name. */
 const columnSource = (e: JournalEvent): string => (e.type === 'stimulus' ? e.source : e.type === 'note' ? e.kind : e.type === 'tool.intent' ? e.name : '').slice(0, 64);
 /** Whether an event is one a selection chooses: the same rule the database is asked by, for a journal read through. */
@@ -293,6 +292,7 @@ export function talliedOf(events: readonly JournalEvent[], q: Chosen, by: Tallie
   return [...counts].map(([key, n]) => ({ key, n })).sort((x, y) => (by === 'day' ? x.key.localeCompare(y.key) : y.n - x.n || x.key.localeCompare(y.key)));
 }
 
+/** The past of `journal`, asked of the journal itself. */
 export function journalPast(journal: string): Past {
   const lines = reader(journal);
   let tied: { seen: number; ties: ReturnType<typeof tiesOf> } | null = null;

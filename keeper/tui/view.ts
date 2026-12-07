@@ -157,15 +157,15 @@ function titled(title: string, max: number, g: Glyphs, style: Style, indent = 0)
   return [...head, { text: ` ${g.rule.repeat(Math.max(0, Math.min(max, 72) - lineWidth(head) - 1))}`, style }];
 }
 
-/**
- * The rows of one entry, `max` columns wide. Everything someone else wrote starts in the third
- * column or further in; the first two belong to this client's own marks, which no reply can forge.
- */
 /** The owner's own words once the agent has read them: on a ground of their own, so that they are never taken for a reply. */
 const OWNER: Style = { fg: 'paper', bg: 'slab', bold: true };
 /** The same words while they wait, in this client or on their way: faint, and with no ground. */
 const WAITING: Style = { fg: 'dim' };
 
+/**
+ * The rows of one entry, `max` columns wide. Everything someone else wrote starts in the third
+ * column or further in; the first two belong to this client's own marks, which no reply can forge.
+ */
 export function entryRows(e: Entry, max: number, look: Look): Line[] {
   const { g } = look;
   switch (e.kind) {
@@ -483,20 +483,6 @@ function offeredRows(list: Offered, max: number, rows: number, g: Glyphs): Line[
   });
 }
 
-/**
- * The live region: what is under way, the input box with its attachments, and the footer. It
- * never takes more than half of the screen's rows: a small screen gives up the footer's second
- * row, rows of what is under way, the spacing, and at last the frame of the box.
- *
- * While commands are offered they stand under the box, and under them, in place of the footer,
- * one row saying what the keys do. A small screen shows fewer of them, down to the chosen one.
- *
- * Half, because of what a terminal does when its window is made narrower: most wrap every row
- * that no longer fits in two, the rows of this region with them. As long as the region, so
- * doubled, still fits the screen, its first row (where the cursor rests) stays in view and the
- * next frame can erase all of it. Wrapped beyond the height of the screen, by a window made much
- * narrower and lower in one step, its first rows scroll away, and are then out of reach.
- */
 /** The grounds of the footer's left segments, in order: the first is teneral's own, the rest alternate. */
 const GROUNDS: Style[] = [{ fg: 'ink', bg: 'brand', bold: true }, { fg: 'paper', bg: 'slab' }, { fg: 'paper', bg: 'deep' }];
 const groundOf = (i: number): Style => GROUNDS[i === 0 ? 0 : 1 + ((i - 1) % 2)]!;
@@ -555,6 +541,20 @@ function footerRow(v: Live, max: number): Line {
   return ends(left, right, max);
 }
 
+/**
+ * The live region: what is under way, the input box with its attachments, and the footer. It
+ * never takes more than half of the screen's rows: a small screen gives up the footer's second
+ * row, rows of what is under way, the spacing, and at last the frame of the box.
+ *
+ * While commands are offered they stand under the box, and under them, in place of the footer,
+ * one row saying what the keys do. A small screen shows fewer of them, down to the chosen one.
+ *
+ * Half, because of what a terminal does when its window is made narrower: most wrap every row
+ * that no longer fits in two, the rows of this region with them. As long as the region, so
+ * doubled, still fits the screen, its first row (where the cursor rests) stays in view and the
+ * next frame can erase all of it. Wrapped beyond the height of the screen, by a window made much
+ * narrower and lower in one step, its first rows scroll away, and are then out of reach.
+ */
 export function liveRows(v: Live): Line[] {
   const { g } = v;
   const max = Math.max(8, v.cols - 1);

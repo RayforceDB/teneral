@@ -90,7 +90,7 @@ function refusal(hub: Hub, status: number, said: string, limited: boolean): stri
 }
 
 /**
- * One request to the REST API, as teneral and with the owner's token. Returns the parsed answer;
+ * One request to the REST API, as teneral and with the agent's own token. Returns the parsed answer;
  * throws a GitHubError for anything but a 2xx.
  */
 export async function api(

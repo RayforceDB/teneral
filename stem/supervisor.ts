@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path';
 import { identity } from '../body/envelope';
 import { BODY_CMD, DEFAULT_CHECKS, allowance, bodyEnv, dropLeftoverGateTrees, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, stemDiff, strayModules, type GateResult } from '../immune/gates';
 import { LINEAGE_BRANCH, git, gitOk, gitRun, run, reasonOf, COMMIT, pause } from '../immune/run';
-export { allowance };
 import {
   appendEvent, isMutationRejection, isMutationRequest, journalSize, readEvents, readEventsFrom, type JournalEvent,
 } from '../brain/journal';
@@ -567,7 +566,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       checkComputeMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000),
       // What lies outside the body is held to the species, whose head the stem fetches itself before it judges.
       outside: { upstream: process.env.TENERAL_UPSTREAM, launcher: Number(process.env.TENERAL_LAUNCHER) || null, log },
-      // With the journal, a candidate that changes the memory is held against what the running generation last scored in its exam.
+      // With the journal, a candidate that changes the memory is held against the running generation, which sits the same exam of the same journal now.
       journal: p.journal,
     }));
 

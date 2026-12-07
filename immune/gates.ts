@@ -36,7 +36,6 @@ export interface Check {
 export const DEFAULT_CHECKS: readonly Check[] = [
   { gate: 'types', cmd: ['bun', 'x', 'tsc', '--noEmit'] },
   // Two runs, so the tests of what supervises and judges the agent, and the agent's own, of its body and its brain, each have to show up and pass on their own.
-  // A lineage from before there was a brain has no test/brain, and bun then runs what test/body holds.
   // The files of a run are tested side by side, each in a world of its own (`--parallel`): one after another in one process they took four
   // times as long, and a file could pass only because another had run before it. An update is not to cost an agent ten minutes of tests.
   { gate: 'tests-stem', cmd: ['bun', 'test', '--parallel', 'test/stem', 'test/immune', 'test/species', 'test/keeper'], bunSummary: true },
@@ -307,8 +306,9 @@ const GATE_SMOKE = '.smoke';
  * that exists only in the agent's worktree (ignored files, edits git was told to
  * overlook) can make them pass.
  */
-function makeGateTree(root: string, commit: string): string {
-  const tree = join(root, '.teneral', `gate-${commit.slice(0, 12)}`);
+function makeGateTree(root: string, commit: string, whose = ''): string {
+  // `whose` keeps apart two checkouts of one commit that may stand at the same moment: making one removes what has its name.
+  const tree = join(root, '.teneral', `gate-${whose}${commit.slice(0, 12)}`);
   mkdirSync(dirname(tree), { recursive: true });
   // A gate run that was killed may have left its checkout behind.
   dropGateTree(root, tree);
@@ -712,6 +712,8 @@ export interface GateOptions {
   checkSilenceMs?: number;
   /** How long a check and what it starts may compute, in the processor's time. Default 60 minutes; the owner's TENERAL_CHECK_MINUTES. */
   checkComputeMs?: number;
+  /** A word for the name of this run's checkout, for a run that may go on beside the stem's own on the same commit (an offer's). */
+  apart?: string;
   /** The configured provider's id. The smoke run is made as that provider, against the stub, with a dummy key. */
   provider?: string;
   /** In place of bun's install, for tests of the `packages` gate. */
@@ -788,7 +790,7 @@ async function memoryExam(
   const again = join(tmp, 'exam-journal-running.jsonl');
   // A copy of its own: the candidate has had its hands on the other one.
   copyFileSync(journal, again);
-  const was = makeGateTree(root, from);
+  const was = makeGateTree(root, from, 'running-');
   let running: Map<string, string[]> | null = null;
   try {
     const had = await providePackages(root, packagesAt(root, from), { signal: o.signal });
@@ -898,7 +900,7 @@ export async function runGates(
 
   let tree: string;
   try {
-    tree = makeGateTree(root, to);
+    tree = makeGateTree(root, to, opts.apart ?? '');
   } catch (err) {
     return fault('git', err instanceof Error ? err.message : String(err));
   }

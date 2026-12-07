@@ -499,8 +499,6 @@ const send: Tool = {
   },
 };
 
-/** The past this context asks: the one it was given, or the journal read through. */
-
 /** The owner's message, since an idea was set down, that holds `words` (`ownerSaid` in brain/known.ts): only what the owner said after it is asked of the past. */
 function ownerSaidOf(ctx: ToolContext, idea: Intention, words: string): ReturnType<typeof ownerSaid> {
   const past = ctx.past;

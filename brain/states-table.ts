@@ -10,7 +10,7 @@ import { boundAs, type Projection } from './store';
 // A job the agent left running, a subagent, how the agent chose to listen in a channel, a place
 // it has heard from: each is said again in a new note when it changes, and what holds is the
 // last said of each key. That is asked of the database: the last row of every key, the newest
-// row among a few keys, whether a key was ever said (`lastStates`, `newestState`, `saidOf`).
+// row among a few keys, whether a key was ever said (`lastStates`, `newestState`).
 //
 // What a kind's notes are about is the business of whoever writes them: each registers here how
 // its note is read (`readsState`), and a note it does not take is no row.

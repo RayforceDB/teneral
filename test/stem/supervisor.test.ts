@@ -1268,7 +1268,7 @@ test('a stem entry point acts on the install the launcher names, or the one its 
 });
 
 test('the owner sets how long a gate may take: minutes or seconds, nothing usable leaves the default, and 0 is no limit', async () => {
-  const { allowance } = await import('../../stem/supervisor');
+  const { allowance } = await import('../../immune/gates');
   expect(allowance('30', 60_000)).toBe(1_800_000);
   expect(allowance(' 90 ', 1000)).toBe(90_000);
   expect(allowance('0.5', 60_000)).toBe(30_000);

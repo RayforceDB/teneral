@@ -344,14 +344,14 @@ const GATES = ['body', 'organs', 'packages', 'types', 'tests-stem', 'tests-body'
 async function seedGates(root: string, commit: string, o: { provider?: string; signal?: AbortSignal; checks?: readonly Check[]; smoke?: boolean }): Promise<GateResult> {
   // Named like a gate checkout, so one left behind by a kill is cleared with those at the next start.
   const tree = join(root, '.teneral', `gate-offer-${short(commit)}`);
-  // This offer's checkout and no other: a gate run of the stem's on a mutation may have its own beside it at this moment.
+  // This offer's checkouts and no other, this one and the one the gates make (`apart`): a gate run of the stem's on a mutation may have its own beside them at this moment.
   const drop = () => dropGateTree(root, tree);
   mkdirSync(join(root, '.teneral'), { recursive: true });
   drop();
   try {
     git(root, 'worktree', 'add', '--detach', tree, commit);
     return await runGates(tree, commit, commit, o.checks ?? DEFAULT_CHECKS, {
-      signal: o.signal, provider: o.provider, ...(o.smoke === undefined ? {} : { smoke: o.smoke }),
+      signal: o.signal, provider: o.provider, apart: 'offered-', ...(o.smoke === undefined ? {} : { smoke: o.smoke }),
       // As long as the owner gave the gates of a mutation on this machine: an offer runs the same checks on the same disk.
       checkComputeMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000),
     });

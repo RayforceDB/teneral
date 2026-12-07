@@ -28,7 +28,8 @@ import { Session } from './state';
 //
 // It is a window, as `./one talk` is: it does not start the agent and closing it stops nothing.
 // What the owner sends from it goes where a line typed at the terminal goes (keeper/owner.ts), and
-// what it shows is read from the journal. It has no store of its own.
+// what it shows is the end of the journal as it grows, and what the running body answers of its
+// past (body/door.ts). It has no store of its own.
 //
 // It is a plain program that is told where to listen and under what address its owner sees it. It
 // knows nothing of a container: `one` runs it in the agent's, with a port of this machine's

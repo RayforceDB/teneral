@@ -107,12 +107,12 @@ function archives(kit: string, manifest: Record<string, unknown>, arch: string):
   });
 }
 
+/** `trees`: for each kit, the id git gives its directory at that commit. What is laid out here is held to it. */
+export interface Primal { commit: string; kits: string[]; trees: Record<string, string> }
 /**
  * The kits every agent of the species has, as the species pins them (species/primal.json): their names, and the commit
  * of the kits' repository they are taken at. null for a text that is not of that form, or names none.
  */
-/** `trees`: for each kit, the id git gives its directory at that commit. What is laid out here is held to it. */
-export interface Primal { commit: string; kits: string[]; trees: Record<string, string> }
 export function primalOf(text: string | undefined | null): Primal | null {
   try {
     const v = JSON.parse(text ?? '') as { commit?: unknown; kits?: unknown; trees?: unknown };

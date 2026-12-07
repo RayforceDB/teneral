@@ -56,15 +56,15 @@ export function terminal(lines: AsyncIterable<string>, onQuit: () => void): Sens
 /** The longest delay a timer holds; a longer one fires at once. About 24 days. */
 export const TIMER_MAX_MS = 2 ** 31 - 1;
 
+/** What a tick says when nothing tells it the agenda. */
+const NO_AGENDA = 'Otherwise, if something is worth doing now, do it; if not, say so in one line.';
+
 /**
  * Whether a tick may be given now. Not before the soul holds a file: until then the agent is in the
  * middle of being born and is waiting for its owner, not for time of its own. And not while the
  * newest stimulus is a tick it has not finished answering: a night without the provider leaves one
  * tick to answer, not one for every interval.
  */
-/** What a tick says when nothing tells it the agenda. */
-const NO_AGENDA = 'Otherwise, if something is worth doing now, do it; if not, say so in one line.';
-
 export function clockMayTick(events: JournalEvent[], soulDir: string): boolean {
   if (!existsSync(soulDir) || !readdirSync(soulDir).some((name) => name.endsWith('.md'))) return false;
   const newest = events.findLastIndex((e) => e.type === 'stimulus');
@@ -138,8 +138,8 @@ export function inbox(dir: string, id: string, peersFile?: string): Sensor {
       // decides nothing, and is shown when it is not the id, as the sender's word like `from`.
       const addressed = e.to === id ? '' : `, addressed to ${e.to}`;
       const reply = `${addressed}${e.replyTo === null ? '' : `, in reply to ${e.replyTo}`}`;
-      // The name is display metadata, never sender authentication. A legacy peer named exactly
-      // like the id remains supported; an unmapped sender is visibly unknown. Preserve the raw id
+      // The name is display metadata, never sender authentication. A peer the owner wrote without an id is the one
+      // named exactly like the sender's id; an unmapped sender is visibly unknown. Preserve the raw id
       // because replyTo is checked against the archived envelope, not against this label.
       let name: string | undefined;
       try { name = peersFile === undefined ? undefined : peerName(readPeers(peersFile), e.from); }

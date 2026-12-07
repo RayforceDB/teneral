@@ -225,7 +225,6 @@ export class Follower {
   }
 }
 
-/** How far back the history shown on attaching looks. The journal can be any size; this much of its end is read. */
 /** The longest a typed line or a reply is shown in the history. */
 const HISTORY_TEXT = 2000;
 
