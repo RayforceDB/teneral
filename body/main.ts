@@ -737,8 +737,6 @@ let storeWrittenAt = Date.now();
 /** How often a job the agent left running is looked at, while there is one: its end sends no signal of its own. */
 const JOB_LOOK_MS = 2000;
 const heart = new Heart({
-  // Never read while the heart is given what it asks, below.
-  events: () => readEvents(journal),
   // What the heart reads for itself, asked of the past.
   asks: { owed: () => turnOwed(past, journal), owner: () => past.stands().owner, known: () => past.known(), pulse: (now) => ({ source: 'clock', text: `${clockText(new Date(now))} ${agendaByDay(now)}` }) },
   born: () => clockMayTick(sinceSaid(), soulDir),

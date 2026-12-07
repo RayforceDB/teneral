@@ -1,10 +1,25 @@
 import { expect, test } from 'bun:test';
-import { Heart, afterTurn, heartCommand, restIn, type HeartState } from '../../heart/coordinator';
+import { Heart, afterTurn, agendaFor, heartCommand, restInOf, type HeartAsks, type HeartState } from '../../heart/coordinator';
 import { appendEvent, readEvents, type EventBody } from '../../brain/journal';
 import { join } from 'node:path';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { known } from '../../brain/known';
+import { needsTurn } from '../../brain/memory';
+import { standing } from '../../brain/owned';
+import { journalPast } from '../../brain/past';
+import { clockText } from '../../body/sensors';
+
+/** What a body gives its heart to ask, answered here from a journal read through. */
+const asksOf = (journal: string): HeartAsks => {
+  const past = journalPast(journal);
+  return {
+    owed: () => needsTurn(standing(readEvents(journal))),
+    owner: () => past.stands().owner,
+    known: () => past.known(),
+    pulse: (now) => ({ source: 'clock', text: `${clockText(new Date(now))} ${agendaFor(readEvents(journal), now)}` }),
+  };
+};
 
 const setup = () => {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-heart-')), 'journal.jsonl');
@@ -63,7 +78,7 @@ test('a scheduled work turn preserves an already requested look without starting
 });
 
 const deps = (journal: string, more: Partial<ConstructorParameters<typeof Heart>[0]> = {}) => ({
-  born: () => true, events: () => readEvents(journal), emit: (s: { source: string; text: string }) => { appendEvent(journal, 'g', { type: 'stimulus', source: s.source, text: s.text }); },
+  born: () => true, asks: asksOf(journal), emit: (s: { source: string; text: string }) => { appendEvent(journal, 'g', { type: 'stimulus', source: s.source, text: s.text }); },
   settle: async () => {}, remember: async () => false, onError: () => {}, ...more,
 });
 
@@ -110,7 +125,7 @@ test('nothing of its own runs while the owner is in conversation; at rest it rem
   // Other people's messages do not put rest off, and the agent's own turns do not either.
   appendEvent(journal, 'g', { type: 'stimulus', source: 'agent:zulip', text: 'chatter' });
   appendEvent(journal, 'g', { type: 'assistant', text: '[teneral: no reply]', toolCalls: [] });
-  expect(restIn(readEvents(journal), said + 600_000, 600_000)).toBe(0);
+  expect(restInOf(asksOf(journal).owner(), said + 600_000, 600_000)).toBe(0);
   // A long conversation must not leave memory behind: a backlog is worked off without rest.
   backlog = 4;
   expect(await heart.next()).toBe('remember');
@@ -137,7 +152,7 @@ test('a look ahead at rest that sets down something to begin is offered at once,
 test('a fresh individual waits for its first dialogue instead of starting idle work', async () => {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-birth-heart-')), 'journal.jsonl');
   let reflected = 0;
-  const heart = new Heart({ events: () => readEvents(journal), born: () => false, emit: () => { throw new Error('no agenda before birth'); }, settle: async () => { reflected++; }, remember: async () => { throw new Error('no memory work before birth'); }, onError: () => {} });
+  const heart = new Heart({ asks: asksOf(journal), born: () => false, emit: () => { throw new Error('no agenda before birth'); }, settle: async () => { reflected++; }, remember: async () => { throw new Error('no memory work before birth'); }, onError: () => {} });
   appendEvent(journal, 'g', { type: 'stimulus', source: 'birth', text: 'Hello.' });
   heart.requestPulse(); heart.completed(readEvents(journal));
   expect(await heart.next()).toBe('turn');

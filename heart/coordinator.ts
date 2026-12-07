@@ -1,10 +1,9 @@
 import { followUps, idleTicks, offered, reportAsk, toAsk } from '../brain/agenda';
 import { known, type Known } from '../brain/known';
-import { needsTurn } from '../brain/memory';
 import { fromOwner, standing } from '../brain/owned';
 import { QUIET_REPLY, ROUND_LIMIT_REPLY } from '../brain/quiet';
 import type { JournalEvent } from '../brain/journal';
-import { clockText, type Stimulus } from '../body/sensors';
+import { type Stimulus } from '../body/sensors';
 
 // The heart decides what happens between turns. Two rules shape it.
 //
@@ -46,11 +45,6 @@ const AGENDA_TOOLS = new Set(['work', 'intend', 'done', 'allowed']);
  * counts, on whatever channel it came; other people's messages and the agent's own turns do not
  * put rest off, or a busy inbox would mean it never remembers anything.
  */
-export function restIn(events: JournalEvent[], now: number, restMs: number): number {
-  return restInOf(events.findLast(e => e.type === 'stimulus' && fromOwner(e.source))?.ts ?? '', now, restMs);
-}
-
-/** The same from the time the owner last spoke ('' when never). */
 export function restInOf(owner: string, now: number, restMs: number): number {
   return owner === '' ? 0 : Math.max(0, Date.parse(owner) + restMs - now);
 }
@@ -91,10 +85,7 @@ export function agendaFor(events: JournalEvent[], now = Date.now(), reportMs?: n
   const current = standing(events), held = known(current);
   return offered(held, now, idleTicks(current), reportAsk(current, now, reportMs));
 }
-export function agendaPulse(events: JournalEvent[], now = Date.now(), reportMs?: number): Stimulus {
-  return { source: 'clock', text: `${clockText(new Date(now))} ${agendaFor(events, now, reportMs)}` };
-}
-/** What the heart reads of the journal, answered without the journal held whole (body/main.ts asks the past). Each is what the heart would read from `events`. */
+/** What the heart knows of the agent's life. It reads no journal: each is asked of the past (body/main.ts). */
 export interface HeartAsks {
   /** Whether a turn is owed (`needsTurn`). */
   owed: () => boolean;
@@ -106,9 +97,7 @@ export interface HeartAsks {
 }
 
 export interface HeartDeps {
-  events: () => JournalEvent[];
-  /** Where given, the heart asks these and does not read `events` for itself. */
-  asks?: HeartAsks;
+  asks: HeartAsks;
   /** No idle work while the individual has not written its first soul and met its owner. */
   born: () => boolean;
   emit: (s: Stimulus) => void;
@@ -160,11 +149,11 @@ export class Heart {
   /** Milliseconds until rest begins, 0 at rest: how long the body may sleep before asking again. */
   restIn(): number {
     const restMs = this.d.restMs ?? REST_MINUTES * 60_000;
-    return this.d.asks !== undefined ? restInOf(this.d.asks.owner(), this.now(), restMs) : restIn(standing(this.d.events()), this.now(), restMs);
+    return restInOf(this.d.asks.owner(), this.now(), restMs);
   }
-  private owed(): boolean { return this.d.asks !== undefined ? this.d.asks.owed() : needsTurn(standing(this.d.events())); }
-  private known(): Known { return this.d.asks !== undefined ? this.d.asks.known() : known(standing(this.d.events())); }
-  private pulse(): Stimulus { return this.d.asks !== undefined ? this.d.asks.pulse(this.now()) : agendaPulse(this.d.events(), this.now()); }
+  private owed(): boolean { return this.d.asks.owed(); }
+  private known(): Known { return this.d.asks.known(); }
+  private pulse(): Stimulus { return this.d.asks.pulse(this.now()); }
   /**
    * How long the body may sleep when there is nothing to do, unless something arrives: until rest
    * begins, or until what the agent waits for may have come, whichever is sooner. Undefined: until something arrives.

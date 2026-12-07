@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendEvent, readEvents } from '../../brain/journal';
 import { needsTurn } from '../../brain/memory';
+import { known } from '../../brain/known';
+import { standing } from '../../brain/owned';
 import type { ChatMessage, Provider } from '../../brain/provider';
 import { QUIET_REPLY } from '../../brain/quiet';
 import type { Stimulus } from '../../body/sensors';
@@ -134,7 +136,7 @@ test('the heart glances between turns, before anything of its own, and the turn 
   const l = life(() => 'LOOK: it touches the gate');
   let glances = 0;
   const heart = new Heart({
-    events: l.events, born: () => true, emit: l.emit, settle: async () => undefined, remember: async () => false, onError: (e) => { throw e; },
+    asks: { owed: () => needsTurn(standing(l.events())), owner: () => '', known: () => known(standing(l.events())), pulse: (now) => ({ source: 'clock', text: String(now) }) }, born: () => true, emit: l.emit, settle: async () => undefined, remember: async () => false, onError: (e) => { throw e; },
     overheard: () => overheard(l.events()).length > 0,
     glance: async () => { glances += 1; await l.run(); },
   });
