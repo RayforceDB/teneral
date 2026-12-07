@@ -503,9 +503,10 @@ export interface Options {
   /** Restarts after a crash one generation gets, whether or not it replied in between, before it is given up on. A long run gives them back; see `stableRunMs`. Default 10. */
   restartBudget?: number;
   /**
-   * How long a generation promoted over another has, in each run until its first reply, to journal an assistant
-   * event. The promotion note always owes a turn, so a healthy one replies; one that is alive but silent is
-   * killed and rolled back. Default 10 minutes.
+   * How long a generation promoted over another may, in each run until its first reply, show nothing: no reply
+   * journaled, and nothing new in what its brain says it is doing with the model (the pulse). The promotion note
+   * always owes a turn, so a healthy one replies; one that is alive but silent is killed and rolled back. It is no
+   * term for the reply: a model that is still being read, however slowly, is not silence. Default 10 minutes.
    */
   probationMs?: number;
   /** A run that lasted at least this long before ending abnormally gives the generation its restart budget back. Default 1 hour. */
@@ -566,7 +567,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
   const gates = opts.gates
     ?? ((dir: string, from: string, to: string, stop?: AbortSignal) => runGates(dir, from, to, DEFAULT_CHECKS, {
       signal: stop, killGraceMs, provider: process.env.TENERAL_PROVIDER,
-      checkTimeoutMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000),
+      checkComputeMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000),
       // What lies outside the body is held to the species, whose head the stem fetches itself before it judges.
       outside: { upstream: process.env.TENERAL_UPSTREAM, launcher: Number(process.env.TENERAL_LAUNCHER) || null, log },
       // With the journal, a candidate that changes the memory is held against what the running generation last scored in its exam.
@@ -721,7 +722,11 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         // Its packages likewise: the tree it was gated with is in the cache, and one that is gone is
         // installed again from the lock, which needs the registry. The workspace gets the same link
         // unless the agent has an install of its own there.
-        const packages = await providePackages(p.root, packagesAt(p.root, gen), { signal: preparing.signal });
+        const packages = await providePackages(p.root, packagesAt(p.root, gen), {
+          signal: preparing.signal,
+          // An install prints nothing; whoever waits for this start (stem/launcher.ts) is told that it is at work.
+          atWork: () => log(`still installing the packages of ${gen.slice(0, 12)}`),
+        });
         if (packages.problem !== undefined && packages.interrupted) return 'stopped';
         if (packages.problem !== undefined) throw new Error(packages.problem);
         linkLive(p, packages.dir, log);
@@ -825,7 +830,9 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       let silent = false;
       if (probation) {
         // `from`: where the journal ended when this measure of time began.
+        const pulseNow = (): string => { try { return readFileSync(p.pulse, 'utf8'); } catch { return ''; } };
         const measure = (from: number): void => {
+          const pulse = pulseNow();
           timers.probation = setTimeout(() => {
             let replied = false;
             let waived = false;
@@ -839,6 +846,8 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
             if (replied) return;
             // The owner stopped its turn, or its provider would not answer: that is neither a reply nor silence. The time starts again.
             if (waived) return measure(next);
+            // Its brain is at something with the model that it was not at when this stretch began: that is not silence either.
+            if (pulseNow() !== pulse) return measure(next);
             silent = true;
             stop();
           }, probationMs);
@@ -905,7 +914,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       if (decision === 'rollback') {
         const to = state.previous!;
         let reason = late ? `said nothing for ${readyTimeoutMs / 1000} s without being ready, and was stopped` : `exited with ${code} before it was ready`;
-        if (silent) reason = `started but did not reply within ${probationMs / 1000} s of being promoted, so it was stopped`;
+        if (silent) reason = `started, but for ${probationMs / 1000} s after being promoted it neither replied nor showed anything new of a request to its model, so it was stopped`;
         else if (spent) reason = `kept crashing after ${restartBudget} restarts`;
         else if (ready) reason = `crashed ${CRASH_LIMIT} times without a reply`;
         // What it last wrote to stderr is usually the actual cause.

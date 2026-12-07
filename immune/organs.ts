@@ -35,8 +35,6 @@ export const MAX_ARCHIVE_BYTES = 256 * 1024 * 1024;
 export const MAX_UNPACKED_BYTES = 1024 * 1024 * 1024;
 /** Files, directories and links in one archive. */
 export const MAX_ENTRIES = 20_000;
-/** How long an organ's check may run. */
-export const ORGAN_CHECK_TIMEOUT_MS = 60_000;
 
 export interface Organ {
   name: string;
@@ -658,7 +656,7 @@ export async function provideOrgans(root: string, organs: readonly Organ[], o: {
  * verify it again. Returns what could not be had, in words for the owner; never throws.
  */
 export async function fetchMissing(
-  root: string, organs: readonly Organ[], o: { get?: typeof fetch; timeoutMs?: number; log?: (line: string) => void } = {},
+  root: string, organs: readonly Organ[], o: { get?: typeof fetch; silenceMs?: number; log?: (line: string) => void } = {},
 ): Promise<string[]> {
   const get = o.get ?? fetch;
   const problems: string[] = [];
@@ -666,9 +664,18 @@ export async function fetchMissing(
     const path = archiveOf(root, organ);
     if (existsSync(path) || existsSync(treePath(root, organ.sha256))) continue;
     const tmp = `${path}.${process.pid}.tmp`;
+    let quiet: ReturnType<typeof setTimeout> | undefined;
     try {
       o.log?.(`fetching ${organ.name} from ${organ.url}`);
-      const response = await get(organ.url, { redirect: 'follow', signal: AbortSignal.timeout(o.timeoutMs ?? 300_000) });
+      // No term is set for a download, which may be large and the line slow: it is given up when the address
+      // has sent nothing for a minute, at its first answer or between two pieces of it.
+      const silenceMs = o.silenceMs ?? 60_000;
+      const given = new AbortController();
+      const giveUp = (): void => given.abort(new Error(`the address sent nothing for ${silenceMs / 1000} s`));
+      quiet = setTimeout(giveUp, silenceMs);
+      const arrived = (): void => { clearTimeout(quiet); quiet = setTimeout(giveUp, silenceMs); };
+      const response = await get(organ.url, { redirect: 'follow', signal: given.signal });
+      arrived();
       if (!response.ok) throw new Error(`the address answered ${response.status}`);
       // Never held whole in memory, and never read past the limit: an address that answers with
       // something else may answer with any amount of it.
@@ -684,6 +691,7 @@ export async function fetchMissing(
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
+          arrived();
           size += value.length;
           if (size > MAX_ARCHIVE_BYTES) {
             void reader.cancel().catch(() => {});
@@ -698,7 +706,9 @@ export async function fetchMissing(
       const actual = hash.digest('hex');
       if (actual !== organ.sha256) throw new Error(`what came has sha256 ${actual}, not the pinned ${organ.sha256}`);
       renameSync(tmp, path);
+      clearTimeout(quiet);
     } catch (err) {
+      clearTimeout(quiet);
       rmSync(tmp, { force: true });
       problems.push(`${organ.name}: ${organ.url} could not be fetched: ${reasonOf(err)}. Download it to ${path} by hand, or start again when the address can be reached`);
     }

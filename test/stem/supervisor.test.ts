@@ -830,9 +830,32 @@ test('a newly promoted generation that starts but never replies is killed and ro
     const rollbacks = readEvents(p.journal).flatMap((e) => (e.type === 'generation.rolledback' ? [e] : []));
     expect(rollbacks).toHaveLength(1);
     expect(rollbacks[0]).toMatchObject({ commit: next, to: seed });
-    expect(rollbacks[0]!.reason).toContain('started but did not reply');
+    expect(rollbacks[0]!.reason).toContain('it neither replied nor showed anything new of a request to its model');
     expect(JSON.parse(readFileSync(p.state, 'utf8'))).toEqual({ current: seed, previous: null });
   }
+});
+
+test('a newly promoted generation whose model is still being read is not silent, however long the reply takes', async () => {
+  const { dir } = makeRepo({ 'body/main.ts': V1 });
+  init(dir);
+  const p = paths(dir);
+  // Ready; then its brain says how far the reply is, for several times the probation, and only then replies.
+  writeFiles(p.candidate, { 'body/main.ts': READY_THEN(`
+let received = 0;
+const reading = setInterval(() => {
+  received += 100;
+  require('node:fs').writeFileSync(process.env.TENERAL_PULSE, JSON.stringify({ step: 'receiving', received }));
+  if (received < 1500) return;
+  clearInterval(reading);
+  appendEvent(journal, gen, { type: 'assistant', text: 'here at last', toolCalls: [] });
+  process.exit(0);
+}, 100);`) });
+  const next = commitAll(p.candidate, 'v2');
+  process.env.TEST_NEXT = next;
+
+  expect(await supervise({ root: dir, ...QUIET, probationMs: 400, killGraceMs: 200 })).toBe('stopped');
+  expect(readEvents(p.journal).map((e) => e.type)).not.toContain('generation.rolledback');
+  expect(JSON.parse(readFileSync(p.state, 'utf8')).current).toBe(next);
 });
 
 test('a generation with nothing before it is not on probation', async () => {
@@ -921,7 +944,7 @@ setInterval(() => {}, 1000);`) });
   const rollbacks = readEvents(p.journal).flatMap((e) => (e.type === 'generation.rolledback' ? [e] : []));
   expect(rollbacks).toHaveLength(1);
   expect(rollbacks[0]).toMatchObject({ commit: next, to: seed });
-  expect(rollbacks[0]!.reason).toContain('started but did not reply');
+  expect(rollbacks[0]!.reason).toContain('it neither replied nor showed anything new of a request to its model');
   // Not at the end of the measure in which it was spoken to again, a moment after that, but at the end of the next: it had its whole time.
   const spoken = readEvents(p.journal).find((e) => e.type === 'stimulus' && e.gen === next)!;
   expect(Date.parse(rollbacks[0]!.ts) - Date.parse(spoken.ts)).toBeGreaterThanOrEqual(400);
@@ -1102,7 +1125,7 @@ setInterval(() => appendEvent(journal, gen, { type: 'note', kind: 'memory.fact',
   expect(events.some((e) => e.type === 'note' && e.gen === next)).toBe(true);
   const rollbacks = events.flatMap((e) => (e.type === 'generation.rolledback' ? [e] : []));
   expect(rollbacks).toHaveLength(1);
-  expect(rollbacks[0]!.reason).toContain('started but did not reply');
+  expect(rollbacks[0]!.reason).toContain('it neither replied nor showed anything new of a request to its model');
   expect(JSON.parse(readFileSync(p.state, 'utf8'))).toEqual({ current: seed, previous: null });
 });
 
@@ -1367,7 +1390,7 @@ test('a promoted generation whose turn failed in a way no waiting mends, or that
     const rollbacks = readEvents(p.journal).flatMap((e) => (e.type === 'generation.rolledback' ? [e] : []));
     expect(rollbacks).toHaveLength(1);
     expect(rollbacks[0]).toMatchObject({ commit: next, to: seed });
-    expect(rollbacks[0]!.reason).toContain('started but did not reply');
+    expect(rollbacks[0]!.reason).toContain('it neither replied nor showed anything new of a request to its model');
   }
 });
 

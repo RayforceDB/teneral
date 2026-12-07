@@ -43,9 +43,6 @@ export function someOf(paths: readonly string[], most = 8): string {
 
 // --- what the species holds ---
 
-/** How long the stem waits for the species' remote before it judges against what it has. */
-const FETCH_MS = 30_000;
-
 export interface OutsideOptions {
   /** TENERAL_UPSTREAM: which ref is the species, as species/species.ts resolves it in the install's repository. */
   upstream?: string;
@@ -63,9 +60,9 @@ export interface OutsideOptions {
 
 /** Bring the species' branch from its remote into its remote-tracking ref, and nothing else. Why it could not be done, or null. */
 function fetchSpecies(root: string, remote: { name: string; branch: string }): string | null {
-  const r = gitRemote(root, authDir(root), ['fetch', '--quiet', '--no-tags', remote.name, `+refs/heads/${remote.branch}:refs/remotes/${remote.name}/${remote.branch}`], FETCH_MS);
+  const r = gitRemote(root, authDir(root), ['fetch', '--quiet', '--no-tags', remote.name, `+refs/heads/${remote.branch}:refs/remotes/${remote.name}/${remote.branch}`]);
   if (r.code === 0) return null;
-  return r.timedOut ? 'it did not answer in time' : (r.stderr || r.stdout.toString()).trim().split('\n').at(-1)?.slice(0, 300) || 'git fetch failed';
+  return r.timedOut ? 'nothing came from it for a minute' : (r.stderr || r.stdout.toString()).trim().split('\n').at(-1)?.slice(0, 300) || 'git fetch failed';
 }
 
 export interface SpeciesBase {

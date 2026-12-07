@@ -2,6 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run, type Ran } from '../immune/run';
+import { SILENT_EXIT, underSilence } from '../immune/silence';
 import { userAgent } from '../brain/providers';
 
 // What teneral says to GitHub, where the species lives: pushing one branch over HTTPS and three
@@ -139,18 +140,29 @@ export async function api(
   throw new GitHubError(res.status, refusal(hub, res.status, said, limited), said);
 }
 
+/** How long a git command that talks to another machine may do nothing before it is stopped. */
+const REMOTE_SILENCE_MS = 60_000;
+
 /**
  * A git command that talks to the species' repository. When a token is stored, git is given an
  * askpass program for this one command: a short script in a directory of its own that prints
  * the token out of its file when git asks for a password. The script and the environment hold the file's
  * path, never the token. Credential helpers the machine has configured are switched off for the
  * command, so none of them is handed the token to keep.
+ *
+ * No term is set for it: a push or a fetch over a slow line takes what it takes. It is stopped when for a
+ * minute nothing was computed and nothing read or written, by it or by what it started (immune/silence.ts),
+ * and is then told as `timedOut`.
  */
-export function gitRemote(dir: string, auth: string, args: string[], timeoutMs = 15_000): Ran {
+export function gitRemote(dir: string, auth: string, args: string[]): Ran {
+  const ran = (env: Record<string, string | undefined>): Ran => {
+    const r = run([...underSilence(REMOTE_SILENCE_MS), 'git', ...quiet, ...args], { cwd: dir, env, timeoutMs: 0 });
+    return r.code === SILENT_EXIT ? { ...r, timedOut: true } : r;
+  };
   const env: Record<string, string | undefined> = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
   delete env.SSH_ASKPASS;
   const quiet = ['-c', 'credential.helper=', '-c', 'core.askPass='];
-  if (!hasToken(auth)) return run(['git', ...quiet, ...args], { cwd: dir, env: { ...env, GIT_ASKPASS: 'false' }, timeoutMs });
+  if (!hasToken(auth)) return ran({ ...env, GIT_ASKPASS: 'false' });
   const aside = mkdtempSync(join(tmpdir(), 'teneral-askpass-'));
   try {
     const script = join(aside, 'askpass');
@@ -158,7 +170,7 @@ export function gitRemote(dir: string, auth: string, args: string[], timeoutMs =
     const print = `exec bun '${import.meta.path.replaceAll("'", `'\\''`)}' token`;
     writeFileSync(script, `#!/bin/sh\ncase "$1" in\n  [Uu]sername*) echo x-access-token ;;\n  *) ${print} ;;\nesac\n`, { mode: 0o700 });
     chmodSync(script, 0o700);
-    return run(['git', ...quiet, ...args], { cwd: dir, env: { ...env, GIT_ASKPASS: script, TENERAL_ASKPASS_FILE: join(auth, TOKEN_FILE) }, timeoutMs });
+    return ran({ ...env, GIT_ASKPASS: script, TENERAL_ASKPASS_FILE: join(auth, TOKEN_FILE) });
   } finally {
     rmSync(aside, { recursive: true, force: true });
   }
@@ -166,7 +178,7 @@ export function gitRemote(dir: string, auth: string, args: string[], timeoutMs =
 
 /** What git said when a command against the remote failed, in a form that names what to do. */
 export function remoteFailure(hub: Hub, what: string, r: Ran): string {
-  if (r.timedOut) return `${what} at ${hub.url} timed out; check the network and run the command again.`;
+  if (r.timedOut) return `${what} at ${hub.url} was given up: nothing came or went for a minute. Check the network and run the command again.`;
   const said = (r.stderr || r.stdout.toString()).trim().slice(-800);
   const hint = /authentication failed|could not read (username|password)|terminal prompts disabled|\b40[13]\b/i.test(said)
     ? ` The sign-in was not accepted for it: publishing takes ${ACCOUNT_NEEDS}.`

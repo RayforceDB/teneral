@@ -12,8 +12,7 @@ import { git } from '../../immune/run';
 import { readEvents } from '../../brain/journal';
 import {
   ENGINES_FILE, fetchMissing, MAX_ARCHIVE_BYTES, MAX_ENTRIES, MAX_ORGANS, MAX_UNPACKED_BYTES, ORGANS_FILE, archivePath, organCache, parseOrgans,
-  parsePins, provideOrgans, treePath, type Organ,
-} from '../../immune/organs';
+  parsePins, provideOrgans, treePath, type Organ, archiveOf } from '../../immune/organs';
 import { init, paths, supervise } from '../../stem/supervisor';
 import { commitAll, makeLineage, makeRepo, writeFiles } from '../helpers';
 
@@ -348,11 +347,12 @@ test('a check that fails rejects the mutation with what it printed; one that doe
   const t = Date.now();
   const hanging = await gateOne(
     [{ name: 'bin/check', mode: 0o755, data: `#!/bin/sh\necho $$ > ${JSON.stringify(pidFile)}\nsleep 300 &\nwait\n` }],
-    { check: ['bin/check'] }, { organTimeoutMs: 400, killGraceMs: 200 },
+    { check: ['bin/check'] }, { checkSilenceMs: 400, killGraceMs: 200 },
   );
   expect(hanging.result).toMatchObject({ ok: false, gate: 'organs' });
-  expect(hanging.result.output).toContain('it was still running after 400 ms');
-  expect(hanging.result.output).toContain('did not exit with 0 within 0.4 s');
+  // It only waits: nothing printed, nothing computed, nothing read or written.
+  expect(hanging.result.output).toContain('[stopped: for 0.4 s it printed nothing, computed nothing and read and wrote nothing]');
+  expect(hanging.result.output).toContain('did not exit with 0');
   expect(Date.now() - t).toBeLessThan(10_000);
   const pid = Number(readFileSync(pidFile, 'utf8'));
   for (let i = 0; i < 100 && existsSync(`/proc/${pid}`); i++) await Bun.sleep(20);
@@ -810,3 +810,24 @@ test('a stop is heard while organs are made ready: before one is begun and in th
   expect((await provideOrgans(dir, organs, { verify: true })).problem).toBeUndefined();
   expect(existsSync(join(treePath(dir, sha(many)), 'tool', 'file-199.txt'))).toBe(true);
 }, SLOW);
+
+test('a download is given up when the address falls silent, and not for taking long: one that sends a piece now and then is taken whole', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'teneral-test-fetch-silence-'));
+  const bytes = Buffer.from('a slow archive, piece by piece');
+  const organ = { name: 'slow', url: 'https://example.invalid/slow.tar.gz', sha256: createHash('sha256').update(bytes).digest('hex') } as Organ;
+  // Sends a piece every 60 ms, for longer in all than the silence allowed; or one piece and then nothing.
+  const serving = (pieces: number) => (async (_url: string, init: { signal: AbortSignal }) => new Response(new ReadableStream<Uint8Array>({
+    async start(controller) {
+      init.signal.addEventListener('abort', () => { try { controller.error(init.signal.reason); } catch { /* closed */ } });
+      for (let i = 0; i < pieces; i++) { await Bun.sleep(60); if (init.signal.aborted) return; controller.enqueue(bytes.subarray(i * 3, i * 3 + 3)); }
+      if (pieces * 3 >= bytes.length) controller.close();
+    },
+  }))) as unknown as typeof fetch;
+  expect(await fetchMissing(dir, [organ], { get: serving(10), silenceMs: 250 })).toEqual([]);
+  expect(readFileSync(archiveOf(dir, organ))).toEqual(bytes);
+  rmSync(archiveOf(dir, organ));
+  const problems = await fetchMissing(dir, [organ], { get: serving(1), silenceMs: 250 });
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('the address sent nothing for 0.25 s');
+  expect(readdirSync(organCache(dir).archives)).toEqual([]);
+});

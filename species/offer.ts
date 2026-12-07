@@ -355,7 +355,7 @@ async function seedGates(root: string, commit: string, o: { provider?: string; s
     return await runGates(tree, commit, commit, o.checks ?? DEFAULT_CHECKS, {
       signal: o.signal, provider: o.provider, ...(o.smoke === undefined ? {} : { smoke: o.smoke }),
       // As long as the owner gave the gates of a mutation on this machine: an offer runs the same checks on the same disk.
-      checkTimeoutMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000),
+      checkComputeMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000),
     });
   } catch (err) {
     return { ok: false, gate: 'immune', output: reasonOf(err) };
@@ -634,11 +634,6 @@ function footer(i: Install, r: Report, key: Key): string {
 
 export interface NetOptions { send?: typeof fetch; progress?: (line: string) => void }
 
-/**
- * How long a push or a fetch may take. Asking for a head is a few bytes and has gitRemote's own
- * short limit; these carry commits, and a first push over a slow line needs more than that.
- */
-const TRANSFER_MS = 3 * 60_000;
 
 /**
  * `publish <branch>`: push the checked commit to `contrib/<individual>/<name>` on the species'
@@ -664,7 +659,7 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   const key = ensureKey(i.auth, i.id);
 
   // The species as it stands at its home, now: an offer built on an older head is one the maintainer would have to mend.
-  o.progress?.('Checking the species head (up to 15 seconds)');
+  o.progress?.('Checking the species head');
   const heads = gitRemote(i.root, i.auth, ['ls-remote', hub.url, `refs/heads/${hub.branch}`]);
   if (heads.code !== 0) return { status: 1, text: `${remoteFailure(hub, 'Asking for the species\' head', heads)}\nNothing was published.` };
   const theirs = heads.stdout.toString().split(/\s+/)[0] ?? '';
@@ -690,8 +685,8 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   // As GitHub names a branch of another repository: `<owner>:<branch>`.
   const head = out.fork ? `${out.owner}:${target}` : target;
   // Forced: the branch is this individual's own, and a mended offer replaces the one before it.
-  o.progress?.(`Pushing ${target} (up to ${TRANSFER_MS / 60_000} minutes)`);
-  const pushed = gitRemote(i.root, i.auth, ['push', '--quiet', out.url, `+${commit}:refs/heads/${target}`], TRANSFER_MS);
+  o.progress?.(`Pushing ${target}`);
+  const pushed = gitRemote(i.root, i.auth, ['push', '--quiet', out.url, `+${commit}:refs/heads/${target}`]);
   if (pushed.code !== 0) return { status: 1, text: `${remoteFailure(there, `Pushing ${target}`, pushed)}\nNothing was published. Run this again once that is mended.` };
 
   let pull: Pull;
@@ -770,7 +765,7 @@ export async function witness(i: Install, pr: number, o: WitnessOptions = {}): P
   let problem = '';
   // Into FETCH_HEAD only: no ref of this repository moves, the species' ref least of all.
   const fetched = (ref: string): string | null => {
-    const r = gitRemote(i.root, i.auth, ['fetch', '--quiet', '--no-tags', hub.url, ref], TRANSFER_MS);
+    const r = gitRemote(i.root, i.auth, ['fetch', '--quiet', '--no-tags', hub.url, ref]);
     if (r.code === 0) return git(i.root, 'rev-parse', 'FETCH_HEAD').trim();
     problem = remoteFailure(hub, `Fetching ${ref}`, r);
     return null;

@@ -1060,7 +1060,7 @@ t('a token GitHub does not accept, a missing permission, a limit and a dead netw
   expect(readEvents(join(w.root, 'memory', 'journal.jsonl')).map((e) => e.type)).toEqual(['offer.published']);
 }, SLOW);
 
-t('a stuck remote git operation says what publish is doing and fails promptly instead of blocking input for ten minutes', async () => {
+t('a remote git operation given up for its silence says what publish was doing, and that nothing was published', async () => {
   const w = await world();
   const i = install(w.root);
   offer(w.root, 'greeting', GREETING);
@@ -1071,7 +1071,7 @@ t('a stuck remote git operation says what publish is doing and fails promptly in
   try { out = await publish(i, 'offer/greeting', { progress: (line) => progress.push(line) }); }
   finally { stuck.mockRestore(); }
   expect(out.status).toBe(1);
-  expect(out.text).toContain('timed out');
+  expect(out.text).toContain('was given up: nothing came or went for a minute');
   expect(out.text).toContain('Nothing was published');
   expect(progress.some((line) => line.includes('Checking the species head'))).toBe(true);
   expect(git(w.bare, 'for-each-ref', 'refs/heads/contrib')).toBe('');
@@ -1080,8 +1080,8 @@ t('a stuck remote git operation says what publish is doing and fails promptly in
   const cliStuck = spyOn(github, 'gitRemote').mockImplementation(() => ({ code: 1, stdout: Buffer.alloc(0), stderr: '', timedOut: true }));
   try { expect(await main(['publish', 'offer/greeting'], w.root, (line) => printed.push(line), (line) => printed.push(line))).toBe(1); }
   finally { cliStuck.mockRestore(); }
-  expect(printed.some((line) => line.includes('Checking the species head (up to 15 seconds)'))).toBe(true);
-  expect(printed.some((line) => line.includes('timed out') && line.includes('Nothing was published'))).toBe(true);
+  expect(printed.some((line) => line.includes('Checking the species head'))).toBe(true);
+  expect(printed.some((line) => line.includes('was given up') && line.includes('Nothing was published'))).toBe(true);
 }, 50_000);
 
 t('a pull request that is already open for the branch (422) is found and named, and shows the new commit', async () => {

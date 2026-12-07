@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { watchSilence } from './silence';
 import { run } from './run';
 
 // Packages are what the body takes from the npm registry: tools it runs and modules it imports.
@@ -24,8 +25,8 @@ export const PACKAGES_FILE = 'body/package.json';
 export const PACKAGES_LOCK = 'body/bun.lock';
 /** Packages in one lock, direct or not. */
 export const MAX_PACKAGES = 2000;
-/** How long one install may take. */
-export const INSTALL_TIMEOUT_MS = 600_000;
+/** How long an install may say nothing and do no work before it is stopped: the measure a body is judged by. No term is set for the install itself. */
+export const INSTALL_SILENCE_MS = 60_000;
 
 /** The two files as one commit holds them; `lock` is null when it has no lock. */
 export interface Packages { manifest: string; lock: string | null }
@@ -80,7 +81,7 @@ export function packagesCache(root: string): string {
 
 export interface Installed { code: number | null; output: string }
 /** Runs bun's install in `dir` and waits for it. Replaced in tests of everything around it. */
-export type Installer = (dir: string, o: { timeoutMs: number; signal?: AbortSignal }) => Promise<Installed>;
+export type Installer = (dir: string, o: { silenceMs: number; signal?: AbortSignal; atWork?: () => void }) => Promise<Installed>;
 
 /**
  * `bun install` from the lock as it is written, with no script run. It sees no more than a check
@@ -98,14 +99,17 @@ export const install: Installer = async (dir, o) => {
     cwd: dir, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
   });
   const stop = (): void => { child.kill('SIGKILL'); };
-  const timer = setTimeout(stop, o.timeoutMs);
+  // bun prints nothing while it installs into a pipe: whether it is at work is read from what it computes, reads and writes.
+  let fellSilent = false;
+  const watched = watchSilence(child.pid, o.silenceMs, () => { fellSilent = true; stop(); }, o.atWork);
   o.signal?.addEventListener('abort', stop, { once: true });
   try {
     const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
     await child.exited;
-    return { code: child.exitCode, output: (out + err).slice(-2000) };
+    const said = fellSilent ? `\n[stopped: for ${o.silenceMs / 1000} s it printed nothing, computed nothing and read and wrote nothing]` : '';
+    return { code: fellSilent ? null : child.exitCode, output: (out + err).slice(-2000) + said };
   } finally {
-    clearTimeout(timer);
+    watched.end();
     o.signal?.removeEventListener('abort', stop);
   }
 };
@@ -122,7 +126,7 @@ const UNREACHABLE = /ConnectionRefused|ConnectionClosed|ConnectionReset|ECONNREF
  * from these very files. One that is not is installed now, which needs the registry.
  */
 export async function providePackages(
-  root: string, packages: Packages | null, o: { install?: Installer; timeoutMs?: number; signal?: AbortSignal } = {},
+  root: string, packages: Packages | null, o: { install?: Installer; silenceMs?: number; signal?: AbortSignal; atWork?: () => void } = {},
 ): Promise<ProvidedPackages> {
   if (packages === null) return { dir: null };
   const judged = packagesProblem(packages);
@@ -136,11 +140,11 @@ export async function providePackages(
     mkdirSync(tmp, { recursive: true });
     writeFileSync(join(tmp, 'package.json'), packages.manifest);
     writeFileSync(join(tmp, 'bun.lock'), packages.lock);
-    const ran = await (o.install ?? install)(tmp, { timeoutMs: o.timeoutMs ?? INSTALL_TIMEOUT_MS, signal: o.signal });
+    const ran = await (o.install ?? install)(tmp, { silenceMs: o.silenceMs ?? INSTALL_SILENCE_MS, signal: o.signal, atWork: o.atWork });
     if (o.signal?.aborted) return { problem: 'the install was stopped before it finished', interrupted: true };
     if (ran.code !== 0) {
       // The reason goes last: a gate's output is kept from its end.
-      // Killed is the time limit: a registry that answers too slowly, as far as anyone can tell from here.
+      // Killed is silence: a registry that stopped answering, as far as anyone can tell from here.
       const unreachable = ran.code === null || UNREACHABLE.test(ran.output);
       return {
         problem: `${ran.output.trimEnd()}\nthe packages of ${PACKAGES_FILE} could not be installed from ${PACKAGES_LOCK} (bun install --frozen-lockfile, ${ran.code === null ? 'killed' : `exit ${ran.code}`}). `

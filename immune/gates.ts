@@ -5,7 +5,8 @@ import {
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { appendEvent, readEvents } from '../brain/journal';
-import { ENGINES_FILE, ORGANS_FILE, ORGAN_CHECK_TIMEOUT_MS, organRoot, parsePins, provideOrgans, type Organ, type Pins } from './organs';
+import { watchSilence } from './silence';
+import { ENGINES_FILE, ORGANS_FILE, organRoot, parsePins, provideOrgans, type Organ, type Pins } from './organs';
 import { PACKAGES_FILE, PACKAGES_LOCK, linkPackages, providePackages, type Installer, type Packages } from './packages';
 import { protectedChanges } from './protected';
 import { judgeCopies, judgeOutside, type OutsideOptions } from './species-rule';
@@ -450,20 +451,39 @@ interface CheckRun {
   interrupted: boolean;
 }
 
+/** How long a check may print nothing and do no work before it is stopped: the measure a body is judged by. */
+const CHECK_SILENCE_MS = 60_000;
+/**
+ * How long a check and everything it starts may compute, in the processor's time, before it is stopped. Silence
+ * does not end a check that computes for ever, and while the gates run no body does: without this a commit whose
+ * test never returns would leave the agent with no body. Counted in what the check computed and not by the clock,
+ * so that a slow disk or a busy machine fails no check.
+ */
+const CHECK_COMPUTE_MS = 60 * 60_000;
+
+/** What ends a check before it ends itself. */
+export interface CheckBounds { signal?: AbortSignal; graceMs: number; silenceMs?: number; computeMs?: number }
+
 export async function runCheck(
-  cmd: readonly string[], cwd: string, env: Record<string, string>, o: { signal?: AbortSignal; graceMs: number; timeoutMs: number },
+  cmd: readonly string[], cwd: string, env: Record<string, string>, o: CheckBounds,
 ): Promise<CheckRun> {
-  const running = start(cmd, cwd, env);
+  let watched: ReturnType<typeof watchSilence> | undefined;
+  const running = start(cmd, cwd, env, undefined, () => watched?.heard());
   const abort = aborted(o.signal);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), o.timeoutMs); });
-  const first = await Promise.race([running.exited, abort.promise.then(() => 'abort' as const), timeout]);
-  clearTimeout(timer);
+  // No term is set for a check. It is stopped when it has gone silent, or has computed more than a check may.
+  const silenceMs = o.silenceMs ?? CHECK_SILENCE_MS, computeMs = o.computeMs ?? CHECK_COMPUTE_MS;
+  const stalled = new Promise<'silent' | 'spent'>((resolve) => {
+    watched = watchSilence(running.pid, silenceMs, () => resolve('silent'), () => {}, { computeMs, over: () => resolve('spent') });
+  });
+  const first = await Promise.race([running.exited, abort.promise.then(() => 'abort' as const), stalled]);
+  watched?.end();
   abort.forget();
   let note = '';
   if (typeof first !== 'number') {
     const stopped = await running.stop(o.graceMs);
-    if (first === 'timeout') note = `\n[stopped: it was still running after ${o.timeoutMs} ms${stopped ? '' : ', and could not be killed'}]`;
+    const could = stopped ? '' : ', and could not be killed';
+    if (first === 'silent') note = `\n[stopped: for ${silenceMs / 1000} s it printed nothing, computed nothing and read and wrote nothing${could}]`;
+    if (first === 'spent') note = `\n[stopped: it had computed for more than ${Math.round(computeMs / 60_000)} minutes of the processor's time, which is what a check may (TENERAL_CHECK_MINUTES)${could}]`;
   }
   const code = typeof first === 'number' ? first : 1;
   const stdout = running.stdout.text();
@@ -478,22 +498,21 @@ export async function runCheck(
  * else. Returns the directory to hand on as TENERAL_ORGANS, null when nothing is pinned.
  */
 export async function tryOrgans(
-  root: string, organs: readonly Organ[], tmp: string, o: { signal?: AbortSignal; graceMs?: number; timeoutMs?: number } = {},
+  root: string, organs: readonly Organ[], tmp: string, o: Partial<CheckBounds> = {},
 ): Promise<{ dir: string | null; problem?: string; interrupted?: boolean }> {
   const provided = await provideOrgans(root, organs, { verify: true, signal: o.signal });
   if (provided.problem !== undefined) return provided.interrupted ? { dir: null, interrupted: true } : { dir: null, problem: provided.problem };
   if (provided.dir === null) return { dir: null };
   const env = { ...checkEnv(tmp), TENERAL_ORGANS: provided.dir };
-  const timeoutMs = o.timeoutMs ?? ORGAN_CHECK_TIMEOUT_MS;
   for (const organ of organs) {
     if (!organ.check) continue;
     const cwd = organRoot(root, organ);
-    const r = await runCheck([join(cwd, organ.check[0]!), ...organ.check.slice(1)], cwd, env, { signal: o.signal, graceMs: o.graceMs ?? 5_000, timeoutMs });
+    const r = await runCheck([join(cwd, organ.check[0]!), ...organ.check.slice(1)], cwd, env, { ...o, graceMs: o.graceMs ?? 5_000 });
     if (r.interrupted) return { dir: null, interrupted: true };
     if (r.code !== 0) {
       // The reason goes last: a gate's output is kept from its end.
       return { dir: null, problem: `${r.output.trimEnd()}\norgan ${organ.name}: its check (${organ.check.join(' ')}), run in the organ's directory, `
-        + `did not exit with 0 within ${timeoutMs / 1000} s` };
+        + 'did not exit with 0' };
     }
   }
   return { dir: provided.dir };
@@ -661,7 +680,7 @@ export const STEM_CHECK_FLAG = '--check';
  * when no stem was left to go back with.
  */
 async function stemCheck(
-  tree: string, env: Record<string, string>, o: { signal?: AbortSignal; graceMs: number; timeoutMs: number; provider?: string },
+  tree: string, env: Record<string, string>, o: CheckBounds & { provider?: string },
 ): Promise<{ problem: string | null; interrupted: boolean }> {
   // An install that is not there: nothing of the real one is read, and nothing is made.
   const home = join(tree, GATE_SMOKE, 'stem-check');
@@ -690,12 +709,12 @@ export interface GateOptions {
   stemCheck?: boolean;
   /** How long the body of the smoke run may say nothing, and write nothing to its journal, without having replied. Default 60 s, the stem's measure for a body. */
   smokeSilenceMs?: number;
-  /** How long one check may run. Default 10 minutes. */
-  checkTimeoutMs?: number;
+  /** How long a check, or the check of an organ, may print nothing and do no work. Default 60 s. */
+  checkSilenceMs?: number;
+  /** How long a check and what it starts may compute, in the processor's time. Default 60 minutes; the owner's TENERAL_CHECK_MINUTES. */
+  checkComputeMs?: number;
   /** The configured provider's id. The smoke run is made as that provider, against the stub, with a dummy key. */
   provider?: string;
-  /** How long the check of one organ may run. Default ORGAN_CHECK_TIMEOUT_MS. */
-  organTimeoutMs?: number;
   /** In place of bun's install, for tests of the `packages` gate. */
   install?: Installer;
   /** Which ref is the species, and the launcher this supervisor runs under: what a change outside the free paths is held to (immune/species-rule.ts). */
@@ -738,7 +757,7 @@ export const EXAM_SLACK = 0.02;
  */
 async function memoryExam(
   root: string, from: string, to: string, tree: string, env: Record<string, string>, journal: string,
-  o: { signal?: AbortSignal; graceMs: number; timeoutMs: number },
+  o: CheckBounds,
 ): Promise<{ interrupted: boolean; problem: string | null }> {
   const pass = { interrupted: false, problem: null };
   if (from === to || !existsSync(journal)) return pass;
@@ -832,6 +851,7 @@ export async function runGates(
   const interrupted = (): GateResult => fail('interrupted', 'the gate run was stopped before it finished; nothing was decided');
   const smoke = opts.smoke ?? checks === DEFAULT_CHECKS;
   const graceMs = opts.killGraceMs ?? 5_000;
+  const bounds: CheckBounds = { signal: opts.signal, graceMs, silenceMs: opts.checkSilenceMs, computeMs: opts.checkComputeMs };
   let root: string;
   let pins: Pins;
   let packages: Packages | null;
@@ -878,7 +898,7 @@ export async function runGates(
     let env = checkEnv(join(tree, GATE_TMP));
     // Before anything of the candidate's runs, so its tests and its smoke run find the organs it pins.
     // No network: an archive the agent did not put in the cache is a rejection, not a download.
-    const tried = await tryOrgans(root, organs, join(tree, GATE_TMP), { signal: opts.signal, graceMs, timeoutMs: opts.organTimeoutMs });
+    const tried = await tryOrgans(root, organs, join(tree, GATE_TMP), bounds);
     if (tried.interrupted) return interrupted();
     if (tried.problem !== undefined) return fail('organs', tried.problem);
     if (tried.dir !== null) env = { ...env, TENERAL_ORGANS: tried.dir };
@@ -888,7 +908,7 @@ export async function runGates(
     if (provided.problem !== undefined) return provided.interrupted ? interrupted() : (provided.unreachable ? fault : fail)('packages', provided.problem);
     if (!linkPackages(tree, provided.dir)) return fail('packages', 'body/node_modules is in the commit; it must be a directory the stem links, never a tracked one');
     for (const check of checks) {
-      const r = await runCheck(check.cmd, tree, env, { signal: opts.signal, graceMs, timeoutMs: opts.checkTimeoutMs ?? 600_000 });
+      const r = await runCheck(check.cmd, tree, env, bounds);
       if (r.interrupted) return interrupted();
       if (r.code !== 0) return fail(check.gate, r.output);
       const problem = check.bunSummary ? bunSummaryProblem(r.stderr) : null;
@@ -896,12 +916,12 @@ export async function runGates(
       if (problem) return fail(check.gate, `${r.output}\n${problem}`);
     }
     if (opts.stemCheck ?? smoke) {
-      const r = await stemCheck(tree, env, { signal: opts.signal, graceMs, timeoutMs: opts.checkTimeoutMs ?? 600_000, provider: opts.provider });
+      const r = await stemCheck(tree, env, { ...bounds, provider: opts.provider });
       if (r.interrupted) return interrupted();
       if (r.problem !== null) return fail(STEM_CHECK_GATE, r.problem);
     }
     if (opts.journal !== undefined) {
-      const exam = await memoryExam(root, from, to, tree, env, opts.journal, { signal: opts.signal, graceMs, timeoutMs: opts.checkTimeoutMs ?? 600_000 });
+      const exam = await memoryExam(root, from, to, tree, env, opts.journal, bounds);
       if (exam.interrupted) return interrupted();
       if (exam.problem !== null) return fail('memory', exam.problem);
     }

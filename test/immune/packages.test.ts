@@ -148,7 +148,7 @@ test('a lock that does not match its manifest, an archive that is not what the l
   process.env.BUN_CONFIG_REGISTRY = 'http://127.0.0.1:9';
   try {
     const away = { manifest: packages.manifest, lock: packages.lock.replaceAll(url, 'http://127.0.0.1:9') };
-    const gone = await providePackages(root, away, { timeoutMs: 20_000 });
+    const gone = await providePackages(root, away);
     expect(gone.problem).toContain('the registry must be reachable');
     // Said apart from a lock that is wrong: this says nothing of the two files, and is not held against the commit.
     expect(gone).toMatchObject({ unreachable: true });
