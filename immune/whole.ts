@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 // The one way a file is written here so that whoever reads it sees all of it or none: written aside,
@@ -64,6 +64,40 @@ export function dropLeftAside(dirs: readonly string[], now = Date.now()): string
       try {
         if (now - statSync(path).mtimeMs < LEFT_AFTER_MS) continue;
         rmSync(path, { force: true });
+        dropped.push(path);
+      } catch { /* stays */ }
+    }
+  }
+  return dropped;
+}
+
+/** The name a cache gives what it is still making: a directory under a name that begins with a dot, or an archive being fetched (`<name>.<pid>.tmp`). */
+const UNFINISHED = /^\..+|\.[0-9]+\.tmp$/;
+
+/** When anything in `path`, or below it, was last written. */
+function lastWritten(path: string): number {
+  const s = lstatSync(path);
+  if (!s.isDirectory()) return s.mtimeMs;
+  return readdirSync(path).reduce((latest, name) => Math.max(latest, lastWritten(join(path, name))), s.mtimeMs);
+}
+
+/**
+ * Removes from the caches `dirs` what an install or an unpacking that was killed left unfinished. One that is
+ * still being made, by another program beside this one, is told from one that was left by silence, as a body
+ * is: something is written in it all the time it is made, and one in which nothing was written for a minute
+ * has nobody making it. Never throws: what cannot be listed or removed stays. Returns what was removed.
+ */
+export function dropLeftUnfinished(dirs: readonly string[], now = Date.now()): string[] {
+  const dropped: string[] = [];
+  for (const dir of dirs) {
+    let names: string[] = [];
+    try { names = readdirSync(dir); } catch { continue; }
+    for (const name of names) {
+      if (!UNFINISHED.test(name)) continue;
+      const path = join(dir, name);
+      try {
+        if (now - lastWritten(path) < LEFT_AFTER_MS) continue;
+        rmSync(path, { recursive: true, force: true });
         dropped.push(path);
       } catch { /* stays */ }
     }

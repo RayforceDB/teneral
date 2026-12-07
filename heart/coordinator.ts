@@ -79,7 +79,7 @@ export function pulseNeeded(held: Known, now: number): boolean {
 }
 /** What the heart knows of the agent's life. It reads no journal: each is asked of the past (body/main.ts). */
 export interface HeartAsks {
-  /** Whether a turn is owed (`needsTurn`). */
+  /** Whether a turn is owed (`owes` in brain/memory.ts). */
   owed: () => boolean;
   /** When the owner last spoke, '' when never: for `restIn`. */
   owner: () => string;

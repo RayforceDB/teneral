@@ -25,7 +25,7 @@ const INTERRUPTED =
   '[interrupted] The process stopped while this tool was running. It may have partly run. Check the current state before repeating it.';
 const NOT_STARTED = '[not started] The process stopped before this tool ran. It is safe to call it again.';
 
-/** How a `turn.interrupted` event reads to the agent, where it happened. Nothing is owed for it: see `needsTurn`. */
+/** How a `turn.interrupted` event reads to the agent, where it happened. Nothing is owed for it: see `owes`. */
 const STOPPED =
   '[interrupted] Your owner interrupted your turn here. The request to the model was cancelled and any tool that was running was stopped. ' +
   'Do not take that work up again unless your owner asks; when you next reply, say in a line where it stopped.';
@@ -523,14 +523,9 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   return [{ role: 'system', content: prompt }, ...head, ...fitted.messages];
 }
 
-/** True when the last thing in the conversation is not the agent's own finished reply, nor its owner stopping the turn. */
-export function needsTurn(journaled: JournalEvent[]): boolean {
-  // What the owner took back asks for nothing any more.
-  return owes(standing(journaled));
-}
-
 /**
- * The same of a conversation as it stands, or of its last part from something said to the agent
+ * True when the last thing in the conversation is not the agent's own finished reply, nor its owner stopping the turn:
+ * asked of a conversation as it stands, or of its last part from something said to the agent
  * on: nothing before that bears on it.
  */
 export function owes(events: JournalEvent[]): boolean {

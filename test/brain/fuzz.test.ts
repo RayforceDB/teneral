@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { ARRIVED, buildMessages, needsTurn, type Sight } from '../../brain/memory';
+import { ARRIVED, buildMessages, owes, type Sight } from '../../brain/memory';
+import { standing } from '../../brain/owned';
 import { imageChars } from '../../body/images';
 import { toChatMessages, toResponsesInput } from '../../brain/provider';
 import type { JournalEvent } from '../../brain/journal';
@@ -359,7 +360,7 @@ test('any journal at any budget gives a request a provider accepts', () => {
         const whole = buildMessages(events, SYSTEM, Number.MAX_SAFE_INTEGER, blind ? undefined : fuzzSight(max, refused));
         checkIsTail(trimmed, whole);
         checkNotWasteful(trimmed, whole, budget);
-        needsTurn(events);
+        owes(standing(events));
       } catch (err) {
         throw new Error(`seed ${seed}, budget ${budget}, images ${max}: ${err instanceof Error ? err.message : String(err)}\n${JSON.stringify(events)}`);
       }

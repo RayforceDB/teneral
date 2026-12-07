@@ -7,7 +7,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { known } from '../../brain/known';
 import { agendaFor } from './agenda-for';
-import { needsTurn } from '../../brain/memory';
+import { owes } from '../../brain/memory';
 import { standing } from '../../brain/owned';
 import { journalPast } from '../../brain/past';
 import { clockText } from '../../body/sensors';
@@ -19,7 +19,7 @@ const lastTurn = (events: JournalEvent[]): JournalEvent[] => events.slice(events
 const asksOf = (journal: string): HeartAsks => {
   const past = journalPast(journal);
   return {
-    owed: () => needsTurn(standing(readEvents(journal))),
+    owed: () => owes(standing(standing(readEvents(journal)))),
     owner: () => past.stands().owner,
     known: () => past.known(),
     pulse: (now) => ({ source: 'clock', text: `${clockText(new Date(now))} ${agendaFor(readEvents(journal), now)}` }),

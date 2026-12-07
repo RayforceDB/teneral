@@ -109,18 +109,9 @@ const nameHeading = (text: string): string | null => {
 };
 
 /**
- * The individual's own name, from one file of its soul: a line `name: ...` (or `имя: ...`), else
- * the first first-level heading unless that is only the page's title. Null when neither gives a
- * short name.
- */
-export function soulName(text: string): string | null {
-  const t = clean(text);
-  return /^[ \t]*(?:[-*+][ \t]+)?[*_]{0,2}(?:my[ \t]+)?(?:name|имя)[*_]{0,2}[ \t]*[:：—–-]/imu.test(t) ? nameLine(t) : nameHeading(t);
-}
-
-/**
- * The name the soul gives, whatever its files are called: every `.md` file there is looked at,
- * `SOUL.md` and `identity.md` first. A `name:` line in any of them wins over a heading in any.
+ * The individual's own name as its soul gives it, whatever the soul's files are called: every `.md` file there
+ * is looked at, `SOUL.md` and `identity.md` first. A line `name: ...` (or `имя: ...`) in any of them wins over
+ * the first first-level heading in any, unless that is only the page's title. Null when neither gives a short name.
  */
 export function soulNameIn(texts: string[]): string | null {
   const cleaned = texts.map(clean);

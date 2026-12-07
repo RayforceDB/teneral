@@ -93,10 +93,6 @@ export function toRayNs(iso: string): bigint {
   if (!Number.isFinite(ms)) throw new Error(`not a time: ${iso}`);
   return BigInt(ms - EPOCH_MS) * 1_000_000n;
 }
-/** The database's nanoseconds as ISO 8601, to the millisecond. */
-export function fromRayNs(ns: bigint): string {
-  return new Date(Number(ns / 1_000_000n) + EPOCH_MS).toISOString();
-}
 /** The day of a journal time as the database counts days, and as it writes them (`2026.11.14`). */
 export function toRayDay(iso: string): number {
   const ms = Date.parse(iso);

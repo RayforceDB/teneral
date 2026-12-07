@@ -8,13 +8,13 @@ export { allowance };
 import {
   appendEvent, isMutationRejection, isMutationRequest, journalSize, readEvents, readEventsFrom, type JournalEvent,
 } from '../brain/journal';
-import { parsePins, provideOrgans } from '../immune/organs';
-import { linkPackages, providePackages } from '../immune/packages';
+import { organCache, parsePins, provideOrgans } from '../immune/organs';
+import { linkPackages, packagesCache, providePackages } from '../immune/packages';
 import { authDir, providerFor } from '../brain/providers';
 import { cageNotice } from '../immune/species-rule';
 import { isInert } from '../immune/protected';
 import { describe, watchConfiguration, type Managed } from './configuration';
-import { dropLeftAside, writeWhole } from '../immune/whole';
+import { dropLeftAside, dropLeftUnfinished, writeWhole } from '../immune/whole';
 
 /** The agent exits with this code to ask for a mutation. */
 export const MUTATION_EXIT = 75;
@@ -130,19 +130,9 @@ export function readState(p: Paths): State {
   return { current: s.current, previous: s.previous };
 }
 
-/**
- * Writes `text` to `path` so that the file is either what it was or all of `text`, also after the
- * machine lost power: written aside and flushed, renamed into place, and the directory flushed so
- * that the new name is on the disk too. A directory that cannot be flushed (some filesystems
- * refuse) leaves the file whole all the same.
- */
-export function writeDurably(path: string, text: string): void {
-  writeWhole(path, text, { durable: true });
-}
-
 /** The state reaches the disk before anything is done about it, so a kill at any point can be repaired from it. */
 export function saveState(p: Paths, state: State): void {
-  writeDurably(p.state, `${JSON.stringify(state, null, 2)}\n`);
+  writeWhole(p.state, `${JSON.stringify(state, null, 2)}\n`, { durable: true });
 }
 
 const isWorktree = (dir: string): boolean => existsSync(join(dir, '.git'));
@@ -634,6 +624,9 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
     try { ofKits = readdirSync(kits).map((name) => join(kits, name)); } catch { /* no kit has signed in */ }
     const aside = dropLeftAside([join(p.root, '.teneral'), p.owner, p.auth, kits, ...ofKits, join(p.root, '.teneral', 'offers'), p.inbox, p.soul]);
     if (aside.length > 0) log(`removed ${aside.length} unfinished ${aside.length === 1 ? 'file' : 'files'} a killed writer left`);
+    const caches = organCache(p.root);
+    const unfinished = dropLeftUnfinished([packagesCache(p.root), caches.archives, caches.trees, caches.sets]);
+    if (unfinished.length > 0) log(`removed ${unfinished.length} unfinished ${unfinished.length === 1 ? 'install' : 'installs'} a killed start left in the caches`);
     // The cage is the owner's and stays as it is, whatever the generation's commit holds; the owner is only told.
     const cage = cageNotice(p.root, dirname(import.meta.dir));
     if (cage !== null) log(cage);
@@ -981,7 +974,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         // it does not bring the generation to ready. Written before the state, so a state that names the new
         // generation is never without it; one left by a kill before the state was saved names nothing current.
         try {
-          writeDurably(p.trial, `${JSON.stringify({ generation: request.commit, previous: gen })}\n`);
+          writeWhole(p.trial, `${JSON.stringify({ generation: request.commit, previous: gen })}\n`, { durable: true });
         } catch (err) {
           log(`cannot record that the stem of ${request.commit} is on trial: ${reasonOf(err)}`);
           return 'halted';

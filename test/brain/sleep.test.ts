@@ -14,7 +14,7 @@ import { ProviderError, type ChatMessage, type Provider, type Reply } from '../.
 import { OUTDATED_KIND, outdatedStretches } from '../../brain/links';
 import { journalPast, projections, shown, storePast } from '../../brain/past';
 import { EPISODE_KIND, QUARANTINE_KIND, remembered } from '../../brain/remembered';
-import { DID_NOT_FIT, memoryHealth, parseMemory, question, sleep, targetChars, waiting } from '../../brain/sleep';
+import { DID_NOT_FIT, parseMemory, question, sleep, targetChars, waiting } from '../../brain/sleep';
 
 let n = 0;
 let clock = Date.parse('2026-11-11T00:00:00.000Z');
@@ -140,7 +140,7 @@ test('after two answers that cannot be kept, the stretch is recorded as one no m
   });
   // It is not asked about again.
   expect(await sleep(s.deps)).toBe('nothing');
-  expect(memoryHealth(readEvents(s.journal))).toMatchObject({ remembered: 0, waiting: 0, quarantined: 1 });
+  expect([remembered(readEvents(s.journal)).memories.size, waiting(readEvents(s.journal)).length, remembered(readEvents(s.journal)).quarantined.size]).toEqual([0, 0, 1]);
 });
 
 test('a failed request writes nothing and the episode waits on', async () => {
@@ -222,7 +222,8 @@ test('episodes are remembered oldest first, one a call', async () => {
   const s = setup([...a, ...b, ...c], [answer(MEMORY), answer(MEMORY.replace('the mail', 'the second'))]);
 
   expect(await sleep(s.deps)).toBe('remembered');
-  expect(memoryHealth(readEvents(s.journal))).toMatchObject({ remembered: 1, waiting: 1, oldest: b[1]!.ts });
+  expect(remembered(readEvents(s.journal)).memories.size).toBe(1);
+  expect(waiting(readEvents(s.journal)).map((episode) => episode.end)).toEqual([b[1]!.ts]);
   expect(await sleep(s.deps)).toBe('remembered');
   expect(await sleep(s.deps)).toBe('nothing');
 

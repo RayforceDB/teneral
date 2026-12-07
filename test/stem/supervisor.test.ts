@@ -547,6 +547,12 @@ try { process.kill(Number(process.env.TEST_ORPHAN), 0); process.exit(9); } catch
   const orphan = Bun.spawn(cmd, { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
   const logs: string[] = [];
   try {
+    // Until it is the command it was started as: a supervisor knows a body it left by its command line, and a
+    // process read before it has become that command is taken for another's and left alone.
+    for (let i = 0; i < 200; i++) {
+      try { if (readFileSync(`/proc/${orphan.pid}/cmdline`, 'utf8').split('\0')[0] === 'sleep') break; } catch { /* not there yet */ }
+      await Bun.sleep(5);
+    }
     writeFileSync(p.child, JSON.stringify({ pid: orphan.pid, gen: state.current, cmd }));
     process.env.TEST_ORPHAN = String(orphan.pid);
     expect(await supervise({ root: dir, ...QUIET, killGraceMs: 200, log: (line) => { logs.push(line); } })).toBe('stopped');
@@ -1560,11 +1566,11 @@ test('the install is told of packages in its node_modules that its lock does not
 // --- what must be on the disk ---
 
 test('the state and the trial are written whole or not at all, and nothing is left beside them', async () => {
-  const { writeDurably } = await import('../../stem/supervisor');
+  const { writeWhole } = await import('../../immune/whole');
   const { dir } = makeRepo({ 'body/main.ts': 'x' });
   const file = join(dir, '.teneral', 'deep', 'state.json');
-  writeDurably(file, 'one\n');
-  writeDurably(file, 'two\n');
+  writeWhole(file, 'one\n', { durable: true });
+  writeWhole(file, 'two\n', { durable: true });
   expect(readFileSync(file, 'utf8')).toBe('two\n');
   expect(readdirSync(join(dir, '.teneral', 'deep'))).toEqual(['state.json']);
 });

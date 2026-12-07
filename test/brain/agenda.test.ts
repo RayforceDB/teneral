@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, STALE_DAYS, followUps, idleTicks, lookDueAt, initiativeText, lookedAt, offered, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion, tickDue, worthATick } from '../../brain/agenda';
+import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, STALE_DAYS, followUps, idleTicks, tickDueOf, lookDueAt, initiativeText, lookedAt, offered, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion, worthATick } from '../../brain/agenda';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { ALLOWED_KIND, DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, known, knownText, ownerSaid } from '../../brain/known';
@@ -504,6 +504,9 @@ test('what waits is offered when its time has come and at no other moment; what 
   expect(knownText(held, '2026-11-20', '[memory]')).toContain(`[waiting, to look again ${new Date(at + 30 * 60_000).toISOString().slice(0, 16).replace('T', ' ')} UTC; for: Look at the build page.]`);
 });
 
+/** Whether the next tick is due, as the body asks it (body/main.ts). */
+const due = (events: JournalEvent[], now: number, intervalMs: number): boolean => tickDueOf(idleTicks(events), events.findLast((e) => e.type === 'stimulus' && e.source === 'clock')?.ts ?? '', now, intervalMs);
+
 test('there is no tick with nothing to act on, and ticks that come to nothing come more and more rarely', () => {
   expect(worthATick(known([]), NOW)).toBe(false);
   expect(worthATick(known([intention('Write the release notes')]), NOW)).toBe(true);
@@ -515,17 +518,17 @@ test('there is no tick with nothing to act on, and ticks that come to nothing co
   const idle = (): JournalEvent[] => [ev({ type: 'stimulus', source: 'clock', text: 'tick' }, HALF), ev({ type: 'assistant', text: '[teneral: no reply]', toolCalls: [] })];
   let events = [...idle(), ...idle()];
   const last = (): number => Date.parse(events.findLast((e) => e.type === 'stimulus')!.ts);
-  expect(tickDue(events, last() + HALF, HALF)).toBe(true);
+  expect(due(events, last() + HALF, HALF)).toBe(true);
   events = [...events, ...idle()];
   // Three in a row with nothing done: the next comes after two intervals, not one.
-  expect(tickDue(events, last() + HALF, HALF)).toBe(false);
-  expect(tickDue(events, last() + 2 * HALF, HALF)).toBe(true);
+  expect(due(events, last() + HALF, HALF)).toBe(false);
+  expect(due(events, last() + 2 * HALF, HALF)).toBe(true);
   events = [...events, ...idle(), ...idle(), ...idle()];
-  expect(tickDue(events, last() + 3 * HALF, HALF)).toBe(false);
-  expect(tickDue(events, last() + 4 * HALF, HALF)).toBe(true);
+  expect(due(events, last() + 3 * HALF, HALF)).toBe(false);
+  expect(due(events, last() + 4 * HALF, HALF)).toBe(true);
   // Something done on a tick brings the usual interval back.
   events = [...events, ev({ type: 'stimulus', source: 'clock', text: 'tick' }, HALF), ev({ type: 'assistant', text: '', toolCalls: [{ id: 'c', name: 'bash', args: {} }] }), ev({ type: 'assistant', text: 'Done.', toolCalls: [] })];
-  expect(tickDue(events, last() + HALF, HALF)).toBe(true);
+  expect(due(events, last() + HALF, HALF)).toBe(true);
 });
 
 test('looking ahead names what has only waited for days, to be closed or asked about', () => {

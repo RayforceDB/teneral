@@ -234,7 +234,7 @@ export function frameAsOf(past: Past, episode: Placed, room: number, chosen: Siz
 }
 
 /**
- * Whether a turn is owed (`needsTurn` in brain/memory.ts), asked without reading the journal
+ * Whether a turn is owed (`owes` in brain/memory.ts), asked without reading the journal
  * through: nothing before the latest thing said to the agent bears on it, so the past is asked
  * where that lies and the journal is read from there. When a conversation was taken back since,
  * the latest thing said that still stands is asked for, and the conversation as it stands from

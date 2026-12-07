@@ -622,15 +622,11 @@ export function worthATick(held: Known, now: number, report = ''): boolean {
 }
 
 /**
- * Whether the next tick is due. Ticks that end with nothing done are a sign that what is offered
- * cannot be acted on, so each PASSED_TICKS of them in a row doubles the wait, up to sixteen
- * intervals. Anything done, or anything arriving, brings the usual interval back.
+ * Whether the next tick is due, from the idle ticks in a row and the time of the clock's last tick ('' when it
+ * never ticked). Ticks that end with nothing done are a sign that what is offered cannot be acted on, so each
+ * PASSED_TICKS of them in a row doubles the wait, up to sixteen intervals. Anything done, or anything arriving,
+ * brings the usual interval back.
  */
-export function tickDue(events: JournalEvent[], now: number, intervalMs: number): boolean {
-  return tickDueOf(idleTicks(events), events.findLast((e) => e.type === 'stimulus' && e.source === 'clock')?.ts ?? '', now, intervalMs);
-}
-
-/** The same from the idle ticks in a row and the time of the clock's last tick ('' when it never ticked). */
 export function tickDueOf(idle: number, clock: string, now: number, intervalMs: number): boolean {
   if (idle < PASSED_TICKS) return true;
   return clock === '' || now - Date.parse(clock) >= intervalMs * 2 ** Math.min(Math.floor(idle / PASSED_TICKS), 4) - 1000;

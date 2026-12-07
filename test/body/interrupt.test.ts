@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { needsTurn } from '../../brain/memory';
+import { owes } from '../../brain/memory';
 import { QUIET_REPLY } from '../../brain/quiet';
 import { clockMayTick, clockText } from '../../body/sensors';
 import { known } from '../../brain/known';
@@ -173,7 +173,7 @@ test('a clock tick with nothing to say stores only the internal no-reply marker'
   await l.until('the quiet marker', () => l.events().some(e => e.type === 'assistant' && e.text === QUIET_REPLY));
   const idle = l.events().findLast(e => e.type === 'assistant')!;
   expect(idle.toolCalls).toEqual([]);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
   expect(clockMayTick(l.events(), join(l.dir, 'soul'))).toBe(true);
   expect(l.asked).toHaveLength(1);
 }, 10_000);
@@ -199,7 +199,7 @@ test('a terminal line read during a mutation turn is answered before generation 
   const exit = await Promise.race([l.body.exited, Bun.sleep(1000).then(() => 'still running' as const)]);
   expect(exit).toBe(75);
   expect(l.events().filter(e => e.type === 'mutation.requested')).toHaveLength(1);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
 }, 10_000);
 
 test('a turn that stops half-way is settled at once, and the step it names wakes the agent with no tick and no reflection', async () => {
@@ -317,7 +317,7 @@ test('foreground /quit aborts the running turn and exits with its interruption j
   expect(Date.now() - pressed).toBeLessThan(2000);
   expect(l.types()).toContain('turn.interrupted');
   expect(l.asked[0]!.aborted).toBe(true);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
 }, 10_000);
 
 test('foreground /quit while bash runs reports every tool call, kills its tree and exits', async () => {
@@ -354,7 +354,7 @@ test('interrupted while it waits for the model: the request is dropped at the pr
   await Bun.sleep(700);
   expect(l.asked).toHaveLength(1);
   expect(l.types()).toEqual([...READY, 'stimulus', 'note', 'turn.interrupted']);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
   expect(l.body.exitCode).toBeNull();
   expect(existsSync(l.owner) ? readdirSync(l.owner) : []).toEqual([]);
   // The next thing said starts a turn, and the model is shown where it was stopped.
@@ -463,12 +463,12 @@ test('interrupted while it waits to try a failed turn again: the turn is given u
   await l.until('ready', () => l.types().includes('generation.ready'));
   tell(l.owner, 'hello?');
   await l.until('the failed turn waiting', () => l.stderr().includes('[retry] 1 in a row'));
-  expect(needsTurn(l.events())).toBe(true);
+  expect(owes(standing(l.events()))).toBe(true);
   interrupt(l.owner);
   await l.until('the interruption', () => l.types().includes('turn.interrupted'));
   // The failed turn is also set down as a trouble of the body's own working (brain/trouble.ts).
   expect(l.types()).toEqual([...READY, 'stimulus', 'note', 'note', 'note', 'turn.interrupted']);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
   await Bun.sleep(500);
   expect(l.asked).toHaveLength(1);
   expect(l.body.exitCode).toBeNull();
@@ -483,7 +483,7 @@ test('the owner takes back the line a failed turn is owed for while it waits to 
   leaveWord(l.owner, { do: 'back', to: line.id });
   // Not when the wait is over, which is ten seconds at the least: now.
   await l.until('the word is journaled', () => l.events().some(e => e.type === 'note' && e.kind === 'memory.back.v1'), 3_000);
-  expect(needsTurn(standing(l.events()))).toBe(false);
+  expect(owes(standing(standing(l.events())))).toBe(false);
   await Bun.sleep(300);
   expect(l.asked).toHaveLength(1);
   expect(l.body.exitCode).toBeNull();
@@ -503,7 +503,7 @@ test('told to stop in the middle of a command, the body ends as one that was sto
     expect(running()).toBe(false);
     // The call is left as it was, for the next body to find unfinished: nothing here says the owner interrupted it.
     expect(l.types()).not.toContain('turn.interrupted');
-    expect(needsTurn(l.events())).toBe(true);
+    expect(owes(standing(l.events()))).toBe(true);
   } finally {
     Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
   }

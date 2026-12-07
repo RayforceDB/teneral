@@ -24,7 +24,7 @@ import { library, ray } from './rayforce';
 import { GAP_MS, episodes } from '../../brain/episodes';
 import type { EventBody, JournalEvent } from '../../brain/journal';
 import { swapped } from '../../brain/logbook';
-import { assemble, buildMessages, counted, frameOf, narrow, needsTurn, wireNames, type Sight } from '../../brain/memory';
+import { assemble, buildMessages, counted, frameOf, narrow, owes, wireNames, type Sight } from '../../brain/memory';
 import { EPISODE_KIND } from '../../brain/remembered';
 import { SHOWN_KIND } from '../../brain/shown';
 import { ownSpend } from './of-events';
@@ -447,7 +447,7 @@ real('whether a turn is owed is the same asked of the past as read from the whol
   const answers = new Set<boolean>();
   for (let upTo = from; upTo <= all.length; upTo++) {
     if (upTo > from) appendFileSync(journal, line(all[upTo - 1]!));
-    const want = needsTurn(all.slice(0, upTo));
+    const want = owes(standing(all.slice(0, upTo)));
     expect(turnOwed(past, journal)).toBe(want);
     expect(turnOwed(journalPast(journal), journal)).toBe(want);
     answers.add(want);

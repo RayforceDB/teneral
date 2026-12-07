@@ -8,7 +8,8 @@ import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, SAME_REQUEST_REP
 import { HANDED_OVER } from '../../brain/loop';
 import { ProviderError, type ChatMessage, type Provider, type Reply } from '../../brain/provider';
 import type { Tool, ToolContext } from '../../body/tools';
-import { ARRIVED, needsTurn } from '../../brain/memory';
+import { ARRIVED, owes } from '../../brain/memory';
+import { standing } from '../../brain/owned';
 import { decideBudget } from '../../body/adaptive-budget';
 
 import { appendEvent, readEvents } from '../../brain/journal';
@@ -254,12 +255,12 @@ test('a late stimulus before a finished reply remains owed if the process dies b
   expect(events.map(e => e.type)).toEqual(['stimulus', 'note', 'stimulus', 'assistant', 'note']);
   // Discard the just-started extra round to model the actual crash window.
   const crashed = events.slice(0, -1);
-  expect(needsTurn(crashed)).toBe(true);
+  expect(owes(standing(crashed))).toBe(true);
   // The restart answers the late event rather than treating the older answer as complete.
   let seen: ChatMessage[] = [];
   await runTurn({ ...s.deps, provider: async messages => { seen = messages; return { text: 'late answer', toolCalls: [] }; } });
   expect(seen.some(m => m.role === 'user' && m.content === `${ARRIVED}\narrived during the answer`)).toBe(true);
-  expect(needsTurn(readEvents(s.journal))).toBe(false);
+  expect(owes(standing(readEvents(s.journal)))).toBe(false);
 });
 
 test('a stem note that arrives while the last reply is on its way gets another round; other events do not', async () => {
@@ -422,7 +423,7 @@ test('at the round limit, something the model was never shown keeps the turn owe
   expect(await runTurn({ ...s.deps, maxRounds: 1 })).toBe('done');
   const events = readEvents(s.journal);
   expect(events.map((e) => e.type)).toEqual(['stimulus', 'note', 'assistant', 'tool.intent', 'stimulus', 'tool.result']);
-  expect(needsTurn(events)).toBe(true);
+  expect(owes(standing(events))).toBe(true);
   expect(s.seen).toHaveLength(1);
 });
 
@@ -490,7 +491,7 @@ test('a request refused because of its image is asked once more with a note in i
   expect(seen[2]![1]).toEqual(seen[1]![1]!);
   // Journaled as any turn is: the refusal left no trace, and nothing is owed.
   expect(readEvents(s.journal).map((e) => e.type)).toEqual(['stimulus', 'note', 'assistant', 'tool.intent', 'tool.result', 'note', 'assistant']);
-  expect(needsTurn(readEvents(s.journal))).toBe(false);
+  expect(owes(standing(readEvents(s.journal)))).toBe(false);
 });
 
 test('an image refusal survives later turns and a new loader, and is scoped to its model and route', async () => {
@@ -573,7 +574,7 @@ test('interrupted while the model is asked: the request is cancelled, not tried 
   expect(await runTurn({ ...s.deps, provider, signal: controller.signal })).toBe('interrupted');
   expect(state.calls).toBe(1);
   expect(readEvents(s.journal).map((e) => e.type)).toEqual(['stimulus', 'note', 'turn.interrupted']);
-  expect(needsTurn(readEvents(s.journal))).toBe(false);
+  expect(owes(standing(readEvents(s.journal)))).toBe(false);
 });
 
 test('whatever the provider throws once the owner interrupted, nothing is asked again: not at half the budget, not without the images', async () => {
@@ -621,7 +622,7 @@ test('interrupted while a tool runs: the tool is told, its result says so, the c
   expect(results[1]!.output).toMatch(/^\[interrupted\] Your owner interrupted this turn while this tool was running\..*\nstopped half-way$/s);
   for (const [i, id] of [[2, 'c3'], [3, 'c4']] as const) expect(results[i]).toMatchObject({ callId: id, ok: false, output: '[not started] Your owner interrupted this turn before this tool ran.' });
   expect(paired(s.journal)).toBe(true);
-  expect(needsTurn(events)).toBe(false);
+  expect(owes(standing(events))).toBe(false);
 });
 
 test('an interrupted idempotent read is retried once without the aborted signal', async () => {
@@ -754,7 +755,7 @@ test('a turn that is not interrupted is as it was: the signal changes nothing, a
 test('after an interruption the next thing said starts a turn that sees it', async () => {
   const s = setup([{ text: 'I had not begun; what now?', toolCalls: [] }]);
   appendEvent(s.journal, 'g1', { type: 'turn.interrupted' });
-  expect(needsTurn(readEvents(s.journal))).toBe(false);
+  expect(owes(standing(readEvents(s.journal)))).toBe(false);
   appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'something else' });
   expect(await runTurn(s.deps)).toBe('done');
   expect(s.seen[0]!.map((m) => m.content?.slice(0, 13))).toEqual(['SYS', 'go', '[interrupted]', 'something els']);
@@ -908,7 +909,7 @@ test('a reply cut off twice inside a tool call is closed with a word, and no tur
   expect(events.at(-1)).toMatchObject({ type: 'assistant', text: CUT_CALL_REPLY, toolCalls: [] });
   expect(shown.at(-1)).toBe(CUT_CALL_REPLY);
   expect(events.some((e) => e.type === 'tool.intent')).toBe(false);
-  expect(needsTurn(events)).toBe(false);
+  expect(owes(standing(events))).toBe(false);
   // What is shown of it afterwards: the words, and no call that never ran, made up or otherwise.
   appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'and then?' });
   const later = buildMessages(readEvents(s.journal), 'SYS', 200_000);
@@ -935,7 +936,7 @@ test('a second empty reply is said in the model\'s place, so the owner\'s line i
   expect(s.seen).toHaveLength(2);
   expect(shown).toEqual([EMPTY_REPLY]);
   expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: EMPTY_REPLY, toolCalls: [] });
-  expect(needsTurn(readEvents(s.journal))).toBe(false);
+  expect(owes(standing(readEvents(s.journal)))).toBe(false);
 });
 
 test('an empty reply to a clock tick is no fault: nobody is owed words there', async () => {

@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, rmSync, mkdtempSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EventBody, JournalEvent } from '../../brain/journal';
-import { fromRayNs } from '../../brain/ray';
+import { toRayNs } from '../../brain/ray';
 import { CURRENT_NOTES, currentMemoryIds } from '../../brain/recall';
 import { STORE_VERSION, StoreTorn, dropOtherStores, openStore, scan, storeDir, type Projection } from '../../brain/store';
 import { gone } from '../../brain/past';
@@ -93,7 +93,7 @@ real('a store is built from the journal: a row an event, a partition a day', () 
   expect(all.columns.id).toEqual(events.map((e) => e.id));
   expect(all.columns.type).toEqual(['stimulus', 'assistant', 'stimulus', 'assistant']);
   expect(all.columns.source).toEqual(['terminal', '', 'clock', '']);
-  expect([...(all.columns.ts as BigInt64Array)].map(fromRayNs)).toEqual(events.map((e) => e.ts));
+  expect([...(all.columns.ts as BigInt64Array)]).toEqual(events.map((e) => toRayNs(e.ts)));
   expect(all.columns.chars).toEqual(BigInt64Array.from([6n, 10n, 4n, 13n]));
 });
 

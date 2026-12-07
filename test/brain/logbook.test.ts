@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { GAP_MS, RESULT_END, RESULT_HEAD, shownChars } from '../../brain/episodes';
 import type { EventBody, JournalEvent } from '../../brain/journal';
 import { DEFAULT_TAIL_CHARS } from '../../brain/logbook';
-import { buildMessages, needsTurn } from '../../brain/memory';
+import { buildMessages, owes } from '../../brain/memory';
+import { standing } from '../../brain/owned';
 import { EPISODE_KIND, QUARANTINE_KIND, remembered } from '../../brain/remembered';
 
 let n = 0;
@@ -132,7 +133,7 @@ test('nothing that arrives can pass for a memory', () => {
 
 test('a memory note asks for no turn', () => {
   const { events } = life(10);
-  expect(needsTurn(events.slice(0, -1))).toBe(false);
+  expect(owes(standing(events.slice(0, -1)))).toBe(false);
 });
 
 test('when the logbook itself outgrows its share, the oldest memories leave it and a table of contents names each of them', () => {

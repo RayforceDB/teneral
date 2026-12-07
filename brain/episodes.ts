@@ -134,7 +134,7 @@ export interface RuleState {
   /** How many events the episode being read has. */
   size: number;
   chars: number;
-  /** Whether a turn is owed after the events read so far: the same reading as `needsTurn` in brain/memory.ts. */
+  /** Whether a turn is owed after the events read so far: the same reading as `owes` in brain/memory.ts. */
   owed: boolean;
   /** Calls of the latest reply that have no result yet. A new reply means the round before it is over, answered or not. */
   pending: number;

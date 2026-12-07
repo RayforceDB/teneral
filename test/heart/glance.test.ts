@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal';
-import { needsTurn } from '../../brain/memory';
+import { owes } from '../../brain/memory';
 import { known } from '../../brain/known';
 import { standing } from '../../brain/owned';
 import type { ChatMessage, Provider } from '../../brain/provider';
@@ -62,7 +62,7 @@ test('talk that concerns the agent becomes the stimulus it would have been, and 
   expect(setDown(l.journal, 'g', overheard(l.events()), TALK)).toBe(true);
   // The same talk given again by its adapter waits once.
   expect(setDown(l.journal, 'g', overheard(l.events()), TALK)).toBe(false);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
   expect(overheard(l.events())).toHaveLength(1);
 
   expect(await l.run()).toBe('look');
@@ -81,7 +81,7 @@ test('talk that concerns the agent becomes the stimulus it would have been, and 
   // Handed on first, marked as decided after: killed in between, it is glanced at again and not lost.
   expect(events.at(-2)).toMatchObject({ type: 'stimulus', source: 'agent:parley', text: TALK.text });
   expect(events.at(-1)).toMatchObject({ type: 'note', kind: GLANCE_KIND, data: { verdict: 'look', usage: { input: 900, output: 6 } } });
-  expect(needsTurn(events)).toBe(true);
+  expect(owes(standing(events))).toBe(true);
 });
 
 test('talk that does not is settled as nothing to say: it stands in the conversation and no turn is owed', async () => {
@@ -94,7 +94,7 @@ test('talk that does not is settled as nothing to say: it stands in the conversa
   const tail = l.events().slice(-4);
   expect(tail.map(e => e.type)).toEqual(['stimulus', 'assistant', 'stimulus', 'assistant']);
   expect(tail[1]).toMatchObject({ text: QUIET_REPLY });
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
   expect(overheard(l.events())).toHaveLength(0);
   expect(await l.run()).toBeNull();
 });
@@ -136,7 +136,7 @@ test('a glance that cannot be made, or that answers anything else, costs no mess
     const l = life(answer);
     setDown(l.journal, 'g', overheard(l.events()), TALK);
     expect(await l.run()).toBe('look');
-    expect(needsTurn(l.events())).toBe(true);
+    expect(owes(standing(l.events()))).toBe(true);
     expect(overheard(l.events())).toHaveLength(0);
   }
 });
@@ -145,7 +145,7 @@ test('the heart glances between turns, before anything of its own, and the turn 
   const l = life(() => 'LOOK: it touches the gate');
   let glances = 0;
   const heart = new Heart({
-    asks: { owed: () => needsTurn(standing(l.events())), owner: () => '', known: () => known(standing(l.events())), pulse: (now) => ({ source: 'clock', text: String(now) }) }, born: () => true, emit: l.emit, settle: async () => undefined, remember: async () => false, onError: (e) => { throw e; },
+    asks: { owed: () => owes(standing(standing(l.events()))), owner: () => '', known: () => known(standing(l.events())), pulse: (now) => ({ source: 'clock', text: String(now) }) }, born: () => true, emit: l.emit, settle: async () => undefined, remember: async () => false, onError: (e) => { throw e; },
     overheard: () => overheard(l.events()).length > 0,
     glance: async () => { glances += 1; await l.run(); },
   });
@@ -168,7 +168,7 @@ test('a glance given up for something that arrived decides nothing: the talk wai
   gone.abort();
   expect(await run).toBeNull();
   expect(l.events().some((e) => e.type === 'note' && e.kind === GLANCE_KIND)).toBe(false);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
   // It is there for the next glance, which decides it.
   expect(overheard(l.events())).toHaveLength(1);
   expect(await l.run()).toBe('ignore');

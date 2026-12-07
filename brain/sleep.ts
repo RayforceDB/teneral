@@ -137,21 +137,6 @@ export function waitingOf<T extends Episode>(cut: T[], { memories, quarantined }
     : memories.get(e.first)?.to !== e.last && quarantined.get(e.first)?.to !== e.last));
 }
 
-/** How the agent's memory stands, for its owner to see: what is still to be remembered and what could not be. */
-export interface MemoryHealth {
-  remembered: number;
-  waiting: number;
-  /** The end of the oldest episode still waiting, or null. */
-  oldest: string | null;
-  quarantined: number;
-}
-
-export function memoryHealth(events: JournalEvent[]): MemoryHealth {
-  const { memories, quarantined } = remembered(events);
-  const owed = waiting(events);
-  return { remembered: memories.size, waiting: owed.length, oldest: owed[0]?.end ?? null, quarantined: quarantined.size };
-}
-
 /** A journal time to the minute, in UTC. */
 const when = (ts: string): string => `${ts.slice(0, 16).replace('T', ' ')} UTC`;
 

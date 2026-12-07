@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendEvent, readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { runTurn } from '../../brain/loop';
-import { buildMessages, needsTurn } from '../../brain/memory';
+import { buildMessages, owes } from '../../brain/memory';
+import { standing } from '../../brain/owned';
 import { OUTDATED_KIND } from '../../brain/links';
 import { journalPast, type Found } from '../../brain/past';
 import type { ChatMessage, Provider } from '../../brain/provider';
@@ -71,8 +72,8 @@ test('a reminder is shown where it lies in the journal, after what brought it ba
     { role: 'user', content: 'what was wrong with the parted average?' },
     { role: 'user', content: '[memory] What was just said brought these back: ...' },
   ]);
-  expect(needsTurn([asked, note])).toBe(true);
-  expect(needsTurn([asked, note, reply])).toBe(false);
+  expect(owes(standing([asked, note]))).toBe(true);
+  expect(owes(standing([asked, note, reply]))).toBe(false);
 });
 
 function setup(remind: Parameters<typeof runTurn>[0]['remind'], text: string, source = 'terminal') {

@@ -1,12 +1,16 @@
+import type { JournalEvent } from '../../brain/journal';
 import { expect, test } from 'bun:test';
 import { openCommunity } from '../../body/community';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOLS } from '../../body/tools';
-import { endedJob, jobHistory, jobsLeftRunning, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
+import { endedJob, jobHistory, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
 import { readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
+
+/** Whether the journal records a job of this generation as left running. */
+const jobsLeftRunning = (events: JournalEvent[], gen: string): boolean => [...jobHistory(events).values()].some((job) => job.gen === gen && job.state === 'running');
 
 function tool(name: string) {
   const found = TOOLS.find((t) => t.spec.name === name);
