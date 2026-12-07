@@ -229,13 +229,11 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   let emptied: { usage?: Usage } | null = null;
   const route = d.imageRoute;
   const journal = turnJournal(d.journal, d.ctx.past);
-  // Asked of the past only when the turn holds the last part of the journal: what it holds whole answers by itself.
-  const asked = journal.whole ? undefined : d.ctx.past;
   const request = (events: JournalEvent[], system: string, budgetChars: number, sight: Sight | undefined, view: View): ChatMessage[] => requestFrom(d.ctx.past, events, system, budgetChars, sight, view, journal.whole ? undefined : () => readEvents(d.journal));
   // A clock turn that decides to do nothing still needs a terminal assistant event. Store the
   // internal marker in that case, not its streamed words; keeper hides it in both clients.
   const quietTick = mayStayQuiet(journal.read().findLast(e => e.type === 'stimulus')?.source);
-  const learned = route ? refusedImages(asked === undefined ? journal.read() : asked.notes([IMAGE_REFUSAL_KIND]), route) : new Set<string>();
+  const learned = route ? refusedImages(d.ctx.past.notes([IMAGE_REFUSAL_KIND]), route) : new Set<string>();
   // Rounds in a row made of nothing but calls that do nothing (noOpCall). The second ends the turn.
   let idleRounds = 0;
   // The request of the round before, and how many rounds in a row began with that same request.

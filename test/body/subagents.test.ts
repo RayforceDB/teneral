@@ -4,12 +4,13 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HANDS, SUBAGENT_KIND, Subagents, branchOf, copyWorkspace, endedSubagent, endedText, handBack, limitsFrom, subagentTool, subagents, type Limits, type Subagent } from '../../body/subagents';
-import { ownSpend } from '../../brain/agenda';
+import { } from '../../brain/agenda';
 import { ProviderError } from '../../brain/provider';
 import { usageReport } from '../keeper/costs-of';
 import { TOOLS, type ToolContext } from '../../body/tools';
 import { appendEvent, readEvents } from '../../brain/journal';
 import type { ChatMessage, Provider, Reply, ToolSpec } from '../../brain/provider';
+import { ownSpend } from '../brain/of-events';
 
 const git = (dir: string, ...args: string[]): string => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' });

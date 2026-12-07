@@ -97,7 +97,7 @@ const OFFERED_CHARS = 240;
  * second, and so on. After the last it is asked no more: it stays where the owner sees it (`/memory`), and nobody is nagged.
  */
 export const REMIND_DAYS = [1, 3, 7];
-const DAY_MS = 24 * 3_600_000;
+export const DAY_MS = 24 * 3_600_000;
 
 /** What waits for an answer and is to be put now: never asked, or asked long enough ago with no answer. */
 export function toAsk(held: Known, now: number): Intention[] {
@@ -122,7 +122,7 @@ export function ownWake(source: string, text: string, held: Pick<Known, 'intenti
 }
 
 export { idleOf, idleStart, idleStep, idleTicks, type IdleState } from './idle';
-import { REPORT_MARK, SUBAGENT_KIND, idleTicks, ownStart, ownStep } from './idle';
+import { REPORT_MARK, SUBAGENT_KIND, idleTicks } from './idle';
 
 /**
  * What the agent's initiative has come to, counted from the journal with no model asked. A memory
@@ -138,10 +138,6 @@ export interface Initiative {
   questions: { answered: number; waiting: number };
   /** The latest ticks in a row that ended with nothing done. */
   idle: number;
-}
-
-export function initiative(events: JournalEvent[]): Initiative {
-  return initiativeOf(known(events), events.filter((e) => e.type === 'generation.rolledback'), idleTicks(events));
 }
 
 /** The same from what is known, the records of generations rolled back, and the idle ticks in a row, wherever they are read. */
@@ -182,22 +178,6 @@ export function initiativeText(m: Initiative): string {
 export { SUBAGENT_KIND };
 
 /**
- * What the agent's time of its own spent in the day ending at `now`, in tokens read and written
- * (`ownStep` in brain/idle.ts says what that time is): the turns a tick or a step of its own woke
- * it for, the memories it formed and made into one, its looks ahead. Its owner may cap it
- * (TENERAL_OWN_TOKENS_DAY).
- */
-export function ownSpend(events: JournalEvent[], now: number): number {
-  const state = ownStart();
-  let spent = 0;
-  for (const e of events) {
-    const tokens = ownStep(state, e);
-    if (tokens > 0 && Date.parse(e.ts) >= now - DAY_MS) spent += tokens;
-  }
-  return spent;
-}
-
-/**
  * A look ahead is due once this many days have passed since the last, whatever happened or did not. Without it an
  * agent whose agenda is empty and to whom nobody writes is given no time of its own at all: no tick comes for an
  * empty agenda, no memory is formed of a day in which nothing happened, and the look at itself that is to come once
@@ -211,13 +191,9 @@ export function lookDueAt(lastLook: string | undefined): number | undefined {
   return Number.isFinite(at) ? at + LOOK_DAYS * DAY_MS : undefined;
 }
 
-/** Whether it is time to look ahead: enough memories, an idle agenda with no own idea to carry it, or a day since the last look. */
-export function reflectionDue(events: JournalEvent[], now = Date.now()): boolean {
-  return reflectionDueOf(events, known(events), (last) => idleTicks(events.filter((e) => e.ts > last)), now);
-}
-
 /**
- * The same from the notes of the looks ahead and of the memories (`REFLECTION_KIND`, the kind of a
+ * Whether it is time to look ahead: enough memories, an idle agenda with no own idea to carry it, or a day
+ * since the last look. From the notes of the looks ahead and of the memories (`REFLECTION_KIND`, the kind of a
  * memory of an episode; other events among them are passed over), what is known, and the idle
  * ticks in a row since a time, asked for only when it is needed.
  */
@@ -366,39 +342,36 @@ const MEASURED_MOST = 200_000;
  */
 export async function reflect(d: SleepDeps, events: JournalEvent[], now = false, formation?: { skipped: boolean; evidence?: Evidence }): Promise<Slept> {
   requestBudget(d.budgetChars);
-  // With a past to ask, `events` need be only the journal's last event: everything else is asked.
+  // `events` need be only the journal's last event: everything else is asked of the past.
   const asked = d.asked;
-  const due = asked === undefined ? reflectionDue(events, d.now?.() ?? Date.now()) : reflectionDueOf(asked.notes([REFLECTION_KIND, EPISODE_KIND]), asked.known(), (last) => {
+  const due = reflectionDueOf(asked.notes([REFLECTION_KIND, EPISODE_KIND]), asked.known(), (last) => {
     if (last === '') return asked.stands().idle;
     const at = asked.notesAt([REFLECTION_KIND]).at(-1)!.seq;
     return idleTicks(asked.standingFrom(at + 1).filter((e) => e.ts > last));
   }, d.now?.() ?? Date.now());
   if (!now && !due) return 'nothing';
-  const held = asked === undefined ? known(events) : asked.known();
-  const counted = asked === undefined ? initiative(events) : initiativeOf(held, asked.ofType('generation.rolledback'), asked.stands().idle);
+  const held = asked.known();
+  const counted = initiativeOf(held, asked.ofType('generation.rolledback'), asked.stands().idle);
   const budget = d.budgetChars - JSON.stringify(d.specs).length;
   const at = Date.parse(events.at(-1)?.ts ?? '') || Date.now();
-  // How it works is counted only where there is a past to ask: read through, a journal of months is not read once more for it.
   const when = Date.now();
-  const spend = { tokens: asked?.ownSpent(when - DAY_MS) ?? ownSpend(events, when), cap: d.ownTokensDay ?? null };
+  const spend = { tokens: asked.ownSpent(when - DAY_MS), cap: d.ownTokensDay ?? null };
   let src: Source = { at, spend, events: () => [], tallied: (_q, by) => (by === null ? [{ key: '', n: 0 }] : []), worked: workedOf([]), tools: [], lessons: [], called: () => [], notes: () => [] };
   let list = MEASURES.filter(m => m.id === 'spend');
   let legacy = {};
-  if (asked !== undefined) {
-    try {
-      src = {
-        spend,
-        at, tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held,
-        // Each measure asks for its own events over its own stretch of time, and the database chooses and counts them.
-        events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(),
-        called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
-      };
-      legacy = countedOf(workingOf(src));
-      // The species' measures, and the ones the agent set itself: counted in one pass, told the same way.
-      list = [...MEASURES, ...ownList(asked.notes(MEASURE_NOTES))];
-    } catch (err) {
-      console.error(`[memory] how the agent works was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
-    }
+  try {
+    src = {
+      spend,
+      at, tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held,
+      // Each measure asks for its own events over its own stretch of time, and the database chooses and counts them.
+      events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(),
+      called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
+    };
+    legacy = countedOf(workingOf(src));
+    // The species' measures, and the ones the agent set itself: counted in one pass, told the same way.
+    list = [...MEASURES, ...ownList(asked.notes(MEASURE_NOTES))];
+  } catch (err) {
+    console.error(`[memory] how the agent works was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
   }
   const all = measure(src, list);
   const tally = { ...legacy, ...all.counted };
@@ -413,12 +386,12 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   }
   // Whether this look turns to the agent itself: timed by when it last did, which the journal says.
   let turned: Turned = { review: false, outward: false };
-  try { turned = turnsDue(asked === undefined ? events : asked.notes([SELF_KIND]), at); } catch { /* it is asked another day */ }
+  try { turned = turnsDue(asked.notes([SELF_KIND]), at); } catch { /* it is asked another day */ }
   let evidence = formation?.skipped ? formation.evidence : undefined;
   // What the kinds of worker this body has say of their plans: none of them, and nothing is read or said of it.
   let quotas: ReturnType<NonNullable<SleepDeps['quotas']>> = [];
   try { quotas = d.quotas?.() ?? []; } catch { /* a kind that cannot say is not asked about */ }
-  const quota = quotaView(quotas, quotas.length === 0 ? [] : asked?.notes([DECISION, 'memory.withdraw.v1']) ?? events, when);
+  const quota = quotaView(quotas, quotas.length === 0 ? [] : asked.notes([DECISION, 'memory.withdraw.v1']), when);
   // Worker status is context, not a measure asking for action. Only quotaView asks for a quota choice.
   // Counted by git in the body's checkout, and only on the day the look turns to the agent itself.
   let species = '';

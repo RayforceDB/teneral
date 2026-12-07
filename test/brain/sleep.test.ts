@@ -265,7 +265,7 @@ test('the earlier memories nearest to a stretch are shown when its memory is for
   const a = [said('please plan the release for November, the date is the 20th'), replied('The release is planned for November 20th.')];
   const b = [said('move the release to December, the date is now the 4th', LONG), replied('The release is moved to December 4th.')];
   const s = setup([...a, ...b, said('thanks', LONG)], [answer('Title: The release in November\nOutcome: done\n\nMy owner asked for the release on November 20th and I planned it so.')]);
-  const deps = { ...s.deps, past: journalPast(s.journal) };
+  const deps = s.deps;
   await sleep(deps);
   const first = remembered(readEvents(s.journal)).memories.get(a[0]!.id)!;
   const mark = `M${first.id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`;
@@ -287,7 +287,7 @@ test('the earlier memories nearest to a stretch are shown when its memory is for
 test('with no past to look in, or no earlier memory near, nothing about outdating is asked', async () => {
   const { events } = twoEpisodes();
   const s = setup([...events, said('more', LONG)], [answer(MEMORY)]);
-  await sleep({ ...s.deps, past: journalPast(s.journal) });
+  await sleep(s.deps);
   expect(s.seen[0]!.at(-1)!.content).not.toContain('Outdated:');
   expect(parseMemory(`${MEMORY}\n\nOutdated:\n- Mabcd1234 something that no longer holds`, 400)).toMatchObject({ outdated: [{ mark: 'Mabcd1234', why: 'something that no longer holds' }] });
 });

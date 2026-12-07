@@ -640,7 +640,6 @@ async function rest(): Promise<boolean> {
       system: () => composeSystem(prompt, soulDir, journal),
       signal: stop.signal,
       append: (bodies) => { if (working) formed.push(bodies); else appendEvents(journal, gen, bodies); },
-      past,
       asked: past,
       species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind, own: s.own.length }); },
     }).then((slept) => {

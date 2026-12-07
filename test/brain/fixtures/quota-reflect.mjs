@@ -27,7 +27,7 @@ if (['available', 'unavailable'].includes(phase)) observe(phase);
 if (phase === 'stale') observe('exhausted', now);
 if (phase === 'withdraw') add({ type: 'note', kind: 'memory.withdraw.v1', data: { ids: [decisions().at(-1).id] } });
 
-const asked = library ? openPast(journal, library, s => { if (s.includes('instead')) throw Error(s); }) : undefined;
+const asked = library ? openPast(journal, library, s => { if (s.includes('instead')) throw Error(s); }) : journalPast(journal);
 const before = decisions().length;
 const pending = ['first', 'next', 'withdraw'].includes(phase);
 const cap = phase === 'cap' ? 150 : 250;
@@ -42,7 +42,7 @@ try {
     },
   }, readEvents(journal), true);
 } finally {
-  asked?.close();
+  asked.close();
 }
 assert.equal(prompt.includes('Add one line: Quota choice:'), pending, phase);
 assert.equal(decisions().length, before + Number(pending));

@@ -100,8 +100,6 @@ export interface SleepDeps {
    * it is journaled whole or not at all.
    */
   append?: (bodies: EventBody[]) => void;
-  /** The agent's past, to find the earlier memories nearest to a new one (see `nearest`). Without it none is shown, and none is said to be outdated. */
-  past?: Pick<Past, 'find'>;
   /** The skills the agent keeps, by name and what each is for: shown to a forming memory so that it can name a way of doing something, or a fix to one. Without it none is asked for. */
   skills?: () => KeptSkill[];
   /** The past: everything sleep reads of the agent's life is asked of it. */
@@ -252,8 +250,7 @@ const NEAREST_CHARS = 4000;
  * outdated. Only memories of single stretches that stand, came before this one, said something,
  * and are not known to be outdated already. No model is asked; the search is `recall`'s.
  */
-export function nearest(past: Pick<Past, 'find'> | undefined, asOf: JournalEvent[], episode: Episode, lived: JournalEvent[]): Earlier[] {
-  if (past === undefined) return [];
+export function nearest(past: Pick<Past, 'find'>, asOf: JournalEvent[], episode: Episode, lived: JournalEvent[]): Earlier[] {
   const words = lived.flatMap((e) => (e.type === 'stimulus' || e.type === 'assistant' ? [asText((e as { text?: unknown }).text)] : [])).join(' ').slice(0, NEAREST_CHARS);
   if (words.trim() === '') return [];
   let found: ReturnType<Past['find']>;
@@ -531,7 +528,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
 
   const chars = targetChars(episode.chars);
   let budget = d.budgetChars - JSON.stringify(d.specs).length;
-  const near = nearest(d.past, read.notesAsOf(episode), episode, lived);
+  const near = nearest(d.asked, read.notesAsOf(episode), episode, lived);
   // Asked for a way of doing something only where much was done.
   const keptSkills = lived.filter((e) => e.type === 'tool.intent').length >= PROCEDURE_CALLS ? (d.skills?.() ?? null) : null;
   // A lesson is asked for unless lessons are switched off or as many are held as may be.

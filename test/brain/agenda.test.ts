@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, STALE_DAYS, followUps, idleTicks, initiative, lookDueAt, initiativeText, lookedAt, offered, ownSpend, parseLook, parseSettle, reflectQuestion, reflectionDue, reportAsk, settle, settleQuestion, tickDue, worthATick } from '../../brain/agenda';
+import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, STALE_DAYS, followUps, idleTicks, lookDueAt, initiativeText, lookedAt, offered, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion, tickDue, worthATick } from '../../brain/agenda';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { ALLOWED_KIND, DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, known, knownText, ownerSaid } from '../../brain/known';
@@ -10,6 +10,7 @@ import type { ChatMessage, Provider, Reply } from '../../brain/provider';
 import { EPISODE_KIND } from '../../brain/remembered';
 import { sleep } from '../../brain/sleep';
 import { journalPast } from '../../brain/past';
+import { reflectionDue, ownSpend, initiative } from './of-events';
 
 let clock = Date.parse('2026-11-01T00:00:00.000Z');
 let n = 0;

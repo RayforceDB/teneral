@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { frameProjection, namesBefore } from '../../brain/frame-table';
 import { episodesFrom, memoryProjection } from '../../brain/memory-table';
 import { standing } from '../../brain/owned';
-import { ownSpend, reportAsk } from '../../brain/agenda';
+import { reportAsk } from '../../brain/agenda';
 import { idleTicks } from '../../brain/idle';
 import { known, knownText } from '../../brain/known';
 import { fromOwner } from '../../brain/owned';
@@ -26,6 +26,7 @@ import { swapped } from '../../brain/logbook';
 import { assemble, buildMessages, counted, frameOf, narrow, needsTurn, wireNames, type Sight } from '../../brain/memory';
 import { EPISODE_KIND } from '../../brain/remembered';
 import { SHOWN_KIND } from '../../brain/shown';
+import { ownSpend } from './of-events';
 
 let n = 0;
 let clock = Date.parse('2026-11-11T00:00:00.000Z');
@@ -428,7 +429,10 @@ real('the request a memory is formed with, as of the end of its episode, is the 
   const read = await nights(false);
   const served = await nights(true);
   expect(read.length).toBeGreaterThanOrEqual(5);
-  expect(served).toEqual(read);
+  // The earlier memories a request shows are named by marks made of their notes' ids, which each run makes anew: the same memories, whatever they are called.
+  const unmarked = (runs: ChatMessage[][]): ChatMessage[][] => JSON.parse(JSON.stringify(runs).replace(/M[0-9a-zA-Z]{8}(?= \()/g, 'M')) as ChatMessage[][];
+  expect(JSON.stringify(read)).toMatch(/M[0-9a-zA-Z]{8} \(/);
+  expect(unmarked(served)).toEqual(unmarked(read));
   // The database was asked for each of them.
   expect(asOf).toBeGreaterThanOrEqual(5);
 }, 180_000);
