@@ -9,7 +9,7 @@ import { CHAT_TOOLS } from './chat-tools';
 import type { Community } from './community';
 // Telegram has no tool of its own: importing its adapter makes it known to the chat tools.
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { readPeers } from './peers';
 import { dirname, join, resolve } from 'node:path';
 import { ENVELOPE_VERSION, MAX_HOPS, deliver, findSeen, parseEnvelope, type Envelope } from './envelope';
@@ -54,6 +54,11 @@ export interface ToolContext {
   skills?: SkillRegistry | null;
   /** Actual exposed tool names, used to verify package dependencies without granting them. */
   toolNames?: string[];
+  /**
+   * Tells a tool that waits when something arrives for the agent meanwhile: `heard` is called then, once or more.
+   * Returns what ends the listening. A command that is waited for is let go at that, and goes on as a job.
+   */
+  arrives?: (heard: () => void) => () => void;
 }
 
 export interface Tool {
@@ -229,9 +234,6 @@ const look: Tool = {
   },
 };
 
-/** How long the pipes may stay open after bash itself is gone. */
-const DRAIN_MS = 500;
-
 /**
  * Reads a pipe whatever its size, so the writer never blocks; `into` decides what is kept. `stop` ends the
  * reading early, and closes this end: whatever writes to the pipe afterwards is killed by the write. `discard`
@@ -262,19 +264,44 @@ export function killLiveBash(): void {
 }
 process.on('exit', killLiveBash);
 
+/** What one command leaves: all it printed, and its exit status once it has ended by itself. */
+interface Kept { dir: string; log: string; exit: string }
+
 /**
- * Runs without blocking the process, so sensors keep working while a command runs.
- * `detached` makes bash the leader of its own process group, so that all of it can be killed at once.
- * Nothing limits how long it runs: how long a command takes is the machine's, and no fault of the command.
- * The call ends when bash does. Something bash started may still hold the pipes open (a background
- * job, or one that left the group and so escaped the kill): the pipes get DRAIN_MS more, then reading stops.
- * When `signal` aborts (the owner interrupted the turn) the whole group is killed, at once.
+ * Starts a command the one way there is: bash in a process group of its own, so that all of it can be killed at
+ * once, with everything it prints kept in a file and its exit status written beside that as it ends. The command
+ * runs in a shell of its own inside the one that records its status: whatever it is, the status is of the whole of it.
+ * The two files are named to the recording shell as arguments, not through the environment, which the command inherits.
  */
-export async function runBash(command: string, cwd: string, signal?: AbortSignal, track?: { journal: string; gen: string; name: string }): Promise<string> {
-  if (signal?.aborted) return 'not run: interrupted by your owner before it started\n';
-  const p = Bun.spawn(['bash', '-c', command], {
-    cwd, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true,
+function startCommand(command: string, cwd: string, name: string): { p: ReturnType<typeof Bun.spawn>; kept: Kept } {
+  const dir = mkdtempSync(join(tmpdir(), `teneral-job-${name}-`));
+  const kept = { dir, log: join(dir, 'output.log'), exit: join(dir, 'exit') };
+  const p = Bun.spawn(['bash', '-c', 'bash -c "$1" >"$2" 2>&1; echo $? >"$3"', 'job', command, kept.log, kept.exit], {
+    cwd, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true,
   });
+  return { p, kept };
+}
+
+/** What a command printed, as the agent is shown it: whole when short, else its two ends. */
+function printed(kept: Kept): string {
+  try { return readClipped(kept.log); } catch { return ''; }
+}
+
+/**
+ * Runs a command and waits for it, without blocking the process: sensors keep working meanwhile.
+ * Nothing limits how long it runs: how long a command takes is the machine's, and no fault of the command.
+ * Three things end the waiting. The command ends: its status and what it printed are the answer. `signal`
+ * aborts (the owner interrupted the turn): its whole group is killed, at once. Or `arrives` says that something
+ * arrived for the agent while it waited: the command is not killed and not waited for any longer. It goes on as a
+ * job, the agent is told so with what it printed so far, and is woken when it ends, with its status. So a command
+ * that never ends holds a turn only for as long as nothing else wants the agent, and costs no work when it does.
+ */
+export async function runBash(
+  command: string, cwd: string, signal?: AbortSignal, track?: { journal: string; gen: string; name: string },
+  arrives?: (heard: () => void) => () => void,
+): Promise<string> {
+  if (signal?.aborted) return 'not run: interrupted by your owner before it started\n';
+  const { p, kept } = startCommand(command, cwd, track?.name ?? 'bash');
   const killGroup = (): void => {
     try {
       process.kill(-p.pid, 'SIGKILL');
@@ -283,8 +310,9 @@ export async function runBash(command: string, cwd: string, signal?: AbortSignal
     }
   };
   liveBash.add(p.pid);
-  // It must not outlive the body, and a body that is killed stops nothing itself. So something waits beside it on a pipe only the body holds, as beside a script (body/script.ts):
-  // when the body is gone, however it went, the pipe closes and the command's whole group is killed.
+  // It must not outlive the body, and a body that is killed stops nothing itself. So something waits beside it on a
+  // pipe only the body holds, as beside a script (body/script.ts): when the body is gone, however it went, the pipe
+  // closes and the command's whole group is killed.
   // No `--` before the group: dash, which is `sh` in the image, takes it for a number and kills nothing.
   const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
   let interrupted = false;
@@ -293,56 +321,54 @@ export async function runBash(command: string, cwd: string, signal?: AbortSignal
     killGroup();
   };
   signal?.addEventListener('abort', onAbort, { once: true });
-  // One buffer for both pipes, in the order the output arrived.
-  const output = new Clipped(OUTPUT_CAP);
-  const pipes = [drain(p.stdout, output), drain(p.stderr, output)];
+  let letGo = false;
+  let release = (): void => {};
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  // Only a command that can be told of later is let go: one with nowhere to be recorded is waited for.
+  const deaf = track === undefined ? undefined : arrives?.(() => { letGo = true; release(); });
   try {
-    await p.exited;
+    await Promise.race([p.exited, released]);
   } finally {
+    deaf?.();
     signal?.removeEventListener('abort', onAbort);
     liveBash.delete(p.pid);
-    // Killed, not let go: bash is gone, what it left running is left to run (it is a job from here on,
-    // below), and the group's number may be another's by the time the body ends.
+    // Killed, not let go: the body's end stops what is recorded as a job itself (body/jobs.ts), and the group's
+    // number may be another's by the time the body ends.
     watch.kill('SIGKILL');
   }
-  let patience: ReturnType<typeof setTimeout> | undefined;
-  const heldOpen = await Promise.race([
-    Promise.all(pipes.map((pipe) => pipe.done)).then(() => false),
-    new Promise<boolean>((resolve) => { patience = setTimeout(() => resolve(true), DRAIN_MS); }),
-  ]);
-  clearTimeout(patience);
-  // What was killed and still holds the pipes escaped the kill, and is not waited for. What was left to run is
-  // read on, with nothing kept: closing this end would kill it at the next thing it printed.
-  if (heldOpen) for (const pipe of pipes) if (interrupted) pipe.stop(); else pipe.discard();
+  if (letGo && !interrupted && p.exitCode === null && p.signalCode === null && track !== undefined) {
+    p.unref();
+    const tracked = trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command, kept);
+    if (tracked !== null) {
+      return `still running\n${printed(kept)}\n[something arrived for you while you waited for this command, so it was let go and not killed: it goes on as the job ${tracked.name}. `
+        + `You are woken when it ends, with its exit status and the end of what it printed, so there is no need to wait for it or to set a time to look. Everything it prints goes to ${kept.log}; jobs action=stop name=${tracked.name} stops it]`;
+    }
+    // It ended in that moment: answered as a command that was waited for.
+    await p.exited;
+  }
+  let code = '';
+  try { code = readFileSync(kept.exit, 'utf8').trim(); } catch { /* none was written: it did not end by itself */ }
   const status = interrupted
     ? 'interrupted by your owner and killed, with everything it started'
-    : p.exitCode === null ? `killed by ${p.signalCode}` : `exit ${p.exitCode}`;
-  const tracked = track !== undefined && !interrupted
-    ? trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command)
-    : null;
-  const note = heldOpen && !interrupted
-    ? '\n[something this command started is still running and holds its output open; it was left running, and what it prints from now on is not kept]'
-    : '';
-  const job = tracked !== null ? `\n[background job ${tracked.name}; you are woken when it ends, so there is no need to wait for it or to set a time to look; jobs action=stop name=${tracked.name} stops it]` : '';
-  return `${status}\n${output.text()}${note}${job}`;
+    : /^\d+$/.test(code) ? `exit ${code}` : `killed${p.signalCode === null ? '' : ` by ${p.signalCode}`}`;
+  const output = printed(kept);
+  // What it started and left running in its group is a job from here on, and goes on printing where it printed.
+  const tracked = track !== undefined && !interrupted ? trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command) : null;
+  if (tracked === null) {
+    try { rmSync(kept.dir, { recursive: true, force: true }); } catch { /* stays in the temporary directory */ }
+    return `${status}\n${output}`;
+  }
+  return `${status}\n${output}\n[something this command started is still running: the background job ${tracked.name}. What it prints from now on goes to ${kept.log}. `
+    + `You are woken when it ends, so there is no need to wait for it or to set a time to look; jobs action=stop name=${tracked.name} stops it]`;
 }
 
 /**
- * Starts a command as a job: in a group of its own, with everything it prints kept in a file and
- * its exit status written beside that as it ends, so that the agent is told how it went when it is
- * told that it ended (`endedText` in body/jobs.ts). The command runs in a shell of its own inside
- * the one that records its status: whatever it is, the status is of the whole of it. One that
- * ended before it could be recorded is answered here, as a command that was waited for is.
+ * Starts a command and does not wait for it: it is a job at once, and the agent is told how it went when it is
+ * told that it ended (`endedText` in body/jobs.ts). One that ended before it could be recorded is answered
+ * here, as a command that was waited for is.
  */
 export function startJob(command: string, cwd: string, track: { journal: string; gen: string; name: string }): string {
-  const dir = mkdtempSync(join(tmpdir(), `teneral-job-${track.name}-`));
-  const kept = { log: join(dir, 'output.log'), exit: join(dir, 'exit') };
-  // The two files are named to the shell that records, as its arguments, and not through the environment: the command
-  // would inherit them there, and a command that looks at its environment (a test of what a process is given) saw two
-  // variables no other way of running it has.
-  const p = Bun.spawn(['bash', '-c', 'bash -c "$1" >"$2" 2>&1; echo $? >"$3"', 'job', command, kept.log, kept.exit], {
-    cwd, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true,
-  });
+  const { p, kept } = startCommand(command, cwd, track.name);
   p.unref();
   const tracked = trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command, kept);
   if (tracked === null) {
@@ -356,7 +382,7 @@ const bash: Tool = {
   scripted: true,
   spec: {
     name: 'bash',
-    description: 'Run a bash command in your workspace, and wait for it to end: nothing limits how long it takes, so give what may never end a time of your own (`timeout 60 ...`), and start what takes long with background=true. Returns the exit code and the output; the middle of long output is dropped. It does not see your API key, nor any other variable named as a key, a token, a secret or a password.',
+    description: 'Run a bash command in your workspace, and wait for it to end. Nothing limits how long it takes and nothing kills it for taking long: if something arrives for you while you wait, the command is let go as a job, you are given what it printed so far, and you are woken when it ends. Start what you know takes long with background=true. Returns the exit code and the output; the middle of long output is dropped. It does not see your API key, nor any other variable named as a key, a token, a secret or a password.',
     parameters: { type: 'object', properties: { command: { type: 'string', description: 'The command' }, name: { type: 'string', description: 'Optional stable job name (a-z, 0-9, dot, underscore, dash); returned and recorded when a process survives bash.' }, background: { type: 'boolean', description: 'true: run it as a job. The call returns at once and no limit of time applies; what it prints is kept in a file, and when it ends you are woken with its exit status and the end of its output. Use this for anything long (a test suite, a build, a check of an offer) rather than `&` with a redirect, which leaves you nothing to know its result by.' } }, required: ['command'] },
   },
   async run(args, ctx, signal) {
@@ -364,9 +390,7 @@ const bash: Tool = {
     const previous = jobHistory(pastOf(ctx).notes([JOB_KIND])).get(name);
     if (previous !== undefined && jobStatus(previous) === 'running') throw new Error(`background job ${name} is already running`);
     if (typeof args === 'object' && args !== null && (args as Record<string, unknown>).background === true) return startJob(str(args, 'command'), ctx.workspace, { journal: ctx.journal, gen: ctx.gen, name });
-    return runBash(str(args, 'command'), ctx.workspace, signal, {
-      journal: ctx.journal, gen: ctx.gen, name,
-    });
+    return runBash(str(args, 'command'), ctx.workspace, signal, { journal: ctx.journal, gen: ctx.gen, name }, ctx.arrives);
   },
 };
 

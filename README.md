@@ -410,7 +410,7 @@ The plain client has `/help`, `/stop`, `/offers`, `/model`, `/owner`, `/heart`, 
 
 While the agent is in the middle of a turn, waiting for the model or running a tool, **Esc** stops that turn; `/stop` is the same as a command, and is what the plain client has.
 
-- The request to the model is cancelled and its answer, if one was on the way, is lost. A `bash` command that is running is killed at once with everything it started. A tool that does not stop when asked is left behind after two seconds.
+- The request to the model is cancelled and its answer, if one was on the way, is lost. A `bash` command that is running is killed at once with everything it started. Nothing else kills a command: one that is still waited for when something arrives for the agent, or when a heartbeat has passed, is let go and runs on as a job, and the agent is woken when it ends. A tool that does not stop when asked is left behind after two seconds.
 - The journal stays whole: the tool call that was cut gets a result that starts with `[interrupted]`, the calls of that reply that had not begun get one that starts with `[not started]`, and then one event, `turn.interrupted`, ends the turn. The client shows it as a quiet line, `interrupted by you`, here and in every other attached client.
 - The agent does not start again by itself. It waits for the next thing that wakes it, and is then shown, at that place in its conversation, that you interrupted it.
 - Pressed while the agent rests, Esc sends nothing and says so. An interrupt is for what the agent is doing when it arrives; it is never kept for a later turn. One that arrives a moment too late, after the reply that ends the turn, is dropped.

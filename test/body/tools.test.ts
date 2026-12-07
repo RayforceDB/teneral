@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bashEnv, readClipped, runBash, TOOLS, type ToolContext } from '../../body/tools';
+import { jobHistory } from '../../body/jobs';
 import { SKILL_TOOLS } from '../../body/skill-tools';
 import { MAX_HOPS, archive, collect, deliver } from '../../body/envelope';
 import { git } from '../../immune/run';
@@ -227,7 +228,7 @@ test('endless output is bounded, keeps both ends and still reports the exit', as
   expect(out.length).toBeLessThan(21_000);
   expect(out.startsWith('exit 7\nfirst\ny\n')).toBe(true);
   expect(out.endsWith('y\nlast\n')).toBe(true);
-  expect(out).toMatch(/\[49\d{5} characters dropped here\]/);
+  expect(out).toMatch(/\[about 49\d{5} bytes of 5000011 dropped here\]/);
 });
 
 test('mutate does not depend on the hooks or signing of the repo it runs in', async () => {
@@ -303,11 +304,12 @@ test('the cut never falls inside a character: an emoji at either edge is kept wh
 test('a background job that keeps the output open does not hold the call: bash exited, so its exit is reported', async () => {
   const marker = `30.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   const started = Date.now();
-  const out = await runBash(`sleep ${marker} & echo hi`, ws());
+  const dir = ws();
+  const out = await runBash(`sleep ${marker} & echo hi`, dir, undefined, { journal: join(dir, 'journal.jsonl'), gen: 'g1', name: 'left' });
   try {
     expect(Date.now() - started).toBeLessThan(3000);
     expect(out.startsWith('exit 0\nhi\n')).toBe(true);
-    expect(out).toContain('still running');
+    expect(out).toContain('still running: the background job left');
     // It is left running: only an interruption kills.
     expect(Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim()).not.toBe('');
   } finally {
@@ -537,13 +539,46 @@ test('send addresses a peer by the id its owner wrote down, and by its name when
 
 test('a job left running that prints after the call returned is not killed by its own output', async () => {
   const dir = ws();
-  const out = await runBash('(sleep 1; echo tick; echo tock >&2; sleep 0.3; touch survived) & echo started', dir);
+  const out = await runBash('(sleep 1; echo tick; echo tock >&2; sleep 0.3; touch survived) & echo started', dir, undefined, { journal: join(dir, 'journal.jsonl'), gen: 'g1', name: 'prints' });
   expect(out.startsWith('exit 0\nstarted\n')).toBe(true);
   expect(out).toContain('still running');
   expect(out).not.toContain('tick');
+  const log = /goes to (\S+)\. /.exec(out)![1]!;
   const until = Date.now() + 5000;
   while (!existsSync(join(dir, 'survived')) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
   expect(existsSync(join(dir, 'survived'))).toBe(true);
+  // And what it printed after the call returned is kept where the agent was told.
+  expect(readFileSync(log, 'utf8')).toBe('started\ntick\ntock\n');
+});
+
+test('a command that is waited for is let go, not killed, when something arrives for the agent: it goes on as a job with its output and its status kept', async () => {
+  const dir = ws();
+  const journal = join(dir, 'journal.jsonl');
+  let arrived = (): void => {};
+  let listening = 0;
+  const arrives = (heard: () => void): (() => void) => { arrived = heard; listening += 1; return () => { listening -= 1; }; };
+  const began = Date.now();
+  const running = runBash('echo begun; sleep 1.5; echo done; touch finished; exit 3', dir, undefined, { journal, gen: 'g1', name: 'long' }, arrives);
+  await Bun.sleep(300);
+  expect(listening).toBe(1);
+  arrived();
+  const out = await running;
+  expect(Date.now() - began).toBeLessThan(1200);
+  expect(listening).toBe(0);
+  expect(out).toStartWith('still running\nbegun\n');
+  expect(out).toContain('it goes on as the job long');
+  expect(existsSync(join(dir, 'finished'))).toBe(false);
+  // It was not killed: it ends by itself, and the job's record says where its status and its output are.
+  const until = Date.now() + 5000;
+  while (!existsSync(join(dir, 'finished')) && Date.now() < until) await Bun.sleep(50);
+  expect(existsSync(join(dir, 'finished'))).toBe(true);
+  await Bun.sleep(100);
+  const job = jobHistory(readEvents(journal).filter((e) => e.type === 'note')).get('long')!;
+  expect(readFileSync(job.exit!, 'utf8').trim()).toBe('3');
+  expect(readFileSync(job.log!, 'utf8')).toBe('begun\ndone\n');
+  // One that ends by itself is answered as ever, and nothing is left listening.
+  expect(await runBash('echo quick', dir, undefined, { journal, gen: 'g1', name: 'quick' }, arrives)).toBe('exit 0\nquick\n');
+  expect(listening).toBe(0);
 });
 
 test('what is kept of a text that came in pieces is in the order it came, also where the beginning stopped short of a pair', () => {

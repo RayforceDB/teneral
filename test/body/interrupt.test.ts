@@ -508,3 +508,26 @@ test('told to stop in the middle of a command, the body ends as one that was sto
     Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
   }
 }, 30_000);
+
+test('a command that never ends does not hold the turn once something arrives: it is let go as a job, the turn goes on, and nothing is killed', async () => {
+  const marker = `300.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+  const l = life(async (_n, entry) => {
+    const results = entry.messages.filter(m => m.role === 'tool');
+    if (results.length === 0) return reply({ content: '', tool_calls: [tool('hang', 'bash', { command: `echo begun; sleep ${marker}`, name: 'hung' })] });
+    return says('It runs on; I am here.');
+  });
+  try {
+    await l.until('ready', () => l.types().includes('generation.ready'));
+    tell(l.owner, 'run it');
+    await l.until('the command runs', () => Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim() !== '');
+    tell(l.owner, 'are you there?');
+    await l.until('the turn goes on', () => l.events().some(e => e.type === 'assistant' && e.text === 'It runs on; I am here.'));
+    const result = l.events().find(e => e.type === 'tool.result' && e.callId === 'hang') as { output: string };
+    expect(result.output).toStartWith('still running\nbegun\n');
+    expect(result.output).toContain('it goes on as the job hung');
+    expect(Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim()).not.toBe('');
+    expect(l.types()).not.toContain('turn.interrupted');
+  } finally {
+    Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
+  }
+}, 20_000);

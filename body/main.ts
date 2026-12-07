@@ -255,6 +255,18 @@ for (const { kit, why, without } of taking) {
 }
 const ctx: ToolContext = { isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
 toolsOf = ctx;
+/**
+ * The tools that wait for something now (a command that has not ended), each told when something arrives for the
+ * agent: a waited command is then let go as a job and the turn goes on (`runBash` in body/tools.ts). The agent's own
+ * clock arrives too: a turn that waits is not given a tick, so a command still waited for when a beat of the heart
+ * has passed is let go as at a tick. Nothing is killed by either, and with the heart turned off only what arrives lets go.
+ */
+const waitingTools = new Set<() => void>();
+ctx.arrives = (heard) => {
+  waitingTools.add(heard);
+  const beat = heartbeatMs > 0 ? setTimeout(heard, heartbeatMs) : undefined;
+  return () => { waitingTools.delete(heard); clearTimeout(beat); };
+};
 ctx.skills = openSkills(ctx);
 try { seedBuiltIn(ctx); } catch (err) { say(`[skills] the built-in skills were not seeded: ${err instanceof Error ? err.message : String(err)}`); }
 // A verification holds for one generation: the enabled skills are verified again for this one, so that they go on being found and offered.
@@ -456,6 +468,7 @@ function emit(s: Stimulus): void {
     return;
   }
   appendEvent(journal, gen, { type: 'stimulus', source: s.source, text: s.text });
+  for (const heard of [...waitingTools]) heard();
   // A typed line may name one of the owner's chat accounts, or take the accounts of a service back (brain/owners.ts).
   if (s.source === 'terminal' && / (is|account is) me$/i.test(s.text.trim())) owners.heard(ownerTyped());
   if (ownerStimulus(s)) {

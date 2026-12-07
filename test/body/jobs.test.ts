@@ -127,7 +127,8 @@ test('a group that still holds processes, none of them recorded and none its lea
 test('a job left running is told once when it has ended, and its record is closed first', async () => {
   const { ctx } = setup();
   const out = await tool('bash').run({ name: 'suite', command: 'sleep 0.3 >/dev/null 2>&1 &' }, ctx);
-  expect(out).toContain('background job suite; you are woken when it ends');
+  expect(out).toContain('the background job suite.');
+  expect(out).toContain('You are woken when it ends');
   const ask = () => endedJob(ctx.journal, 'g1', readEvents(ctx.journal));
   // Still running: nothing to tell, and someone has to look again.
   expect(ask()).toBeNull();
