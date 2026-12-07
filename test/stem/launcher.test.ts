@@ -96,12 +96,14 @@ const s7 = (commit: string): string => commit.slice(0, 7);
 
 // --- which stem ---
 
-test('the stem of a generation is the one in its checkout when it states a launcher this one is; the install\'s for a generation from before the launcher', () => {
+test('the stem of a generation is the one in its checkout when it states a launcher this one is; one that states none is not run', () => {
   const dir = mkdtempSync(join(tmpdir(), 'teneral-stem-of-'));
   const live = join(dir, '.teneral', 'live');
-  expect(stemOf(dir, live)).toEqual({ home: dir, dir: 'stem', problem: null });
   writeFiles(live, { 'stem/main.ts': '' });
-  expect(stemOf(dir, live)).toEqual({ home: dir, dir: 'stem', problem: null });
+  // No reader is kept for a generation that does not say which launcher starts it.
+  expect(stemOf(dir, live)).toMatchObject({ home: dir, dir: 'stem' });
+  expect(stemOf(dir, live).problem).toContain('has no stem/launch.json');
+  expect(stemOf(dir, live).update).toBeUndefined();
   writeFiles(live, { 'stem/launch.json': `{ "launcher": ${LAUNCHER} }` });
   expect(stemOf(dir, live)).toEqual({ home: live, dir: 'stem', problem: null });
   writeFiles(live, { 'stem/launch.json': `{ "launcher": ${LAUNCHER + 1} }` });
@@ -186,35 +188,14 @@ test('after a stem promoted a generation with another stem and asked for it, the
   expect((await run(root)).ran.at(-1)).toBe(`B runs ${s7(b)} from live, launcher ${LAUNCHER}`);
 });
 
-test('migration: an install from before the launcher comes up under it as it is, supervised by the install\'s stem, and hands over when a species commit brings a stem of its own', async () => {
-  // As it stands today: a state file, a live checkout, and a generation whose stem knows nothing of a launcher.
-  const { root, p, seed } = install('process.exit(9); // a stem from before the launcher: it must never be started from the checkout\n', null);
-  expect(JSON.parse(readFileSync(p.state, 'utf8'))).toEqual({ current: seed, previous: null });
-  // The owner updates the checkout: its stem is now one that the launcher can start.
-  writeFiles(root, tree(stem('install', HEALTHY)));
-  commitAll(root, 'the project moved on');
-  const first = await run(root);
-  expect(first.code).toBe(0);
-  expect(first.ran).toEqual([`install runs ${s7(seed)} from the install, launcher ${LAUNCHER}`]);
-  expect(first.state).toEqual({ current: seed, previous: null });
-  // The lineage takes that commit's stem in, and the install's stem promotes it.
-  const b = generation(root, stem('B', HEALTHY));
-  writeFileSync(join(root, '.teneral', 'next'), b);
-  const r = await run(root);
-  expect(r.code).toBe(0);
-  expect(r.ran.slice(1)).toEqual([`install runs ${s7(seed)} from the install, launcher ${LAUNCHER}`, `B runs ${s7(b)} from live, launcher ${LAUNCHER}`]);
-  expect(r.state).toEqual({ current: b, previous: seed });
-});
-
-test('a generation gone back to that is from before the launcher is supervised by the install\'s stem again', async () => {
-  const { root, p, seed } = install(stem('A', HEALTHY));
+test('a generation whose checkout has no stem of its own is not run, and the launcher says what to do', async () => {
+  const { root, p } = install(stem('A', HEALTHY));
   const old = generation(root, 'process.exit(9);\n', null);
-  // A's stem, in the owner's checkout as well, goes back by itself to a generation without a stem of its own.
   writeFileSync(p.state, JSON.stringify({ current: old, previous: null }));
   const r = await run(root);
-  expect(r.code).toBe(0);
-  expect(r.ran).toEqual([`A runs ${s7(old)} from the install, launcher ${LAUNCHER}`]);
-  expect(seed).not.toBe(old);
+  expect(r.code).toBe(1);
+  expect(r.ran).toEqual([]);
+  expect(r.logs.join('\n')).toContain('has no stem/launch.json');
 });
 
 // --- a new stem that does not work ---

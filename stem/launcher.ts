@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 // The launcher: the one program the container starts, and the one part of the stem that is the
@@ -13,8 +13,7 @@ import { dirname, join } from 'node:path';
 //
 // The contract between this launcher and a stem, version 2:
 // - A stem says in `stem/launch.json`, as `{ "launcher": N }`, the lowest launcher version it
-//   can be started by. A generation without that file is from before the launcher: its stem
-//   cannot run from `.teneral/live`, and the install's own stem supervises it, as it always did.
+//   can be started by. A generation without that file cannot be started: it does not say by what.
 // - The launcher checks the generation out in `.teneral/live` and starts `bun stem/main.ts`
 //   there, in the install's directory, with TENERAL_ROOT (the install) and TENERAL_LAUNCHER (this
 //   version) set. `bun stem/main.ts --prepare`, from the install's own stem, makes whatever of
@@ -83,22 +82,22 @@ function json(path: string): unknown {
 }
 
 /**
- * Which stem the checkout at `live` is run by: its own (`home` is `live`), or, for a generation
- * from before the launcher, the install's (`home` is `root`). `problem` is set when it has a
- * stem of its own that this launcher cannot start.
+ * The stem the checkout at `live` is run by: its own (`home` is `live`). `problem` is set when this
+ * launcher cannot start it, and `home` is then the install (`root`), whose commands answer the owner
+ * meanwhile; `update` says that a newer launcher would start it.
  */
-export function stemOf(root: string, live: string): { home: string; dir: string; problem: string | null } {
+export function stemOf(root: string, live: string): { home: string; dir: string; problem: string | null; update?: boolean } {
   let text: string | null = null;
   // `stem/` is where a generation keeps what supervises it.
   const dir = OWN;
   try { text = readFileSync(join(live, dir, 'launch.json'), 'utf8'); } catch { /* it has none */ }
-  if (text === null) return { home: root, dir: OWN, problem: null };
+  if (text === null) return { home: root, dir: OWN, problem: `its checkout has no ${dir}/launch.json, so it does not say which launcher starts it. Such a generation is not run: its lineage takes the species' stem (a merge in .teneral/candidate), or the life begins again (./one reset)` };
   const needs = (parsed(text) as { launcher?: unknown } | null)?.launcher;
   if (typeof needs !== 'number' || !Number.isInteger(needs) || needs < 1) {
-    return { home: root, dir: OWN, problem: `its ${dir}/launch.json does not say which launcher it needs, so this install's launcher (version ${LAUNCHER}) cannot start it: ${UPDATE}` };
+    return { home: root, dir: OWN, problem: `its ${dir}/launch.json does not say which launcher it needs, so this install's launcher (version ${LAUNCHER}) cannot start it: ${UPDATE}`, update: true };
   }
   if (needs > LAUNCHER) {
-    return { home: root, dir: OWN, problem: `its stem needs launcher version ${needs} and this install's launcher is version ${LAUNCHER}: ${UPDATE}` };
+    return { home: root, dir: OWN, problem: `its stem needs launcher version ${needs} and this install's launcher is version ${LAUNCHER}: ${UPDATE}`, update: true };
   }
   return { home: live, dir, problem: null };
 }
@@ -220,12 +219,11 @@ export async function launch(o: LaunchOptions): Promise<number> {
       let outdated = false;
       if (problem === null && stem.problem !== null) {
         problem = stem.problem;
-        outdated = true;
+        outdated = stem.update === true;
       }
       if (problem === null && asked === current) problem = 'its stem asked for another stem to be started without having changed the generation';
       let said = '';
       if (problem === null) {
-        if (stem.home === root && asked !== null) log(`generation ${current} is from before the launcher; the install's own stem supervises it`);
         const ran = await run(stem.home, stem.dir, [], trial ? current : null);
         if (ran.code === RELAUNCH_EXIT && !stopping) {
           asked = current;
@@ -270,7 +268,10 @@ if (import.meta.main) {
   if (args.length === 1 && args[0] === 'home') {
     // For ./one: where the stem is that answers the owner's commands now, relative to the install.
     // The checkout is taken as it stands, because a supervisor may be running from it.
-    const stem = stemOf(root, join(root, '.teneral', 'live'));
+    const live = join(root, '.teneral', 'live');
+    // Before the first birth there is no generation: the install's own commands answer.
+    if (!existsSync(live)) { console.log('.'); process.exit(0); }
+    const stem = stemOf(root, live);
     if (stem.problem !== null) console.error(`[teneral] launcher: the current generation's own stem is not used: ${stem.problem}`);
     console.log(stem.home === root ? '.' : '.teneral/live');
     process.exit(0);

@@ -202,8 +202,6 @@ The agent's own code is `body/`, `brain/` and `heart/` with their tests; "the bo
 
 **The stem of a generation is the stem that runs it.** After a mutation that changes the stem is promoted, the supervisor, the gates, the talk client and `back` are that generation's own, run from `.teneral/live`. What the container starts is a small launcher, `stem/launcher.ts`, from this checkout. It checks the current generation out in `.teneral/live`, starts `stem/main.ts` from there, and starts the next stem when a supervisor ends with status 85, which a supervisor does after it changed the generation, by a promotion or a rollback, to one whose stem differs from its own. The old stem judges the new one: the gates for the candidate run under the running generation's stem, and execute the candidate's own stem tests in the gate checkout, as before.
 
-A generation from before the launcher has a stem that cannot run from `.teneral/live`; this checkout's stem supervises it, as it always did. That is also how an existing install comes up: `git pull`, `./one down`, `./one up`, nothing else. Its state file is unchanged and is read as it is.
-
 The launcher and a stem agree by a versioned contract, written at the top of `stem/launcher.ts`. A stem says in `stem/launch.json` the lowest launcher version it can be started by; the launcher is version 2. A commit whose stem says it needs a newer launcher than this checkout has is refused at gate `stem` with `your owner must update the install`. Should the current generation need one all the same, the launcher starts nothing, says `the owner must update the install (git pull, then ./one down and ./one up)` and exits with status 78. It does not loop.
 
 **When the new stem does not work.** The stem that promotes a mutation with another stem writes `.teneral/trial.json` first. Until the new generation has journaled `generation.ready` under its new stem, the launcher holds that stem on trial. If it cannot be started, ends before that (with any status), has not got there within 5 minutes, or asks for another stem without having changed the generation, the launcher goes back to the generation before: it writes the state file and a `generation.rolledback` event itself, with the reason and the end of what that stem wrote to stderr, and starts the previous generation's stem. None of that is done by the stem that failed. A new stem that works, with a body that does not, rolls the body back itself as any stem does, and the launcher then starts the old stem again. Once the generation was ready the trial is over; a stem that fails later ends the launcher with its status and waits for you, and `./one back` returns to an earlier generation and its stem.
@@ -215,7 +213,7 @@ The launcher and a stem agree by a versioned contract, written at the top of `st
 | Command | Runs |
 |---|---|
 | `./one up`, `./one fg` | this checkout's launcher, which starts the current generation's stem |
-| `./one talk`, `./one web`, `./one acp`, `./one back` | the stem in `.teneral/live`, once a generation has one; this checkout's for a generation from before the launcher. `bun stem/launcher.ts home` prints which |
+| `./one talk`, `./one web`, `./one acp`, `./one back` | the stem in `.teneral/live`; this checkout's before the first birth. `bun stem/launcher.ts home` prints which |
 | `./one setup`, `./one run <command>` | this checkout: `./one run bun keeper/back.ts` is this checkout's `back`, for when the generation's own is what is broken |
 | `./one logs`, `./one down` | no stem: Docker |
 

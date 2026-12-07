@@ -615,8 +615,8 @@ once() {
 }
 
 # Where the stem is that answers the owner's commands (talk, back), relative to this
-# directory: the current generation's own, in .teneral/live, once a generation has one, else this
-# checkout's. The launcher says which (stem/launcher.ts); it is asked beside a running agent, or
+# directory: the current generation's own, in .teneral/live; this checkout's before the first
+# birth, and while the launcher cannot start that generation's stem. The launcher says which (stem/launcher.ts); it is asked beside a running agent, or
 # in a container of its own. This script, the Dockerfile and the launcher are the install's own and
 # are the same whatever generation is current.
 stem_home() {
