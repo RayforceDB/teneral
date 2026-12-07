@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { sh } from '../immune/gates';
 import { appendEvent, readEvents, type JournalEvent } from '../brain/journal';
 import {
-  dropLock, installRoot, paths, readState, saveState, takeLock,
+  SET_ASIDE, dropLock, installRoot, paths, readState, saveState, takeLock,
 } from '../stem/supervisor';
 
 // `./one back`: the owner sends the agent back to a generation it lived in before.
@@ -15,7 +15,7 @@ import {
  * The reason on the rollback event. One line, and worded to follow "Generation <commit> ..." in
  * the note the body shows the agent, and "rolled back <a> to <b>: ..." on the owner's terminal.
  */
-export const OWNER_REASON = 'was set aside by your owner';
+export const OWNER_REASON = SET_ASIDE;
 
 const SHORT = 12;
 const short = (commit: string): string => commit.slice(0, SHORT);

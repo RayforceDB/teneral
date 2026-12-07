@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { installRoot } from '../stem/supervisor';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { CHATGPT_USAGE_URL, PROVIDERS, authDir, findProvider, userAgent, type ProviderEntry } from '../brain/providers';
-import { MANAGED } from '../stem/configuration';
+import { MANAGED, envAt } from '../stem/configuration';
 import { CALLBACK_PORT, DEFAULT_ISSUER, accessToken, readCredentials, signIn } from '../brain/signin';
 
 // The owner's first-run setup: `./one setup`. It offers the providers in brain/providers.ts, asks
@@ -374,8 +374,8 @@ export async function setup(o: SetupOptions): Promise<number> {
     if (!resumed) {
       ui.welcome();
       if (existsSync(envFile)) {
-        const current = readFileSync(envFile, 'utf8');
-        const value = (name: string) => new RegExp(`^${name}=(.*)$`, 'm').exec(current)?.[1]?.trim() || null;
+        const current = envAt(root) ?? {};
+        const value = (name: string) => current[name] || null;
         const provider = findProvider(value('TENERAL_PROVIDER') ?? undefined);
         if (!await need(ui.replace(provider?.name ?? 'an OpenAI-compatible endpoint', value('TENERAL_MODEL') ?? 'not set'))) {
           ui.kept();

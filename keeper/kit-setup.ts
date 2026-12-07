@@ -5,6 +5,7 @@ import { kitProfile, kitsTouched, readKitSettings, writeKitSettings } from '../b
 import { KIT_API, kitPrograms, readInstalled } from '../body/kits';
 import { kitTool, primalOf, type Primal } from '../body/kit-tools';
 import type { ToolContext } from '../body/tools';
+import { envAt } from '../stem/configuration';
 
 // Setting up a kit: `./one setup <kit>`.
 //
@@ -357,14 +358,7 @@ export const takeKit = (root: string, kit: string): Promise<string> => {
  */
 export function kitsRepository(root: string, env: Record<string, string | undefined> = process.env): string | undefined {
   if (env.TENERAL_KITS_REPOSITORY) return env.TENERAL_KITS_REPOSITORY;
-  let text: string;
-  try { text = readFileSync(join(root, '.env'), 'utf8'); } catch { return undefined; }
-  for (const line of text.split('\n')) {
-    const m = /^\s*(?:export\s+)?TENERAL_KITS_REPOSITORY\s*=(.*)$/.exec(line);
-    const value = m?.[1]!.trim().replace(/^(['"])(.*)\1$/, '$2');
-    if (value) return value;
-  }
-  return undefined;
+  return envAt(root)?.TENERAL_KITS_REPOSITORY || undefined;
 }
 
 /** A kit's program at the owner's terminal: it writes there itself. */

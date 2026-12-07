@@ -9,6 +9,7 @@ import { approve, approved, tell, useApproval } from '../keeper/owner';
 import { isProtected } from '../immune/protected';
 import { speciesRef as resolveSpecies } from './species';
 import { authDir, userAgent } from '../brain/providers';
+import { envAt } from '../stem/configuration';
 
 // Offering a change to the species, and witnessing somebody else's offer.
 //
@@ -51,18 +52,7 @@ const gitOk = (dir: string, ...args: string[]): boolean => run(['git', ...args],
  * nothing. Without that file (an install run by hand), from the environment.
  */
 export function settings(root: string, env: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
-  let text: string;
-  try {
-    text = readFileSync(join(root, '.env'), 'utf8');
-  } catch {
-    return env;
-  }
-  const found: Record<string, string> = {};
-  for (const line of text.split('\n')) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
-    if (m) found[m[1]!] = m[2]!.trim();
-  }
-  return found;
+  return envAt(root) ?? env;
 }
 
 /**

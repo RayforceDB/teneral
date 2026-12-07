@@ -229,6 +229,7 @@ terminal_env() {
 # given: the clipboard's image, and any image file of this machine named by its path (and, for a
 # path that is no image, whether a file is there and how large it is).
 
+# The same limit as body/images.ts gives one image: the helper is a shell script and cannot take it from there.
 clip_limit=10485760
 # How this machine's mv is told not to go through a link to a directory: T (GNU), h (BSD), or nothing.
 clip_mv=""

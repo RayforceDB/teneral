@@ -18,9 +18,11 @@ export interface SpeciesRef {
   remote: { name: string; branch: string } | null;
 }
 
-const run = (root: string, ...args: string[]) => sh(['git', ...args], root);
-const out = (root: string, ...args: string[]): string | null => {
-  const r = run(root, ...args);
+/** git in `root`, as it ended. */
+export const gitRun = (root: string, ...args: string[]) => sh(['git', ...args], root);
+/** What git in `root` printed, or null when it failed. */
+export const gitOut = (root: string, ...args: string[]): string | null => {
+  const r = gitRun(root, ...args);
   return r.code === 0 ? r.stdout.trim() : null;
 };
 
@@ -30,17 +32,17 @@ const out = (root: string, ...args: string[]): string | null => {
  * a remote `origin`, else the branch the owner's checkout is on.
  */
 export function speciesRef(root: string, upstream?: string): SpeciesRef | { problem: string } {
-  const remotes = (out(root, 'remote') ?? '').split('\n').filter(Boolean);
+  const remotes = (gitOut(root, 'remote') ?? '').split('\n').filter(Boolean);
   let name = (upstream ?? '').trim();
   if (name === '') {
-    name = remotes.includes('origin') ? 'origin/main' : out(root, 'symbolic-ref', '-q', '--short', 'HEAD') ?? '';
+    name = remotes.includes('origin') ? 'origin/main' : gitOut(root, 'symbolic-ref', '-q', '--short', 'HEAD') ?? '';
     // The lineage's own branch is never the species: everything on it would then be the species' word.
     if (name === '' || name === LINEAGE) {
       return { problem: 'nothing says which ref is the species: this repository has no remote named origin, and its main checkout is on no branch other than the lineage\'s own. '
         + 'The owner sets TENERAL_UPSTREAM in .env, to <remote>/<branch> or to a local branch' };
     }
   }
-  if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(name) || run(root, 'check-ref-format', `refs/heads/${name}`).code !== 0) {
+  if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(name) || gitRun(root, 'check-ref-format', `refs/heads/${name}`).code !== 0) {
     return { problem: `TENERAL_UPSTREAM is "${name}", which is not the name of a branch` };
   }
   const slash = name.indexOf('/');
@@ -65,9 +67,9 @@ const OWN = ['body', 'brain', 'heart', 'test/body', 'test/brain', 'test/heart'];
 export function standing(root: string, upstream?: string): Standing | null {
   const species = speciesRef(root, upstream);
   if ('problem' in species) return null;
-  const behind = out(root, 'rev-list', '--count', `HEAD..${species.ref}`);
+  const behind = gitOut(root, 'rev-list', '--count', `HEAD..${species.ref}`);
   // Three dots: what the lineage changed since the commit both share, and not what the species changed meanwhile.
-  const own = out(root, 'diff', '--name-only', `${species.ref}...HEAD`, '--', ...OWN);
+  const own = gitOut(root, 'diff', '--name-only', `${species.ref}...HEAD`, '--', ...OWN);
   if (behind === null || own === null || !/^[0-9]+$/.test(behind)) return null;
   return { name: species.name, behind: Number(behind), own: own.split('\n').filter(Boolean) };
 }

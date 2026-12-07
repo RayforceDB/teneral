@@ -4,6 +4,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fitImage } from '../../body/image-codec';
+import { IMAGE_MAX_BYTES } from '../../body/images';
 
 // Images the owner gives the agent. An image is kept for good under `memory/images/`, named by
 // the SHA-256 of its bytes, and a message that carries it ends with one line naming that file.
@@ -13,7 +14,7 @@ import { fitImage } from '../../body/image-codec';
 // machine. `./one talk` therefore starts a helper on the host, and the two talk through files in
 // a directory of their own under the owner's channel: `Clip` below is the client's end of it.
 
-export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+export { IMAGE_MAX_BYTES };
 /** Images one message may carry. */
 export const IMAGES_PER_MESSAGE = 4;
 /** Where images are kept, from the directory that holds `memory/`. */

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { gitPaths, sh } from './gates';
 import { authDir } from '../brain/providers';
 import { gitRemote } from '../species/github';
-import { speciesRef } from '../species/species';
+import { gitOut as out, gitRun as run, speciesRef } from '../species/species';
 import { FREE, isInert } from './protected';
 
 // What lies outside the body is the species'. A mutation changes the agent's body on the agent's own
@@ -34,11 +34,6 @@ export const SPECIES_GATE = 'species';
 /** The gate that refuses a change outside the free paths because its stem cannot be started here. */
 export const STEM_GATE = 'stem';
 
-const run = (root: string, ...args: string[]) => sh(['git', ...args], root);
-const out = (root: string, ...args: string[]): string | null => {
-  const r = run(root, ...args);
-  return r.code === 0 ? r.stdout.trim() : null;
-};
 const short = (commit: string): string => commit.slice(0, 12);
 
 /** A list of paths for a line of text: the first few, and how many more. */

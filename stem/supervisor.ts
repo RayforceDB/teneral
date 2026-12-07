@@ -335,7 +335,7 @@ export function unanswered(gen: string, all: JournalEvent[], now: number, within
   return now - from < withinMs;
 }
 
-/** The reason `./one back` gives (keeper/back.ts, which loads this file; a test keeps the two the same). */
+/** The reason `./one back` gives (keeper/back.ts, which takes it from here). */
 export const SET_ASIDE = 'was set aside by your owner';
 
 /**
@@ -654,7 +654,6 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       log(`${join(p.root, 'node_modules')} holds packages the install's lock does not name: ${strays.names.join(', ')}${strays.more > 0 ? ` and ${strays.more} more` : ''}. `
         + 'Code that imports one passes the gates here and is broken in every other install: what the body takes belongs in body/package.json');
     }
-    // A setting from before the species was the word for what lies outside the body: an old .env may still hold it.
     /** Crashes in a row with no reply in between. */
     let crashes = 0;
     /** Restarts of this generation after a crash, in total. */

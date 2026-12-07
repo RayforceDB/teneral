@@ -30,13 +30,33 @@ export function configured(root: string): Managed | null {
 
 /** The managed provider values from one snapshot of .env. */
 export function parseConfigured(text: string): Managed {
+  const all = envOf(text);
   const found: Managed = {};
+  for (const name of MANAGED) if (all[name]) found[name] = all[name];
+  return found;
+}
+
+/**
+ * What the text of a `.env` sets, name by name: the one reading of that file, for everything that reads it here.
+ * A line is `NAME=value`, with `export` before it allowed and blanks around the value dropped; the value is taken
+ * as written, quotes and all, as Docker hands it to the container. Of two lines for one name the later holds.
+ */
+export function envOf(text: string): Record<string, string> {
+  const found: Record<string, string> = {};
   for (const line of text.split('\n')) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
-    const name = MANAGED.find((known) => known === m?.[1]);
-    if (m && name !== undefined && m[2]!.trim() !== '') found[name] = m[2]!.trim();
+    if (m) found[m[1]!] = m[2]!.trim();
   }
   return found;
+}
+
+/** What `.env` in `root` sets, or null when there is no such file to read. */
+export function envAt(root: string): Record<string, string> | null {
+  try {
+    return envOf(readFileSync(join(root, '.env'), 'utf8'));
+  } catch {
+    return null;
+  }
 }
 
 /** `env` with the provider's variables as `to` has them: one it does not name is taken out. */

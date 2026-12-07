@@ -1446,8 +1446,6 @@ else setInterval(() => {}, 1000);
 
 test('a commit that was promoted and rolled back twice is not tried a third time as it is; one the owner set aside is', async () => {
   const { ROLLBACK_LIMIT, SET_ASIDE, rolledBack } = await import('../../stem/supervisor');
-  const { OWNER_REASON } = await import('../../keeper/back');
-  expect(SET_ASIDE).toBe(OWNER_REASON);
   expect(ROLLBACK_LIMIT).toBe(2);
   const { dir, seed } = makeRepo({ 'body/main.ts': `${HEAD}
 const before = readEvents(journal);
@@ -1474,7 +1472,7 @@ process.exit(75);
   expect(JSON.parse(readFileSync(p.state, 'utf8'))).toEqual({ current: seed, previous: null });
   // The owner's own sending back is no fault of the commit's.
   const ev = (reason: string) => ({ type: 'generation.rolledback', commit: 'c', to: 'b', reason, gen: 'b', v: 1, id: reason, ts: '2027-01-01T00:00:00.000Z' }) as ReturnType<typeof readEvents>[number];
-  expect(rolledBack('c', [ev(OWNER_REASON), ev(OWNER_REASON), ev('exited with 1 before it was ready')])).toBe(1);
+  expect(rolledBack('c', [ev(SET_ASIDE), ev(SET_ASIDE), ev('exited with 1 before it was ready')])).toBe(1);
 });
 
 // --- a gate run that could not be made ---

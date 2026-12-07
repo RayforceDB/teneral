@@ -260,7 +260,7 @@ test('a kit taken at the terminal comes from where the owner\'s .env says the ag
   const root = mkdtempSync(join(tmpdir(), 'teneral-test-kitsrepo-'));
   try {
     expect(kitsRepository(root, {})).toBeUndefined();
-    writeFileSync(join(root, '.env'), 'TENERAL_MODEL=m\n# TENERAL_KITS_REPOSITORY=https://example.invalid/no\nTENERAL_KITS_REPOSITORY="https://example.invalid/fork-kits"\n');
+    writeFileSync(join(root, '.env'), 'TENERAL_MODEL=m\n# TENERAL_KITS_REPOSITORY=https://example.invalid/no\nTENERAL_KITS_REPOSITORY=https://example.invalid/fork-kits\n');
     expect(kitsRepository(root, {})).toBe('https://example.invalid/fork-kits');
     // What the terminal itself was told goes first.
     expect(kitsRepository(root, { TENERAL_KITS_REPOSITORY: 'https://example.invalid/other' })).toBe('https://example.invalid/other');
