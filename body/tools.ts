@@ -1,5 +1,4 @@
 import { OUTDATED_KIND, WHY_CHARS, type OutdatedData } from '../brain/links';
-import { pastOf } from './asked';
 import { measureTool } from './measure-tool';
 import { eventsTool } from './events-tool';
 import { work } from './work';
@@ -46,14 +45,14 @@ export interface ToolContext {
   soul: string;
   /** The directory `look` keeps images under, as `memory/images`, when it is not the one the journal's own path gives: a subagent's journal lies elsewhere. */
   images?: string;
-  /** The agent's past, for the tools that ask it. body/main.ts opens it over the database when there is one; a context without it reads the journal through. */
+  /** The agent's past, for the tools that ask it: a tool reads nothing of the journal for itself. */
   past: Past;
-  /** Who said what where, laid out for asking (body/community.ts). A context without it goes through the journal's notes. */
-  community?: Community;
+  /** Who said what where, laid out for asking (body/community.ts). */
+  community: Community;
   /** Immutable know-how packages in Rayforce, when the database is available. */
   skills?: SkillRegistry | null;
-  /** Actual exposed tool names, used to verify package dependencies without granting them. */
-  toolNames?: string[];
+  /** The names of the tools the agent has, by which a skill's dependencies are checked without granting any. */
+  toolNames: string[];
   /**
    * Tells a tool that waits when something arrives for the agent meanwhile: `heard` is called then, once or more.
    * Returns what ends the listening. A command that is waited for is let go at that, and goes on as a job.
@@ -387,7 +386,7 @@ const bash: Tool = {
   },
   async run(args, ctx, signal) {
     const name = jobName(typeof args === 'object' && args !== null ? (args as Record<string, unknown>).name as string | undefined : undefined);
-    const previous = jobHistory(pastOf(ctx).notes([JOB_KIND])).get(name);
+    const previous = jobHistory(ctx.past.notes([JOB_KIND])).get(name);
     if (previous !== undefined && jobStatus(previous) === 'running') throw new Error(`background job ${name} is already running`);
     if (typeof args === 'object' && args !== null && (args as Record<string, unknown>).background === true) return startJob(str(args, 'command'), ctx.workspace, { journal: ctx.journal, gen: ctx.gen, name });
     return runBash(str(args, 'command'), ctx.workspace, signal, { journal: ctx.journal, gen: ctx.gen, name }, ctx.arrives);
@@ -410,8 +409,8 @@ const jobs: Tool = {
   },
   async run(args, ctx) {
     const action = str(args, 'action');
-    if (action === 'list') return listJobs(pastOf(ctx).notes([JOB_KIND]));
-    if (action === 'stop') return `${str(args, 'name')}: ${stopJob(ctx.journal, ctx.gen, str(args, 'name'), pastOf(ctx).notes([JOB_KIND]))}`;
+    if (action === 'list') return listJobs(ctx.past.notes([JOB_KIND]));
+    if (action === 'stop') return `${str(args, 'name')}: ${stopJob(ctx.journal, ctx.gen, str(args, 'name'), ctx.past.notes([JOB_KIND]))}`;
     throw new Error('action must be list or stop');
   },
 };
@@ -504,7 +503,7 @@ const send: Tool = {
 
 /** The owner's message, since an idea was set down, that holds `words` (`ownerSaid` in brain/known.ts): only what the owner said after it is asked of the past. */
 function ownerSaidOf(ctx: ToolContext, idea: Intention, words: string): ReturnType<typeof ownerSaid> {
-  const past = pastOf(ctx);
+  const past = ctx.past;
   const at = past.places([idea.id]).get(idea.id);
   if (at === undefined) return null;
   return ownerSaid([{ id: idea.id, type: 'note' } as JournalEvent, ...past.ownerSaidSince(at)], idea, words);
@@ -560,7 +559,7 @@ const recallTool: Tool = {
     const query = str(args, 'query');
     const where = optional(args, 'in') ?? 'everything';
     if (!Object.hasOwn(IN, where)) throw new Error(`in must be one of: ${Object.keys(IN).join(', ')}`);
-    const past = pastOf(ctx);
+    const past = ctx.past;
     const limit = count(args, 'limit', 8, 20);
     // What the agent is answering right now holds the words it looks for and is in front of it already: one more is asked for, and that one left out.
     const asking = past.asked();
@@ -590,7 +589,7 @@ const open: Tool = {
   },
   async run(args, ctx) {
     const id = str(args, 'event').trim();
-    const found = pastOf(ctx).around(id, count(args, 'before', 3, 30), count(args, 'after', 6, 30));
+    const found = ctx.past.around(id, count(args, 'before', 3, 30), count(args, 'after', 6, 30));
     if (found === null) throw new Error(`no event in your journal has the id ${id}`);
     return cap(found.events.map((event, i) => `${i === found.at ? '>> ' : ''}${shown(event, OPENED_CHARS)}`).join('\n\n'));
   },
@@ -613,7 +612,7 @@ const timeline: Tool = {
     },
   },
   async run(args, ctx) {
-    const entries = timelineOf(pastOf(ctx), optional(args, 'from'), optional(args, 'to'));
+    const entries = timelineOf(ctx.past, optional(args, 'from'), optional(args, 'to'));
     if (entries.length === 0) return 'No episode of yours falls in that time.';
     return cap(entries.map(({ episode, title, outcome }) => {
       const what = title !== null ? `${outcome}: ${title}` : outcome ?? (episode.closed ? `not remembered yet, ${episode.chars} characters` : 'going on now');
@@ -637,7 +636,7 @@ const about: Tool = {
     },
   },
   async run(args, ctx) {
-    const past = pastOf(ctx);
+    const past = ctx.past;
     const name = optional(args, 'name')?.trim() ?? '';
     if (name === '') {
       const all = past.entities();
@@ -704,7 +703,7 @@ const intend: Tool = {
     if (mine.waits) {
       // What is known of whom it is for, so that it is asked of the right person in the right place.
       const whom = (mine.to ?? '').toLowerCase();
-      const of = whom === '' ? [] : pastOf(ctx).known().facts.filter((f) => f.about !== undefined && f.about.length >= 3 && whom.includes(f.about.toLowerCase()));
+      const of = whom === '' ? [] : ctx.past.known().facts.filter((f) => f.about !== undefined && f.about.length >= 3 && whom.includes(f.about.toLowerCase()));
       const told = of.length === 0 ? '' : `\nWhat you know of people of that name, each with who it is about where that was said (a name alone may be several people):\n${of.slice(-8).map((f) => `${f.mark} [${f.source}] (about ${f.about}${f.who === undefined ? ', by name only' : `, ${f.who}`}) ${f.text}`).join('\n')}`;
       return `Kept as ${mine.mark}. It waits for an answer: put it, with its mark, to ${mine.unsure === true ? 'your owner' : mine.to ?? 'your owner'}, where you judge they will see it.${told}`;
     }
@@ -747,7 +746,7 @@ const done: Tool = {
   },
   async run(args, ctx) {
     const mark = str(args, 'intention');
-    const held = pastOf(ctx).known();
+    const held = ctx.past.known();
     const found = byMark({ facts: [], intentions: held.intentions }, mark);
     if (found === null) throw new Error(`no open intention has the mark ${mark}. Open: ${held.intentions.map((i) => i.mark).join(', ') || 'none'}`);
     const ended = optional(args, 'ended');
@@ -785,7 +784,7 @@ const allowed: Tool = {
   },
   async run(args, ctx) {
     const mark = str(args, 'intention');
-    const idea = pastOf(ctx).known().intentions.find((i) => i.mark === mark || i.id === mark);
+    const idea = ctx.past.known().intentions.find((i) => i.mark === mark || i.id === mark);
     if (idea === undefined) throw new Error(`no open intention has the mark ${mark}`);
     if (idea.unsure !== true || !idea.waits) throw new Error(`${idea.mark} does not wait for your owner's word`);
     const words = str(args, 'words').trim();
@@ -823,7 +822,7 @@ const know: Tool = {
     if (source !== 'seen' && source !== 'read' && source !== 'inferred') throw new Error('source must be one of seen, read, inferred: your owner\'s word is not set down with this tool');
     const whom = named(optional(args, 'about') ?? '');
     const about = whom.name.slice(0, 80);
-    const held = pastOf(ctx).known();
+    const held = ctx.past.known();
     if (held.facts.some((f) => f.text === text)) return 'You hold that already, word for word.';
     const replaced = optional(args, 'replaces');
     const old = replaced === undefined ? null : byMark({ facts: held.facts, intentions: [] }, replaced);
@@ -831,7 +830,7 @@ const know: Tool = {
     // This tool never sets down the owner's word, so whatever reads as an instruction here came from elsewhere: kept, and held back.
     const suspect = suspectIn(text);
     // Where it was learned: the message that began what the agent is answering now.
-    const from = pastOf(ctx).latest('stimulus');
+    const from = ctx.past.latest('stimulus');
     const note = appendEvent(ctx.journal, ctx.gen, {
       type: 'note', kind: FACT_KIND,
       data: { text, source, episode: from?.id ?? 'unknown', ...(about ? { about } : {}), ...(whom.who === '' ? {} : { who: whom.who }), ...(suspect === null ? {} : { suspect }), ...(old === null ? {} : { replaces: [old.id] }) } satisfies FactData,
@@ -861,7 +860,7 @@ const outdated: Tool = {
     // A memory found again must give what is so, not only that it was wrong: the correction is kept as a statement of its own.
     const now = str(args, 'now').trim();
     if (now.length < 8) throw new Error('say what holds instead, as a statement that can be understood on its own');
-    const found = [...pastOf(ctx).remembered().memories.values()].find((m) => m.from === named || m.id === named || `M${m.id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}` === named);
+    const found = [...ctx.past.remembered().memories.values()].find((m) => m.from === named || m.id === named || `M${m.id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}` === named);
     if (found === undefined) throw new Error(`no memory of yours begins at, or is, ${named}: name it by the event its stretch begins at, as \`recall\` shows it`);
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: OUTDATED_KIND, data: { memory: found.from, why: why.slice(0, WHY_CHARS), now: now.slice(0, WHY_CHARS) } satisfies OutdatedData });
     return `Marked as outdated: "${found.title}". It is kept, and shown as outdated from now on.`;
@@ -879,7 +878,7 @@ const forget: Tool = {
   },
   async run(args, ctx) {
     const mark = str(args, 'fact');
-    const held = pastOf(ctx).known();
+    const held = ctx.past.known();
     const found = byMark({ facts: held.facts, intentions: [] }, mark);
     if (found === null) throw new Error(`no fact you hold has the mark ${mark}`);
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: FORGET_KIND, data: { ids: [found.id], why: str(args, 'why') } });
@@ -912,7 +911,7 @@ const lesson: Tool = {
   async run(args, ctx) {
     if (process.env.TENERAL_LESSONS === '0') throw new Error('lessons are disabled by TENERAL_LESSONS=0');
     const action = str(args, 'action');
-    const { held, conversation: living } = pastOf(ctx).lessons();
+    const { held, conversation: living } = ctx.past.lessons();
     const record = (args as Record<string, unknown>);
     // Left out where it may be, the conversation being lived is the evidence: its first event.
     const rawEvidence = record.evidence === undefined && action !== 'check' && living !== undefined ? [living] : record.evidence;
@@ -926,7 +925,7 @@ const lesson: Tool = {
       // The conversation being lived, as the rules alone cut the journal, is always open: it is the last. The body knows which it is.
       if (living === undefined) throw new Error('there is no conversation to propose a lesson in');
       const conversation = living;
-      const there = pastOf(ctx).places(evidence);
+      const there = ctx.past.places(evidence);
       if (evidence.some(id => !there.has(id))) throw new Error('every evidence id must exist in the journal');
       const text = str(args, 'text').trim(); const topic = str(args, 'topic').trim();
       if (text.length > 2000 || topic.length > 120) throw new Error('lesson text/topic is too long');

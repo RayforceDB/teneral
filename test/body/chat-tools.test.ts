@@ -1,4 +1,5 @@
 import { toAsk } from '../../brain/agenda';
+import { openCommunity } from '../../body/community';
 import { known, INTENTION_KIND, QUESTION_SENT_KIND } from '../../brain/known';
 import { expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
@@ -23,7 +24,7 @@ function parley(more: Partial<ChatService> = {}) {
   register(service);
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-chat-')), 'journal.jsonl');
   appendEvent(journal, 'g', { type: 'stimulus', source: 'birth', text: 'Hello.' });
-  return { sent, ctx: { journal, past: journalPast(journal), gen: 'g', workspace: '/nowhere' } as ToolContext };
+  return { sent, ctx: { journal, past: journalPast(journal), gen: 'g', workspace: '/nowhere', community: openCommunity(null, []) } as ToolContext };
 }
 
 test('a message is named by its service and id, and nothing else passes for one', () => {

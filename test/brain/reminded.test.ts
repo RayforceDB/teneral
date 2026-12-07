@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { appendFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,7 +77,7 @@ test('a reminder is shown where it lies in the journal, after what brought it ba
 
 function setup(remind: Parameters<typeof runTurn>[0]['remind'], text: string, source = 'terminal') {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-reminded-')), 'journal.jsonl');
-  const ctx: ToolContext = { workspace: '/tmp', journal, past: journalPast(journal), gen: 'g1', mutationCommit: null, id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp' };
+  const ctx: ToolContext = { workspace: '/tmp', journal, past: journalPast(journal), gen: 'g1', mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'], id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp' };
   const seen: ChatMessage[][] = [];
   const replies = [{ text: '', toolCalls: [{ id: 'c1', name: 'echo', args: {} }] }, { text: 'done', toolCalls: [] }, { text: 'again', toolCalls: [] }];
   const provider: Provider = async (messages) => { seen.push(messages); return replies.shift()!; };

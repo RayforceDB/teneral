@@ -1,7 +1,7 @@
 import { DECISION, quotaView } from './quota-view';
 import { requestBudget } from './budget';
-import { WORKING_KIND, countedOf } from './working';
-import { MEASURES, measure, workedOf, workingOf, type Source } from './measures';
+import { WORKING_KIND } from './working';
+import { MEASURES, measure, workedOf, type Source } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
 import { type EventBody, type JournalEvent, type Usage, appendEvents } from './journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
@@ -358,7 +358,6 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   const spend = { tokens: asked.ownSpent(when - DAY_MS), cap: d.ownTokensDay ?? null };
   let src: Source = { at, spend, events: () => [], tallied: (_q, by) => (by === null ? [{ key: '', n: 0 }] : []), worked: workedOf([]), tools: [], lessons: [], called: () => [], notes: () => [] };
   let list = MEASURES.filter(m => m.id === 'spend');
-  let legacy = {};
   try {
     src = {
       spend,
@@ -367,14 +366,13 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(),
       called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
     };
-    legacy = countedOf(workingOf(src));
     // The species' measures, and the ones the agent set itself: counted in one pass, told the same way.
     list = [...MEASURES, ...ownList(asked.notes(MEASURE_NOTES))];
   } catch (err) {
     console.error(`[memory] how the agent works was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
   }
   const all = measure(src, list);
-  const tally = { ...legacy, ...all.counted };
+  const tally = all.counted;
   // What it dropped while bad, and what it closed as done that its measure says is not: said beside the counts.
   try {
     const account = heldToAccount(asked.notes(MEASURE_NOTES), held.closed, src, asked.notes([WORKING_KIND]).at(-1)?.ts ?? '');

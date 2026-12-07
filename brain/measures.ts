@@ -2,7 +2,7 @@ import type { JournalEvent } from './journal';
 import type { Lesson } from './lessons';
 import type { Chosen, TalliedBy } from './store';
 import { QUIET_REPLY } from './quiet';
-import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, countedOf, wokeOf, wokeText, workersOf, workingText, type Woke, type Workers, type Working } from './working';
+import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, neverCalled, wokeOf, wokeText, workersOf, type Woke, type Workers } from './working';
 
 // The measures of how the agent works, in one list. Each says three things: how it is counted from
 // the journal, what the agent is told of it with the decision that is asked, and what its owner is
@@ -86,7 +86,7 @@ const mins = (ms: number): string => (ms < 90_000 ? `${Math.max(1, Math.round(ms
 interface Tools { total: number; never: string[] }
 const tools: Measure<Tools> = {
   id: 'tools', what: 'tools it has and never calls',
-  count: (src) => { const c = countedOf({ calls: src.called(src.at - WORKING_DAYS * DAY_MS), tools: src.tools, lessons: [] }); return c.never === undefined ? null : { total: c.total, never: c.never }; },
+  count: (src) => neverCalled(src.called(src.at - WORKING_DAYS * DAY_MS), src.tools),
   agent: (v) => (v.never.length === 0 ? '' : `in the last ${WORKING_DAYS} days you called your tools ${v.total} times and never called ${v.never.slice(0, 12).map((name) => `\`${name}\``).join(', ')}${v.never.length > 12 ? ` and ${v.never.length - 12} more` : ''}. For each, decide whether you do not need it or were not told of it well enough to reach for it, and record the decision`),
   owner: (v) => (v.never.length === 0 ? '' : `${v.never.length} never called in ${WORKING_DAYS} days: ${v.never.slice(0, 8).join(', ')}`),
 };
@@ -105,7 +105,7 @@ const lessonsHeld: Measure<Lessons> = {
 const alone: Measure<Workers> = {
   id: 'workers', what: 'work done alone and given to workers',
   count: (src) => workersOf(src.notes([WORKER_NOTE]), src.at - WORKERS_DAYS * DAY_MS, src.called(src.at - WORKERS_DAYS * DAY_MS).reduce((sum, c) => sum + c.n, 0)),
-  agent: (v, src) => aloneText({ calls: [], tools: src.tools, lessons: [], workers: v }),
+  agent: (v, src) => aloneText(v, src.tools),
   owner: (v) => `${v.calls} calls of its own, ${v.started} workers started in ${WORKERS_DAYS} days`,
 };
 
@@ -363,7 +363,7 @@ export function workedOf(events: JournalEvent[]): Worked {
 /** Every measure the species gives each individual. A new one is added here; the ones an agent sets itself are notes of its own (brain/own-measures.ts). */
 export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, spend] as unknown as readonly Measure<never>[];
 
-/** What was counted, by the measure's key: what the look ahead leaves in its note, beside what the status line reads there. */
+/** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;
 
 /**
@@ -398,9 +398,3 @@ export function ownerLines(counted: unknown, list: readonly Measure<never>[] = M
   }
   return lines;
 }
-
-/** What `brain/working.ts` counts, for the note's older fields: the status line of the owner's terminal reads them (`workingBadge`). */
-export function workingOf(src: Source): Working {
-  return { calls: src.called(src.at - WORKING_DAYS * DAY_MS), tools: src.tools, lessons: src.lessons };
-}
-export { workingText };

@@ -1,4 +1,3 @@
-import { pastOf } from './asked';
 import { OFFERED_KIND, type Offer } from '../brain/reminded';
 import { readsState } from '../brain/states-table';
 import type { Tool, ToolContext } from './tools';
@@ -28,12 +27,9 @@ function action(value: unknown): Action {
   if (!ACTIONS.includes(a)) throw new Error(`action must be one of ${ACTIONS.join(', ')}`);
   return a;
 }
-function toolNames(ctx: ToolContext): string[] {
-  return ctx.toolNames ?? ['bash'];
-}
 function current(ctx: ToolContext) {
   // Skills are read from their own notes, asked of the past.
-  return skillState(pastOf(ctx).notes([SKILL_NOTE]), ctx.journal);
+  return skillState(ctx.past.notes([SKILL_NOTE]), ctx.journal);
 }
 function hashOf(value: unknown): string {
   const hash = text(value, 'hash', 64);
@@ -55,7 +51,7 @@ function record(ctx: ToolContext, data: Record<string, unknown>): string {
 export function openSkills(ctx: ToolContext): SkillRegistry | null {
   if (!ctx.past?.ray) return null;
   try {
-    return openSkillRegistry(ctx.past.ray, ctx.journal, () => pastOf(ctx).notes([SKILL_NOTE]), toolNames(ctx), ctx.gen);
+    return openSkillRegistry(ctx.past.ray, ctx.journal, () => ctx.past.notes([SKILL_NOTE]), ctx.toolNames, ctx.gen);
   } catch (err) {
     console.error(`[skills] Rayforce registry could not be opened: ${err instanceof Error ? err.message : String(err)}`);
     return null;
@@ -81,7 +77,7 @@ const manage: Tool = {
     const a = args(raw), op = action(a.action);
     const state = current(ctx);
     if (op === 'list') return JSON.stringify({
-      registry: ctx.skills?.by ?? 'journal',
+      registry: ctx.skills ? 'rayforce' : 'journal',
       freshness: 'Verification is exact-hash and current-runtime evidence, not continuous monitoring of external assumptions.',
       packages: [...state.packages.values()].map((s) => ({ id: s.manifest.id, version: s.manifest.version, hash: s.hash, enabled: state.enabled.get(s.manifest.id) === s.hash, revoked: state.disabled.has(s.hash) })),
       verifications: state.verifications, outcomes: state.outcomes,
@@ -115,13 +111,13 @@ const manage: Tool = {
     }
     const skill = find(ctx, a.hash);
     if (op === 'verify') {
-      const result = verifyPackage(skill, toolNames(ctx), ctx.gen);
+      const result = verifyPackage(skill, ctx.toolNames, ctx.gen);
       const event = record(ctx, { op, id: skill.manifest.id, ...result });
       return JSON.stringify({ ...result, event }, null, 2);
     }
     if (op === 'enable') {
       if (state.disabled.has(skill.hash)) throw new Error('a revoked skill must be revised into a new content hash, not re-enabled');
-      const fp = fingerprint(toolNames(ctx), ctx.gen);
+      const fp = fingerprint(ctx.toolNames, ctx.gen);
       const verified = latestVerification(state, skill.hash, fp)?.status === 'pass';
       if (!verified) throw new Error('enable requires a passing verification for the current runtime and tool fingerprint');
       const event = record(ctx, { op, id: skill.manifest.id, hash: skill.hash, fingerprint: fp });
@@ -141,7 +137,7 @@ const search: Tool = {
   },
   async run(raw, ctx) {
     const query = text(args(raw).query, 'query', 1000);
-    const selected = ctx.skills?.search(query) ?? selectSkill(current(ctx), query, toolNames(ctx), ctx.gen);
+    const selected = ctx.skills?.search(query) ?? selectSkill(current(ctx), query, ctx.toolNames, ctx.gen);
     return JSON.stringify({ ...selected, skill: selected.skill ? { id: selected.skill.manifest.id, version: selected.skill.manifest.version, hash: selected.skill.hash } : undefined }, null, 2);
   },
 };
@@ -157,9 +153,9 @@ const show: Tool = {
     const skill = find(ctx, args(raw).hash);
     const state = current(ctx);
     if (state.disabled.has(skill.hash) || state.enabled.get(skill.manifest.id) !== skill.hash) throw new Error('skill version is not enabled');
-    const fp = fingerprint(toolNames(ctx), ctx.gen);
+    const fp = fingerprint(ctx.toolNames, ctx.gen);
     if (latestVerification(state, skill.hash, fp)?.status !== 'pass') throw new Error('skill version lacks a current passing verification');
-    if (skill.manifest.dependencies.tools.some((tool) => !toolNames(ctx).includes(tool))) throw new Error('skill dependencies are unavailable');
+    if (skill.manifest.dependencies.tools.some((tool) => !ctx.toolNames.includes(tool))) throw new Error('skill dependencies are unavailable');
     return showSkill(skill);
   },
 };
@@ -214,7 +210,7 @@ export function seedSkill(ctx: ToolContext, name: string): void {
   // Only auto-enable on first installation. A restart must not reverse a disable
   // or replace a deliberately selected revision.
   if (enabled !== undefined ? enabled !== skill.hash : [...state.packages.values()].some((prior) => prior.manifest.id === skill.manifest.id)) return;
-  const fp = fingerprint(toolNames(ctx), ctx.gen);
+  const fp = fingerprint(ctx.toolNames, ctx.gen);
   if (latestVerification(state, skill.hash, fp) !== undefined) return;
   if (!registered) {
     storePackage(ctx.journal, skill);
@@ -222,7 +218,7 @@ export function seedSkill(ctx: ToolContext, name: string): void {
       op: 'register', id: skill.manifest.id, version: skill.manifest.version, hash: skill.hash, package: { files: skill.files },
     } });
   }
-  const result = verifyPackage(skill, toolNames(ctx), ctx.gen);
+  const result = verifyPackage(skill, ctx.toolNames, ctx.gen);
   appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: SKILL_NOTE, data: { op: 'verify', id: skill.manifest.id, ...result } });
   if (result.status === 'pass') appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: SKILL_NOTE, data: { op: 'enable', id: skill.manifest.id, hash: skill.hash, fingerprint: result.fingerprint } });
   ctx.skills?.persist();
@@ -237,12 +233,12 @@ export function seedSkill(ctx: ToolContext, name: string): void {
  */
 export function keepVerified(ctx: ToolContext): number {
   const state = current(ctx);
-  const fp = fingerprint(toolNames(ctx), ctx.gen);
+  const fp = fingerprint(ctx.toolNames, ctx.gen);
   let verified = 0;
   for (const hash of state.enabled.values()) {
     const skill = state.packages.get(hash);
     if (skill === undefined || state.disabled.has(hash) || latestVerification(state, hash, fp) !== undefined) continue;
-    appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: SKILL_NOTE, data: { op: 'verify', id: skill.manifest.id, ...verifyPackage(skill, toolNames(ctx), ctx.gen) } });
+    appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: SKILL_NOTE, data: { op: 'verify', id: skill.manifest.id, ...verifyPackage(skill, ctx.toolNames, ctx.gen) } });
     verified += 1;
   }
   if (verified > 0) ctx.skills?.persist();
@@ -263,8 +259,8 @@ export const STALE_DAYS = 30;
 
 /** The skill to offer for what was just said (`offerOf` in brain/skills.ts), with the last offers asked of the past so that one is not offered turn after turn. */
 export function offerFor(ctx: ToolContext, said: string): Offer | null {
-  const lately = new Set(pastOf(ctx).notes([OFFERED_KIND]).slice(-OFFERS_REMEMBERED).map((e) => String((e as { data?: { hash?: unknown } }).data?.hash ?? '')));
-  return offerOf(current(ctx), said, toolNames(ctx), ctx.gen, lately);
+  const lately = new Set(ctx.past.notes([OFFERED_KIND]).slice(-OFFERS_REMEMBERED).map((e) => String((e as { data?: { hash?: unknown } }).data?.hash ?? '')));
+  return offerOf(current(ctx), said, ctx.toolNames, ctx.gen, lately);
 }
 /** A skill offered within this many offers is not offered again. */
 const OFFERS_REMEMBERED = 4;
@@ -279,7 +275,7 @@ readsState(SKILL_NOTE, 'skilluse', (e) => {
 /** What became of each skill: how often it was offered, how often opened, and the outcomes recorded of it. Counted by the database; the openings are the calls of `skill_show`. */
 export interface SkillUse { id: string; version: string; hash: string; offered: number; opened: number; outcomes: Record<string, number>; /** When it was last offered, opened or given an outcome. */ last?: string }
 export function skillUse(ctx: ToolContext): SkillUse[] {
-  const past = pastOf(ctx);
+  const past = ctx.past;
   const counts = past.stateCounts('skilluse');
   const opened = new Map<string, number>();
   // When each was last offered, opened or given an outcome: what "not used for a month" is counted from.

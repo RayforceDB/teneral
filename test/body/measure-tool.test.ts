@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ function context(): ToolContext {
   const data = mkdtempSync(join(tmpdir(), 'teneral-measure-'));
   const soul = join(data, 'soul');
   mkdirSync(soul, { recursive: true });
-  return { workspace: data, journal: join(data, 'journal.jsonl'), past: journalPast(join(data, 'journal.jsonl')), gen: 'gen', mutationCommit: null, id: 'me', inbox: join(data, 'inbox'), peers: join(data, 'peers.json'), soul } as ToolContext;
+  return { workspace: data, journal: join(data, 'journal.jsonl'), past: journalPast(join(data, 'journal.jsonl')), gen: 'gen', mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'], id: 'me', inbox: join(data, 'inbox'), peers: join(data, 'peers.json'), soul } as ToolContext;
 }
 const run = (ctx: ToolContext, args: Record<string, unknown>): Promise<string> => measureTool.run(args, ctx);
 const READS = { id: 'file-reads', what: 'the journal read as a file', count: { type: 'tool.intent', name: 'bash', has: ['TENERAL_JOURNAL'] }, days: 1, above: 1, decide: 'Decide which tool should have answered them' };

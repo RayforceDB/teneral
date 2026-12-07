@@ -458,7 +458,6 @@ export interface SkillRegistry {
   search(query: string): Selection;
   show(hash: string): SkillPackage | null;
   persist(): void;
-  by: 'rayforce';
 }
 
 function quoted(path: string): string {
@@ -518,7 +517,7 @@ export function openSkillRegistry(ray: Ray, journal: string, events: () => Journ
   };
   persist();
   return {
-    by: 'rayforce', state: () => skillState(events(), journal), persist,
+    state: () => skillState(events(), journal), persist,
     search: (query) => selectSkill(skillState(events(), journal), query, tools, generation),
     show: (hash) => skillState(events(), journal).packages.get(hash) ?? null,
   };

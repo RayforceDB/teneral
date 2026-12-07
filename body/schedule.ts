@@ -1,4 +1,3 @@
-import { pastOf } from './asked';
 import { appendEvent, type JournalEvent } from '../brain/journal';
 import type { Past } from '../brain/past';
 import { readsState } from '../brain/states-table';
@@ -141,7 +140,7 @@ export const schedule: Tool = {
     },
   },
   async run(args, ctx) {
-    const past = pastOf(ctx);
+    const past = ctx.past;
     const going = schedulesOf(past);
     const ended = str(args, 'end');
     if (ended !== undefined) {

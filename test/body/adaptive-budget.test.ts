@@ -1,16 +1,12 @@
 import { buildMessages } from '../../brain/memory';
-import { appendEvent, readEvents } from "../../brain/journal";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, test } from 'bun:test';
 import { configuredBudget, decideBudget, SENT_KIND, REFUSED_KIND, shares } from '../../body/adaptive-budget';
 import type { JournalEvent } from '../../brain/journal';
 
 const ev = (kind: string, data: unknown): JournalEvent => ({ type: 'note', kind, data } as unknown as JournalEvent);
 
-function sent(chars: number, input: number, cached: number, dropped = 0): JournalEvent {
-  return ev(SENT_KIND, { chars, input, cached, dropped });
+function sent(chars: number, input: number, cached: number): JournalEvent {
+  return ev(SENT_KIND, { chars, input, cached });
 }
 
 const lastUsage = (): JournalEvent[] => [];
@@ -28,7 +24,7 @@ test('with no measurements and no known window, an explicit ceiling is required'
   expect(d.report.timedSamples).toBe(0);
 });
 
-test('optional request timings are aggregated without changing the budget or excluding legacy notes', () => {
+test('optional request timings are aggregated without changing the budget or excluding notes that carry none', () => {
   const plain = sent(200_000, 50_000, 45_000);
   const measured = [
     plain,
@@ -62,7 +58,7 @@ test('a recent refusal pulls the next budget below what just failed', () => {
   expect(d.report.refused).toBe(1);
 });
 
-test('legacy cut and cache-step fields remain readable but no longer drive a fixed-step logbook', () => {
+test('how much of a request the cache answered is reported and does not move the budget', () => {
   const cold = decideBudget([sent(100_000, 50_000, 5_000)], 262_144);
   const boundary = decideBudget([sent(100_000, 50_000, 25_000)], 262_144);
   const warm = decideBudget([sent(100_000, 50_000, 45_000)], 262_144);
@@ -70,12 +66,6 @@ test('legacy cut and cache-step fields remain readable but no longer drive a fix
   expect(warm.report.cachedRatio).toBe(0.9);
   expect(cold.budgetChars).toBe(boundary.budgetChars);
   expect(boundary.budgetChars).toBe(warm.budgetChars);
-});
-
-test('new measurements without dropped are equivalent to legacy measurements that carry it', () => {
-  const current = ev(SENT_KIND, { chars: 200_000, input: 50_000, cached: 45_000 });
-  expect(decideBudget([current], 262_144))
-    .toEqual(decideBudget([sent(200_000, 50_000, 45_000)], 262_144));
 });
 
 test('a refusal caps only while what it refused is still recent', () => {
@@ -121,29 +111,26 @@ test('restart holds a small change only for the same configuration, never across
   expect(configuredBudget([sample], {...env,TENERAL_MODEL:'gpt-5.2-pro'}).report.samples).toBe(0);
 });
 
-test('a legacy sample informs the first start but only a matching keyed send anchors the next start', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'restart-budget-'));
-  try {
-    const path = join(dir, 'journal.jsonl');
-    const env = { TENERAL_PROVIDER:'openai', TENERAL_MODEL:'gpt-5.2' };
-    appendEvent(path,'legacy',{type:'note',kind:SENT_KIND,data:{budget:897000, chars:300,input:100,cached:0}});
-    const first = configuredBudget(readEvents(path),env);
-    expect(first.budgetChars).toBe(900000);
-    appendEvent(path,'first',{type:'note',kind:SENT_KIND,data:{budget:first.budgetChars,restartKey:first.restartKey, chars:299,input:100,cached:0}});
-    const next = configuredBudget(readEvents(path),env);
-    expect(next.report.samples).toBe(1);
-    expect(next.report.charsPerToken).toBe(2.99);
-    expect(next.budgetChars).toBe(first.budgetChars);
-  } finally { rmSync(dir,{recursive:true,force:true}); }
+test('only what this configuration measured speaks: a note with no key or another\'s says nothing, and a matching send anchors the next start', () => {
+  const env = { TENERAL_PROVIDER: 'openai', TENERAL_MODEL: 'gpt-5.2' };
+  const bare = configuredBudget([], env);
+  const other = [ev(SENT_KIND, { budget: 897_000, chars: 300, input: 100, cached: 0 }), ev(SENT_KIND, { restartKey: 'another', budget: 500_000, chars: 200, input: 100, cached: 0 }), ev(REFUSED_KIND, { restartKey: 'another', chars: 100_000 })];
+  const first = configuredBudget(other, env);
+  expect(first.report.samples).toBe(0);
+  expect(first.budgetChars).toBe(bare.budgetChars);
+  const next = configuredBudget([...other, ev(SENT_KIND, { restartKey: first.restartKey, budget: first.budgetChars, chars: 399, input: 100, cached: 0 })], env);
+  expect(next.report.samples).toBe(1);
+  expect(next.report.charsPerToken).toBe(3.99);
+  expect(next.budgetChars).toBe(first.budgetChars);
 });
 
-test('a legacy length refusal survives the first keyed send and expires after 16 valid sends', () => {
+test('a refusal for length caps the budget of its configuration, and expires after 16 valid sends', () => {
   const env = { TENERAL_PROVIDER: 'openai', TENERAL_MODEL: 'gpt-5.2' };
-  const history = [ev(REFUSED_KIND, { chars: 100_000 })];
-  const first = configuredBudget(history, env);
-  expect(first.budgetChars).toBe(80_000);
+  const key = configuredBudget([], env).restartKey;
+  const history = [ev(REFUSED_KIND, { restartKey: key, chars: 100_000 })];
+  expect(configuredBudget(history, env).budgetChars).toBe(80_000);
   for (let i = 1; i <= 17; i++) {
-    history.push(ev(SENT_KIND, { restartKey: first.restartKey, budget: 80_000, chars: 400, input: 100, cached: 0 }));
+    history.push(ev(SENT_KIND, { restartKey: key, budget: 80_000, chars: 400, input: 100, cached: 0 }));
     expect(configuredBudget(history, env).budgetChars).toBe(i <= 16 ? 80_000 : 1_200_000);
   }
 });

@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } 
 import { dirname, join } from 'node:path';
 import { fetchMissing, provideOrgans, type Organ } from '../immune/organs';
 import { fromOwner } from '../brain/owned';
-import { pastOf } from './asked';
 import { KIT_API, gitTreeOf, kitHash, readInstalled, writeInstalled } from './kits';
 import type { Tool, ToolContext } from './tools';
 
@@ -157,7 +156,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
       const a = (args ?? {}) as { action?: unknown; name?: unknown; query?: unknown; from?: unknown };
       const source = typeof a.from === 'string' && a.from.trim() !== '' ? a.from.trim() : home;
       if (source !== home) {
-        const now = pastOf(ctx).latest('stimulus');
+        const now = ctx.past.latest('stimulus');
         if (!(now?.type === 'stimulus' && fromOwner(now.source))) throw new Error(`${source} is not where your species publishes its kits, and what a kit holds runs in your body. A kit from another place is taken only while your owner is the one asking for it`);
       }
       mkdirSync(kitsDir, { recursive: true });

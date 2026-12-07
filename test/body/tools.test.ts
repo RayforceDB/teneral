@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { chmodSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,7 +23,7 @@ function context(workspace: string, gen = 'gen'): ToolContext {
   const soul = join(data, 'soul');
   mkdirSync(soul, { recursive: true });
   return {
-    workspace, journal: join(data, 'journal.jsonl'), past: journalPast(join(data, 'journal.jsonl')), gen, mutationCommit: null,
+    workspace, journal: join(data, 'journal.jsonl'), past: journalPast(join(data, 'journal.jsonl')), gen, mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'],
     id: 'me', inbox: join(data, 'inbox'), peers: join(data, 'peers.json'), soul,
   };
 }

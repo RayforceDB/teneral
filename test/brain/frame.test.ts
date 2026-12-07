@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -329,7 +330,7 @@ real('a turn with the database at hand sends, round for round, the requests a tu
     const asked: number[] = [];
     const past = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
     const watched = { ...past, standingFrom: (seq: number, end?: number) => { asked.push(end ?? -1); return past.standingFrom(seq, end); }, asked: () => { places += 1; return past.asked(); } };
-    const ctx: ToolContext = { workspace: '/tmp', journal, gen: 'g1', mutationCommit: null, id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp', past: withPast ? watched : journalPast(journal) };
+    const ctx: ToolContext = { workspace: '/tmp', journal, gen: 'g1', mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'], id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp', past: withPast ? watched : journalPast(journal) };
     const seen: ChatMessage[][] = [];
     const replies = script();
     const provider: Provider = async (messages) => { seen.push(structuredClone(messages)); return replies.shift()!; };

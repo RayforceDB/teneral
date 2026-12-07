@@ -880,7 +880,8 @@ for (;;) {
     working = false;
     journalFormed();
     settleWords();
-    heart.completed(readEventsFrom(journal, turnFrom), process.env.TENERAL_REFLECT_AFTER_TURN !== '0', 0);
+    // TENERAL_REFLECT_AFTER_TURN=0 is for a test of something else: the turns it counts are then only the ones it caused.
+    if (process.env.TENERAL_REFLECT_AFTER_TURN !== '0') heart.completed(readEventsFrom(journal, turnFrom));
     if (handoff !== null) {
       const last = past.latest('stimulus');
       // A terminal line read during the mutation turn is durable and must get its reply now.

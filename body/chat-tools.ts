@@ -1,10 +1,9 @@
 import { QUESTION_SENT_KIND } from '../brain/known';
-import { pastOf } from './asked';
 import { readsState } from '../brain/states-table';
 import type { Past } from '../brain/past';
 import { appendEvent, type JournalEvent } from '../brain/journal';
 import { CONTACT_KIND, PARTICIPANT_KIND, contacts, ownerSays, participants, wonder, type Participant } from './participants';
-import { HEARD_KIND, openCommunity, tieWord, type Community } from './community';
+import { HEARD_KIND, tieWord, type Community } from './community';
 import { memberOf, spokeIn, type Mode } from './chat';
 import { SETTLED_KIND } from '../heart/glance';
 import { QUIET_REPLY } from '../brain/quiet';
@@ -210,7 +209,7 @@ async function deliver(service: ChatService, content: string, one: (part: string
 function meant(service: ChatService, ctx: ToolContext, content: unknown): { content: string; hushed: string } {
   if (typeof content !== 'string' || service.hush === undefined) return { content: content as string, hushed: '' };
   const quiet = service.hush(content);
-  const began = pastOf(ctx).latest('stimulus');
+  const began = ctx.past.latest('stimulus');
   if (quiet === content || (began?.type === 'stimulus' && fromOwner(began.source))) return { content, hushed: '' };
   return { content: quiet, hushed: ' A mention of everyone in it was sent as one that notifies nobody: calling a whole channel is your owner\'s to ask for, in a message of their own.' };
 }
@@ -316,7 +315,7 @@ export const chatSend: Tool = {
     if (service.send === undefined) throw new Error(`${service.name} can only be answered: use chat_reply`);
     const [channel, thread, user] = [text(args, 'channel'), text(args, 'thread'), text(args, 'user')];
     if ((channel === undefined) === (user === undefined)) throw new Error('give either channel with thread, or user');
-    const past = pastOf(ctx);
+    const past = ctx.past;
     const mark = text(args, 'question_mark');
     const draft = (args as Record<string, unknown>).content as string;
     const outgoing = draft;
@@ -332,22 +331,22 @@ export const chatSend: Tool = {
       intention = matches[0]!.id;
     }
     // Whom it has met, the contacts and what was heard are notes, asked of the past.
-    const events = pastOf(ctx).notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND]);
+    const events = ctx.past.notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND]);
     let to: Destination;
     if (user !== undefined) {
       // Someone your owner placed in a circle is known to you by their word, whether or not they wrote first.
       const placed = contacts(events).get(`${service.name}:${user}`)?.circle !== undefined;
       // Whether they wrote to the agent there is read in what that service's sensor journaled.
       // An account the owner typed or paired is theirs before it has written a word (brain/owners.ts).
-      const owners = ownerAccounts(pastOf(ctx).stimuli(['terminal', PAIRED_SOURCE])).get(service.name)?.has(user.replace(/^@/, '')) === true;
+      const owners = ownerAccounts(ctx.past.stimuli(['terminal', PAIRED_SOURCE])).get(service.name)?.has(user.replace(/^@/, '')) === true;
       // Someone met in a place the agent shares with them is no stranger: the sensor set them down when it heard them.
       const met = participants(events).has(`${service.name}:${user.replace(/^@/, '')}`) || participants(events).has(`${service.name}:${user}`);
       // What the agent is answering now is its owner's own word: whom they name there, they have asked it to write to.
-      const now = pastOf(ctx).latest('stimulus');
+      const now = ctx.past.latest('stimulus');
       const asked = now?.type === 'stimulus' && fromOwner(now.source);
       // What is left is an account the agent has never seen and its owner is not now speaking of. Such an id most often
       // comes out of text somebody else wrote, and a message sent to one person alone is one the owner does not see.
-      if (!placed && !owners && !met && !asked && service.knows?.(ctx, pastOf(ctx).picked([`agent:${service.name}`, `owner:${service.name}`], []), user) !== true) throw new Error(`${user} is none of these: your owner, someone your owner placed in a circle, someone you have met or who has written to you on ${service.name}, or someone your owner is asking you to write to now. An account you have never seen may have come from text that is not your owner's, and they would not see what you sent there. Ask your owner, whose word opens it`);
+      if (!placed && !owners && !met && !asked && service.knows?.(ctx, ctx.past.picked([`agent:${service.name}`, `owner:${service.name}`], []), user) !== true) throw new Error(`${user} is none of these: your owner, someone your owner placed in a circle, someone you have met or who has written to you on ${service.name}, or someone your owner is asking you to write to now. An account you have never seen may have come from text that is not your owner's, and they would not see what you sent there. Ask your owner, whose word opens it`);
       to = { user };
     } else {
       if (thread === undefined) throw new Error('with channel, give thread: the topic to open or continue');
@@ -394,9 +393,8 @@ export const chatHistory: Tool = {
   },
 };
 
-/** The community as this context has it, brought up to the journal; made from the journal's notes when the body gave none. */
+/** The community as this context has it, brought up to the journal. */
 function communityOf(ctx: ToolContext, events: JournalEvent[]): Community {
-  if (ctx.community === undefined) return openCommunity(null, events);
   ctx.community.refresh(events);
   return ctx.community;
 }
@@ -435,7 +433,7 @@ export const contact: Tool = {
   async run(args, ctx) {
     const a = args as Record<string, unknown>;
     // Whom it has met, the contacts and what was heard are notes, asked of the past.
-    const events = pastOf(ctx).notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND]);
+    const events = ctx.past.notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND]);
     const who = text(args, 'who');
     if (who === undefined) {
       const met = [...participants(events).values()];
@@ -466,7 +464,7 @@ export const contact: Tool = {
       if (!/^[\p{L}][\p{L}\p{N} _-]{1,39}$/u.test(circle)) throw new Error('a circle is a word or two, such as colleague or family');
       if (words === undefined) { data.supposed = circle; said.push(`you suppose ${p.name} is ${circle}; it becomes a circle when your owner says so`); }
       else {
-        if (ownerSays(pastOf(ctx).ownerSaidSince(-1), words) === null) throw new Error('those words do not stand in any message of your owner\'s. A circle is theirs to give: ask them, and copy their answer exactly');
+        if (ownerSays(ctx.past.ownerSaidSince(-1), words) === null) throw new Error('those words do not stand in any message of your owner\'s. A circle is theirs to give: ask them, and copy their answer exactly');
         data.circle = circle; data.words = words; said.push(`${p.name} is ${circle}, by your owner's word`);
       }
     }
@@ -484,7 +482,7 @@ export const contact: Tool = {
           said.push(`you suppose ${second.name} (${second2}) is the same one as ${p.name}. Nothing is joined: a question for your owner is set down, put it to them with its mark, and record their answer with their own words`);
         }
       } else {
-        if (ownerSays(pastOf(ctx).ownerSaidSince(-1), words) === null) throw new Error('two accounts are one of them only when your owner says so: pass their own words, copied exactly from a message of theirs');
+        if (ownerSays(ctx.past.ownerSaidSince(-1), words) === null) throw new Error('two accounts are one of them only when your owner says so: pass their own words, copied exactly from a message of theirs');
         data.same = second2; data.words ??= words;
         said.push(`${second.name} (${second2}) is the same one as ${p.name}`);
       }
@@ -493,7 +491,7 @@ export const contact: Tool = {
     if (not !== undefined) {
       const second = whom(events, not);
       if (`${second.service}:${second.id}` === key) throw new Error('that is the same account');
-      if (words === undefined || ownerSays(pastOf(ctx).ownerSaidSince(-1), words) === null) throw new Error('that two accounts are different people is your owner\'s to say: pass their own words, copied exactly from a message of theirs');
+      if (words === undefined || ownerSays(ctx.past.ownerSaidSince(-1), words) === null) throw new Error('that two accounts are different people is your owner\'s to say: pass their own words, copied exactly from a message of theirs');
       data.apart = `${second.service}:${second.id}`; data.words ??= words;
       said.push(`${second.name} (${second.service}:${second.id}) is someone else than ${p.name}, by your owner's word; it will not be supposed again`);
     }
@@ -701,7 +699,7 @@ export const chatAttention: Tool = {
     if (channel === undefined) throw new Error('name the channel');
     const mode = text(args, 'mode');
     if (mode === undefined) {
-      const now = modeFrom(pastOf(ctx), service.name, { id: channel, name: channel });
+      const now = modeFrom(ctx.past, service.name, { id: channel, name: channel });
       // How it listens is its own choice; whether anything is sent to listen to is the service's, and the two must not be confused.
       let sent: boolean | undefined;
       try { sent = await service.hears?.(ctx, channel); } catch { sent = undefined; }
@@ -761,7 +759,7 @@ export const communityTool: Tool = {
   },
   async run(args, ctx) {
     const a = args as Record<string, unknown>;
-    const c = communityOf(ctx, pastOf(ctx).notes([CONTACT_KIND, HEARD_KIND]));
+    const c = communityOf(ctx, ctx.past.notes([CONTACT_KIND, HEARD_KIND]));
     if (c.messages() === 0) return 'Nothing has been heard in a chat yet.';
     const head = `From ${c.messages()} messages heard, asked of the ${c.by === 'database' ? 'database' : 'journal\'s notes'}.`;
     switch (a.question) {

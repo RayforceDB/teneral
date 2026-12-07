@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { mkdtempSync, mkdirSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ function context(): ToolContext {
   mkdirSync(workspace); mkdirSync(soul);
   mkdirSync(join(workspace, 'brain', 'skill-packages'), { recursive: true });
   cpSync(join(process.cwd(), 'brain/skill-packages/lost-response-recovery'), join(workspace, 'brain/skill-packages/lost-response-recovery'), { recursive: true });
-  return { workspace, journal: join(root, 'journal.jsonl'), past: journalPast(join(root, 'journal.jsonl')), gen: 'gen', mutationCommit: null,
+  return { workspace, journal: join(root, 'journal.jsonl'), past: journalPast(join(root, 'journal.jsonl')), gen: 'gen', mutationCommit: null, community: openCommunity(null, []),
     id: 'me', inbox: join(root, 'inbox'), peers: join(root, 'peers.json'), soul,
     toolNames: [...SKILL_TOOLS.map(t => t.spec.name), 'bash'] };
 }

@@ -1,6 +1,5 @@
 import type { JournalEvent } from '../brain/journal';
 import { CHOSEN_MOST, type Chosen, type TalliedBy } from '../brain/store';
-import { pastOf } from './asked';
 import type { Tool } from './tools';
 
 // The agent's journal asked by fields. `recall` finds what was said by its words and its meaning;
@@ -92,7 +91,7 @@ export const eventsTool: Tool = {
     const since = timeOf(a.since, 'since', now), until = timeOf(a.until, 'until', now);
     if (since !== undefined) q.since = since;
     if (until !== undefined) q.until = until;
-    const past = pastOf(ctx);
+    const past = ctx.past;
     const by = typeof a.count === 'string' && a.count.trim() !== '' ? a.count.trim() : null;
     if (by !== null) {
       if (by !== 'all' && !BY.includes(by as TalliedBy)) throw new Error('count is one of: all, type, source, day');

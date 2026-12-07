@@ -5,7 +5,6 @@ import {
   type Counted, type Definition, type Own,
 } from '../brain/own-measures';
 import { WORKING_KIND } from '../brain/working';
-import { pastOf } from './asked';
 import type { Tool, ToolContext } from './tools';
 
 // The registry of measures as a tool of the agent's own (brain/own-measures.ts): it reads every
@@ -22,7 +21,7 @@ const SELECTOR = {
 } as const;
 
 /** What a measure is counted from here: the past, which is the database where there is one. */
-const counting = (ctx: ToolContext, at: number): Pick<Source, 'tallied' | 'at'> => ({ at, tallied: (q, by) => pastOf(ctx).tallied(q, by) });
+const counting = (ctx: ToolContext, at: number): Pick<Source, 'tallied' | 'at'> => ({ at, tallied: (q, by) => ctx.past.tallied(q, by) });
 
 const about = (d: Definition): string => {
   const sel = (s: Definition['count']): string => [s.type, s.name && `name ${s.name}`, s.kind && `kind ${s.kind}`, s.source && `source ${s.source}…`, s.has && `has ${s.has.map((p) => JSON.stringify(p)).join(' or ')}`].filter(Boolean).join(', ');
@@ -30,7 +29,7 @@ const about = (d: Definition): string => {
 };
 
 function list(ctx: ToolContext): string {
-  const past = pastOf(ctx);
+  const past = ctx.past;
   const { held } = ownMeasures(past.notes(MEASURE_NOTES));
   const last = past.notes([WORKING_KIND]).at(-1);
   const counted = last?.type === 'note' ? last.data : null;
@@ -44,7 +43,7 @@ function list(ctx: ToolContext): string {
 }
 
 function show(ctx: ToolContext, id: string): string {
-  const past = pastOf(ctx);
+  const past = ctx.past;
   const own = ownMeasures(past.notes(MEASURE_NOTES)).held.find((m) => m.id === id);
   const key = own !== undefined ? keyOf(id) : id;
   const species = (MEASURES as unknown as Measure[]).find((m) => m.id === id);
@@ -67,7 +66,7 @@ function show(ctx: ToolContext, id: string): string {
 function tried(ctx: ToolContext, d: Definition): string {
   const at = Date.now();
   const v: Counted = countOf(d, counting(ctx, at));
-  const sample = pastOf(ctx).chosen(chosenBy(d.count, at - d.days * DAY_MS), true, 3).reverse().map((e: JournalEvent) => `  ${e.ts.slice(0, 16).replace('T', ' ')}  ${e.id}`);
+  const sample = ctx.past.chosen(chosenBy(d.count, at - d.days * DAY_MS), true, 3).reverse().map((e: JournalEvent) => `  ${e.ts.slice(0, 16).replace('T', ' ')}  ${e.id}`);
   return [`${shownOf(v)}${isBad(d, v) ? ', which would be bad' : ''}.`, sample.length === 0 ? 'No event is counted.' : 'The last it counts, to `open` and read:', ...sample].join('\n');
 }
 
@@ -108,7 +107,7 @@ export const measureTool: Tool = {
     if (a.above === 0 && typeof a.below === 'number' && a.below !== 0) delete a.above;
     else if (a.below === 0 && typeof a.above === 'number' && a.above !== 0) delete a.below;
     const action = a.action;
-    const past = pastOf(ctx);
+    const past = ctx.past;
     const id = typeof a.id === 'string' ? a.id.trim() : '';
     switch (action) {
       case 'list': return list(ctx);
@@ -155,7 +154,7 @@ export const measureTool: Tool = {
 
 /** The id of the intention a mark names, open or closed; throws when there is none. */
 function taskOf(ctx: ToolContext, mark: string): string {
-  const held = pastOf(ctx).known();
+  const held = ctx.past.known();
   const found = [...held.intentions, ...held.closed].find((i) => i.mark === mark.trim() || i.id === mark.trim());
   if (found === undefined) throw new Error(`no intention has the mark ${mark}`);
   return found.id;
