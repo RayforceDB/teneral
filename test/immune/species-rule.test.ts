@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { chmodSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { CAGE, cageDifferences, cageNotice, notTheSpecies, someOf, speciesBase } from '../../immune/species-rule';
-import { git, runGates, type GateOptions, type GateResult } from '../../immune/gates';
+import { runGates, type GateOptions, type GateResult } from '../../immune/gates';
+import { git } from '../../immune/run';
 import { init, paths } from '../../stem/supervisor';
 import { commitAll, makeRepo, writeFiles } from '../helpers';
 

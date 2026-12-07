@@ -1,10 +1,9 @@
 import {
-  closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+  existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { identity } from '../body/envelope';
-import {
-  BODY_CMD, DEFAULT_CHECKS, allowance, bodyEnv, dropLeftoverGateTrees, git, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, sh, stemDiff, strayModules, type GateResult,
-} from '../immune/gates';
+import { BODY_CMD, DEFAULT_CHECKS, allowance, bodyEnv, dropLeftoverGateTrees, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, stemDiff, strayModules, type GateResult } from '../immune/gates';
+import { LINEAGE_BRANCH, git, gitOk, gitRun, run } from '../immune/run';
 export { allowance };
 import {
   appendEvent, isMutationRejection, isMutationRequest, journalSize, readEvents, readEventsFrom, type JournalEvent,
@@ -15,6 +14,7 @@ import { authDir, providerFor } from '../brain/providers';
 import { cageNotice } from '../immune/species-rule';
 import { isInert } from '../immune/protected';
 import { describe, watchConfiguration, type Managed } from './configuration';
+import { writeWhole } from '../immune/whole';
 
 /** The agent exits with this code to ask for a mutation. */
 export const MUTATION_EXIT = 75;
@@ -45,8 +45,6 @@ export function decide(exit: Exit, s: { hasPrevious: boolean; crashes: number })
   return s.hasPrevious ? 'rollback' : 'halt';
 }
 
-/** The branch the agent's own commits live on. Never pushed by the stem. */
-export const LINEAGE_BRANCH = 'lineage/local';
 /** The longest the supervisor waits before restarting a crashed generation. */
 export const RESTART_DELAY_CAP_MS = 30_000;
 
@@ -139,22 +137,7 @@ export function readState(p: Paths): State {
  * refuse) leaves the file whole all the same.
  */
 export function writeDurably(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
-  const bytes = Buffer.from(text, 'utf8');
-  const fd = openSync(tmp, 'w');
-  try {
-    let offset = 0;
-    while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  renameSync(tmp, path);
-  try {
-    const dir = openSync(dirname(path), 'r');
-    try { fsyncSync(dir); } finally { closeSync(dir); }
-  } catch { /* the rename stands; only its lasting through a power loss is not known */ }
+  writeWhole(path, text, { durable: true });
 }
 
 /** The state reaches the disk before anything is done about it, so a kill at any point can be repaired from it. */
@@ -184,12 +167,12 @@ export function init(root: string): State {
   // An install that was moved has worktrees that point at where it used to be, and the repository at where
   // they used to be. Mend both directions before pruning, which would otherwise forget them as gone.
   const present = [p.live, p.candidate].filter(isWorktree);
-  if (present.length > 0) sh(['git', 'worktree', 'repair', ...present], root);
+  if (present.length > 0) gitRun(root, 'worktree', 'repair', ...present);
   // Both are locked below, and a locked worktree is never forgotten: one whose directory is really gone, as seen from here, is unlocked first.
-  for (const dir of [p.live, p.candidate]) if (!existsSync(dir)) sh(['git', 'worktree', 'unlock', dir], root);
+  for (const dir of [p.live, p.candidate]) if (!existsSync(dir)) gitRun(root, 'worktree', 'unlock', dir);
   // Forget worktrees whose directories are gone; git refuses to add those again otherwise.
   git(root, 'worktree', 'prune');
-  const works = (dir: string): boolean => sh(['git', 'rev-parse', '--git-dir'], dir).code === 0;
+  const works = (dir: string): boolean => gitOk(dir, 'rev-parse', '--git-dir');
   // live holds nothing that is not in a commit, so one that cannot be mended is made again.
   if (isWorktree(p.live) && !works(p.live)) rmSync(p.live, { recursive: true, force: true });
   if (isWorktree(p.candidate) && !works(p.candidate)) {
@@ -198,7 +181,7 @@ export function init(root: string): State {
   }
   if (!isWorktree(p.live)) git(root, 'worktree', 'add', '--detach', p.live, head);
   if (!isWorktree(p.candidate)) {
-    const hasBranch = sh(['git', 'show-ref', '--verify', '--quiet', `refs/heads/${LINEAGE_BRANCH}`], root).code === 0;
+    const hasBranch = gitOk(root, 'show-ref', '--verify', '--quiet', `refs/heads/${LINEAGE_BRANCH}`);
     if (hasBranch) git(root, 'worktree', 'add', p.candidate, LINEAGE_BRANCH);
     else git(root, 'worktree', 'add', '-b', LINEAGE_BRANCH, p.candidate, head);
   }
@@ -206,7 +189,7 @@ export function init(root: string): State {
   // run on the host, by a person, by a tool that makes a worktree of its own here, or by a gate run there,
   // counts them as gone and forgets them, and the running agent loses its checkouts. Git never prunes a
   // locked worktree. Locking one that is locked already fails, which is as good.
-  for (const dir of [p.live, p.candidate]) sh(['git', 'worktree', 'lock', '--reason', WORKTREE_LOCK, dir], root);
+  for (const dir of [p.live, p.candidate]) gitRun(root, 'worktree', 'lock', '--reason', WORKTREE_LOCK, dir);
   linkModules(root, p.live);
   linkModules(root, p.candidate);
   if (known) return known;
@@ -233,7 +216,7 @@ function linkLive(p: Paths, dir: string | null, log: (line: string) => void): vo
   if (linkPackages(p.live, dir)) return;
   const stray = join(p.live, 'body', 'node_modules');
   log(`${stray} is a directory nobody pinned, where the stem links this generation's packages; removed it`);
-  sh(['chmod', '-R', 'u+rwX', stray], p.root);
+  run(['chmod', '-R', 'u+rwX', stray], { cwd: p.root });
   rmSync(stray, { recursive: true, force: true });
   if (!linkPackages(p.live, dir)) throw new Error(`${stray} could not be replaced by the link to the generation's packages`);
 }
@@ -542,6 +525,8 @@ export interface Options {
   /** Where the body's stderr is shown as it comes. Default: this process's stderr. */
   stderr?: (chunk: Uint8Array) => void;
   log?: (line: string) => void;
+  /** How the record of a started body is written. Default: whole or not at all (immune/whole.ts). */
+  record?: (path: string, text: string) => void;
 }
 
 /** How much of a body's stderr is kept to explain a rollback. */
@@ -782,8 +767,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       const record: ChildRecord = { pid: running.pid, gen, cmd };
       try {
         // Aside and renamed: a record cut short names nobody, and a later supervisor would start a second body beside this one.
-        writeFileSync(`${p.child}.tmp`, JSON.stringify(record));
-        renameSync(`${p.child}.tmp`, p.child);
+        (opts.record ?? writeWhole)(p.child, JSON.stringify(record));
       } catch (err) {
         // Nothing would name this body to a supervisor that comes after this one: it does not run unrecorded.
         running.kill('SIGKILL');

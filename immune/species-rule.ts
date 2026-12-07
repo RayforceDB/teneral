@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gitPaths, sh } from './gates';
+import { gitPaths } from './gates';
 import { authDir } from '../brain/providers';
 import { gitRemote } from '../species/github';
-import { gitOut as out, gitRun as run, speciesRef } from '../species/species';
+import { speciesRef } from '../species/species';
+import { LINEAGE_BRANCH, gitOut as out, gitRun as run, run as ran, saidBy, short } from './run';
 import { FREE, isInert } from './protected';
 
 // What lies outside the body is the species'. A mutation changes the agent's body on the agent's own
@@ -34,7 +35,6 @@ export const SPECIES_GATE = 'species';
 /** The gate that refuses a change outside the free paths because its stem cannot be started here. */
 export const STEM_GATE = 'stem';
 
-const short = (commit: string): string => commit.slice(0, 12);
 
 /** A list of paths for a line of text: the first few, and how many more. */
 export function someOf(paths: readonly string[], most = 8): string {
@@ -139,7 +139,7 @@ export type OutsideVerdict =
 export function launcherNeeded(dir: string, commit: string): number | null | { problem: string } {
   if (gitPaths(dir, 'ls-tree', '-z', '--name-only', commit, '--', 'stem/launch.json').length === 0) return null;
   let needs: unknown = null;
-  try { needs = (JSON.parse(run(dir, 'show', `${commit}:stem/launch.json`).stdout) as { launcher?: unknown } | null)?.launcher; } catch { /* said below */ }
+  try { needs = (JSON.parse(run(dir, 'show', `${commit}:stem/launch.json`).stdout.toString()) as { launcher?: unknown } | null)?.launcher; } catch { /* said below */ }
   if (typeof needs !== 'number' || !Number.isInteger(needs) || needs < 1) return { problem: 'its stem/launch.json does not say which launcher version it needs' };
   return needs;
 }
@@ -201,9 +201,9 @@ export function judgeOutside(root: string, from: string, to: string, changed: st
 function patches(root: string, range: string): Map<string, string> {
   const found = new Map<string, string>();
   // `range` is made here of commit ids alone. Each line of the answer is `<patch id> <commit>`.
-  const r = sh(['sh', '-c', `git log -p --no-merges --no-ext-diff --no-textconv --format='commit %H' ${range} -- | git patch-id --stable`], root, 120_000);
-  if (r.code !== 0) throw new Error(`the patches of ${range} could not be read: ${r.output.trim().slice(0, 300)}`);
-  for (const line of r.stdout.split('\n')) {
+  const r = ran(['sh', '-c', `git log -p --no-merges --no-ext-diff --no-textconv --format='commit %H' ${range} -- | git patch-id --stable`], { cwd: root, timeoutMs: 120_000 });
+  if (r.code !== 0) throw new Error(`the patches of ${range} could not be read: ${saidBy(r).slice(0, 300)}`);
+  for (const line of r.stdout.toString().split('\n')) {
     const [id, commit] = line.split(' ');
     if (id && commit && !found.has(id)) found.set(id, commit);
   }
@@ -266,5 +266,5 @@ export function cageNotice(root: string, home: string): string | null {
   try { differ = cageDifferences(root, home); } catch { /* nothing to say */ }
   if (differ.length === 0) return null;
   return `The running generation has other versions of these files than this install: ${differ.map((path) => `./${path}`).join(', ')}. They are yours and were not changed: `
-    + 'look at the difference with git diff HEAD lineage/local, and take the species\' versions with git pull in this directory, then ./one down and ./one up.';
+    + `look at the difference with git diff HEAD ${LINEAGE_BRANCH}, and take the species' versions with git pull in this directory, then ./one down and ./one up.`;
 }

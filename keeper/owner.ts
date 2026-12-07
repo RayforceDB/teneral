@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeWhole } from '../immune/whole';
 
 // The owner's channel: `.teneral/owner/`, one file per line typed, holding that line as plain text.
 // The body reads the files in name order, takes each as a typed line and removes it. Nothing is
@@ -47,11 +48,8 @@ function nextName(suffix = '.txt'): string {
  */
 export function tell(dir: string, text: string): string {
   if (text.trim() === '') throw new Error('there is nothing in that line');
-  mkdirSync(dir, { recursive: true });
   const name = nextName();
-  const tmp = join(dir, `.${name}.tmp`);
-  writeFileSync(tmp, text);
-  renameSync(tmp, join(dir, name));
+  writeWhole(join(dir, name), text);
   return name;
 }
 
@@ -60,31 +58,22 @@ export function tell(dir: string, text: string): string {
  * is running or owed, and drops it otherwise (body/main.ts). Returns the file's name.
  */
 export function interrupt(dir: string): string {
-  mkdirSync(dir, { recursive: true });
   const name = nextName(INTERRUPT_SUFFIX);
-  const tmp = join(dir, `.${name}.tmp`);
-  writeFileSync(tmp, '');
-  renameSync(tmp, join(dir, name));
+  writeWhole(join(dir, name), '');
   return name;
 }
 
 /** Leave, as the owner, a word about the agent's memory: `word` is what brain/owned.ts reads. Returns the file's name. */
 export function leaveWord(dir: string, word: unknown): string {
-  mkdirSync(dir, { recursive: true });
   const name = `.${nextName(MEMORY_SUFFIX)}`;
-  const tmp = join(dir, `${name}.tmp`);
-  writeFileSync(tmp, JSON.stringify(word));
-  renameSync(tmp, join(dir, name));
+  writeWhole(join(dir, name), JSON.stringify(word));
   return name;
 }
 
 /** Leave, as the owner, a pairing code for the body: the service, the code, and until when it holds. Returns the file's name. */
 export function leavePairing(dir: string, pairing: { service: string; code: string; until: number }): string {
-  mkdirSync(dir, { recursive: true });
   const name = `.${nextName(PAIRING_SUFFIX)}`;
-  const tmp = join(dir, `${name}.tmp`);
-  writeFileSync(tmp, JSON.stringify(pairing));
-  renameSync(tmp, join(dir, name));
+  writeWhole(join(dir, name), JSON.stringify(pairing));
   return name;
 }
 
@@ -110,10 +99,7 @@ const approvalFile = (dir: string, commit: string): string => {
 /** Say, as the owner, that exactly this commit may be run here and reported on. Returns the file's name. */
 export function approve(dir: string, commit: string): string {
   const file = approvalFile(dir, commit);
-  mkdirSync(join(dir, APPROVALS_DIR), { recursive: true });
-  const tmp = join(dir, APPROVALS_DIR, `.${commit}.tmp`);
-  writeFileSync(tmp, '');
-  renameSync(tmp, file);
+  writeWhole(file, '');
   return file;
 }
 

@@ -1,5 +1,6 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync, utimesSync } from 'node:fs';
+import { join } from 'node:path';
+import { writeWhole } from '../immune/whole';
 
 // What the owner answered when a kit was set up (`./one setup`, keeper/kit-setup.ts), and where a
 // kit keeps what is its own and nobody else's to read: a sign-in of a program it brings, say.
@@ -32,11 +33,7 @@ export function readKitSettings(auth: string | undefined, kit: string): Record<s
 /** Written whole or not at all, and never readable by anyone else for a moment. */
 export function writeKitSettings(auth: string, kit: string, values: Record<string, string>): void {
   const file = kitSettingsFile(auth, kit);
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(values, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
+  writeWhole(file, `${JSON.stringify(values, null, 2)}\n`, { mode: 0o600 });
 }
 
 /**

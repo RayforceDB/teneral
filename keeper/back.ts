@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { sh } from '../immune/gates';
+import { LINEAGE_BRANCH, gitOk, short } from '../immune/run';
 import { appendEvent, readEvents, type JournalEvent } from '../brain/journal';
 import {
   SET_ASIDE, dropLock, installRoot, paths, readState, saveState, takeLock,
@@ -17,8 +17,6 @@ import {
  */
 export const OWNER_REASON = SET_ASIDE;
 
-const SHORT = 12;
-const short = (commit: string): string => commit.slice(0, SHORT);
 
 interface History {
   /** The generation that was current, each time it changed, oldest first. A generation returned to appears again. */
@@ -154,7 +152,7 @@ export function goBack(root: string, wanted: string | null, opts: { dryRun?: boo
   try {
     const state = readState(p);
     const events = readEvents(p.journal);
-    const inGit = (commit: string) => sh(['git', 'cat-file', '-e', `${commit}^{commit}`], root).code === 0;
+    const inGit = (commit: string) => gitOk(root, 'cat-file', '-e', `${commit}^{commit}`);
     const choice = chooseTarget(events, state.current, wanted, inGit);
     if (!choice.ok) return no(choice.why);
     const from = state.current;
@@ -171,7 +169,7 @@ export function goBack(root: string, wanted: string | null, opts: { dryRun?: boo
       message: [
         `Was on  ${short(from)}`,
         `Now on  ${about}.`,
-        'The workspace (.teneral/candidate, branch lineage/local) was not touched: it still holds the later code.',
+        `The workspace (.teneral/candidate, branch ${LINEAGE_BRANCH}) was not touched: it still holds the later code.`,
         'The agent is told at its next start, as after any rollback.',
       ].join('\n'),
     };

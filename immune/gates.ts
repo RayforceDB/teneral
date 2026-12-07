@@ -11,6 +11,7 @@ import { protectedChanges } from './protected';
 import { judgeCopies, judgeOutside, type OutsideOptions } from './species-rule';
 import { QUESTIONS_MIN, cloze, examine, lastResult, questionsOf, rate } from '../brain/exam';
 import { importClosure } from './closure';
+import { git, gitRaw, gitRun, run } from './run';
 
 export interface GateResult {
   ok: boolean;
@@ -136,34 +137,6 @@ export function bunSummaryProblem(stderr: string): string | null {
   if (failed !== 0) return `bun test exited 0 but its summary reports ${failed} failing`;
   if (passed < 1) return 'bun test ran no tests';
   return null;
-}
-
-export interface ShResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-  /** stdout followed by stderr, for showing to a reader. */
-  output: string;
-}
-
-/** `env`, when given, is the whole environment of the command; otherwise it inherits this process's. */
-export function sh(cmd: string[], cwd: string, timeoutMs = 600_000, env?: Record<string, string>): ShResult {
-  const p = Bun.spawnSync(cmd, { cwd, stdout: 'pipe', stderr: 'pipe', timeout: timeoutMs, ...(env ? { env } : {}) });
-  const stdout = p.stdout.toString();
-  const stderr = p.stderr.toString();
-  return { code: p.exitCode ?? 1, stdout, stderr, output: stdout + stderr };
-}
-
-/** git's stdout only: a warning on stderr must never be read as part of the answer. */
-function gitRaw(dir: string, ...args: string[]): string {
-  const r = sh(['git', ...args], dir);
-  if (r.code !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.output.trim()}`);
-  return r.stdout;
-}
-
-/** Runs git in `dir`; throws with git's own words when it fails. */
-export function git(dir: string, ...args: string[]): string {
-  return gitRaw(dir, ...args).trim();
 }
 
 /**
@@ -312,12 +285,12 @@ export function dropGateTree(root: string, tree: string): void {
   // What a check left closed to writing would stay, and the checkout with it, and the next gate run
   // on this commit would find its place taken: a test of a tree that is closed on purpose
   // (immune/packages.ts) leaves just that. So everything here is opened first. Links are not followed.
-  if (existsSync(tree)) sh(['chmod', '-R', 'u+rwX', tree], root);
+  if (existsSync(tree)) run(['chmod', '-R', 'u+rwX', tree], { cwd: root });
   // The checks' temp files first: they can hold whole repositories, which git would not remove.
   for (const inner of [GATE_TMP, GATE_SMOKE]) {
     try { rmSync(join(tree, inner), { recursive: true, force: true }); } catch { /* the removal below says more */ }
   }
-  if (existsSync(tree)) sh(['git', 'worktree', 'remove', '--force', tree], root);
+  if (existsSync(tree)) gitRun(root, 'worktree', 'remove', '--force', tree);
   try { rmSync(tree, { recursive: true, force: true }); } catch { /* left for the owner; the next gate run will say why it cannot start */ }
   // Only this gate's registration: a repository-wide prune can forget candidate/live
   // when their back-pointer is temporarily missing during recovery.
@@ -463,7 +436,12 @@ function aborted(signal: AbortSignal | undefined): { promise: Promise<void>; for
   return { promise, forget: () => signal.removeEventListener('abort', listener) };
 }
 
-interface CheckRun extends ShResult {
+interface CheckRun {
+  code: number;
+  stdout: string;
+  stderr: string;
+  /** stdout followed by stderr, for showing to a reader. */
+  output: string;
   interrupted: boolean;
 }
 

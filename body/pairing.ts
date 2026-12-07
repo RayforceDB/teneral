@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { JournalEvent } from '../brain/journal';
 import { PAIRED_SOURCE, ownerAccounts, pairedLine } from '../brain/owners';
 import type { ChatMessage } from './chat';
 import type { Stimulus } from './sensors';
+import { writeWhole } from '../immune/whole';
 
 // How an account in a chat service becomes the owner's without anyone looking up an id. The owner
 // asks for a code in their terminal (`/owner zulip`, keeper/pairing.ts), which reaches this body as
@@ -92,9 +93,7 @@ export class Owners {
     if (this.pending === undefined) return;
     try {
       if (this.waiting.size === 0) { rmSync(this.pending, { force: true }); return; }
-      mkdirSync(dirname(this.pending), { recursive: true });
-      writeFileSync(`${this.pending}.tmp`, JSON.stringify(Object.fromEntries([...this.waiting].map(([service, w]) => [service, { hash: w.hash, length: w.length, until: w.until }]))), { mode: 0o600 });
-      renameSync(`${this.pending}.tmp`, this.pending);
+      writeWhole(this.pending, JSON.stringify(Object.fromEntries([...this.waiting].map(([service, w]) => [service, { hash: w.hash, length: w.length, until: w.until }]))), { mode: 0o600 });
     } catch (err) {
       this.o.log?.(`[owner] could not write ${this.pending}: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -193,9 +192,7 @@ export class Owners {
       for (const service of [...new Set([...this.services, ...this.paired.keys()])].sort()) {
         services[service] = [...(this.paired.get(service) ?? [])];
       }
-      mkdirSync(dirname(this.o.status), { recursive: true });
-      writeFileSync(`${this.o.status}.tmp`, JSON.stringify({ services }));
-      renameSync(`${this.o.status}.tmp`, this.o.status);
+      writeWhole(this.o.status, JSON.stringify({ services }));
     } catch (err) {
       this.o.log?.(`[owner] could not write ${this.o.status}: ${err instanceof Error ? err.message : String(err)}`);
     }

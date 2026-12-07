@@ -1,11 +1,11 @@
-import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { installRoot } from '../stem/supervisor';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { CHATGPT_USAGE_URL, PROVIDERS, authDir, findProvider, userAgent, type ProviderEntry } from '../brain/providers';
 import { MANAGED, envAt } from '../stem/configuration';
 import { CALLBACK_PORT, DEFAULT_ISSUER, accessToken, readCredentials, signIn } from '../brain/signin';
+import { writeWhole } from '../immune/whole';
 
 // The owner's first-run setup: `./one setup`. It offers the providers in brain/providers.ts, asks
 // for what the chosen one needs (a key, or a sign-in at OpenAI), makes two real requests through
@@ -85,15 +85,7 @@ export function envText(existing: string | null, values: Record<string, string |
  */
 export function writeEnv(file: string, text: string, replace: boolean): void {
   if (existsSync(file) && !replace) throw new Error(`${file} exists and the owner did not agree to replace it`);
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  const fd = openSync(tmp, 'wx', 0o600);
-  try {
-    writeSync(fd, text);
-  } finally {
-    closeSync(fd);
-  }
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
+  writeWhole(file, text, { mode: 0o600 });
 }
 
 export interface ModelChoice {

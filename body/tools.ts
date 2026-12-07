@@ -13,7 +13,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, rea
 import { readPeers } from './peers';
 import { dirname, join, resolve } from 'node:path';
 import { ENVELOPE_VERSION, MAX_HOPS, deliver, findSeen, parseEnvelope, type Envelope } from './envelope';
-import { git } from '../immune/gates';
+import { git } from '../immune/run';
 import { appendEvent, type JournalEvent } from '../brain/journal';
 import { nearest } from '../brain/identity';
 import { suspectIn } from '../brain/suspect';

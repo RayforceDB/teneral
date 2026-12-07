@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
-  chmodSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+  closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { credentialFile, userAgent } from './providers';
+import { writeWhole } from '../immune/whole';
 
 // Signing in with a ChatGPT account, so the agent's requests use the owner's ChatGPT plan. This is
 // OpenAI's route for open-source apps that run locally, as documented at
@@ -116,18 +117,7 @@ export interface Credentials {
 
 /** Owner-only, and whole or not at all: written beside the target and renamed over it. */
 function writePrivate(file: string, text: string): void {
-  const dir = join(file, '..');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  const fd = openSync(tmp, 'wx', 0o600);
-  try {
-    writeSync(fd, text);
-  } finally {
-    closeSync(fd);
-  }
-  // The mode given to open is cut down by the umask but never widened; this is for a file system that ignores it.
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
+  writeWhole(file, text, { mode: 0o600 });
 }
 
 export function saveCredentials(dir: string, id: string, cred: Credentials): void {

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   OWNER_REASON, chooseTarget, formatList, generations, goBack,
 } from '../../keeper/back';
-import { git } from '../../immune/gates';
+import { git } from '../../immune/run';
 import { appendEvent, readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { init, paths, supervise } from '../../stem/supervisor';
 import { commitAll, makeRepo, writeFiles } from '../helpers';

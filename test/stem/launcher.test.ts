@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { git } from '../../immune/gates';
+import { git } from '../../immune/run';
 import { readEvents } from '../../brain/journal';
 import { LAUNCHER, OUTDATED_EXIT, RELAUNCH_EXIT, stemOf, launch } from '../../stem/launcher';
 import { init, paths, readState } from '../../stem/supervisor';

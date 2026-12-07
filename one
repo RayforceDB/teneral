@@ -229,7 +229,9 @@ terminal_env() {
 # given: the clipboard's image, and any image file of this machine named by its path (and, for a
 # path that is no image, whether a file is there and how large it is).
 
-# The same limit as body/images.ts gives one image: the helper is a shell script and cannot take it from there.
+# The same limit as body/images.ts gives one image. It is a number of this script's own because this script is the
+# install's and the client is the generation's: the two may be of different versions, and the helper must have a limit
+# whatever client asks it.
 clip_limit=10485760
 # How this machine's mv is told not to go through a link to a directory: T (GNU), h (BSD), or nothing.
 clip_mv=""
@@ -800,10 +802,20 @@ case "$command" in
       echo "This directory is not a git checkout, so there is no species to begin again from." >&2
       exit 1
     fi
-    # Which ref is the species: TENERAL_UPSTREAM in .env, else origin/main (species/species.ts).
+    # Which ref is the species, as species/species.ts finds it and stem/configuration.ts reads .env: TENERAL_UPSTREAM
+    # there, `export` before it allowed, the value as written; else origin/main where there is a remote origin, else the
+    # branch this checkout is on. Said again here because this command needs no container, and so no bun.
     upstream=""
-    if [ -f .env ]; then upstream="$(sed -n 's/^TENERAL_UPSTREAM=//p' .env | tail -n 1 | tr -d "\"' \r")"; fi
-    upstream="${upstream:-origin/main}"
+    if [ -f .env ]; then
+      upstream="$(sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}TENERAL_UPSTREAM[[:space:]]*=//p' .env | tail -n 1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    fi
+    if [ -z "$upstream" ]; then
+      if git remote | grep -qx origin; then upstream=origin/main; else upstream="$(git symbolic-ref -q --short HEAD || true)"; fi
+    fi
+    if [ -z "$upstream" ]; then
+      echo "Nothing says which ref is the species: there is no remote origin and this checkout is on no branch. Set TENERAL_UPSTREAM in .env." >&2
+      exit 1
+    fi
     remote="${upstream%%/*}"
     if [ "$remote" != "$upstream" ] && git remote | grep -qx "$remote"; then
       species="refs/remotes/$upstream"

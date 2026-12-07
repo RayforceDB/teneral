@@ -1,7 +1,7 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run, type Ran } from './offerkey';
+import { run, type Ran } from '../immune/run';
 import { userAgent } from '../brain/providers';
 
 // What teneral says to GitHub, where the species lives: pushing one branch over HTTPS and three
@@ -24,8 +24,13 @@ export const TOKEN_FILE = join('kits', 'github', 'settings.json');
 
 /** The token the owner signed the agent in with at `./one setup github`; '' when there is none. */
 function kitToken(auth: string): string {
+  return tokenIn(join(auth, TOKEN_FILE));
+}
+
+/** The token in the kit's answers at `file`; '' when there is none. The one reading of it: git's askpass asks this file too. */
+function tokenIn(file: string): string {
   try {
-    const kept: unknown = JSON.parse(readFileSync(join(auth, TOKEN_FILE), 'utf8'));
+    const kept: unknown = JSON.parse(readFileSync(file, 'utf8'));
     const token = typeof kept === 'object' && kept !== null ? (kept as { token?: unknown }).token : undefined;
     return typeof token === 'string' && !/\s/.test(token.trim()) ? token.trim() : '';
   } catch { return ''; }
@@ -149,8 +154,8 @@ export function gitRemote(dir: string, auth: string, args: string[], timeoutMs =
   const aside = mkdtempSync(join(tmpdir(), 'teneral-askpass-'));
   try {
     const script = join(aside, 'askpass');
-    // The token is one answer among the kit's, and the script reads that one out.
-    const print = `exec bun -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.env.TENERAL_ASKPASS_FILE, "utf8")).token.trim())'`;
+    // The token is one answer among the kit's, and this file, run as a program, reads that one out (below).
+    const print = `exec bun '${import.meta.path.replaceAll("'", `'\\''`)}' token`;
     writeFileSync(script, `#!/bin/sh\ncase "$1" in\n  [Uu]sername*) echo x-access-token ;;\n  *) ${print} ;;\nesac\n`, { mode: 0o700 });
     chmodSync(script, 0o700);
     return run(['git', ...quiet, ...args], { cwd: dir, env: { ...env, GIT_ASKPASS: script, TENERAL_ASKPASS_FILE: join(auth, TOKEN_FILE) }, timeoutMs });
@@ -168,3 +173,6 @@ export function remoteFailure(hub: Hub, what: string, r: Ran): string {
     : '';
   return `${what} at ${hub.url} failed:\n${said}\n${hint}`.trimEnd();
 }
+
+// Run as a program by the askpass script above: the token out of the file the environment names, and nothing else.
+if (import.meta.main && process.argv[2] === 'token') process.stdout.write(tokenIn(process.env.TENERAL_ASKPASS_FILE ?? ''));

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { git } from '../../immune/gates';
+import { git } from '../../immune/run';
 import { speciesRef, standing } from '../../species/species';
 import { commitAll, makeRepo, writeFiles } from '../helpers';
 

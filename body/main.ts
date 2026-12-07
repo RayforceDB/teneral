@@ -4,7 +4,8 @@ import { REFUSED_KIND, SENT_KIND, configuredBudget, shares } from './adaptive-bu
 import { speciesRef, standing as speciesStanding } from '../species/species';
 import { gitRemote } from '../species/github';
 import { install as speciesInstall, retireStale, retiredText } from '../species/offer';
-import { git, repoRoot } from '../immune/gates';
+import { repoRoot } from '../immune/gates';
+import { git } from '../immune/run';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, tiersFrom } from './subagents';
 import { GLANCE_SAID, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
 import { dueWorkOf, heldByInterrupt, workDueAtOf } from './work';

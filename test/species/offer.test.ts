@@ -3,7 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deliver } from '../../body/envelope';
-import { git, sh, type GateResult } from '../../immune/gates';
+import { type GateResult } from '../../immune/gates';
+import { git, gitRun } from '../../immune/run';
 import { TOKEN_FILE, api, githubRemote, hasToken, GitHubError } from '../../species/github';
 
 /** The token as `./one setup github` leaves it among the kit's answers. */
@@ -802,7 +803,7 @@ t('an owner with no right to write to the species publishes through their fork: 
   expect(out.text).toContain(`in your fork alice/teneral: https://github.invalid/${SLUG}/pull/1`);
   expect(out.status).toBe(0);
   expect(git(forked, 'rev-parse', `refs/heads/${target}`)).toBe(commit);
-  expect(sh(['git', 'rev-parse', '--verify', '--quiet', `refs/heads/${target}`], w.bare).code).not.toBe(0);
+  expect(gitRun(w.bare, 'rev-parse', '--verify', '--quiet', `refs/heads/${target}`).code).not.toBe(0);
   const state = await w.hub.state();
   expect(state.pushes).toEqual([{ user: 'x-access-token', path: '/git/alice/teneral.git/git-receive-pack' }]);
   const post = state.seen.find((r) => r.method === 'POST')!;

@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import {
-  DEFAULT_CHECKS, MEMORY_FILES, STEM_CHECK_GATE, closureAt, git, memoryFiles, runGates, sh, startStubProvider, stemDiff, type GateOptions,
-} from '../../immune/gates';
+import { DEFAULT_CHECKS, MEMORY_FILES, STEM_CHECK_GATE, closureAt, memoryFiles, runGates, startStubProvider, stemDiff, type GateOptions } from '../../immune/gates';
+import { git, run } from '../../immune/run';
 import { importClosure, specifiers } from '../../immune/closure';
 import { readResponsesStream } from '../../brain/provider';
 import { heldOut } from '../../brain/recall';
@@ -99,11 +98,11 @@ test('the first failing check is reported with its output', async () => {
   expect(result.output).toContain('boom');
 });
 
-test('sh keeps stdout and stderr apart', async () => {
+test('a program\'s stdout and stderr are kept apart', async () => {
   const { dir } = makeRepo({ 'body/a.ts': 'a\n' });
-  const r = sh(['bash', '-c', 'echo out; echo err >&2'], dir);
+  const r = run(['bash', '-c', 'echo out; echo err >&2'], { cwd: dir });
   expect(r.code).toBe(0);
-  expect(r.stdout).toBe('out\n');
+  expect(r.stdout.toString()).toBe('out\n');
   expect(r.stderr).toBe('err\n');
 });
 
@@ -856,10 +855,10 @@ test('a candidate whose stem does not load is refused at its own gate, with what
 test('the seed\'s own stem shows that it loads, with the owner\'s commands, and changes nothing', () => {
   const root = resolve(import.meta.dir, '..', '..');
   const home = join(tmpdir(), `teneral-stem-check-${randomUUID()}`);
-  const r = sh(['bun', 'stem/main.ts', '--check'], root, 120_000, {
+  const r = run(['bun', 'stem/main.ts', '--check'], { cwd: root, timeoutMs: 120_000, env: {
     PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', TENERAL_ROOT: home, TENERAL_BASE_URL: 'http://127.0.0.1:9/v1', TENERAL_API_KEY: 'smoke', TENERAL_MODEL: 'smoke',
-  });
-  expect(r.output).toBe('');
+  } });
+  expect(r.stdout.toString() + r.stderr).toBe('');
   expect(r.code).toBe(0);
   expect(existsSync(home)).toBe(false);
 });

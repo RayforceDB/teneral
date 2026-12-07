@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { git } from '../immune/gates';
+import { git } from '../immune/run';
 
 const IDENTITY = ['-c', 'user.name=test', '-c', 'user.email=test@localhost'];
 

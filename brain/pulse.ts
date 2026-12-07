@@ -1,5 +1,5 @@
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { rmSync } from 'node:fs';
+import { writeWhole } from '../immune/whole';
 
 // The pulse: one small file that says what the brain is doing with the model right now, while a
 // request is under way. The journal holds only what is finished, and a request to a model can
@@ -49,10 +49,8 @@ export function beat(pulse: Omit<Pulse, 'at'>, file = process.env.TENERAL_PULSE,
   last = now;
   lastStep = pulse.step;
   try {
-    mkdirSync(dirname(file), { recursive: true });
     const tail = pulse.tail === undefined ? undefined : pulse.tail.replace(/\s+/g, ' ').slice(-TAIL_CHARS);
-    writeFileSync(`${file}.tmp`, JSON.stringify({ ...pulse, ...(tail === undefined ? {} : { tail }), at: new Date(now).toISOString() }));
-    renameSync(`${file}.tmp`, file);
+    writeWhole(file, JSON.stringify({ ...pulse, ...(tail === undefined ? {} : { tail }), at: new Date(now).toISOString() }));
   } catch { /* no pulse */ }
 }
 

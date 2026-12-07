@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { run, type Ran } from '../immune/run';
 
 // The individual's signing key: one ed25519 SSH key, made once and kept beside the other
 // credentials in the auth directory, readable only by the owner. What it offers to the species is
@@ -16,23 +17,6 @@ export const KEY_FILE = 'offer-key';
 /** The namespace git signs commits in, and the one a witness report is signed in. */
 export const GIT_NAMESPACE = 'git';
 export const WITNESS_NAMESPACE = 'teneral-witness';
-
-export interface Ran { code: number; stdout: Buffer; stderr: string; timedOut?: boolean }
-
-/** One program, with what it is given on stdin, in this process's environment unless `env` gives another. */
-export function run(cmd: string[], o: { cwd?: string; stdin?: Buffer | string; env?: Record<string, string | undefined>; timeoutMs?: number } = {}): Ran {
-  let p: ReturnType<typeof Bun.spawnSync>;
-  try {
-    p = Bun.spawnSync(cmd, {
-      cwd: o.cwd, stdin: o.stdin === undefined ? 'ignore' : Buffer.from(o.stdin), stdout: 'pipe', stderr: 'pipe',
-      timeout: o.timeoutMs ?? 600_000, ...(o.env ? { env: o.env } : {}),
-    });
-  } catch (err) {
-    // A program that is not installed: said as a failure of the command, not thrown from the middle of something.
-    return { code: 127, stdout: Buffer.alloc(0), stderr: `could not run ${cmd[0]}: ${err instanceof Error ? err.message : String(err)}` };
-  }
-  return { code: p.exitCode ?? 1, stdout: Buffer.from(p.stdout ?? ''), stderr: (p.stderr ?? '').toString(), ...(p.exitedDueToTimeout ? { timedOut: true } : {}) };
-}
 
 function must(what: string, r: Ran): Buffer {
   if (r.code !== 0) throw new Error(`${what} failed: ${(r.stderr || r.stdout.toString()).trim()}`);

@@ -1,15 +1,17 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { identity } from '../body/envelope';
 import { DEFAULT_CHECKS, allowance, dropGateTree, repoRoot, runGates, type Check, type GateResult } from '../immune/gates';
 import { DEFAULT_API, GitHubError, ACCOUNT_NEEDS, api, gitRemote, githubRemote, hasToken, remoteFailure, type Hub } from './github';
 import { appendEvent } from '../brain/journal';
-import { GIT_NAMESPACE, KEY_FILE, WITNESS_NAMESPACE, commitSigner, ensureKey, run, signCommits, signText, signerOf, type Key } from './offerkey';
+import { GIT_NAMESPACE, KEY_FILE, WITNESS_NAMESPACE, commitSigner, ensureKey, signCommits, signText, signerOf, type Key } from './offerkey';
 import { approve, approved, tell, useApproval } from '../keeper/owner';
 import { isProtected } from '../immune/protected';
 import { speciesRef as resolveSpecies } from './species';
 import { authDir, userAgent } from '../brain/providers';
 import { envAt } from '../stem/configuration';
+import { gitOk, gitRaw as git, run, short } from '../immune/run';
+import { writeWhole } from '../immune/whole';
 
 // Offering a change to the species, and witnessing somebody else's offer.
 //
@@ -35,14 +37,6 @@ import { envAt } from '../stem/configuration';
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const COMMIT = /^[0-9a-f]{40}$/;
-const short = (commit: string): string => commit.slice(0, 12);
-
-function git(dir: string, ...args: string[]): string {
-  const r = run(['git', ...args], { cwd: dir });
-  if (r.code !== 0) throw new Error(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout.toString()).trim()}`);
-  return r.stdout.toString();
-}
-const gitOk = (dir: string, ...args: string[]): boolean => run(['git', ...args], { cwd: dir }).code === 0;
 
 // --- settings ---
 
@@ -513,10 +507,7 @@ export function formatReport(raw: Report): string {
 export const offersDir = (root: string): string => join(root, '.teneral', 'offers');
 
 function saveReport(root: string, r: Report): void {
-  mkdirSync(offersDir(root), { recursive: true });
-  const file = join(offersDir(root), `${r.commit}.json`);
-  writeFileSync(`${file}.tmp`, `${JSON.stringify(r, null, 2)}\n`);
-  renameSync(`${file}.tmp`, file);
+  writeWhole(join(offersDir(root), `${r.commit}.json`), `${JSON.stringify(r, null, 2)}\n`);
 }
 
 export function readReport(root: string, commit: string): Report | null {

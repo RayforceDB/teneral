@@ -1,4 +1,4 @@
-import { sh } from '../immune/gates';
+import { LINEAGE_BRANCH as LINEAGE, gitOut, gitRun } from '../immune/run';
 
 // The species: one git ref the owner trusts, the project's published line. A lineage is a branch
 // of its own; it merges the species when it wants what the species brings, and offers its own
@@ -7,7 +7,6 @@ import { sh } from '../immune/gates';
 // ref the species is.
 
 /** The branch a lineage's own commits are on (LINEAGE_BRANCH in stem/supervisor.ts, which builds on this file). */
-const LINEAGE = 'lineage/local';
 
 export interface SpeciesRef {
   /** As the owner would write it: `origin/main`, or `main`. */
@@ -17,14 +16,6 @@ export interface SpeciesRef {
   /** Set when it is a branch of a remote, which the stem fetches itself before it judges. */
   remote: { name: string; branch: string } | null;
 }
-
-/** git in `root`, as it ended. */
-export const gitRun = (root: string, ...args: string[]) => sh(['git', ...args], root);
-/** What git in `root` printed, or null when it failed. */
-export const gitOut = (root: string, ...args: string[]): string | null => {
-  const r = gitRun(root, ...args);
-  return r.code === 0 ? r.stdout.trim() : null;
-};
 
 /**
  * Which ref is the species. `upstream` is TENERAL_UPSTREAM: `<remote>/<branch>` when its first

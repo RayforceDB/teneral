@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import {
-  closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync,
-} from 'node:fs';
-import { dirname, join } from 'node:path';
+  closeSync, existsSync, openSync, readFileSync, readSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { fitImage } from '../../body/image-codec';
 import { IMAGE_MAX_BYTES } from '../../body/images';
+import { writeWhole } from '../../immune/whole';
 
 // Images the owner gives the agent. An image is kept for good under `memory/images/`, named by
 // the SHA-256 of its bytes, and a message that carries it ends with one line naming that file.
@@ -141,10 +141,7 @@ export function keep(root: string, bytes: Uint8Array): Attachment {
   const path = `${STORE}/${createHash('sha256').update(bytes).digest('hex')}.${ext}`;
   const target = join(root, path);
   if (!existsSync(target)) {
-    mkdirSync(dirname(target), { recursive: true });
-    const tmp = join(dirname(target), `.${process.pid}-${Date.now()}.tmp`);
-    writeFileSync(tmp, bytes);
-    renameSync(tmp, target);
+    writeWhole(target, bytes);
   }
   const size = dimensions(bytes);
   return { path, ext, width: size?.width ?? null, height: size?.height ?? null, bytes: bytes.length };
@@ -296,9 +293,7 @@ export class Clip {
     this.serial += 1;
     const n = this.serial;
     try {
-      const tmp = join(this.dir, `.req-${n}.tmp`);
-      writeFileSync(tmp, `${action}\n${path}\n`);
-      renameSync(tmp, join(this.dir, `req-${n}`));
+      writeWhole(join(this.dir, `req-${n}`), `${action}\n${path}\n`);
     } catch {
       return null;
     }

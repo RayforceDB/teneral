@@ -6,7 +6,8 @@ import { appendEvent, readEvents } from '../../brain/journal';
 import {
   CRASH_LIMIT, REJECTION_LIMIT, excused, init, installRoot, paths, supervise, type Options,
 } from '../../stem/supervisor';
-import { git, runGates, type GateResult } from '../../immune/gates';
+import { runGates, type GateResult } from '../../immune/gates';
+import { git } from '../../immune/run';
 import { commitAll, makeRepo, writeFiles } from '../helpers';
 
 const JOURNAL_MODULE = join(import.meta.dir, '../../brain/journal.ts');
@@ -1573,10 +1574,9 @@ test('a body that cannot be recorded for a later supervisor is not left running'
   const { dir } = makeRepo({ 'body/main.ts': `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => {}, 1000);\n` });
   init(dir);
   const p = paths(dir);
-  // Where the record is written aside there is a directory: the write fails.
-  mkdirSync(`${p.child}.tmp`);
   const logs: string[] = [];
-  expect(await supervise({ root: dir, ...QUIET, log: (line) => { logs.push(line); } })).toBe('halted');
+  // The record cannot be written: a disk that is full, say.
+  expect(await supervise({ root: dir, ...QUIET, log: (line) => { logs.push(line); }, record: () => { throw new Error('no space left on device'); } })).toBe('halted');
   expect(logs.join('\n')).toContain('cannot record the body of generation');
   // It may not have got as far as saying who it was; when it did, it is gone.
   if (existsSync(pidFile)) expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).toThrow();

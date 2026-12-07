@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeWhole } from '../immune/whole';
 
 /** Bump only with a parser that still accepts every older version. */
 export const ENVELOPE_VERSION = 1;
@@ -64,11 +65,8 @@ export function parseEnvelope(raw: string): Envelope {
 
 /** Drop an envelope into an inbox. The rename makes it appear whole or not at all. */
 export function deliver(inbox: string, envelope: Envelope): string {
-  mkdirSync(inbox, { recursive: true });
   const file = `${Date.now()}-${envelope.id}.json`;
-  const tmp = join(inbox, `.tmp-${envelope.id}`);
-  writeFileSync(tmp, JSON.stringify(envelope));
-  renameSync(tmp, join(inbox, file));
+  writeWhole(join(inbox, file), JSON.stringify(envelope));
   return file;
 }
 
@@ -134,11 +132,7 @@ export function identity(dataDir: string): string {
     const kept = readFileSync(path, 'utf8').trim();
     if (UUID.test(kept)) return kept;
   }
-  mkdirSync(dataDir, { recursive: true });
   const id = randomUUID();
-  // Written aside and renamed, so the file is never seen half-written.
-  const tmp = join(dataDir, `.id-${process.pid}.tmp`);
-  writeFileSync(tmp, `${id}\n`);
-  renameSync(tmp, path);
+  writeWhole(path, `${id}\n`);
   return id;
 }

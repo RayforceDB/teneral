@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { bashEnv, readClipped, runBash, TOOLS, type ToolContext } from '../../body/tools';
 import { SKILL_TOOLS } from '../../body/skill-tools';
 import { MAX_HOPS, archive, collect, deliver } from '../../body/envelope';
-import { git } from '../../immune/gates';
+import { git } from '../../immune/run';
 import { readEvents } from '../../brain/journal';
 import { makeRepo, writeFiles } from '../helpers';
 import { Clipped } from '../../body/text';

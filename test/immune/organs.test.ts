@@ -7,7 +7,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { bodyEnv, git, organsAt, pinsAt, runGates, tryOrgans, type GateResult } from '../../immune/gates';
+import { bodyEnv, organsAt, pinsAt, runGates, tryOrgans, type GateResult } from '../../immune/gates';
+import { git } from '../../immune/run';
 import { readEvents } from '../../brain/journal';
 import {
   ENGINES_FILE, fetchMissing, MAX_ARCHIVE_BYTES, MAX_ENTRIES, MAX_ORGANS, MAX_UNPACKED_BYTES, ORGANS_FILE, archivePath, organCache, parseOrgans,
