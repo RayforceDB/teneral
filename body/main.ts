@@ -256,7 +256,7 @@ await readKits();
 // commit had it than the one this generation pins. A kit that cannot be taken now is tried at the next start.
 const taking: { kit: string; why: string; without: string }[] = primal === null ? [] : primal.kits.filter((kit) => { if (readInstalled(kitsDir)[kit]?.commit !== primal.commit) return true; try { return gitTreeOf(join(kitsDir, kit)) !== primal.trees[kit]; } catch { return true; } })
   .map((kit) => ({ kit, why: `${kit} is primal, and is not here as your species pins it (${primal.commit.slice(0, 12)})`, without: 'you are without what every agent has' }));
-for (const { kit, why, without } of process.env.TENERAL_KITS_ADOPT === '0' ? [] : taking) {
+for (const { kit, why, without } of taking) {
   try { say(`[kits] ${why}; taking it. ${await coreTools.find((tool) => tool.spec.name === 'kit')!.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as ToolContext)}`); }
   catch (err) { say(`[kits] ${why}, and it could not be taken: ${err instanceof Error ? err.message : String(err)}. It is tried again at the next start, and you can take it yourself (\`kit\` with \`take\`, name \`${kit}\`); until then ${without}.`); }
 }

@@ -94,7 +94,7 @@ An agent's journal outgrows its model within days. Most harnesses then cut the b
 
 **The exam.** With each memory the agent may set one or two questions its episode answers, in other words than the episode used, each tied to the one message that answers it. Every ten memories it sits the exam, with no model asked, and the result is journaled: how many answers `recall` finds among its first five, how many the plainest search finds, looking for the words as they stand, and how many are still told by the memories themselves. `bun brain/exam.ts` sits it by hand.
 
-**The exam is a gate.** A mutation that changes any file the memory is made of (whatever `brain/exam.ts` loads, in either commit) must find no less than the running generation did when it last sat the exam, give or take one question, or two in a hundred once there are more than fifty. The candidate is only asked for its answers, against a copy of the journal; they are counted by the code of the generation that is running. A candidate that changes the memory and cannot be examined is refused. It guards against a memory that got worse by mistake, not against an agent that sets out to cheat: the questions and their answers are in a journal the candidate can read.
+**The exam is a gate.** A mutation that changes any file the memory is made of (whatever `brain/exam.ts` loads, in either commit) must find no less than the running generation finds, asked the same questions at the same time, give or take one question, or two in a hundred once there are more than fifty. The candidate is only asked for its answers, against a copy of the journal; they are counted by the code of the generation that is running. Where the running generation cannot be asked, the candidate is held to what that generation scored when it last sat the exam. A candidate that changes the memory and cannot be examined is refused. It guards against a memory that got worse by mistake, not against an agent that sets out to cheat: the questions and their answers are in a journal the candidate can read.
 
 **Your hand on it.** Three things are yours to say, with `/memory`, and none is asked of a model. `/memory pin` keeps a stretch in front of the agent word for word; a pin that would not fit its share of a request is refused when you make it. `/memory withdraw <mark>` says a memory or a fact does not stand; a memory is then formed again from the journal. `/memory back [n]` takes the conversation back to before your last message, or your last n: what followed is set aside, the agent no longer sees or finds it, and it goes on from the earlier point. Nothing is cut out of the journal for any of this, and taking a conversation back undoes nothing in the world.
 
@@ -214,7 +214,8 @@ The launcher and a stem agree by a versioned contract, written at the top of `st
 |---|---|
 | `./one up`, `./one fg` | this checkout's launcher, which starts the current generation's stem |
 | `./one talk`, `./one web`, `./one acp`, `./one back` | the stem in `.teneral/live`; this checkout's before the first birth. `bun stem/launcher.ts home` prints which |
-| `./one setup`, `./one run <command>` | this checkout: `./one run bun keeper/back.ts` is this checkout's `back`, for when the generation's own is what is broken |
+| `./one setup`, `./one offer` | the current generation's own file, in `.teneral/live`, once there is a generation and it has that file; else this checkout's. So a step the species gained reaches you with the update the agent took |
+| `./one run <command>` | this checkout: `./one run bun keeper/back.ts` is this checkout's `back`, for when the generation's own is what is broken |
 | `./one logs`, `./one down` | no stem: Docker |
 
 A talk client older than the journal is no problem: every reader passes over event kinds it does not know.
@@ -376,6 +377,11 @@ To change provider or sign in again, run `./one setup`. It asks before replacing
 | `/publish`, `/publish withdraw <commit>` | how the agent's work goes out to the species and where every offer stands: what passed its check and was not sent yet, and what was sent. With `withdraw` and a commit you take back an offer that was not sent yet; the agent is told |
 | `/memory` | how the agent's memory stands, with a mark for each memory, fact and intention; then `/memory pin`, `unpin`, `withdraw <mark>` or `back [n]`. See [Memory](#memory) |
 | `/model`, `/model <name>`, `/model list` | the model the agent thinks with; with a name, test that model and change to it; see [Changing the model while it runs](#changing-the-model-while-it-runs) |
+| `/owner`, `/owner <service>` | which accounts in chat services are taken as yours; with a service, a code to pair one: you send it from that account |
+| `/update`, `/update take` | what the species brings that the agent has not taken; with `take`, the agent is asked to merge it |
+| `/heart` | give the agenda one pulse now, without waiting for the clock |
+| `/usage` | what the requests to the model cost, and how much of them came from the cache |
+| Ctrl-R, `/reasoning` | print in full what the model last thought |
 | `/plain` | how to get the plain text client |
 | `/help` | the keys and commands |
 | `//...` | send the agent a line that begins with a slash: it arrives with one |
@@ -396,7 +402,7 @@ A line that is a slash, a word of lower-case letters and, after a blank, whateve
 - A name that is no command is not sent to the agent. One line says so and names the nearest command, and what you typed stays in the box to be put right. The same goes for words after a command that takes none (`/stop now`).
 - To send the agent a line that begins with a slash, begin it with two: `//help me` arrives as `/help me`. That is rarely needed. A path such as `/home/you/notes.txt`, a slash further on in the line, a slash followed by a blank, a name with a capital or a digit in it, and any text of several lines are not commands: they are not listed, not coloured, and sent as they are, and a path that names an image is attached as before.
 
-The plain client has `/help`, `/stop`, `/offers`, `/model`, `/heart`, `/publish`, `/update` and `/quit`, typed whole; `/help` lists them there. A command only the full client has, typed there by a person, is refused with a line and not sent to the agent as words.
+The plain client has `/help`, `/stop`, `/offers`, `/model`, `/owner`, `/heart`, `/publish`, `/update` and `/quit`, typed whole; `/help` lists them there. A command only the full client has, typed there by a person, is refused with a line and not sent to the agent as words.
 
 ### Interrupting
 
@@ -466,6 +472,8 @@ Settings, in `.env`:
 | `TENERAL_HEARTBEAT_MINUTES` | Minutes between clock stimuli. Default 30; 0 turns the clock off. A tick is given only while the agent is at rest and its agenda holds something it can act on. |
 | `TENERAL_REST_MINUTES` | Minutes of your silence after which the agent is at rest: it then forms its memories, looks ahead and gets its ticks. While you are talking with it none of that runs. Default 10; 0 means always at rest. |
 | `TENERAL_BACKGROUND` | `serial`: a memory being formed is cancelled when something arrives, and formed again later. Unset: it goes on beside the turn that answers, and is journaled when that turn is over. Set it for a provider that refuses two requests at once. |
+| `TENERAL_GLANCE` | `0`: talk in a chat that addressed nobody gets a turn like anything else. Unset: it is first glanced at, in one small request that says whether it concerns the agent, and only then costs a turn. What addresses the agent is never glanced at. |
+| `TENERAL_GLANCE_MODEL` | A model for those glances, of the same provider. Unset: the agent's own model. |
 | `TENERAL_SUBAGENTS` | How many subagents the agent may have running at a time. Unset: 3. See [Subagents](#subagents). |
 | `TENERAL_SUBAGENT_STEPS` | Steps one subagent may take: a request to the model and the calls it asked for. Unset: 80. At the limit it is asked once more, with no tools, for what it has. |
 | `TENERAL_SUBAGENT_MINUTES` | How long one subagent may run. Unset: 40. |
@@ -473,6 +481,7 @@ Settings, in `.env`:
 | `TENERAL_AGENT_MINUTES` | How long one turn of a worker of another kind (Codex, Claude Code, Kimi Code; see [Subagents](#subagents)) may last. Unset: 60. |
 | `TENERAL_SUBAGENT_MODEL` | A model for subagents other than the agent's own, at the same provider. Unset: the agent's model. |
 | `TENERAL_CONTEXT_CHARS` | Maximum characters per request (positive integer). Required for unknown model windows; otherwise caps the adaptive budget. Lower it when the agent reports that the conversation no longer fits the model. |
+| `TENERAL_IMAGES_PER_REQUEST` | Images sent with one request: the newest ones the agent was shown. Default 4; 0 sends none. Each counts as 12000 characters of the context. |
 | `TENERAL_LOGBOOK_CHARS` | Characters the agent's memories of older episodes may take in a request; past it the oldest are made into wider ones. Default: about an eighth of what a request may hold for the model in use, between 50000 and 100000. |
 | `TENERAL_TAIL_CHARS` | Characters of the conversation shown to the model word for word; what is older is shown as the agent's memories of it, which take a few lines an episode. Default: a quarter of what a request may hold for the model in use, between 100000 and 250000. Everything in a request is read again at each step of a turn, so this number is most of what a step costs and how long the first reply after a pause takes. |
 | `TENERAL_OWN_TOKENS_DAY` | Tokens the agent may spend in time of its own in 24 hours: the turns a clock tick or a step of its own wakes it for, and what it asks of its model unasked, forming memories and looking ahead included. Past it none of that runs until enough of those hours have passed; what arrives is answered all the same. Use decimal digits (0 through 9007199254740991). Unset: no cap. Invalid values stop startup with a diagnostic. |
@@ -486,7 +495,7 @@ Settings, in `.env`:
 
 `./one setup` writes the first four; `.env.example` shows the file for writing it by hand. Write values without quotes and without a comment after them: Docker passes the whole line on as written. The file is read when the container starts, so a change takes `./one down` and `./one up`; the exception is the first four, which a running agent takes up [by itself](#changing-the-model-while-it-runs).
 
-To start over as a new individual, run `./one down`, delete `soul/`, `memory/`, `inbox/` and `.teneral/`, then run `git worktree prune` and `git branch -D lineage/local`. A ChatGPT sign-in lives in `.teneral/auth/` and goes with it, and so do the individual's signing key and your GitHub token; keep that directory to stay signed in.
+To start over as a new individual, run `./one reset`; see **Beginning again** under [Run it](#run-it). Do not delete `.teneral/` by hand: the stem keeps the two worktrees locked, so git neither forgets them nor lets the lineage's branch go, and `.teneral/auth/` holds the sign-ins, the individual's signing key and what each kit was set up with.
 
 ### Subagents
 
@@ -548,7 +557,7 @@ Only those four lines are taken up while the agent runs; every other setting sti
 
 `./one talk` runs a small client, `keeper/talk.ts`, inside the agent's container (what it draws at a terminal is in `keeper/tui/`); it is the running generation's own, like the rest of its stem. Each line you enter becomes a file in `.teneral/owner/`, which the agent reads within a quarter of a second and takes exactly as a line typed at its own terminal. What you see is read back from the journal. There is no connection between the client and the agent to break, which is why you can leave and come back, and why a line entered just before a mutation or a crash is not lost: the file stays until it is in the journal.
 
-An interrupt is a file in the same directory whose name ends in `.interrupt` and which holds nothing. Its name alone makes it one. A line is always written under a name ending in `.txt`, so nothing you type, and nothing a client forwards as text, can be taken for an interrupt, whatever it says; and a body from before interrupts reads the file as an empty line and drops it. Your acceptance of a species commit is a third kind of file there, read by the stem and by no body; see [The species](#the-species).
+An interrupt is a file in the same directory whose name ends in `.interrupt` and which holds nothing. Its name alone makes it one. A line is always written under a name ending in `.txt`, so nothing you type, and nothing a client forwards as text, can be taken for an interrupt, whatever it says; and a body from before interrupts reads the file as an empty line and drops it. Three more things lie there and none of them is a line. Your word about the agent's memory (`/memory pin` and the rest) and a pairing code (`/owner`) are files whose names start with a dot and end in `.memory` and `.pairing`, read by the body. Your approval of a witness of somebody else's pull request is an empty file named after the commit, in a directory of its own that no body reads; see [Offering a change to the species](#offering-a-change-to-the-species).
 
 Nothing is signed. Whoever can write to `.teneral/owner/` speaks as the owner, and that includes the agent's own shell. `inbox/` is the other door, for everyone else: what arrives there is shown to the agent as coming from another agent and is not to be obeyed.
 
@@ -602,7 +611,7 @@ A lineage also holds what is nobody else's business: sensors for its owner's thi
 - this install's own secrets, literally: what `.env` and the environment hold under a name that says key, token, secret or password, and the tokens, the owner's e-mail address and the keys in `.teneral/auth/`;
 - strings shaped like a credential: a private key's first line, a GitHub token, an `sk-...` key, an AWS key id, a Slack token, a signed web token, an address with a password in it, and a quoted literal of 24 or more characters given to a name that says secret, token, key or password.
 
-**What it does not catch:** anything private that is prose (a name, an address, something you said to the agent), a secret that is encoded, split, or shaped unlike the above, anything inside a file git takes for binary (those are named in the report, unread), and somebody else's secret that has no known shape. It is a net for mistakes. Under `ask`, you reading the report is the check; under `auto` there is none beyond the net.
+**What it does not catch:** anything private that is prose (a name, an address, something you said to the agent), a secret that is encoded, split, or shaped unlike the above, anything inside a file git takes for binary (those are named in the report, unread), and somebody else's secret that has no known shape. It is a net for mistakes, and nobody reads an offer before it goes: there is no check beyond the net. `TENERAL_PUBLISH=off` is the switch that nothing goes out.
 
 ### The key and the account
 

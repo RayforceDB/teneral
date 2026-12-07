@@ -55,8 +55,10 @@ usage: ./one <command>
 talk and setup take --plain: plain text at a terminal too, without the panel, the input box and
 the setup's screens. NO_COLOR is honoured.
 
-Only setup ever opens a port, and only for the ChatGPT sign-in: 127.0.0.1:1455 on this machine,
-where your browser is sent back to after you sign in. TENERAL_CALLBACK_PORT chooses another.
+Two ports are ever opened, both on this machine's loopback address and no other. setup opens
+127.0.0.1:1455 for the time of a ChatGPT sign-in, where your browser is sent back to;
+TENERAL_CALLBACK_PORT chooses another. up and fg give the agent's container one at a number
+Docker chooses, for the agent's page; nothing listens there until ./one web is run.
 EOF
 }
 
