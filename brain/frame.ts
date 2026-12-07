@@ -10,7 +10,7 @@ import { conversationBefore, lessonsBefore, lessonsFrom } from './lessons-table'
 import type { Placed } from './memory-table';
 import { LATER_NOTES, LINK_NOTES, laterNoteOf, outdatedStretches } from './links';
 import { MEMORY_MARK, knowingOf, swapped, type Head, type Sizes } from './logbook';
-import { OVERLAP_EPISODES, assemble, buildMessages, frameOf, narrow, needsTurn, owes, type Frame, type Sight, type View } from './memory';
+import { ActiveRequestTooLarge, OVERLAP_EPISODES, assembleLive, frameOf, narrow, needsTurn, owes, type Frame, type Sight, type View } from './memory';
 import type { ChatMessage } from './provider';
 import { BACK_KIND, PIN_KIND, UNPIN_KIND, WITHDRAW_KIND, pinned } from './owned';
 import { EPISODE_KIND, MERGE_KIND, QUARANTINE_KIND, remembered } from './remembered';
@@ -119,12 +119,13 @@ export function requestFrom(past: Past | undefined, events: JournalEvent[], syst
   if (past !== undefined && last !== undefined) {
     try {
       const at = past.places([last]).get(last);
-      if (at !== undefined) return assemble(frameFrom(past, budgetChars - system.toWellFormed().length, view, sight !== undefined, at + 1), system, budgetChars, sight, view);
+      if (at !== undefined) return assembleLive(frameFrom(past, budgetChars - system.toWellFormed().length, view, sight !== undefined, at + 1), system, budgetChars, sight, view);
     } catch (err) {
+      if (err instanceof ActiveRequestTooLarge) throw err;
       console.error(`[memory] the request was made from the journal, not the database: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return buildMessages(whole === undefined ? events : whole(), system, budgetChars, sight, view);
+  return assembleLive(frameOf(whole === undefined ? events : whole()), system, budgetChars, sight, view);
 }
 
 /**

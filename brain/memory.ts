@@ -10,7 +10,7 @@ import { DEFAULT_IMAGES, IMAGES_PER_MESSAGE, imageChars, splitMarkers, type Imag
 import type { ChatMessage, WireToolCall } from './provider';
 import { clip } from '../body/text';
 import { arrivals, replyIsCurrent } from './shown';
-import { CUT_MARK } from './quiet';
+import { CUT_MARK, stoppedAtLimit } from './quiet';
 import { remindedNote } from './reminded';
 
 // How the stem's events read is in brain/stemnote.ts; it is given out from here as well, where it always was.
@@ -373,8 +373,20 @@ export function narrow(whole: Frame, room: number, chosen: Sizes = {}, sees = fa
   return { ...whole, events: events.slice(from), first: from, before: { chars, calls, slots: sees ? slots : 0 }, usedBefore: (id) => used.has(id) };
 }
 
+export class ActiveRequestTooLarge extends Error {}
+
 /** The request for a frame: see `buildMessages`. */
 export function assemble(frame: Frame, system: string, budgetChars: number, sight?: Sight, view: View = {}): ChatMessage[] {
+  return render(frame, system, budgetChars, sight, view, false);
+}
+
+// Journal views (including sleep) have best-effort suffix semantics. Only a live
+// request must either retain its active inputs or settle without sending.
+export function assembleLive(frame: Frame, system: string, budgetChars: number, sight?: Sight, view: View = {}): ChatMessage[] {
+  return render(frame, system, budgetChars, sight, view, true);
+}
+
+function render(frame: Frame, system: string, budgetChars: number, sight: Sight | undefined, view: View, live: boolean): ChatMessage[] {
   requestBudget(budgetChars);
   const { ask } = view;
   const { events } = frame;
@@ -392,11 +404,17 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   // Positions count from the start of the journal, so cutting the front does not rename anything.
   const wireId = wireNames(frame.before.calls, frame.usedBefore);
 
-  const { after, during } = arrivals(events, e => e.type === 'stimulus' || stemNote(e) !== null);
+  const { after, during, continuedReplies } = arrivals(events, e => e.type === 'stimulus' || stemNote(e) !== null);
+  // A finished no-call reply closes its inputs. Late arrivals excluded by brain.shown
+  // are rendered after that reply, so belong to the still-unanswered group.
+  const inputs: number[] = [];
+  let pending = -1;
+  const finish = () => { inputs.length = 0; pending = -1; };
   const show = (e: JournalEvent & { type: 'stimulus' }, i: number, at: number): void => {
     const text = stimulusText(e.source, e.text);
     const message: ChatMessage = { role: 'user', content: during.has(i) ? `${ARRIVED}\n${text}` : text };
     if (sight && showsImages(e.source)) takeMarkers(message, slots);
+    inputs.push(out.length);
     out.push(message);
     origin.push(at);
   };
@@ -408,6 +426,7 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
         const late = events[s]!;
         if (late.type === 'stimulus') show(late, s, after.get(s)!);
         else {
+          inputs.push(out.length);
           out.push({ role: 'user', content: `${ARRIVED}\n${stemNote(late)}` });
           origin.push(after.get(s)!);
         }
@@ -430,6 +449,8 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
       const at = merged ? origin.pop()! : i;
       const content = before !== null && said !== null ? `${before}\n\n${said}` : before ?? said;
       if (calls.length === 0) {
+        // A length-limited reply is owed one continuation, not another after that.
+        if (!stoppedAtLimit(text) || continuedReplies.has(i)) finish();
         // A reply that says nothing is not sent; no provider takes an empty message.
         if (content !== null) {
           out.push({ role: 'assistant', content });
@@ -474,9 +495,12 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
         answered.push(answer);
       }
       // Results are placed here, right after their call, whatever was journaled in between.
+      pending = out.length;
       out.push({ role: 'assistant', content, tool_calls: wire }, ...answered);
       origin.push(at, ...answered.map(() => i));
     } else if (e.type === 'turn.interrupted') {
+      finish();
+      inputs.push(out.length);
       out.push({ role: 'user', content: STOPPED });
       origin.push(i);
     } else {
@@ -484,6 +508,7 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
       if (after.has(i)) held.push(i);
       else if (note !== null) {
         // A note of the stem's that follows a tool, as every answer to `mutate` does, is no interruption of the work: only one a reply was written without is moved and marked.
+        inputs.push(out.length);
         out.push({ role: 'user', content: note });
         origin.push(i);
       }
@@ -505,17 +530,60 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   const sums: number[] = [];
   let sum = frame.before.chars;
   for (const e of events) sums.push(sum += eventChars(e));
-  shortenResults(out, resultIds, Math.max(0, view.resultsChars ?? DEFAULT_RESULTS_CHARS), out.map((m, i) => sums[Math.min(resultAt.get(m) ?? origin[i]!, events.length - 1)] ?? 0), sum);
+  // A sibling of the pending result belongs to this step too, even if its event is older.
+  if (!live || ask !== undefined) pending = -1;
+  shortenResults(pending < 0 ? out : out.slice(0, pending), resultIds, Math.max(0, view.resultsChars ?? DEFAULT_RESULTS_CHARS), out.map((m, i) => sums[Math.min(resultAt.get(m) ?? origin[i]!, events.length - 1)] ?? 0), sum);
   const prompt = system.toWellFormed();
   const room = budgetChars - prompt.length;
   // What was remembered and no longer fits as it happened is shown as memories; the rest is cut to fit as before.
   // The logbook reads places in the whole conversation; here they were counted from the first event at hand.
   const { head, seam, start } = logbook(frame.head, out, origin.map((at) => at + frame.first), room, view);
   const taken = head.reduce((sum, m) => sum + size(m), 0);
-  const fitted = fit(seam === null ? out : [seam, ...out.slice(start)], room - taken, ask !== undefined);
+  const tail = seam === null ? out : [seam, ...out.slice(start)];
+  const first = inputs[0];
+  const protect = live && ask === undefined && first !== undefined;
+  // fit can replace a user message with a clipped copy. Keep the originals for repair.
+  let fitted = fit(protect ? tail.slice() : tail, room - taken, ask !== undefined);
+  let restored: number | undefined;
+  if (protect) {
+    const shown = new Set(fitted.messages);
+    if (out.slice(first).some(m => !shown.has(m))) {
+      const available = room - taken;
+      const instructions = inputs.map(i => out[i]!);
+      const input = new Set(inputs);
+      const notice: ChatMessage = { role: 'user', content: '[context] Earlier tool steps are not shown here; see the journal.' };
+      const oldest = out.findIndex((m, i) => i >= first && m.tool_calls !== undefined);
+      const price = (ms: ChatMessage[]) => ms.reduce((n, m) => n + size(m), 0);
+      let cost = price(instructions);
+      let begin: number | undefined;
+      // Every input is mandatory, including ones between steps. Add the remaining
+      // messages backwards and only consider a suffix at a whole exchange boundary.
+      for (let i = out.length - 1; i >= first; i--) {
+        if (!input.has(i)) cost += size(out[i]!);
+        if (cost > available) break;
+        if ((i === first || out[i]!.tool_calls) && cost + (oldest >= 0 && oldest < i ? size(notice) : 0) <= available) begin = i;
+      }
+      let messages: ChatMessage[];
+      if (begin !== undefined) {
+        const at = begin;
+        messages = [...inputs.filter(i => i < at).map(i => out[i]!), ...(oldest >= 0 && oldest < at ? [notice] : []), ...out.slice(at)];
+        restored = at;
+      } else {
+        const gap: ChatMessage = { role: 'user', content: '[context] Last tool exchange too large to show; omitted.' };
+        if (pending < first) throw new ActiveRequestTooLarge('Not enough room for the active request');
+        messages = [
+          ...inputs.filter(i => i < pending).map(i => out[i]!), ...(oldest < pending ? [notice] : []), gap,
+          // Omit the call and its contiguous results, not the continuation after them.
+          ...out.slice(pending + 1 + out[pending]!.tool_calls!.length),
+        ];
+        if (price(messages) > available) throw new ActiveRequestTooLarge('Not enough room for the active request');
+      }
+      fitted = { messages, from: null, cut: true };
+    }
+  }
   if (view.shownFrom !== undefined) {
     // Among `out`: the seam stands for no event, and what follows it is the first that is shown.
-    const first = fitted.from === null ? null : seam === null ? fitted.from : start + Math.max(0, fitted.from - 1);
+    const first = restored ?? (fitted.from === null ? null : seam === null ? fitted.from : start + Math.max(0, fitted.from - 1));
     const at = first === null ? undefined : origin[first];
     // The question itself is made from no event: a request that shows nothing else shows nothing of the conversation.
     view.shownFrom(at === undefined || at >= events.length ? null : at + frame.first, fitted.cut);

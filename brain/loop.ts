@@ -6,7 +6,7 @@ import { appendEvent, journalSize, readEvents, readEventsFrom, type JournalEvent
 import { requestFrom } from './frame';
 import type { ChatMessage } from './provider';
 import type { Past } from './past';
-import { stemNote, type Sight, type View } from './memory';
+import { ActiveRequestTooLarge, stemNote, type Sight, type View } from './memory';
 import { IMAGE_REFUSAL_KIND, imageChars, imageRoute, refusedImages, type ImageRoute } from '../body/images';
 import type { Provider, Reply } from './provider';
 import type { Usage } from './journal';
@@ -299,7 +299,17 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     let reply: Reply;
     let streamed = false;
     for (let attempt = 0; ; attempt++) {
-      const messages = request(events, system, budget - specsSizeNow(), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
+      let messages: ChatMessage[];
+      try {
+        messages = request(events, system, budget - specsSizeNow(), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
+      } catch (err) {
+        if (!(err instanceof ActiveRequestTooLarge)) throw err;
+        // The shown boundary leaves concurrent input owed.
+        const text = '[context] The active request does not fit. Please send a shorter request.';
+        appendEvent(d.journal, d.gen, { type: 'assistant', text, toolCalls: [] });
+        d.onText?.(text);
+        return 'done';
+      }
       if (attempt === 0) {
         const request = JSON.stringify(messages);
         sameRequests = round > 0 && request === lastRequest ? sameRequests + 1 : 0;

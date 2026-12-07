@@ -64,24 +64,30 @@ export function replyIsCurrent(events: JournalEvent[], reply: JournalEvent): boo
  * It is read from the request boundaries alone, so a message never moves once a request has shown
  * it. A journal from before the boundaries, or a boundary whose event was taken back, moves nothing.
  */
-export function arrivals(events: JournalEvent[], owed: (e: JournalEvent) => boolean = e => e.type === 'stimulus'): { after: Map<number, number>; during: Set<number> } {
+export function arrivals(events: JournalEvent[], owed: (e: JournalEvent) => boolean = e => e.type === 'stimulus'): { after: Map<number, number>; during: Set<number>; continuedReplies: Set<number> } {
   const after = new Map<number, number>();
   const during = new Set<number>();
+  const continuedReplies = new Set<number>();
   const at = new Map<string, number>();
   // The last reply so far, whether it left tools to run, and the newest boundary since it.
   let previous = -1;
   let working = false;
   let boundary: number | null = null;
+  let continued = false;
   let waiting: number[] = [];
   events.forEach((e, i) => {
     at.set(e.id, i);
     const shown = shownAt(e);
-    if (shown !== null) boundary = at.get(shown.through) ?? null;
-    else if (e.type === 'turn.interrupted') working = false;
+    if (shown !== null) {
+      boundary = at.get(shown.through) ?? null;
+      continued = shown.continued === true;
+    } else if (e.type === 'turn.interrupted') working = false;
     else if (e.type === 'assistant') {
       if (boundary !== null) {
         for (const s of waiting) if (s > boundary && s > previous) { after.set(s, i); during.add(s); }
       }
+      if (continued) continuedReplies.add(i);
+      continued = false;
       previous = i;
       working = Array.isArray(e.toolCalls) && e.toolCalls.length > 0;
       boundary = null;
@@ -92,5 +98,5 @@ export function arrivals(events: JournalEvent[], owed: (e: JournalEvent) => bool
       if (working) during.add(i);
     }
   });
-  return { after, during };
+  return { after, during, continuedReplies };
 }

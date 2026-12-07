@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { ARRIVED, buildMessages, needsTurn, type Sight } from '../../brain/memory';
+import { ActiveRequestTooLarge, ARRIVED, assembleLive, buildMessages, frameOf, needsTurn, stemNote, type Sight } from '../../brain/memory';
 import { imageChars } from '../../body/images';
 import { toChatMessages, toResponsesInput } from '../../brain/provider';
 import type { JournalEvent } from '../../brain/journal';
@@ -339,6 +339,28 @@ function checkResponses(messages: ReturnType<typeof buildMessages>): void {
   }
 }
 
+// The generator has no receipts, interrupts or limited replies. Even an empty
+// no-call assistant event closes its turn (it need not leave a wire message).
+// Count unanswered inputs in the journal, then price their actual wire forms
+// (including images) in the untrimmed reference, not in the candidate/error.
+function liveChoices(events: JournalEvent[], whole: ReturnType<typeof buildMessages>) {
+  const close = events.findLastIndex(e => e.type === 'assistant' && !(Array.isArray(e.toolCalls) && e.toolCalls.length));
+  const open = events.slice(close + 1);
+  const input = (e: JournalEvent) => e.type === 'stimulus' || stemNote(e) !== null;
+  const count = open.filter(input).length;
+  if (!count) return;
+  const users = whole.filter(m => m.role === "user").slice(-count);
+  const first = whole.indexOf(users[0]!);
+  const calls = whole.flatMap((m, i) => i >= first && m.tool_calls ? [i] : []);
+  const notice = { role: "user" as const, content: "[context] Earlier tool steps are not shown here; see the journal." };
+  const gap = { role: "user" as const, content: "[context] Last tool exchange too large to show; omitted." };
+  // Enumerate the legal suffixes, fullest first, independently of the fitter.
+  const choices = [first, ...calls.slice(1)].map(i => [whole[0]!, ...whole.slice(first, i).filter(m => m.role === "user"), ...(i === first ? [] : [notice]), ...whole.slice(i)]);
+  const last = calls.at(-1);
+  if (last !== undefined) choices.push([whole[0]!, ...whole.slice(first, last).filter(m => m.role === "user"), ...(calls.length > 1 ? [notice] : []), gap, ...whole.slice(last).filter(m => m.role === "user")]);
+  return choices;
+}
+
 test('any journal at any budget gives a request a provider accepts', () => {
   const runs = 4000;
   for (let seed = 1; seed <= runs; seed++) {
@@ -347,6 +369,9 @@ test('any journal at any budget gives a request a provider accepts', () => {
     const max = LIMITS[seed % LIMITS.length];
     const refused = seed % 7 === 0;
     const blind = seed % 11 === 0;
+    const whole = buildMessages(events, SYSTEM, Number.MAX_SAFE_INTEGER, blind ? undefined : fuzzSight(max, refused));
+    const choices = liveChoices(events, whole);
+    const frame = frameOf(events);
     for (const budget of BUDGETS) {
       try {
         const sight = fuzzSight(max, refused);
@@ -356,10 +381,30 @@ test('any journal at any budget gives a request a provider accepts', () => {
         if (blind && (sight.asked.length > 0 || trimmed.some((m) => m.images !== undefined))) throw new Error('an image without a way to load one');
         checkResponses(trimmed);
         checkChat(trimmed);
-        const whole = buildMessages(events, SYSTEM, Number.MAX_SAFE_INTEGER, blind ? undefined : fuzzSight(max, refused));
         checkIsTail(trimmed, whole);
         checkNotWasteful(trimmed, whole, budget);
         needsTurn(events);
+        const liveSight = fuzzSight(max, refused);
+        let live: ReturnType<typeof assembleLive>;
+        try {
+          live = assembleLive(frame, SYSTEM, budget, blind ? undefined : liveSight);
+        } catch (err) {
+          if (!(err instanceof ActiveRequestTooLarge) || !choices || sizeOf(whole) <= budget
+              || choices.some(c => sizeOf(c) <= budget)) throw err;
+          continue; // No whole-input alternative fits.
+        }
+        check(live, budget);
+        checkResponses(live);
+        checkChat(live);
+        checkNotWasteful(live, whole, budget);
+        checkImages(live, events, liveSight, budget === Number.MAX_SAFE_INTEGER);
+        const want = choices?.find(c => sizeOf(c) <= budget);
+        if (JSON.stringify(live) !== JSON.stringify(trimmed)) {
+          if (JSON.stringify(live) !== JSON.stringify(want)) throw new Error("unexpected live reconstruction");
+        } else if (choices) {
+          const active = choices[0]!.slice(1);
+          if (JSON.stringify(live.slice(-active.length)) !== JSON.stringify(active) && JSON.stringify(live) !== JSON.stringify(want)) throw new Error("lost feasible active group");
+        }
       } catch (err) {
         throw new Error(`seed ${seed}, budget ${budget}, images ${max}: ${err instanceof Error ? err.message : String(err)}\n${JSON.stringify(events)}`);
       }

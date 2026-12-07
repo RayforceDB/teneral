@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { ARRIVED, buildMessages, needsTurn } from '../../brain/memory';
+import { ActiveRequestTooLarge, ARRIVED, assembleLive, buildMessages, frameOf, needsTurn } from '../../brain/memory';
+import { sizeOf } from '../../brain/logbook';
 import { SHOWN_KIND } from '../../brain/shown';
 import { toChatMessages } from '../../brain/provider';
 import type { EventBody, JournalEvent } from '../../brain/journal';
@@ -179,10 +180,14 @@ test('the same id twice in one reply: results are given out in the order the cal
 
 test('an exchange too large for the budget is replaced by a note, never an orphan tool result', () => {
   const huge = ev({ type: 'assistant', text: '', toolCalls: [{ id: 'c1', name: 'write', args: { content: 'x'.repeat(500) } }] });
-  const messages = buildMessages([said('go'), huge, result('c1', 'wrote 500 characters')], 'S', 100);
-  expect(messages).toHaveLength(2);
-  expect(messages[1]!.role).toBe('user');
-  expect(messages[1]!.content).toContain('too large');
+  const events = [said('go'), huge, result('c1', 'wrote 500 characters')];
+  const messages = assembleLive(frameOf(events), 'S', 100);
+  const preview = buildMessages(events, 'S', 100);
+  expect(preview.map(m => m.role)).toEqual(['system', 'user']);
+  expect(preview[1]!.content).toContain('too large');
+  expect(messages.map(m => m.role)).toEqual(['system', 'user', 'user']);
+  expect(messages[1]!.content).toBe('go');
+  expect(messages[2]!.content).toContain('too large');
 });
 
 test('trimming never leaves an assistant message first', () => {
@@ -334,9 +339,9 @@ test('ids on the wire are unique in the whole request, not empty and at most 40 
 });
 
 test('wire ids do not change when the front of the journal is cut away', () => {
-  const events = [said('go'), called(''), result('', 'one'), said('more'), called(''), result('', 'two')];
+  const events = [said('go'), called(''), result('', 'one'.repeat(1000)), said('more'), called(''), result('', 'two')];
   const whole = buildMessages(events, 'S', 200_000);
-  const cut = buildMessages(events, 'S', 150);
+  const cut = buildMessages(events, 'S', 500);
   expect(cut.length).toBeLessThan(whole.length);
   expect(cut.at(-1)).toEqual(whole.at(-1)!);
 });
@@ -415,11 +420,14 @@ test('a newest stimulus too large for what is left is cut to fit, head and tail,
   expect(kept.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
   expect(total(kept)).toBeLessThanOrEqual(1000);
 
-  // What follows it must still fit: the exchange after it is kept whole, the stimulus gives way.
-  const then = buildMessages([said(big), called('c1'), result('c1', 'r'.repeat(300))], 'S', 1000);
-  expect(then.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool']);
-  expect(then[1]!.content).toContain('characters dropped here');
-  expect(then.reduce((sum, m) => sum + (m.content?.length ?? 0) + JSON.stringify(m.tool_calls ?? '').length, 0)).toBeLessThanOrEqual(1000);
+  // Do not clip the instruction to make room for a pending tool exchange.
+  const pending = [said(big), called('c1'), result('c1', 'r'.repeat(300))];
+  expect(big.length).toBeGreaterThan(1000);
+  expect(() => assembleLive(frameOf(pending), 'S', 1000)).toThrow(ActiveRequestTooLarge);
+  const preview = buildMessages(pending, 'S', 1000);
+  expect(preview.map(m => m.role)).toEqual(['system', 'user', 'assistant', 'tool']);
+  expect(preview[1]!.content).toContain('characters dropped here');
+  expect(preview.reduce((sum, m) => sum + sizeOf(m), 0)).toBeLessThanOrEqual(1000);
 });
 
 test('a stem note carries at most 4000 characters of gate output, both ends kept', () => {

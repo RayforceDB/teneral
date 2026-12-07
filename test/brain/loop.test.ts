@@ -862,17 +862,18 @@ test('a turn says it is being written for from its first moment to its last, als
 
 
 
-test('a request that stops changing ends the turn at the third, with a reply that says so', async () => {
-  // One step alone is more than the room, so nothing of it can be shown and every request is the same.
+test('three identical requests end the turn with a reply that says so', async () => {
+  // Once both the latest and earlier steps are omitted, further floods give the same request.
   let ran = 0;
   const flood: Tool = { spec: { name: 'flood', description: '', parameters: {} }, async run() { ran++; return 'x'.repeat(5000); } };
   const look = (id: string) => ({ text: '', toolCalls: [{ id, name: 'flood', args: {} }] });
   const s = setup([look('a'), look('b'), look('c'), look('d')], [flood]);
   const shown: string[] = [];
   expect(await runTurn({ ...s.deps, budgetChars: 1000, onText: (t) => shown.push(t) })).toBe('done');
-  expect(JSON.stringify(s.seen[1])).toBe(JSON.stringify(s.seen[2]));
-  expect(s.seen.length).toBe(3);
-  expect(ran).toBe(3);
+  expect(s.seen[1]).not.toEqual(s.seen[2]);
+  expect(s.seen[2]).toEqual(s.seen[3]);
+  expect(s.seen.length).toBe(4);
+  expect(ran).toBe(4);
   expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: SAME_REQUEST_REPLY, toolCalls: [] });
   expect(shown).toEqual([SAME_REQUEST_REPLY]);
 });

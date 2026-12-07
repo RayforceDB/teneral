@@ -38,9 +38,8 @@ const OTHER_SETTINGS = `# Minutes between clock stimuli. 0 turns the clock off.
 TENERAL_HEARTBEAT_MINUTES=30
 # Maximum characters per request (positive integer). Required for unknown model windows; otherwise caps the adaptive budget.
 # TENERAL_CONTEXT_CHARS=250000
-# Characters of the conversation shown word for word; what is older is shown as the memories the agent formed of it.
-# Every character is read again at each step, so this is what a step costs. Unset, or not a positive number: a quarter of
-# what a request may hold for this model, between 100000 and 250000.
+# Target for folding older episodes into memories, not a guarantee of verbatim history.
+# Defaults to the input budget. A smaller target can reduce repeated input cost at each step.
 # TENERAL_TAIL_CHARS=100000
 # Characters the memories of older episodes may take. Unset: an eighth of the same, between 50000 and 100000.
 # TENERAL_LOGBOOK_CHARS=50000

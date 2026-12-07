@@ -118,7 +118,7 @@ const restMs = (process.env.TENERAL_REST_MINUTES?.trim() ?? '') !== '' && restSe
 const ownTokensDay = dailyOwnCap(process.env.TENERAL_OWN_TOKENS_DAY);
 // Hours between reports to the owner of what was done on the agent's own. Unset: 24; not positive: none.
 const reportHours = process.env.TENERAL_REPORT_HOURS === undefined ? 24 : Number(process.env.TENERAL_REPORT_HOURS) > 0 ? Number(process.env.TENERAL_REPORT_HOURS) : 0;
-// Characters of the conversation shown as it happened. Not a positive number, or not set: the default in brain/logbook.ts.
+// Characters of the conversation shown as it happened. Not a positive number, or not set: the remaining input room.
 const tailSet = Number(process.env.TENERAL_TAIL_CHARS);
 // Characters the memories of older episodes may take. As above.
 const logbookSet = Number(process.env.TENERAL_LOGBOOK_CHARS);
@@ -130,9 +130,8 @@ const smokeStub = journal === join(workspace, '.smoke', 'memory', 'journal.jsonl
   && /^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(process.env.TENERAL_BASE_URL ?? '');
 const budgetChoice = configuredBudget(noted(SENT_KIND, REFUSED_KIND), smokeStub && process.env.TENERAL_CONTEXT_CHARS === undefined
   ? { ...process.env, TENERAL_CONTEXT_CHARS: '100000' } : process.env);
-// How much of the past a request shows: the owner's word where it is given, else a share of that budget (body/adaptive-budget.ts).
-const tailChars = tailSet > 0 ? Math.floor(tailSet) : shares(budgetChoice.budgetChars).tailChars;
-const logbookChars = logbookSet > 0 ? Math.floor(logbookSet) : shares(budgetChoice.budgetChars).logbookChars;
+// How much of the past a request shows: the owner's word where it is given, else the defaults for that budget (body/adaptive-budget.ts).
+const { tailChars, logbookChars } = shares(budgetChoice.budgetChars, tailSet, logbookSet);
 // Images in one request. Not a whole number of 0 or more, or not set: the default in body/images.ts. 0 sends none.
 const imagesSet = process.env.TENERAL_IMAGES_PER_REQUEST?.trim() ?? '';
 // The image store is `memory/images` in the directory that holds `memory/`, which the journal's own path gives.

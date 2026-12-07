@@ -92,15 +92,11 @@ test('a refusal caps only while what it refused is still recent', () => {
   expect(aged.budgetChars).toBeLessThan(Math.round(262_144 * 3 * 0.75) + 10_000);
 });
 
-test('how much of the past a request shows is a share of the budget, between the old constants and a ceiling', () => {
-  // An unknown or small window keeps what every request had before.
-  expect(shares(250_000)).toEqual({ tailChars: 100_000, logbookChars: 50_000 });
-  expect(shares(50_000)).toEqual({ tailChars: 100_000, logbookChars: 50_000 });
-  // A window of 272,000 tokens at 3.3 characters a token and three quarters of it used.
-  expect(shares(673_000)).toEqual({ tailChars: 168_250, logbookChars: 80_760 });
-  // A larger one stops at the ceilings: every character is paid for in every request.
-  expect(shares(1_190_000)).toEqual({ tailChars: 250_000, logbookChars: 100_000 });
-  expect(shares(10_000_000)).toEqual({ tailChars: 250_000, logbookChars: 100_000 });
+test('history can use the input budget; the logbook retains its bounded share', () => {
+  expect(shares(50_000)).toEqual({ tailChars: 50_000, logbookChars: 50_000 });
+  expect(shares(673_000)).toEqual({ tailChars: 673_000, logbookChars: 80_760 });
+  expect(shares(1_190_000)).toEqual({ tailChars: 1_190_000, logbookChars: 100_000 });
+  expect(shares(250_000, 500.5, 800.5)).toEqual({ tailChars: 500, logbookChars: 800 });
 });
 
 test('a configured ceiling is valid or rejected, even when the window is known', () => {

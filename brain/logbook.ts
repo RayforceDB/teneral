@@ -36,6 +36,7 @@ export function sizeOf(m: ChatMessage): number {
 
 /** Episodes are swapped for their memories in steps of this share of the room. Each step moves where a request first differs from the one before. */
 const STEP = 0.2;
+const swapStep = (want: number): number => Math.max(1, Math.floor(want * STEP));
 /** Characters of the conversation shown as it happened, unless the owner says otherwise. About 30 thousand tokens. */
 export const DEFAULT_TAIL_CHARS = 100_000;
 /** Characters the logbook may take. Past it, the oldest memories leave the request; they stay in the journal. */
@@ -302,8 +303,13 @@ export function logbook(head: Head, messages: ChatMessage[], origin: number[], r
   const fits = (count: number): boolean => headOfCount(count).reduce((n, m) => n + sizeOf(m), SEAM.length) + total - (count === 0 ? 0 : before[count - 1]!) <= room;
 
   let count = swapped(head, room, chosen);
-  // The memories take room themselves; one more episode at a time until it all fits or there is none left to swap.
-  while (count > 0 && count < kept.length && !fits(count)) count += 1;
+  // If rendered memories and tail overflow, advance on the same absolute grid as
+  // the estimate. Swapping just enough episodes leaves no room for the next call.
+  const step = swapStep(Math.min(room, Math.max(0, chosen.tailChars ?? DEFAULT_TAIL_CHARS)));
+  while (count > 0 && count < kept.length && !fits(count)) {
+    const next = (Math.floor(kept[count - 1]!.lies / step) + 1) * step;
+    do { count += 1; } while (count < kept.length && kept[count - 1]!.lies < next);
+  }
   if (count === 0) return nothingSwapped;
   // In a request so small that the memories cannot be told in it at all, they are not: what is known is kept if that much
   // fits, and the rest of the room is for what was just said. Nothing of ordinary size comes near this.
@@ -328,7 +334,7 @@ export function swapped(head: Pick<Head, 'kept' | 'whole'>, room: number, chosen
   const { kept, whole } = head;
   if (kept.length === 0) return 0;
   const want = Math.min(room, Math.max(0, chosen.tailChars ?? DEFAULT_TAIL_CHARS));
-  const step = Math.max(1, Math.floor(want * STEP));
+  const step = swapStep(want);
   const toSwap = whole > want ? Math.ceil((whole - want) / step) * step : 0;
   if (toSwap <= 0) return 0;
   let count = 1;
