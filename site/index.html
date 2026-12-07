@@ -17,12 +17,14 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://teneral.rayforcedb.com/card-memory.png">
 <meta name="theme-color" content="#000000">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Orbitron:wght@700;800;900&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/orbitron.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
+  @font-face { font-family: "Orbitron"; src: url(fonts/orbitron.woff2) format("woff2"); font-weight: 400 900; font-display: swap; }
+  @font-face { font-family: "Inter"; src: url(fonts/inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
   :root {
     color-scheme: dark;
     --paper: #000;
@@ -64,17 +66,24 @@
 
   header.top { position: sticky; top: 0; z-index: 10; background: rgba(0, 0, 0, .82); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
   header.top .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; gap: 24px; }
-  header.top .logo { height: 22px; width: auto; display: block; }
+  header.top .wordmark { height: 20px; width: auto; display: block; }
   header.top nav { display: flex; gap: 26px; font-size: 12px; align-items: center; }
   header.top nav a { text-decoration: none; color: var(--soft); }
   header.top nav a:hover { color: var(--ink); }
   @media (max-width: 900px) { header.top nav a.wide { display: none; } header.top nav { gap: 18px; } }
 
-  .btn { display: inline-block; white-space: nowrap; padding: 12px 18px; text-decoration: none; font-size: 12px; font-weight: 500; border: 1px solid var(--dim); color: var(--ink); background: transparent; transition: background .15s, color .15s, border-color .15s; }
+  /* A button has the mark's outline: three corners round, one kept sharp, and an arrow in a cell of its own. */
+  .btn { display: inline-flex; align-items: stretch; white-space: nowrap; height: 46px; line-height: 44px; padding: 0 0 0 20px; text-decoration: none; font-size: 12px; font-weight: 500; border: 1px solid var(--dim); border-radius: 13px 13px 2px 13px; color: var(--ink); background: transparent; overflow: hidden; transition: background .18s, color .18s, border-color .18s; }
+  .btn::after { content: ""; width: 44px; margin-left: 18px; border-left: 1px solid; border-color: inherit; background: currentColor; -webkit-mask: var(--arrow) center / 16px no-repeat; mask: var(--arrow) center / 16px no-repeat; transition: -webkit-mask-position .18s, mask-position .18s; }
+  .btn::after { --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 8h11M9.5 4l4 4-4 4'/%3E%3C/svg%3E"); }
   .btn:hover { border-color: var(--ink); color: var(--ink); }
+  .btn:hover::after { -webkit-mask-position: calc(50% + 4px) center; mask-position: calc(50% + 4px) center; background: var(--accent); }
   .btn.solid { background: var(--ink); color: #000; border-color: var(--ink); }
   .btn.solid:hover { background: var(--accent); border-color: var(--accent); color: #000; }
-  header.top .btn { padding: 8px 12px; }
+  .btn.solid::after { border-color: rgba(0, 0, 0, .28); }
+  .btn.solid:hover::after { background: #000; }
+  header.top .btn { height: 34px; line-height: 32px; padding-left: 14px; border-radius: 10px 10px 2px 10px; }
+  header.top .btn::after { width: 32px; margin-left: 12px; -webkit-mask-size: 13px; mask-size: 13px; }
   .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
   h1, h2, h3.built { font-family: var(--display); text-transform: uppercase; font-weight: 800; margin: 0; text-wrap: balance; }
@@ -157,10 +166,25 @@
   .card h3 { margin: 0 0 10px; font-size: 18px; font-weight: 500; letter-spacing: -.01em; line-height: 1.3; }
   .card p { margin: 0; color: var(--soft); font-size: 14.5px; line-height: 1.6; }
 
-  .life { margin: 56px 0 0; overflow-x: auto; border: 1px solid var(--line); padding: 28px 24px; background: #050505; }
-  section.lit .life { background: #000; }
-  .life svg { display: block; width: 100%; min-width: 640px; height: auto; color: var(--ink); }
-  .life svg text { font-family: var(--text); }
+  /* The drawings: hairlines on a dotted field, labels in the page's own mono, the flow in the accent. */
+  .life { margin: 56px 0 0; overflow-x: auto; border: 1px solid var(--line); padding: 32px 28px; background: #050505 radial-gradient(circle, #1f1f1f 1px, transparent 1.2px) 0 0 / 22px 22px; }
+  section.lit .life { background-color: #000; }
+  .life svg { display: block; width: 100%; min-width: 680px; height: auto; }
+  .life svg text { font-family: var(--text); font-size: 12px; fill: #8f8f8f; stroke: none; }
+  .life svg .k, .life svg .k text { font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: .07em; text-transform: uppercase; fill: var(--ink); }
+  .life svg .m, .life svg .m text { font-family: var(--mono); font-size: 10.5px; fill: var(--soft); }
+  .life svg .s, .life svg .s text { font-size: 11px; }
+  .life svg .on { fill: #000; }
+  .life svg rect { stroke: #4d4d4d; stroke-width: 1; fill: #0b0b0b; }
+  .life svg rect[stroke-dasharray] { stroke: #3a3a3a; stroke-dasharray: 2 4; fill: rgba(11, 11, 11, .6); }
+  .life svg path { stroke: var(--accent); stroke-width: 1.2; }
+  .life svg path[stroke-dasharray] { stroke: #6a6a6a; stroke-dasharray: 2 4; stroke-width: 1; }
+  .life svg path[stroke-width="5"] { stroke: var(--ink); stroke-width: 2; }
+  .life svg g[opacity=".5"] path { stroke: var(--ink); stroke-width: 1; }
+  .life svg circle { fill: var(--ink); stroke: none; }
+  .life svg .node { stroke: var(--ink); stroke-width: 1.2; fill: #0b0b0b; }
+  .life svg .node[stroke-dasharray] { stroke: var(--accent); stroke-dasharray: 3 4; }
+  .life svg .solid { fill: var(--ink); stroke: none; }
 
   ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 56px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 0; border-top: 1px solid var(--line); }
   ol.steps li { counter-increment: s; position: relative; padding: 22px 24px 24px 64px; color: var(--soft); border-bottom: 1px solid var(--line); font-size: 15px; }
@@ -184,7 +208,7 @@
 
 <header class="top">
   <div class="wrap">
-    <a href="#top" aria-label="teneral"><img class="logo" src="logo.png" alt="teneral" width="1200" height="316"></a>
+    <a href="#top" aria-label="teneral"><img class="wordmark" src="wordmark.png" alt="teneral" width="2018" height="226"></a>
     <nav>
       <a href="#memory">Memory</a>
       <a class="wide" href="#foundation">Foundation</a>
@@ -258,8 +282,18 @@
       </div>
 
             <div class="life" role="img" aria-label="What an individual has in mind for one thought, from the oldest on the left to now on the right. Months ago: one memory stands for many episodes. Weeks ago: one memory for each episode. Then what it knows and means to do: facts with their sources, and open intentions. Then today, word for word. Under all of it runs the journal: every event, appended and never rewritten. Recall, open, timeline and about reach down into all of it.">
-        <svg viewBox="0 0 880 300" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" font-family="ui-sans-serif, system-ui, sans-serif">
-          <g font-size="12.5" fill="currentColor" stroke="none" opacity=".62" text-anchor="middle">
+        <svg viewBox="0 0 880 300" fill="none">
+          <path d="M40 44 H410" opacity=".5"/><path d="M48 38 l-8 6 8 6" opacity=".5"/>
+          <rect x="20" y="80" width="90" height="48"/>
+          <rect x="120" y="80" width="90" height="48"/>
+          <rect x="236" y="80" width="30" height="48"/><rect x="274" y="80" width="30" height="48"/><rect x="312" y="80" width="30" height="48"/><rect x="350" y="80" width="30" height="48"/><rect x="388" y="80" width="30" height="48"/>
+          <rect x="446" y="80" width="132" height="48" stroke-dasharray="5 6"/>
+          <rect x="604" y="74" width="256" height="60" class="solid"/>
+          <text x="732" y="109" text-anchor="middle" class="k on">word for word</text>
+          <path d="M115 180 V224M332 180 V224M725 162 V224" stroke-dasharray="5 6"/>
+          <path d="M20 236 H860" stroke-width="5"/>
+          <text class="k" x="440" y="262" text-anchor="middle">the journal: every event, appended and never rewritten</text>
+          <g text-anchor="middle">
             <text x="115" y="150">one memory for many episodes</text>
             <text x="332" y="150">a memory an episode</text>
             <text x="512" y="150">facts, with their sources</text>
@@ -268,22 +302,12 @@
             <text x="225" y="36">the further back, the briefer</text>
             <text x="440" y="288">recall, open, timeline and about reach all of it</text>
           </g>
-          <g font-size="14" fill="currentColor" stroke="none" text-anchor="middle">
+          <g class="k" text-anchor="middle">
             <text x="115" y="64">months ago</text>
             <text x="332" y="64">weeks ago</text>
             <text x="512" y="64">what it knows</text>
             <text x="725" y="64">today</text>
           </g>
-          <path d="M40 44 H410" opacity=".5"/><path d="M48 38 l-8 6 8 6" opacity=".5"/>
-          <rect x="20" y="80" width="90" height="48" rx="2"/>
-          <rect x="120" y="80" width="90" height="48" rx="2"/>
-          <rect x="236" y="80" width="30" height="48" rx="2"/><rect x="274" y="80" width="30" height="48" rx="2"/><rect x="312" y="80" width="30" height="48" rx="2"/><rect x="350" y="80" width="30" height="48" rx="2"/><rect x="388" y="80" width="30" height="48" rx="2"/>
-          <rect x="446" y="80" width="132" height="48" rx="2" stroke-dasharray="5 6"/>
-          <rect x="604" y="74" width="256" height="60" rx="2" fill="currentColor"/>
-          <text x="732" y="109" font-size="14" text-anchor="middle" stroke="none" fill="var(--paper)">word for word</text>
-          <path d="M115 180 V224M332 180 V224M725 162 V224" stroke-dasharray="5 6"/>
-          <path d="M20 236 H860" stroke-width="5"/>
-          <text x="440" y="262" font-size="14" text-anchor="middle" stroke="none" fill="currentColor">the journal: every event, appended and never rewritten</text>
         </svg>
       </div>
 
@@ -374,73 +398,73 @@
       <p class="wide" style="margin-top:0">One thing is written and everything else is made from it. The journal is the record; the database is the journal laid out so that it can be asked, and can be made again from the journal at any time. A thought, a look back and the exam all ask the database, and what the agent forms while idle goes into the journal like everything else.</p>
 
             <div class="life" role="img" aria-label="How the memory is built, from top to bottom. First the journal: every event, appended and never rewritten. From it the database, RayforceDB, is made, and can be made again at any time: the events and their words, a memory of each stretch, what is known, the ties between memories and between facts, a graph of people and projects, and the agent's own questions as keys. Three things ask the database. A thought: a table of contents of the oldest memories, then memories, then what it knows, then today word for word. Looking back: recall, open, timeline and about. The exam: one question in four is held out of the index, and a change to the memory must find those no worse. Below, what happens while idle: the agent forms a memory of each stretch, names the facts, people and projects in it, says what no longer holds and sets a question; all of that is written to the journal.">
-        <svg viewBox="-34 0 948 528" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" font-family="ui-sans-serif, system-ui, sans-serif">
+        <svg viewBox="-34 0 948 528" fill="none">
           <!-- the journal -->
-          <text x="440" y="24" font-size="14" text-anchor="middle" stroke="none" fill="currentColor">the journal</text>
+          <text class="k" x="440" y="24" text-anchor="middle">the journal</text>
           <path d="M20 44 H860" stroke-width="5"/>
           <g opacity=".5"><path d="M92 36 v16M188 36 v16M300 36 v16M392 36 v16M520 36 v16M604 36 v16M716 36 v16M800 36 v16"/></g>
-          <text x="440" y="70" font-size="12.5" text-anchor="middle" stroke="none" fill="currentColor" opacity=".62">every event, appended and never rewritten: what was said, what was done, and every note the agent wrote of it</text>
+          <text x="440" y="70" text-anchor="middle">every event, appended and never rewritten: what was said, what was done, and every note the agent wrote of it</text>
           <path d="M440 82 V104"/><path d="M434 97 l6 8 6 -8"/>
-          <text x="454" y="97" font-size="12.5" stroke="none" fill="currentColor" opacity=".62">laid out to be asked, and made again from the journal at any time</text>
+          <text x="454" y="97">laid out to be asked, and made again from the journal at any time</text>
 
           <!-- the database -->
-          <rect x="20" y="112" width="840" height="124" rx="2" stroke-dasharray="5 6"/>
-          <text x="40" y="136" font-size="14" stroke="none" fill="currentColor">the database</text>
-          <text x="146" y="136" font-size="12.5" stroke="none" fill="currentColor" opacity=".62">RayforceDB: tables and graphs, asked with queries</text>
+          <rect x="20" y="112" width="840" height="124" stroke-dasharray="5 6"/>
+          <text class="k" x="40" y="136">the database</text>
+          <text x="146" y="136">RayforceDB: tables and graphs, asked with queries</text>
           <g>
-            <rect x="38" y="150" width="124" height="68" rx="2"/><rect x="174" y="150" width="124" height="68" rx="2"/><rect x="310" y="150" width="124" height="68" rx="2"/>
-            <rect x="446" y="150" width="124" height="68" rx="2"/><rect x="582" y="150" width="124" height="68" rx="2"/><rect x="718" y="150" width="124" height="68" rx="2"/>
+            <rect x="38" y="150" width="124" height="68"/><rect x="174" y="150" width="124" height="68"/><rect x="310" y="150" width="124" height="68"/>
+            <rect x="446" y="150" width="124" height="68"/><rect x="582" y="150" width="124" height="68"/><rect x="718" y="150" width="124" height="68"/>
           </g>
-          <g font-size="13.5" text-anchor="middle" stroke="none" fill="currentColor">
+          <g class="k" text-anchor="middle">
             <text x="100" y="186">events</text><text x="236" y="186">memories</text><text x="372" y="186">what is known</text>
             <text x="508" y="186">ties</text><text x="644" y="186">who and what</text><text x="780" y="186">keys</text>
           </g>
-          <g font-size="11.5" text-anchor="middle" stroke="none" fill="currentColor" opacity=".62">
+          <g class="s" text-anchor="middle">
             <text x="100" y="204">by their words</text><text x="236" y="204">of each stretch</text><text x="372" y="204">facts, intentions</text>
             <text x="508" y="204">replaced, outdated</text><text x="644" y="204">people, projects</text><text x="780" y="204">its questions</text>
           </g>
           <!-- two of them are graphs -->
           <g stroke-width="1.2" opacity=".7">
-            <path d="M456 158 l8 5 -6 5"/><circle cx="456" cy="158" r="2.2" fill="currentColor"/><circle cx="464" cy="163" r="2.2" fill="currentColor"/><circle cx="458" cy="168" r="2.2" fill="currentColor"/>
-            <path d="M592 158 l8 5 -6 5"/><circle cx="592" cy="158" r="2.2" fill="currentColor"/><circle cx="600" cy="163" r="2.2" fill="currentColor"/><circle cx="594" cy="168" r="2.2" fill="currentColor"/>
+            <path d="M456 158 l8 5 -6 5"/><circle cx="456" cy="158" r="2.2" class="solid"/><circle cx="464" cy="163" r="2.2" class="solid"/><circle cx="458" cy="168" r="2.2" class="solid"/>
+            <path d="M592 158 l8 5 -6 5"/><circle cx="592" cy="158" r="2.2" class="solid"/><circle cx="600" cy="163" r="2.2" class="solid"/><circle cx="594" cy="168" r="2.2" class="solid"/>
           </g>
 
           <!-- who asks -->
           <path d="M150 236 V264M440 236 V264M730 236 V264"/><path d="M144 257 l6 8 6 -8M434 257 l6 8 6 -8M724 257 l6 8 6 -8"/>
-          <rect x="20" y="272" width="260" height="132" rx="2"/><rect x="310" y="272" width="260" height="132" rx="2"/><rect x="600" y="272" width="260" height="132" rx="2"/>
-          <g font-size="14" stroke="none" fill="currentColor">
+          <rect x="20" y="272" width="260" height="132"/><rect x="310" y="272" width="260" height="132"/><rect x="600" y="272" width="260" height="132"/>
+          <g class="k">
             <text x="38" y="298">a thought</text><text x="328" y="298">looking back</text><text x="618" y="298">the exam</text>
           </g>
           <!-- a thought: contents, memories, what it knows, today -->
-          <rect x="38" y="310" width="46" height="22" rx="2" stroke-dasharray="3 4"/><rect x="90" y="310" width="46" height="22" rx="2"/><rect x="142" y="310" width="46" height="22" rx="2" stroke-dasharray="5 6"/><rect x="194" y="310" width="68" height="22" rx="2" fill="currentColor"/>
+          <rect x="38" y="310" width="46" height="22" stroke-dasharray="3 4"/><rect x="90" y="310" width="46" height="22"/><rect x="142" y="310" width="46" height="22" stroke-dasharray="5 6"/><rect x="194" y="310" width="68" height="22" class="solid"/>
           <!-- looking back: four tools -->
           <g>
-            <rect x="328" y="310" width="52" height="22" rx="2"/><rect x="386" y="310" width="46" height="22" rx="2"/><rect x="438" y="310" width="62" height="22" rx="2"/><rect x="506" y="310" width="50" height="22" rx="2"/>
+            <rect x="328" y="310" width="52" height="22"/><rect x="386" y="310" width="46" height="22"/><rect x="438" y="310" width="62" height="22"/><rect x="506" y="310" width="50" height="22"/>
           </g>
-          <g font-size="11.5" text-anchor="middle" stroke="none" fill="currentColor">
+          <g class="m" text-anchor="middle">
             <text x="354" y="325">recall</text><text x="409" y="325">open</text><text x="469" y="325">timeline</text><text x="531" y="325">about</text>
           </g>
           <!-- the exam: one in four held out -->
           <g>
-            <rect x="618" y="310" width="22" height="22" rx="2" fill="currentColor"/><rect x="646" y="310" width="22" height="22" rx="2" fill="currentColor"/><rect x="674" y="310" width="22" height="22" rx="2" fill="currentColor"/>
-            <rect x="702" y="310" width="22" height="22" rx="2" style="stroke:var(--accent)" stroke-width="2"/>
+            <rect x="618" y="310" width="22" height="22" class="solid"/><rect x="646" y="310" width="22" height="22" class="solid"/><rect x="674" y="310" width="22" height="22" class="solid"/>
+            <rect x="702" y="310" width="22" height="22" style="stroke:var(--accent)" stroke-width="2"/>
           </g>
-          <text x="734" y="325" font-size="11.5" stroke="none" style="fill:var(--accent)">held out</text>
-          <g font-size="12.5" stroke="none" fill="currentColor" opacity=".62">
+          <text class="m" x="734" y="325" style="fill:var(--accent)">held out</text>
+          <g>
             <text x="38" y="356">a table of contents of the oldest,</text><text x="38" y="373">then memories, what it knows,</text><text x="38" y="390">and today, word for word</text>
             <text x="328" y="356">found by its words, or by a question</text><text x="328" y="373">once written of it; any stretch</text><text x="328" y="390">opened as it happened</text>
             <text x="618" y="356">one question in four is kept from</text><text x="618" y="373">the index; a change to the memory</text><text x="618" y="390">must find those no worse</text>
           </g>
 
           <!-- while idle -->
-          <rect x="20" y="430" width="840" height="60" rx="2"/>
-          <text x="40" y="455" font-size="14" stroke="none" fill="currentColor">while idle</text>
-          <g font-size="12.5" stroke="none" fill="currentColor" opacity=".62">
-            <text x="116" y="455">it forms a memory of each stretch, names the facts, people and projects in it,</text>
-            <text x="116" y="473">says what no longer holds and what holds instead, and sets a question the stretch answers</text>
+          <rect x="20" y="430" width="840" height="60"/>
+          <text class="k" x="40" y="455">while idle</text>
+          <g>
+            <text x="130" y="455">it forms a memory of each stretch, names the facts, people and projects in it,</text>
+            <text x="130" y="473">says what no longer holds and what holds instead, and sets a question the stretch answers</text>
           </g>
           <path d="M20 460 H-16 V44 H10" style="stroke:var(--accent)" stroke-width="2"/><path d="M3 38 l8 6 -8 6" style="stroke:var(--accent)" stroke-width="2"/>
-          <text x="440" y="514" font-size="12.5" text-anchor="middle" stroke="none" style="fill:var(--accent)">all of it is written to the journal, like everything else</text>
+          <text x="440" y="514" text-anchor="middle" style="fill:var(--accent)">all of it is written to the journal, like everything else</text>
         </svg>
       </div>
 
@@ -564,31 +588,31 @@
       </div>
 
             <div class="life" role="img" aria-label="A running generation asks to mutate; the gates check the candidate; it is promoted to a new generation on probation, or rejected; a generation that cannot stand is rolled back.">
-        <svg viewBox="0 -84 880 284" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" font-family="ui-sans-serif, system-ui, sans-serif">
-          <g font-size="12.5" fill="currentColor" stroke="none" opacity=".62" text-anchor="middle">
+        <svg viewBox="0 -84 880 284" fill="none">
+          <path class="node solid" d="M70.3 76H109.7a14.3 14.3 0 0 1 14.3 14.3V144H70.3a14.3 14.3 0 0 1 -14.3 -14.3V90.3a14.3 14.3 0 0 1 14.3 -14.3z"/>
+          <path d="M132 110 H262"/><path d="M254 104 l8 6 -8 6"/>
+          <rect x="270" y="72" width="240" height="76"/>
+          <path d="M390 72 C390 22 112 18 100 70" stroke-dasharray="5 6"/><path d="M93 61 l7 10 8 -8"/>
+          <path d="M518 110 H648"/><path d="M640 104 l8 6 -8 6"/>
+          <path class="node" d="M680.3 76H719.7a14.3 14.3 0 0 1 14.3 14.3V144H680.3a14.3 14.3 0 0 1 -14.3 -14.3V90.3a14.3 14.3 0 0 1 14.3 -14.3z" stroke-dasharray="3 6"/>
+          <path d="M742 110 H790"/><path d="M782 104 l8 6 -8 6"/>
+          <path class="node solid" d="M814.4 90H837.6a8.4 8.4 0 0 1 8.4 8.4V130H814.4a8.4 8.4 0 0 1 -8.4 -8.4V98.4a8.4 8.4 0 0 1 8.4 -8.4z"/>
+          <path d="M700 72 C700 -92 76 -92 76 70" stroke-dasharray="5 6"/><path d="M69 61 l7 10 7 -10"/>
+          <g text-anchor="middle">
             <text x="480" y="-62">silent or crashing: rolled back, and told why</text>
             <text x="246" y="12">rejected: keeps running, told why</text>
             <text x="197" y="98">asks to mutate</text>
-            <text x="390" y="126" font-size="12">organs · types · tests · smoke · exam</text>
+            <text x="390" y="126">organs · types · tests · smoke · exam</text>
             <text x="583" y="98">promoted</text>
             <text x="90" y="186">running</text>
             <text x="700" y="186">teneral: on probation</text>
             <text x="826" y="150">replied</text>
           </g>
-          <g font-size="14" fill="currentColor" stroke="none" text-anchor="middle">
+          <g class="k" text-anchor="middle">
             <text x="90" y="167">generation n</text>
             <text x="390" y="105">gates</text>
             <text x="700" y="167">generation n+1</text>
           </g>
-          <circle cx="90" cy="110" r="34" fill="currentColor"/>
-          <path d="M132 110 H262"/><path d="M254 104 l8 6 -8 6"/>
-          <rect x="270" y="72" width="240" height="76" rx="2"/>
-          <path d="M390 72 C390 22 112 18 100 70" stroke-dasharray="5 6"/><path d="M93 61 l7 10 8 -8"/>
-          <path d="M518 110 H648"/><path d="M640 104 l8 6 -8 6"/>
-          <circle cx="700" cy="110" r="34" stroke-dasharray="3 6" stroke-width="2.2"/>
-          <path d="M742 110 H790"/><path d="M782 104 l8 6 -8 6"/>
-          <circle cx="826" cy="110" r="20" fill="currentColor"/>
-          <path d="M700 72 C700 -92 76 -92 76 70" stroke-dasharray="5 6"/><path d="M69 61 l7 10 7 -10"/>
         </svg>
       </div>
 
@@ -654,8 +678,19 @@
       </div>
 
             <div class="life" role="img" aria-label="The loop between an individual and its species. Your individual mutates around your work. A change worth sharing becomes an offer: one change, signed, checked and scanned. It is pushed to its fork and opened as a pull request on the species, where it is reviewed and merged. From the species it comes back to your individual and to every other one, each taking it by a merge.">
-        <svg viewBox="-24 0 904 322" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" font-family="ui-sans-serif, system-ui, sans-serif">
-          <g font-size="12.5" fill="currentColor" stroke="none" opacity=".62" text-anchor="middle">
+        <svg viewBox="-24 0 904 322" fill="none">
+          <path class="node solid" d="M60.3 56H99.7a14.3 14.3 0 0 1 14.3 14.3V124H60.3a14.3 14.3 0 0 1 -14.3 -14.3V70.3a14.3 14.3 0 0 1 14.3 -14.3z"/>
+          <path d="M122 90 H190"/><path d="M182 84 l8 6 -8 6"/>
+          <rect x="198" y="56" width="170" height="68"/>
+          <path d="M376 90 H486"/><path d="M478 84 l8 6 -8 6"/>
+          <rect x="494" y="56" width="130" height="68"/>
+          <path d="M632 90 H708"/><path d="M700 84 l8 6 -8 6"/>
+          <path class="node solid" d="M735.3 44H788.7a19.3 19.3 0 0 1 19.3 19.3V136H735.3a19.3 19.3 0 0 1 -19.3 -19.3V63.3a19.3 19.3 0 0 1 19.3 -19.3z"/>
+          <text x="762" y="95" text-anchor="middle" class="k on">the species</text>
+          <path d="M762 144 C762 250 700 250 640 250 H180 C110 250 80 220 80 138" stroke-dasharray="5 6"/><path d="M73 148 l7 -10 7 10"/>
+          <path d="M360 250 V278M440 250 V278M520 250 V278" stroke-dasharray="5 6"/>
+          <path class="node" d="M352.5 279H367.5a5.5 5.5 0 0 1 5.5 5.5V305H352.5a5.5 5.5 0 0 1 -5.5 -5.5V284.5a5.5 5.5 0 0 1 5.5 -5.5z"/><path class="node" d="M432.5 279H447.5a5.5 5.5 0 0 1 5.5 5.5V305H432.5a5.5 5.5 0 0 1 -5.5 -5.5V284.5a5.5 5.5 0 0 1 5.5 -5.5z"/><path class="node" d="M512.5 279H527.5a5.5 5.5 0 0 1 5.5 5.5V305H512.5a5.5 5.5 0 0 1 -5.5 -5.5V284.5a5.5 5.5 0 0 1 5.5 -5.5z"/>
+          <g text-anchor="middle">
             <text x="80" y="20">mutates around your work</text>
             <text x="283" y="144">one change · signed · checked · scanned</text>
             <text x="431" y="76">its fork</text>
@@ -664,22 +699,11 @@
             <text x="440" y="236">merged into each individual, by itself</text>
             <text x="552" y="298" text-anchor="start">every other individual takes it too</text>
           </g>
-          <g font-size="14" fill="currentColor" stroke="none" text-anchor="middle">
+          <g class="k" text-anchor="middle">
             <text x="80" y="40">your individual</text>
             <text x="283" y="95">an offer</text>
             <text x="559" y="95">your fork</text>
           </g>
-          <circle cx="80" cy="90" r="34" fill="currentColor"/>
-          <path d="M122 90 H190"/><path d="M182 84 l8 6 -8 6"/>
-          <rect x="198" y="56" width="170" height="68" rx="2"/>
-          <path d="M376 90 H486"/><path d="M478 84 l8 6 -8 6"/>
-          <rect x="494" y="56" width="130" height="68" rx="2"/>
-          <path d="M632 90 H708"/><path d="M700 84 l8 6 -8 6"/>
-          <circle cx="762" cy="90" r="46" fill="currentColor"/>
-          <text x="762" y="95" font-size="14" text-anchor="middle" stroke="none" fill="var(--paper)">the species</text>
-          <path d="M762 144 C762 250 700 250 640 250 H180 C110 250 80 220 80 138" stroke-dasharray="5 6"/><path d="M73 148 l7 -10 7 10"/>
-          <path d="M360 250 V278M440 250 V278M520 250 V278" stroke-dasharray="5 6"/>
-          <circle cx="360" cy="292" r="13"/><circle cx="440" cy="292" r="13"/><circle cx="520" cy="292" r="13"/>
         </svg>
       </div>
 
