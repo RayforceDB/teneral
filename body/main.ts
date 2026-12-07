@@ -51,7 +51,7 @@ import { foregroundPrompt } from './prompt';
 import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce, enter, meet, supposeAll, whoLines } from './participants';
 import type { ChatMessage, Mode, Speaker } from './chat';
 import { HEARD_KIND, communityReads, openCommunity, type Heard, type How } from './community';
-import { ATTENTION_KIND, QUIET_RUN, ensureHeard, modeFrom, typingFor } from './chat-tools';
+import { QUIET_RUN, attentionChosen, ensureHeard, modeFrom, typingFor } from './chat-tools';
 import { Heart, REST_MINUTES, agendaFor, heartCommand, restIn, restInOf } from '../heart/coordinator';
 
 function env(name: string): string {
@@ -353,6 +353,8 @@ const terminalPrompt = foregroundPrompt(text => process.stdout.write(text));
  * kept for a minute rather than worked out from the whole journal each time.
  */
 const listened = new Map<string, { at: number; mode: Mode }>();
+// What the agent chose holds from its next message on, not a minute later: a channel it muted went on waking it meanwhile.
+attentionChosen.add(() => listened.clear());
 /**
  * A channel the agent takes part in is one it hears. Some services send a channel's ordinary talk
  * only to those who asked, and an agent that was only ever mentioned there would hear nothing else

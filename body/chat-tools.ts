@@ -612,6 +612,8 @@ export const chatPlaces: Tool = {
 // --- how the agent listens in a channel ---
 
 export const ATTENTION_KIND = 'chat.attention.v1';
+/** Called when the agent has chosen how it listens somewhere: whoever keeps an answer to that question for a while lets go of it. */
+export const attentionChosen = new Set<() => void>();
 /** After this many wakes in a row for a channel's talk that the agent answered with silence, it listens there for mentions only. */
 export const QUIET_RUN = 12;
 
@@ -736,6 +738,7 @@ export const chatAttention: Tool = {
       catch (err) { asked = ` But ${service.name} could not be asked to ${mode === 'muted' ? 'stop sending' : 'send'} you its talk: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`; }
     }
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: ATTENTION_KIND, data: { service: service.name, channel, mode } });
+    for (const told of attentionChosen) told();
     return `In ${channel} you now listen as ${mode}. A mention or a direct message still reaches you.${asked}`;
   },
 };
