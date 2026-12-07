@@ -256,6 +256,18 @@ const TOLD_MS = 5000;
  * when it cannot be read or reaches past the journal. On return it holds every whole line the
  * journal has.
  */
+/**
+ * A store that failed in the middle of taking a portion of the journal in: some of the portion is in its tables
+ * or in what is made from them, and its count of rows is not. It answers nothing more: the next question of it
+ * throws this again, and whoever holds it opens another from what was last written (brain/past.ts).
+ */
+export class StoreTorn extends Error {
+  constructor(cause: unknown) {
+    super(`the store failed in the middle of a portion of the journal and is not used again: ${cause instanceof Error ? cause.message : String(cause)}`);
+    this.name = 'StoreTorn';
+  }
+}
+
 export function openStore(ray: Ray, journal: string, dir = storeDir(journal), projections: Projection[] = [], now: () => number = Date.now, told: (line: string) => void = () => {}): Store {
   const root = quoted(dir);
   const symbols = quoted(join(dir, '.sym'));
@@ -554,6 +566,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
 
   /** Lays out what the journal has gained, read a portion at a time: a journal laid out from its beginning is never held whole. */
   function sync(): number {
+    if (torn !== null) throw torn;
     let laid = 0;
     // The five seconds are of this laying out, not since the last one: a store that takes in a few lines between turns says nothing.
     toldAt = Date.now();
@@ -567,6 +580,8 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
   }
 
   let toldAt = 0;
+  /** Set when a portion was taken in by half; see `StoreTorn`. */
+  let torn: StoreTorn | null = null;
   function layOut(lines: Line[]): number {
     let last = Number.isFinite(lastDay) ? lastDay : Number.NEGATIVE_INFINITY;
     for (let from = 0; from < lines.length;) {
@@ -596,9 +611,17 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
         // A day that is over is written out before the next one begins, so memory holds one day's rows and no more.
         persistDays();
       }
-      for (const name of NAMES) {
-        ray.bind(BATCH, made[name]);
-        ray.run(`(insert '${TABLES[name].bound} ${dayName(day)} ${BATCH})`);
+      // From the first insert to the count of rows a portion is in by half: the two tables, how far the journal
+      // is read, what is made from the events and the number the next event gets go together or the store is torn.
+      try {
+        for (const name of NAMES) {
+          ray.bind(BATCH, made[name]);
+          ray.run(`(insert '${TABLES[name].bound} ${dayName(day)} ${BATCH})`);
+        }
+        batch.forEach((b, i) => stepAll(b.line.event, rows + i));
+      } catch (err) {
+        torn = new StoreTorn(err);
+        throw torn;
       }
       dirty.add(day);
       last = day;
@@ -609,7 +632,6 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
         toldAt = Date.now();
         told(`[memory] the journal is being laid out for the database: ${Math.floor(reached / 1_000_000)} MB so far`);
       }
-      batch.forEach((b, i) => stepAll(b.line.event, rows + i));
       rows += batch.length;
       documents += batch.reduce((sum, b) => sum + (documentOf(b.line.event) === null ? 0 : 1), 0);
       from = to;

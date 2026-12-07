@@ -24,7 +24,7 @@ import { counted } from './wire';
 import { MEMORY, countedBefore, countsFrom, countsOf, episodesFrom, keptFrom, memoryProjection, rememberedFrom, type MemoryCounts, type Placed } from './memory-table';
 import { remembered, type Remembered } from './remembered';
 import { TIES, tiesProjection } from './ties-table';
-import { boundAs, openStore, readLine, scan, type Chosen, type Line, type Projection, type Store, type TalliedBy } from './store';
+import { StoreTorn, boundAs, openStore, readLine, scan, type Chosen, type Line, type Projection, type Store, type TalliedBy } from './store';
 import { clip } from '../body/text';
 
 // The past as the agent can ask for it: found by words, opened where something happened, and
@@ -843,7 +843,8 @@ export const ODD_MAX = 20;
 
 /** Whether an error says the database is not there to be asked: its process gone, its connection closed, a question that timed out, no answer at all. */
 export function gone(err: unknown): boolean {
-  return err instanceof RayError && (err.code === 'io' || err.code === 'null');
+  // A store torn in the middle of a portion is as gone as a database that does not answer: another is opened.
+  return err instanceof StoreTorn || (err instanceof RayError && (err.code === 'io' || err.code === 'null'));
 }
 
 /**

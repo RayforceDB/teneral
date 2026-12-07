@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import type { EventBody, JournalEvent } from '../../brain/journal';
 import { fromRayNs } from '../../brain/ray';
 import { CURRENT_NOTES, currentMemoryIds } from '../../brain/recall';
-import { STORE_VERSION, dropOtherStores, openStore, scan, storeDir } from '../../brain/store';
+import { STORE_VERSION, StoreTorn, dropOtherStores, openStore, scan, storeDir, type Projection } from '../../brain/store';
+import { gone } from '../../brain/past';
 import { library, ray } from './rayforce';
 
 const real = test.skipIf(library === null);
@@ -94,6 +95,29 @@ real('a store is built from the journal: a row an event, a partition a day', () 
   expect(all.columns.source).toEqual(['terminal', '', 'clock', '']);
   expect([...(all.columns.ts as BigInt64Array)].map(fromRayNs)).toEqual(events.map((e) => e.ts));
   expect(all.columns.chars).toEqual(BigInt64Array.from([6n, 10n, 4n, 13n]));
+});
+
+real('a store that fails in the middle of a portion is torn: it says so, takes nothing more in, and the past opens another', () => {
+  const events = twoDays();
+  const path = journalOf(events.slice(0, 2));
+  let fails = false;
+  const counting: Projection = {
+    name: 'counting', version: 1, reset() {}, restore() {}, tables: () => ({}),
+    step() { if (fails) throw new Error('the projection cannot take this'); return false; },
+  };
+  const store = openStore(ray(), path, undefined, [counting]);
+  expect(store.count()).toBe(2);
+  fails = true;
+  appendFileSync(path, events.slice(2).map(line).join(''));
+  let thrown: unknown;
+  try { store.sync(); } catch (err) { thrown = err; }
+  expect(thrown).toBeInstanceOf(StoreTorn);
+  expect((thrown as Error).message).toContain('the projection cannot take this');
+  // To whoever holds it that is a database gone: it is closed and another is opened from what was written.
+  expect(gone(thrown)).toBe(true);
+  // Once torn, always: a later call does not go on with rows numbered as if the portion had not been.
+  fails = false;
+  expect(() => store.sync()).toThrow(StoreTorn);
 });
 
 real('a row says where its line lies, so the event can be read from the journal without reading the rest', () => {
