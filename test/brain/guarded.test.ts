@@ -61,3 +61,25 @@ test('failures are counted in a row: once the database has answered, the next fa
     past.close();
   } finally { l.drop(); }
 });
+
+test('a database whose process does not come up in time is given twice as long at every new start', async () => {
+  const { mkdirSync, writeFileSync, chmodSync } = await import('node:fs');
+  const { dirname } = await import('node:path');
+  const { openServedPast } = await import('../../brain/past');
+  const { libraryAt } = await import('../../brain/ray');
+  const { serverAt } = await import('../../brain/rayserver');
+  const dir = mkdtempSync(join(tmpdir(), 'teneral-guarded-'));
+  try {
+    const organs = join(dir, 'organs'), journal = join(dir, 'memory', 'journal.jsonl');
+    appendEvent(journal, 'g', { type: 'stimulus', source: 'terminal', text: 'hello' });
+    // A library that is there and a program that runs and never listens.
+    for (const file of [libraryAt(organs), serverAt(organs)]) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, '#!/bin/sh\nexec sleep 30\n'); chmodSync(file, 0o755); }
+    const logs: string[] = [];
+    const past = await openServedPast(journal, organs, (line) => logs.push(line), { againMs: 1, waitMs: 40 });
+    const waited = () => logs.flatMap((line) => /did not accept connections within (\d+) ms/.exec(line)?.[1] ?? []);
+    await until(() => waited().length >= 3, () => past.sync());
+    expect(waited().slice(0, 3)).toEqual(['40', '80', '160']);
+    expect(past.stimuli(['terminal'])).toHaveLength(1);
+    past.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

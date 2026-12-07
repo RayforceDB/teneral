@@ -103,6 +103,11 @@ export function endStale(journal: string, program: string): void {
   rmSync(file, { force: true });
 }
 
+/** The database's process ran and did not accept connections in the time it was given: a slower machine wants longer, and whoever starts it again gives it (brain/past.ts). */
+export class NotUpInTime extends Error {
+  constructor(readonly waitedMs: number) { super(`the database's server did not accept connections within ${waitedMs} ms`); }
+}
+
 /**
  * Starts the database's server for the body of `journal` and returns once it accepts connections.
  * Throws when the program cannot be started or does not come up in `waitMs`.
@@ -147,7 +152,7 @@ export async function startRayServer(program: string, journal: string, o: { core
   for (;;) {
     if (ended) throw new Error(`the database's server ended as soon as it was started (${program})`);
     if (await accepts(port)) break;
-    if (Date.now() > deadline) { stop(); throw new Error(`the database's server did not accept connections within ${o.waitMs ?? 5_000} ms`); }
+    if (Date.now() > deadline) { stop(); throw new NotUpInTime(o.waitMs ?? 5_000); }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   mkdirSync(dirname(pidFile(journal)), { recursive: true });

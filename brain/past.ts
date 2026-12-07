@@ -3,7 +3,7 @@ import { readEvents, type JournalEvent } from './journal';
 import { episodes, type Episode } from './episodes';
 import { BACK_KIND, standing, wasSaid, fromOwner } from './owned';
 import { RayError, libraryAt, openRay, type Ray, toRayDay } from './ray';
-import { builtFrom, serverAt, startRayServer, type RayServer } from './rayserver';
+import { builtFrom, serverAt, NotUpInTime, startRayServer, type RayServer } from './rayserver';
 import { documentOf, FUSED, keyed, placed, recall, scanIndex, type Hit, type Index, type Kind } from './recall';
 import { openVectors } from './vectors';
 import { LINE_MAX, OUTDATED_KIND, links, tiesOf, type Since } from './links';
@@ -783,12 +783,16 @@ export function openPast(journal: string, library: string | null, log: (line: st
  * growing intervals, and the store is brought up to the journal then. Nothing is lost by any of
  * that; it is only slower in between.
  */
-export async function openServedPast(journal: string, organsDir: string | null, log: (line: string) => void = () => {}, o: { againMs?: number; timeoutMs?: number; slowMs?: number } = {}): Promise<Past> {
+export async function openServedPast(journal: string, organsDir: string | null, log: (line: string) => void = () => {}, o: { againMs?: number; timeoutMs?: number; slowMs?: number; waitMs?: number } = {}): Promise<Past> {
   if (organsDir === null || !existsSync(libraryAt(organsDir)) || !existsSync(serverAt(organsDir))) return journalPast(journal);
+  // How long its process is given to accept connections: twice as long after every start that did not come up in time,
+  // so that a machine too slow for the first guess is not left without its database for good.
+  let waitMs = o.waitMs ?? UP_MS;
   const serve = async (): Promise<Serving> => {
     let server: RayServer | null = null;
     try {
-      server = await startRayServer(serverAt(organsDir), journal, { log });
+      try { server = await startRayServer(serverAt(organsDir), journal, { log, waitMs }); }
+      catch (err) { if (err instanceof NotUpInTime) waitMs *= 2; throw err; }
       const ray = openRay({
         library: libraryAt(organsDir), server: { port: server.port },
         ...(o.timeoutMs === undefined ? {} : { timeoutMs: o.timeoutMs }), ...(o.slowMs === undefined ? {} : { slowMs: o.slowMs }),
@@ -824,6 +828,8 @@ export async function openServedPast(journal: string, organsDir: string | null, 
 /** A database that answers: the past asked of it, its process, and what build it is, as one line. */
 export interface Serving { served: Past; server: RayServer; build: string }
 
+/** How long the database's process is given to accept connections, the first time it is started. */
+export const UP_MS = 5_000;
 /** How long after the database failed it is started again, the first time; after each failure in a row twice as long. */
 export const AGAIN_MS = 60_000;
 /**
