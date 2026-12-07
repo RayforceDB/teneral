@@ -402,6 +402,9 @@ export function readResponsesStream(stream: string, onTextDelta?: (delta: string
   const done: Item[] = [];
   type End = { type: string; response?: Item; code?: unknown; message?: unknown };
   let last: End | null = null;
+  // The text as it came, handed on only once the response is known to be whole: a response that failed is asked for
+  // again, and what it had said by then must not be shown before what the next one says.
+  const deltas: string[] = [];
   for (const block of stream.split(/\r?\n\r?\n/)) {
     const data = block.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
     if (data === '' || data === '[DONE]') continue;
@@ -411,7 +414,7 @@ export function readResponsesStream(stream: string, onTextDelta?: (delta: string
     } catch {
       continue; // half an event, where the stream broke off
     }
-    if (event.type === 'response.output_text.delta' && typeof (event as { delta?: unknown }).delta === 'string') onTextDelta?.((event as { delta: string }).delta);
+    if (event.type === 'response.output_text.delta' && typeof (event as { delta?: unknown }).delta === 'string') deltas.push((event as { delta: string }).delta);
     if (event.type === 'response.output_item.done' && typeof event.item === 'object' && event.item !== null) done.push(event.item as Item);
     if (event.type === 'response.completed' || event.type === 'response.failed' || event.type === 'response.incomplete' || event.type === 'error') {
       last = event as End;
@@ -424,6 +427,7 @@ export function readResponsesStream(stream: string, onTextDelta?: (delta: string
     const body = JSON.stringify({ error: { code, message: error.message ?? null } });
     throw new ProviderError(`the provider's response failed: ${code}: ${String(error.message ?? '')}.${hint(body)}`, CODE_STATUS[code] ?? 500, body);
   }
+  for (const delta of deltas) onTextDelta?.(delta);
   const sent = last.response?.output;
   const output = (Array.isArray(sent) && sent.length > 0 ? sent as Item[] : done).filter((item) => item.status !== 'in_progress' && item.status !== 'incomplete');
   let text = output.filter((item) => item.type === 'message').map((item) => contentText(item.content as WireContent)).join('');

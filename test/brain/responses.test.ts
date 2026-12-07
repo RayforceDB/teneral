@@ -81,6 +81,21 @@ const call = (n: number, name: string, args: string) => ({ type: 'function_call'
 const REASONING = { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'opaque' };
 const completed = (output: unknown[]) => ({ type: 'response.completed', response: { id: 'resp_1', status: 'completed', output } });
 
+test('the text of a stream is handed on as it came when the response is whole, and not at all when it failed or broke off', () => {
+  const said = [
+    { type: 'response.output_text.delta', output_index: 0, delta: 'Hel' },
+    { type: 'response.output_text.delta', output_index: 0, delta: 'lo' },
+  ];
+  const heard: string[] = [];
+  readResponsesStream(sse(CREATED, ...said, completed([message('Hello')])), (delta) => heard.push(delta));
+  expect(heard).toEqual(['Hel', 'lo']);
+  // A response that failed is asked for again: what it had said is not shown before the next one's words.
+  const lost: string[] = [];
+  expect(() => readResponsesStream(sse(CREATED, ...said, { type: 'response.failed', response: { error: { code: 'server_error', message: 'x' } } }), (delta) => lost.push(delta))).toThrow(ProviderError);
+  expect(() => readResponsesStream(sse(CREATED, ...said), (delta) => lost.push(delta))).toThrow('ended before the response was complete');
+  expect(lost).toEqual([]);
+});
+
 test('a stream with text only gives the text', () => {
   const stream = sse(
     CREATED,
