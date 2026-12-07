@@ -38,7 +38,6 @@ export interface Lesson {
 const validText = (v: unknown, max = 2000): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= max;
 const validIds = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= 16 && v.every(x => typeof x === 'string' && x.length > 0 && x.length <= 80);
 const future = (at: string, days: number): string => new Date(Date.parse(at) + days * 86_400_000).toISOString();
-export const lessonExpiry = future;
 
 /** The kinds of notes lessons are made from. */
 export const LESSON_NOTES: readonly string[] = [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND];

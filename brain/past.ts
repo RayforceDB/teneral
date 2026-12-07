@@ -414,13 +414,18 @@ export function journalPast(journal: string): Past {
       const text = (line.event as { text?: unknown }).text;
       return line.event.type === 'assistant' && typeof text === 'string' && text.trim() !== '';
     })?.off ?? null, () => usedOf(lines().map((line) => line.event))),
-    asked: () => lines().findLast((line) => line.event.type === 'stimulus')?.off ?? null,
+    // As the database answers both: the latest thing said is the latest, whatever became of it, and the event asked
+    // for is shown whatever became of it, with only what still stands around it.
+    asked: () => lines.all().findLast((line) => line.event.type === 'stimulus')?.off ?? null,
     around(id, before, after) {
-      const all = lines();
-      const at = all.findIndex((line) => line.event.id === id);
+      const every = lines.all();
+      const at = every.findIndex((line) => line.event.id === id);
       if (at === -1) return null;
-      const from = Math.max(0, at - before);
-      return { events: all.slice(from, at + after + 1).map((line) => line.event), at: at - from };
+      // So many events of the journal before it and behind it, and of those what still stands.
+      const standing = new Set(lines());
+      const earlier = every.slice(Math.max(0, at - Math.max(0, Math.floor(before))), at).filter((line) => standing.has(line));
+      const later = every.slice(at + 1, at + 1 + Math.max(0, Math.floor(after))).filter((line) => standing.has(line));
+      return { events: [...earlier, every[at]!, ...later].map((line) => line.event), at: earlier.length };
     },
     sync() {},
     persist() {},

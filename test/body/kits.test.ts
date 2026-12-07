@@ -98,6 +98,20 @@ test('a kit that cannot be loaded is left out with its reason, and the others lo
   expect(kitsPrompt(kits)).toContain('- throws: its module failed: no such library');
 });
 
+test('a kit refused after its module ran brings nothing: what it registered through its core is taken away', async () => {
+  const dir = kitsDir();
+  // One that fails after it was handed its core, one whose tool has a name that is taken, and one that is sound.
+  put(dir, 'throws', {}, 'export default () => { throw new Error("no"); };');
+  put(dir, 'clashes', {}, `export default () => ({ tools: [${TOOL('read')}] });`);
+  put(dir, 'sound', {}, `export default () => ({ tools: [${TOOL('sound_tool')}] });`);
+  for (const name of ['throws', 'clashes', 'sound']) taken(dir, name);
+  const made: string[] = [], disposed: string[] = [];
+  const kits = await loadKits(dir, env, ['read'], undefined, (kit) => { made.push(kit); return { core: {} as never, dispose: () => { disposed.push(kit); } }; });
+  expect(kits.loaded.map((kit) => kit.name)).toEqual(['sound']);
+  expect(made.sort()).toEqual(['clashes', 'sound', 'throws']);
+  expect(disposed.sort()).toEqual(['clashes', 'throws']);
+});
+
 test('a kit the body died loading is not tried again until its version changes', async () => {
   const dir = kitsDir();
   put(dir, 'fatal', {}, `export default { tools: [${TOOL('fatal_tool')}] };`);

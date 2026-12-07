@@ -264,7 +264,7 @@ function answerPendingMutation(p: Paths, gen: string, events: JournalEvent[]): b
 }
 
 /** The kind of the note the stem journals when the owner changed the model while the agent ran. */
-export const PROVIDER_CHANGED = 'provider.changed';
+const PROVIDER_CHANGED = 'provider.changed';
 
 /** Journals which model the agent thinks with from here on, and from which provider. Never the key or the address. */
 function noteProvider(p: Paths, gen: string, to: Managed): void {

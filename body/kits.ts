@@ -213,7 +213,8 @@ function shaped(made: unknown, taken: Set<string>): Kit | string {
  */
 export async function loadKits(
   dir: string, env: Omit<KitEnv, 'dir' | 'fetched' | 'core'>, taken: Iterable<string> = [], load: (file: string) => Promise<unknown> = (file) => import(file),
-  coreOf: (kit: string) => KitCore = () => noCore(KIT_API),
+  /** What the kit may ask of the agent, and how what it brought through that is taken away again, should the kit be refused after it was loaded. */
+  coreOf: (kit: string) => { core: KitCore; dispose: () => void } = () => ({ core: noCore(KIT_API), dispose: () => {} }),
   /** The kits the species pins, each with the tree it is to be (gitTreeOf): one that is here as anything else is not loaded. */
   pinned: Readonly<Record<string, string>> = {},
 ): Promise<Kits> {
@@ -289,6 +290,9 @@ export async function loadKits(
       words = readFileSync(file, 'utf8').trim();
     }
     let kit: Kit = {};
+    // A kit registers what it brings (a chat service, a kind of worker) while its module runs. One that is refused
+    // after that brings nothing: what it registered is taken away, or the agent would speak through a kit it does not have.
+    let brought: (() => void) | undefined;
     if (entry !== undefined) {
       const file = inside(kitDir, entry);
       if (file === null || !existsSync(file)) { refuse('its `entry` is not a file inside it'); continue; }
@@ -296,17 +300,20 @@ export async function loadKits(
         writeFileSync(join(dir, LOADING), `${name} ${version}\n`);
         const module = await load(`${file}?${record.sha256.slice(0, 16)}`) as { default?: unknown };
         const given = module?.default;
-        const made: unknown = typeof given === 'function' ? await (given as (env: KitEnv) => unknown)({ dir: kitDir, ...env, fetched, core: coreOf(name) }) : given;
+        const own = coreOf(name);
+        brought = own.dispose;
+        const made: unknown = typeof given === 'function' ? await (given as (env: KitEnv) => unknown)({ dir: kitDir, ...env, fetched, core: own.core }) : given;
         const kept = shaped(made, names_taken);
-        if (typeof kept === 'string') { refuse(kept); continue; }
+        if (typeof kept === 'string') { brought(); refuse(kept); continue; }
         kit = kept;
       } catch (err) {
+        brought?.();
         refuse(`its module failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}`);
         continue;
       } finally { rmSync(join(dir, LOADING), { force: true }); }
     }
     const prompt = [words, (kit.prompt ?? '').trim()].filter((part) => part !== '').join('\n\n');
-    if (prompt.length > KIT_PROMPT_CAP) { refuse(`its prompt is ${prompt.length} characters, and at most ${KIT_PROMPT_CAP} are said in every request`); continue; }
+    if (prompt.length > KIT_PROMPT_CAP) { brought?.(); refuse(`its prompt is ${prompt.length} characters, and at most ${KIT_PROMPT_CAP} are said in every request`); continue; }
     out.loaded.push({ name, version, dir: kitDir, tools: kit.tools ?? [], sensors: kit.sensors ?? [], prompt, bins: [...(binDir === null ? [] : [binDir]), ...paths], vars });
   }
   return out;

@@ -32,10 +32,8 @@ export const ENTITIES_VERSION = 2; // people by contact, not by name or by accou
 export const ENTITY_KIND = 'memory.entity.v1';
 export const ENTITY_KINDS = ['person', 'project', 'repo'] as const;
 export type EntityKind = (typeof ENTITY_KINDS)[number];
-/** The notes the graph is made from. */
 /** The note that says of a contact, among other things, that another account is the same one (`CONTACT_KIND` in body/participants.ts; a test holds the two equal). */
 export const CONTACT_NOTE = 'chat.contact.v1';
-export const ENTITY_NOTES: readonly string[] = [ENTITY_KIND, FACT_KIND, CONTACT_NOTE];
 
 /** Which accounts are one person: every account the owner joined to another, with the one both are kept under. As `contacts` in body/participants.ts reads it. */
 export function joined(alias: Map<string, string>, e: JournalEvent): boolean {

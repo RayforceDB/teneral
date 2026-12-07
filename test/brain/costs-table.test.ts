@@ -79,3 +79,21 @@ test('a journal read through gives the same costs and generations with no databa
   expect(span['this whole life']).toEqual({ requests: 12, input: 17_090, cached: 11_200, output: 778 });
   expect(past.lived().map((g) => [g.commit, g.replies])).toEqual([['g1', 1], ['g2', 6], ['g3', 0]]);
 });
+
+test.skipIf(library === null)('what was taken back is told alike by the database and by the journal read through: the latest thing said, and what lies around an event', () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-test-back-')), 'journal.jsonl');
+  const kept = said(50, 'terminal'), wrong = said(40, 'terminal'), after = reply(39, undefined);
+  const all = [kept, reply(49, undefined), wrong, after, note(38, 'memory.back.v1', { to: wrong.id })];
+  writeFileSync(journal, all.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  const past = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
+  const read = journalPast(journal);
+  // The latest thing said is the one taken back: it is still where the journal was last spoken into.
+  expect(read.asked()).toBe(past.asked());
+  expect(read.asked()).not.toBeNull();
+  // Asked for by name it is shown, with only what still stands around it.
+  for (const [id, before, behind] of [[wrong.id, 2, 2], [wrong.id, 0, 0], [kept.id, 1, 3], ['nothing-by-that-id', 1, 1]] as const) {
+    expect(read.around(id, before, behind)).toEqual(past.around(id, before, behind));
+  }
+  expect(read.around(wrong.id, 2, 2)?.events.map((e) => e.id)).toContain(wrong.id);
+  expect(read.around(wrong.id, 2, 2)?.events.map((e) => e.id)).not.toContain(after.id);
+});

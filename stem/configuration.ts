@@ -41,7 +41,7 @@ export function parseConfigured(text: string): Managed {
  * A line is `NAME=value`, with `export` before it allowed and blanks around the value dropped; the value is taken
  * as written, quotes and all, as Docker hands it to the container. Of two lines for one name the later holds.
  */
-export function envOf(text: string): Record<string, string> {
+function envOf(text: string): Record<string, string> {
   const found: Record<string, string> = {};
   for (const line of text.split('\n')) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);

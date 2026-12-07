@@ -213,8 +213,11 @@ const coreOf = (kit: string) => {
     auth: process.env.TENERAL_AUTH,
     gen, worker: (driver, tiers) => subagents.bring(driver, tiersFrom({ [driver.name]: tiers ?? {} })[driver.name]),
   });
-  kitDisposers.push(made.dispose);
-  return made.core;
+  // Once: a kit refused after it was loaded is taken away then, and not again when the kits are read anew.
+  let disposed = false;
+  const dispose = (): void => { if (disposed) return; disposed = true; made.dispose(); };
+  kitDisposers.push(dispose);
+  return { core: made.core, dispose };
 };
 async function readKits(): Promise<string> {
   for (const dispose of kitDisposers.splice(0)) { try { dispose(); } catch { /* what it brought is left */ } }
