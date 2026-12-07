@@ -725,7 +725,8 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         // Its packages likewise: the tree it was gated with is in the cache, and one that is gone is
         // installed again from the lock, which needs the registry. The workspace gets the same link
         // unless the agent has an install of its own there.
-        const packages = await providePackages(p.root, packagesAt(p.root, gen));
+        const packages = await providePackages(p.root, packagesAt(p.root, gen), { signal: preparing.signal });
+        if (packages.problem !== undefined && packages.interrupted) return 'stopped';
         if (packages.problem !== undefined) throw new Error(packages.problem);
         linkLive(p, packages.dir, log);
         linkPackages(p.candidate, packages.dir);

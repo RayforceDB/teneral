@@ -84,7 +84,6 @@ function life(answer: Answer, seedOrLook?: ((journal: string, owner: string) => 
       TENERAL_GEN: commit, TENERAL_JOURNAL: journal, TENERAL_WORKSPACE: workspace, TENERAL_SOUL: join(dir, 'soul'), TENERAL_PEERS: join(dir, 'soul', 'peers.json'),
       TENERAL_INBOX: join(dir, 'inbox'), TENERAL_OWNER: owner, TENERAL_ID: 'test', TENERAL_HEARTBEAT_MINUTES: '0',
       ...(lookAfterEveryTurn ? { TENERAL_REFLECT_AFTER_TURN: '1' } : { TENERAL_REFLECT_AFTER_TURN: '0' }),
-      ...(process.env.TEST_TENERAL_BACKGROUND ? { TENERAL_BACKGROUND: process.env.TEST_TENERAL_BACKGROUND } : {}),
       TENERAL_BASE_URL: `http://127.0.0.1:${server.port}/v1`, TENERAL_API_KEY: 'none', TENERAL_MODEL: 'none',
       // This test is about interruption, not trimming. Keep enough room after the real composed
       // prompt and tool specifications to show the interrupted exchange on the next request.
@@ -156,18 +155,6 @@ test('a memory being formed goes on beside the turn that answers what arrived, a
   // Written after the turn's last word, never into the middle of it.
   expect(l.events().findIndex(titled)).toBeGreaterThan(l.events().findIndex(e => e.type === 'assistant' && e.text === 'The file is there.'));
   expect(l.asked.filter(memoryAsked)).toHaveLength(1);
-}, 15_000);
-
-test('with TENERAL_BACKGROUND=serial whatever arrives cancels the memory request, as it used to', async () => {
-  process.env.TEST_TENERAL_BACKGROUND = 'serial';
-  try {
-    const l = life(async (_n, entry) => memoryAsked(entry) ? never() : says('Here.'), anOldStretch);
-    await l.until('ready', () => l.types().includes('generation.ready'));
-    await l.until('the memory is asked for at rest', () => l.asked.some(memoryAsked));
-    tell(l.owner, 'are you there?');
-    await l.until('the owner is answered', () => l.events().some(e => e.type === 'assistant' && e.text === 'Here.'));
-    expect(l.asked.find(memoryAsked)!.aborted).toBe(true);
-  } finally { delete process.env.TEST_TENERAL_BACKGROUND; }
 }, 15_000);
 
 const alive = (pid: number): boolean => {

@@ -376,13 +376,11 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   const all = measure(src, list);
   const tally = { ...legacy, ...all.counted };
   // What it dropped while bad, and what it closed as done that its measure says is not: said beside the counts.
-  if (asked !== undefined) {
-    try {
-      const account = heldToAccount(asked.notes(MEASURE_NOTES), held.closed, src, asked.notes([WORKING_KIND]).at(-1)?.ts ?? '');
-      if (account !== '') all.text = [all.text, account].filter(Boolean).join(' ');
-    } catch (err) {
-      console.error(`[memory] the agent's own measures were not held to account: ${err instanceof Error ? err.message : String(err)}`);
-    }
+  try {
+    const account = heldToAccount(asked.notes(MEASURE_NOTES), held.closed, src, asked.notes([WORKING_KIND]).at(-1)?.ts ?? '');
+    if (account !== '') all.text = [all.text, account].filter(Boolean).join(' ');
+  } catch (err) {
+    console.error(`[memory] the agent's own measures were not held to account: ${err instanceof Error ? err.message : String(err)}`);
   }
   // Whether this look turns to the agent itself: timed by when it last did, which the journal says.
   let turned: Turned = { review: false, outward: false };
@@ -782,8 +780,8 @@ const cutShort = (events: JournalEvent[]): boolean => {
  */
 export async function settle(d: SleepDeps, events: JournalEvent[], now = Date.now()): Promise<Slept> {
   requestBudget(d.budgetChars);
-  // With a past to ask, `events` need be only the end of the journal, from the latest thing said on: what is known is asked, and the request is made by the database.
-  const held = d.asked !== undefined ? d.asked.known() : known(events);
+  // `events` need be only the end of the journal, from the latest thing said on: what is known is asked, and the request is made by the database.
+  const held = d.asked.known();
   const budget = d.budgetChars - JSON.stringify(d.specs).length;
   let shown: number | null | undefined;
   let messages: ChatMessage[] = requestFrom(d.asked, events, d.system(), budget, undefined, { ask: settleQuestion(cutShort(events)), ...(d.tailChars === undefined ? {} : { tailChars: d.tailChars }), shownFrom: (from) => { shown = from; } });

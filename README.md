@@ -473,7 +473,6 @@ Settings, in `.env`:
 | `TENERAL_MODEL` | The model's name. Required. It must support tool calls. |
 | `TENERAL_HEARTBEAT_MINUTES` | Minutes between clock stimuli. Default 30; 0 turns the clock off. A tick is given only while the agent is at rest and its agenda holds something it can act on. |
 | `TENERAL_REST_MINUTES` | Minutes of your silence after which the agent is at rest: it then forms its memories, looks ahead and gets its ticks. While you are talking with it none of that runs. Default 10; 0 means always at rest. |
-| `TENERAL_BACKGROUND` | `serial`: a memory being formed is cancelled when something arrives, and formed again later. Unset: it goes on beside the turn that answers, and is journaled when that turn is over. Set it for a provider that refuses two requests at once. |
 | `TENERAL_GLANCE` | `0`: talk in a chat that addressed nobody gets a turn like anything else. Unset: it is first glanced at, in one small request that says whether it concerns the agent, and only then costs a turn. What addresses the agent is never glanced at. |
 | `TENERAL_GLANCE_MODEL` | A model for those glances, of the same provider. Unset: the agent's own model. |
 | `TENERAL_SUBAGENTS` | How many subagents the agent may have running at a time. Unset: 3. See [Subagents](#subagents). |

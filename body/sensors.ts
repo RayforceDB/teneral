@@ -44,7 +44,10 @@ export function terminal(lines: AsyncIterable<string>, onQuit: () => void): Sens
         if (text === '/quit') return onQuit();
         if (text !== '') emit({ source: 'terminal', text });
       }
-    })();
+    })().catch((err: unknown) => {
+      // The terminal could no longer be read: said once, and the agent goes on with what else reaches it.
+      console.error(`[terminal] no more is read from it: ${err instanceof Error ? err.message : String(err)}`);
+    });
     return () => { stopped = true; };
   };
 }

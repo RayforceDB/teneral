@@ -284,6 +284,15 @@ function stoppedJobsTold(): ReturnType<typeof tellStopped> {
 // terminal that closed. A signal that is not handled ends the process where it stands, and nothing registered for
 // its exit runs: a command in the middle of its two minutes went on with nobody to limit it, and what the store had
 // gained was laid out again at the next start. So it is handled, and ends the process the ordinary way.
+/**
+ * Ends this body with `code`, the store written first: what was laid out since it was last written
+ * is not laid out again by the next body. Every way out but the first failures of a start goes by
+ * here, the hand-over to a new generation too, which is the commonest of them.
+ */
+function leave(code: number): never {
+  try { past.sync(); past.persist(); } catch (err) { say(`[memory] the store could not be written: ${err instanceof Error ? err.message : String(err)}`); }
+  process.exit(code);
+}
 /** Set once this body was told to stop. */
 let toldToStop = false;
 for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
@@ -294,9 +303,8 @@ for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
     killLiveBash();
     try { subagents.stopAll(); } catch { /* not made yet: nothing runs */ }
     try { stopBackground(); } catch { /* as above */ }
-    try { past.sync(); past.persist(); } catch { /* laid out again from the journal at the next start */ }
     // As one that was killed by the signal: never 0, which says the owner ended it in good order (stem/supervisor.ts).
-    process.exit(signal === 'SIGTERM' ? 143 : 129);
+    leave(signal === 'SIGTERM' ? 143 : 129);
   });
 }
 // A job the agent left running is not stopped for that: the same generation is started again and finds it, and tells
@@ -419,7 +427,11 @@ function saidLately(): string[] {
 /** The glance being made beside a running turn, if one is. */
 let glancing: Promise<unknown> | null = null;
 function glanceBeside(): Promise<unknown> {
-  glancing ??= decide(glanceDeps()).then((decided) => { if (decided !== null) say(`[glance] overheard talk, beside the turn: ${decided}`); }).finally(() => { glancing = null; });
+  // What fails in it (the journal could not be written) is said and ends nothing: the talk still waits, and the heart glances at it at rest.
+  glancing ??= decide(glanceDeps())
+    .then((decided) => { if (decided !== null) say(`[glance] overheard talk, beside the turn: ${decided}`); })
+    .catch((err: unknown) => { say(`[glance] the glance beside the turn failed: ${err instanceof Error ? err.message : String(err)}`); })
+    .finally(() => { glancing = null; });
   return glancing;
 }
 
@@ -435,7 +447,7 @@ function emit(s: Stimulus): void {
     // Talk that addressed nobody is set down and glanced at by the heart before a turn is spent on it (heart/glance.ts).
     if (setDown(journal, gen, waitingTalk(past), { ...s, overheard: s.overheard })) {
       // While a turn runs the heart is not asked: the deciding is done beside it, so that what concerns the agent reaches that turn.
-      if (working && process.env.TENERAL_BACKGROUND !== 'serial') void glanceBeside();
+      if (working) glanceBeside();
       idleWake?.();
     }
     return;
@@ -609,10 +621,8 @@ let restNotBefore = 0;
  * and what the request formed is journaled when no turn is running: a note that changed what a
  * turn is shown, in the middle of it, would cost the turn its provider's cache. A request thrown
  * away at the first message is paid for and comes to nothing, which is how most of them ended.
- * TENERAL_BACKGROUND=serial brings back the old way: whatever arrives cancels it.
  */
 let background: { done: Promise<boolean>; stop: AbortController } | null = null;
-const beside = process.env.TENERAL_BACKGROUND !== 'serial';
 const stopBackground = (): void => { background?.stop.abort(); };
 /** What a request beside a turn formed, waiting for the turn to end. */
 const formed: Parameters<typeof appendEvent>[2][][] = [];
@@ -659,10 +669,10 @@ async function rest(): Promise<boolean> {
     });
     background = { done, stop };
   }
-  const { done, stop } = background;
+  const { done } = background;
   let arrived!: () => void;
   const woken = new Promise<true>((resolve) => { arrived = () => resolve(true); });
-  wake = beside ? arrived : () => { stop.abort(); arrived(); };
+  wake = arrived;
   resting = true;
   try {
     return await Promise.race([done, woken]);
@@ -832,7 +842,7 @@ stops.push(watchJournal(journal, () => { if (!resting || quitting || words.lengt
 let failures = 0;
 let streak: { kind: FailureKind; count: number } = { kind: 'passing', count: 0 };
 for (;;) {
-  if (handoff !== null) process.exit(75);
+  if (handoff !== null) leave(75);
   settleWords();
   // Also true right after a restart: an unfinished turn or a stem note is picked up here.
   while (!quitting && turnOwed(past, journal)) {
@@ -866,7 +876,7 @@ for (;;) {
       // Re-running mutate would be rejected as a repeated request, so keep the original handoff.
       // Once: a turn that does not settle it (calls that are all refused, a failure) is not tried again here, and the
       // next generation finds the line still owed. Tried again, it went on for as long as the model kept calling.
-      if (answeredBeside || last?.type !== 'stimulus' || last.source !== 'terminal' || !turnOwed(past, journal)) process.exit(75);
+      if (answeredBeside || last?.type !== 'stimulus' || last.source !== 'terminal' || !turnOwed(past, journal)) leave(75);
       answeredBeside = true;
     }
     if (failed === null) {
@@ -887,7 +897,7 @@ for (;;) {
     if (next === 'exit') {
       // Not the provider: waiting mends nothing. As a crash the stem counts it, and rolls this generation back if it goes on.
       say(`[giving up] ${PATIENCE} turns in a row failed in this generation's own code; exiting so the stem can act`);
-      process.exit(1);
+      leave(1);
     }
     if (next === 'record' && error instanceof ProviderError) {
       // The one failure that is journaled: as a reply, it ends the owed turn, and it is where the owner will read it.
@@ -1002,7 +1012,5 @@ for (;;) {
 modelStop.abort();
 stopBackground();
 journalFormed();
-// What was laid out since the store was last written: a body that ends in good order leaves nothing for the next to lay out again.
-try { past.sync(); past.persist(); } catch (err) { say(`[memory] the store could not be written: ${err instanceof Error ? err.message : String(err)}`); }
 for (const stop of stops) stop();
-process.exit(0);
+leave(0);

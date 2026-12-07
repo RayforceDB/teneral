@@ -496,15 +496,17 @@ export class Subagents {
       }
       // A worker of another kind: its commits come back as they are, and it rests with its copy and its session.
       let back: ReturnType<typeof bringBack> = null;
-      try { if (s.base !== undefined) back = bringBack(this.whereOf(s), work, branchOf(s.name), s.base); } catch { /* told below as having changed nothing */ }
+      // What could not be brought across is not passed off as nothing changed: the copy holds it, and the agent is told where and why.
+      let stuck: { copy: string; why: string } | undefined;
+      try { if (s.base !== undefined) back = bringBack(this.whereOf(s), work, branchOf(s.name), s.base); } catch (err) { stuck = { copy: work, why: (err instanceof Error ? err.message : String(err)).toWellFormed() }; }
       const before = run.subagent.charged ?? { input: 0, output: 0, cached: 0, requests: 0 };
       const charged: Spent = { input: before.input + spent.input, output: before.output + spent.output, cached: before.cached + spent.cached, requests: before.requests + spent.requests };
       spent.input = spent.output = spent.cached = spent.requests = 0;
-      const { branch: _branch, head: _head, changed: _changed, ...kept } = run.subagent;
+      const { branch: _branch, head: _head, changed: _changed, stranded: _stranded, ...kept } = run.subagent;
       const rested: Subagent = {
         ...kept, state: 'ended', resting: true, outcome, turns: (run.subagent.turns ?? 0) + 1, charged,
         report: (report === '' ? '(it said nothing)' : report).slice(0, RESULT_CHARS).toWellFormed(),
-        ...(ended.session === undefined ? {} : { session: ended.session }), ...(back ?? {}),
+        ...(ended.session === undefined ? {} : { session: ended.session }), ...(back ?? {}), ...(stuck === undefined ? {} : { stranded: stuck }),
       };
       run.subagent = rested;
       // What the agent said to it while it worked is its next turn, at once: the agent knew it was in the middle of one.
