@@ -251,3 +251,18 @@ test('a note and a question name what was answered so far, and a check says whic
     expect(readKitSettings(join(root, '.teneral', 'auth'), 'toy')).toEqual({ client: 'abc', pass: 'hunter2', token: 'for one-time' });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('a kit taken at the terminal comes from where the owner\'s .env says the agent takes its kits', async () => {
+  const { kitsRepository } = await import('../../keeper/kit-setup');
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'teneral-test-kitsrepo-'));
+  try {
+    expect(kitsRepository(root, {})).toBeUndefined();
+    writeFileSync(join(root, '.env'), 'TENERAL_MODEL=m\n# TENERAL_KITS_REPOSITORY=https://example.invalid/no\nTENERAL_KITS_REPOSITORY="https://example.invalid/fork-kits"\n');
+    expect(kitsRepository(root, {})).toBe('https://example.invalid/fork-kits');
+    // What the terminal itself was told goes first.
+    expect(kitsRepository(root, { TENERAL_KITS_REPOSITORY: 'https://example.invalid/other' })).toBe('https://example.invalid/other');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

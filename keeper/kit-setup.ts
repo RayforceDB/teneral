@@ -345,8 +345,27 @@ export function primalHere(): Primal | null {
 }
 
 /** Takes a kit for this install, as the agent's own `kit` tool would; returns what was said of it. Throws when it could not be taken. */
-export const takeKit = (root: string, kit: string): Promise<string> =>
-  kitTool(kitsOf(root), { ...(process.env.TENERAL_KITS_REPOSITORY ? { repository: process.env.TENERAL_KITS_REPOSITORY } : {}), primal: primalHere() }).run({ action: 'take', name: kit }, {} as ToolContext);
+export const takeKit = (root: string, kit: string): Promise<string> => {
+  const repository = kitsRepository(root);
+  return kitTool(kitsOf(root), { ...(repository === undefined ? {} : { repository }), primal: primalHere() }).run({ action: 'take', name: kit }, {} as ToolContext);
+};
+
+/**
+ * Where this install's kits come from when not from the species' own place: what the agent's body is told by
+ * `TENERAL_KITS_REPOSITORY`. The setup is not given the owner's .env as the body is (./one), so it reads the
+ * line there itself: a kit taken at the terminal comes from where the agent would have taken it.
+ */
+export function kitsRepository(root: string, env: Record<string, string | undefined> = process.env): string | undefined {
+  if (env.TENERAL_KITS_REPOSITORY) return env.TENERAL_KITS_REPOSITORY;
+  let text: string;
+  try { text = readFileSync(join(root, '.env'), 'utf8'); } catch { return undefined; }
+  for (const line of text.split('\n')) {
+    const m = /^\s*(?:export\s+)?TENERAL_KITS_REPOSITORY\s*=(.*)$/.exec(line);
+    const value = m?.[1]!.trim().replace(/^(['"])(.*)\1$/, '$2');
+    if (value) return value;
+  }
+  return undefined;
+}
 
 /** A kit's program at the owner's terminal: it writes there itself. */
 export const runAtTerminal: SetupUi['run'] = async (argv, env, types) => Bun.spawn(argv, { env, stdin: types ? 'inherit' : 'ignore', stdout: 'inherit', stderr: 'inherit' }).exited;
