@@ -16,95 +16,102 @@
 <meta property="og:image:alt" content="teneral: an agent distilled by evolution. A diagram of its memory: the journal, the database made from it, and what asks the database: a thought, looking back, the exam.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://teneral.rayforcedb.com/card-memory.png">
+<meta name="theme-color" content="#000000">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Orbitron:wght@700;800;900&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   :root {
-    --paper: #f5f2ea;
-    --card: #fbf9f4;
-    --ink: #121210;
-    --soft: #5c5a52;
-    --line: #dcd7c9;
-    --accent: #a8561a;
-    --code: #ece8dc;
-    --max: 1040px;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --paper: #0e0e0c;
-      --card: #161613;
-      --ink: #eeece4;
-      --soft: #a09d92;
-      --line: #2a2924;
-      --accent: #e0a060;
-      --code: #1c1b17;
-    }
-    .logo, .mark { filter: invert(1); }
+    color-scheme: dark;
+    --paper: #000;
+    --panel: #0a0a0a;
+    --card: #161616;
+    --code: #101010;
+    --ink: #fff;
+    --soft: #b4b4b4;
+    --dim: #7c7c7c;
+    --line: #262626;
+    --accent: #f2b233;
+    --max: 1200px;
+    --display: "Orbitron", "Eurostile", "Bank Gothic", ui-sans-serif, system-ui, sans-serif;
+    --text: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
+  html { scroll-behavior: smooth; scroll-padding-top: 72px; }
   body {
     margin: 0;
     background: var(--paper);
     color: var(--ink);
-    font: 17px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font: 16px/1.6 var(--text);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
+  ::selection { background: var(--accent); color: #000; }
   a { color: inherit; text-decoration-color: var(--accent); text-underline-offset: 3px; }
   a:hover { color: var(--accent); }
-  code, pre { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; font-size: .9em; }
-  code { background: var(--code); padding: .1em .35em; border-radius: 4px; }
-  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+  code, pre { font-family: var(--mono); font-size: .88em; }
+  code { background: var(--card); padding: .1em .4em; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 28px; }
+  .logo, .mark { filter: invert(1); }
 
-  header.top { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
-  header.top .logo { height: 30px; width: auto; display: block; }
-  header.top nav { display: flex; gap: 22px; font-size: 15px; }
+  /* Labels: small, monospaced, spaced out. */
+  .label, header.top nav a, .btn, .card .n, .strip b, .model text.nm, footer { font-family: var(--mono); text-transform: uppercase; letter-spacing: .08em; }
+  .label { font-size: 12px; color: var(--soft); margin: 0 0 18px; display: flex; gap: 14px; align-items: baseline; }
+  .label i { font-style: normal; color: var(--accent); }
+
+  header.top { position: sticky; top: 0; z-index: 10; background: rgba(0, 0, 0, .82); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+  header.top .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; gap: 24px; }
+  header.top .logo { height: 22px; width: auto; display: block; }
+  header.top nav { display: flex; gap: 26px; font-size: 12px; align-items: center; }
   header.top nav a { text-decoration: none; color: var(--soft); }
   header.top nav a:hover { color: var(--ink); }
-  @media (max-width: 560px) { header.top nav { gap: 16px; font-size: 14px; } header.top nav a.wide { display: none; } }
+  @media (max-width: 900px) { header.top nav a.wide { display: none; } header.top nav { gap: 18px; } }
 
-  .hero { padding-top: 64px; padding-bottom: 88px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 56px; align-items: center; }
-  @media (max-width: 860px) { .hero { grid-template-columns: 1fr; gap: 44px; padding-top: 40px; padding-bottom: 64px; } }
-  .hero h1 {
-    font-size: clamp(30px, 5.2vw, 56px);
-    line-height: 1.08;
-    letter-spacing: -.025em;
-    font-weight: 650;
-    margin: 0 0 22px;
-    max-width: 13ch;
-    text-wrap: balance;
-  }
-  .hero p.lede { font-size: clamp(18px, 2.1vw, 21px); color: var(--soft); max-width: 56ch; margin: 0 0 32px; }
-  .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-  .btn {
-    display: inline-block; padding: 12px 20px; border-radius: 999px; text-decoration: none;
-    font-weight: 600; font-size: 16px; border: 1.5px solid var(--ink);
-  }
-  .btn.solid { background: var(--ink); color: var(--paper); }
-  .btn.solid:hover { background: var(--accent); border-color: var(--accent); color: var(--paper); }
-  .btn:hover { border-color: var(--accent); }
-  .meta { margin: 26px 0 0; font-size: 14px; color: var(--soft); }
-  .meta a { color: var(--ink); font-weight: 600; }
+  .btn { display: inline-block; white-space: nowrap; padding: 12px 18px; text-decoration: none; font-size: 12px; font-weight: 500; border: 1px solid var(--dim); color: var(--ink); background: transparent; transition: background .15s, color .15s, border-color .15s; }
+  .btn:hover { border-color: var(--ink); color: var(--ink); }
+  .btn.solid { background: var(--ink); color: #000; border-color: var(--ink); }
+  .btn.solid:hover { background: var(--accent); border-color: var(--accent); color: #000; }
+  header.top .btn { padding: 8px 12px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+
+  h1, h2, h3.built { font-family: var(--display); text-transform: uppercase; font-weight: 800; margin: 0; text-wrap: balance; }
+  h1 { font-size: clamp(32px, 4.6vw, 58px); line-height: 1.04; letter-spacing: -.02em; font-weight: 900; }
+  h2 { font-size: clamp(22px, 2.6vw, 34px); line-height: 1.12; letter-spacing: -.01em; }
+  h3.built { font-size: 18px; margin: 64px 0 14px; letter-spacing: 0; font-weight: 700; }
+
+  .hero { padding-top: 72px; padding-bottom: 72px; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 56px; align-items: center; }
+  @media (max-width: 900px) { .hero { grid-template-columns: minmax(0, 1fr); gap: 48px; padding-top: 44px; padding-bottom: 56px; } }
+  .hero .rule { width: 100%; height: 1px; background: var(--ink); margin: 0 0 22px; opacity: .9; }
+  .hero h1 { margin: 0 0 24px; max-width: 12ch; }
+  .hero p.lede { font-size: 17px; color: var(--soft); max-width: 54ch; margin: 0 0 30px; }
+  .meta { margin: 26px 0 0; font-size: 13px; color: var(--dim); }
+  .meta a { color: var(--soft); }
+
+  .strip { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .strip .wrap { display: grid; grid-template-columns: repeat(4, 1fr); padding: 0; }
+  .strip div { padding: 22px 28px; border-left: 1px solid var(--line); }
+  .strip div:first-child { border-left: 0; }
+  .strip b { display: block; font-size: 12px; font-weight: 500; color: var(--accent); margin-bottom: 8px; }
+  .strip span { color: var(--soft); font-size: 14.5px; line-height: 1.5; display: block; }
+  @media (max-width: 900px) { .strip .wrap { grid-template-columns: 1fr 1fr; } .strip div:nth-child(3) { border-left: 0; } .strip div:nth-child(n+3) { border-top: 1px solid var(--line); } }
+  @media (max-width: 520px) { .strip .wrap { grid-template-columns: 1fr; } .strip div { border-left: 0; } .strip div:nth-child(n+2) { border-top: 1px solid var(--line); } }
 
   .modelwrap { display: block; text-decoration: none; }
-  .model { display: block; width: 100%; height: auto; max-width: 520px; margin: 0 auto; overflow: visible; }
+  .model { display: block; width: 100%; height: auto; max-width: 540px; margin: 0 auto; overflow: visible; }
   .model polygon { stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
   .model .t { fill: var(--card); } .model .l { fill: var(--code); } .model .r { fill: var(--line); }
   .model .base polygon { stroke: var(--ink); }
   .model .base .t { fill: var(--ink); } .model .base .l { fill: var(--ink); fill-opacity: .86; } .model .base .r { fill: var(--ink); fill-opacity: .7; }
-  .model .base .rule { stroke: var(--paper); opacity: .28; }
-  .model .rule { stroke: var(--ink); stroke-width: 1; opacity: .22; fill: none; }
-  .model .axis { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 2 6; opacity: .35; }
-  .model .lead { stroke: var(--soft); stroke-width: 1; opacity: .6; } .model .dot { fill: var(--ink); }
-  .model text { font-family: inherit; fill: var(--soft); font-size: 15px; }
-  .model text.nm { fill: var(--ink); font-size: 18.5px; font-weight: 650; letter-spacing: -.01em; }
-  .model text.nm.big { font-size: 21px; }
+  .model .lead { stroke: var(--soft); stroke-width: 1; opacity: .5; } .model .dot { fill: var(--accent); }
+  .model text { font-family: var(--text); fill: var(--soft); font-size: 14.5px; }
+  .model text.nm { fill: var(--ink); font-size: 13px; font-weight: 500; }
   @keyframes hover { from { transform: translateY(0); } to { transform: translateY(-9px); } }
   .model .float { animation: hover 3.6s ease-in-out infinite alternate; }
   .model .sheen { fill: url(#gsheen); stroke: none; }
-  .model .shadow { fill: #000; stroke: none; opacity: .2; filter: url(#blur8); }
-  .model .shadow.soft { opacity: .22; filter: url(#blur8); }
+  .model .shadow { fill: #fff; stroke: none; opacity: .07; filter: url(#blur8); }
   .model .gel { fill: url(#gbody); stroke: var(--ink); stroke-width: 1.2; stroke-opacity: .45; }
   .model .spec { fill: #fff; opacity: .7; filter: url(#blur3); }
   .model .soulc { fill: url(#gsoul); }
@@ -113,93 +120,96 @@
   .model .mem { fill: url(#gmem); stroke: var(--soft); stroke-opacity: .6; stroke-width: 1.3; }
   .model .memhi { fill: none; stroke: #fff; stroke-opacity: .8; stroke-width: 3; stroke-linecap: round; filter: url(#blur3); }
   .model .pore { fill: var(--paper); stroke: var(--accent); stroke-width: 2.5; }
-  .model .puck .top { fill: var(--ink); stroke: var(--ink); stroke-width: 1.5; }
-  .model .puck .side { fill: var(--ink); fill-opacity: .78; stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
+  .model .puck .top { fill: #1c1c1c; stroke: var(--soft); stroke-width: 1.2; }
+  .model .puck .side { fill: #121212; stroke: var(--soft); stroke-width: 1.2; stroke-linejoin: round; }
   .model ellipse.sheen { fill: url(#gsheen); stroke: none; }
   .model .float.late { animation-delay: -1.5s; animation-duration: 4.4s; }
   .model .float.mid { animation-delay: -.8s; animation-duration: 4s; }
   .model .heart, .model .core, .model .beat { transform-box: fill-box; transform-origin: center; }
   .model .heart { animation: beat 1.6s ease-in-out infinite; }
-  .model .core { fill: var(--ink); animation: beat 1.6s ease-in-out infinite; }
-  .model .beat { fill: none; stroke: var(--ink); stroke-width: 1.2; opacity: 0; animation: ring 1.6s ease-out infinite; }
+  .model .core { fill: var(--accent); animation: beat 1.6s ease-in-out infinite; }
+  .model .beat { fill: none; stroke: var(--accent); stroke-width: 1.2; opacity: 0; animation: ring 1.6s ease-out infinite; }
   @keyframes beat { 0%, 36%, 100% { transform: scale(1); } 10% { transform: scale(1.16); } 20% { transform: scale(1); } 28% { transform: scale(1.1); } }
   @keyframes ring { 0%, 8% { transform: scale(1); opacity: 0; } 12% { opacity: .5; } 70%, 100% { transform: scale(2.1); opacity: 0; } }
   .modelwrap:hover text.nm { fill: var(--accent); }
   .model .halo { fill: var(--accent); opacity: .55; filter: url(#blur12); transform-origin: 186px 192px; animation: breathe 2.8s ease-in-out infinite alternate; }
   @keyframes breathe { from { transform: scale(.8); opacity: .35; } to { transform: scale(1.2); opacity: .65; } }
-  @media (prefers-reduced-motion: reduce) { .model .float, .model .halo, .model .heart, .model .core, .model .beat { animation: none; } }
-  section { padding: 68px 0; border-top: 1px solid var(--line); }
-  .eyebrow { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); font-weight: 600; margin: 0 0 12px; }
-  h2 { font-size: clamp(25px, 3.2vw, 36px); line-height: 1.15; letter-spacing: -.02em; margin: 0 0 18px; font-weight: 650; max-width: 24ch; text-wrap: balance; }
-  section > .wrap > p { max-width: 64ch; color: var(--soft); margin: 0 0 16px; }
-  section > .wrap > p strong { color: var(--ink); font-weight: 600; }
+  @media (prefers-reduced-motion: reduce) { .model .float, .model .halo, .model .heart, .model .core, .model .beat { animation: none; } html { scroll-behavior: auto; } }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 34px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px 22px 20px; }
-  .card h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -.01em; }
-  .card .path { font-size: 13px; color: var(--accent); margin: 0 0 10px; display: block; }
-  .card p { margin: 0; color: var(--soft); font-size: 15.5px; line-height: 1.55; }
+  section { padding: 96px 0; border-top: 1px solid var(--line); }
+  section.lit { background: var(--panel); }
+  .head { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 24px 64px; align-items: start; }
+  @media (max-width: 900px) { .head { grid-template-columns: minmax(0, 1fr); } section { padding: 64px 0; } }
+  .head > * { min-width: 0; }
+  .head p, p.wide { color: var(--soft); margin: 0 0 16px; max-width: 64ch; }
+  .head p:last-child { margin-bottom: 0; }
+  .head p strong, p.wide strong, li strong { color: var(--ink); font-weight: 600; }
+  p.wide { margin-top: 40px; max-width: 78ch; }
 
-  .life { margin: 40px 0 8px; overflow-x: auto; }
-  .life svg { display: block; width: 100%; min-width: 620px; height: auto; color: var(--ink); }
-  .life .soft { color: var(--soft); }
-  h3.built { margin: 46px 0 8px; font-size: 22px; letter-spacing: -.01em; }
-  ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 30px 0 0; display: grid; gap: 14px; max-width: 70ch; }
-  ol.steps li { counter-increment: s; position: relative; padding-left: 46px; color: var(--soft); }
-  ol.steps li::before {
-    content: counter(s); position: absolute; left: 0; top: 1px; width: 30px; height: 30px; border-radius: 50%;
-    border: 1.5px solid var(--ink); color: var(--ink); font-weight: 600; font-size: 14px;
-    display: grid; place-items: center;
-  }
-  ol.steps li strong { color: var(--ink); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin-top: 56px; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+  .grid.three { grid-template-columns: repeat(3, 1fr); }
+  @media (max-width: 1000px) { .grid, .grid.three { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 560px) { .grid, .grid.three { grid-template-columns: 1fr; } }
+  .card { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 26px 24px 28px; transition: background .15s; }
+  .card:hover { background: #0e0e0e; }
+  section.lit .card:hover { background: #121212; }
+  .card .n { display: block; font-size: 11.5px; color: var(--accent); margin: 0 0 18px; text-transform: none; letter-spacing: .04em; }
+  .card h3 { margin: 0 0 10px; font-size: 18px; font-weight: 500; letter-spacing: -.01em; line-height: 1.3; }
+  .card p { margin: 0; color: var(--soft); font-size: 14.5px; line-height: 1.6; }
 
-  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 34px; }
-  .two.pair { grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); }
-  .two.pair .card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .life { margin: 56px 0 0; overflow-x: auto; border: 1px solid var(--line); padding: 28px 24px; background: #050505; }
+  section.lit .life { background: #000; }
+  .life svg { display: block; width: 100%; min-width: 640px; height: auto; color: var(--ink); }
+  .life svg text { font-family: var(--text); }
 
-  pre {
-    background: var(--code); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px;
-    overflow-x: auto; margin: 26px 0 0; line-height: 1.7; max-width: 100%; width: fit-content;
-  }
-  pre .c { color: var(--soft); }
+  ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 56px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 0; border-top: 1px solid var(--line); }
+  ol.steps li { counter-increment: s; position: relative; padding: 22px 24px 24px 64px; color: var(--soft); border-bottom: 1px solid var(--line); font-size: 15px; }
+  ol.steps li::before { content: counter(s, decimal-leading-zero); position: absolute; left: 0; top: 24px; font-family: var(--mono); font-size: 12px; color: var(--accent); letter-spacing: .04em; }
 
-  ul.plain { margin: 22px 0 0; padding: 0; list-style: none; max-width: 66ch; display: grid; gap: 10px; }
-  ul.plain li { padding-left: 22px; position: relative; color: var(--soft); }
-  ul.plain li::before { content: ""; position: absolute; left: 2px; top: .68em; width: 8px; height: 8px; border-radius: 50% 50% 50% 0; background: var(--accent); }
+  pre { background: #050505; border: 1px solid var(--line); padding: 20px 22px; overflow-x: auto; margin: 0; line-height: 1.75; max-width: 100%; color: var(--ink); }
+  pre .c { color: var(--dim); }
+  .head pre + p, .head p + pre { margin-top: 20px; }
 
-  footer { border-top: 1px solid var(--line); padding: 34px 0 60px; color: var(--soft); font-size: 14.5px; }
+  ul.plain { margin: 40px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 0 40px; }
+  ul.plain li { padding: 16px 0 16px 22px; position: relative; color: var(--soft); border-top: 1px solid var(--line); font-size: 15px; }
+  ul.plain li::before { content: ""; position: absolute; left: 0; top: 1.65em; width: 7px; height: 7px; background: var(--accent); }
+
+  footer { border-top: 1px solid var(--line); padding: 30px 0 56px; color: var(--dim); font-size: 11.5px; }
   footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 28px; justify-content: space-between; align-items: center; }
-  footer .mark { width: 22px; height: 22px; vertical-align: -5px; margin-right: 8px; }
+  footer a { color: var(--soft); text-decoration: none; }
+  footer .mark { width: 18px; height: 18px; vertical-align: -4px; margin-right: 10px; }
 </style>
 </head>
 <body>
 
-<div class="wrap">
-  <header class="top">
+<header class="top">
+  <div class="wrap">
     <a href="#top" aria-label="teneral"><img class="logo" src="logo.png" alt="teneral" width="1200" height="316"></a>
     <nav>
-      <a href="#anatomy">Anatomy</a>
       <a href="#memory">Memory</a>
-      <a class="wide" href="#how">How it works</a>
-      <a class="wide" href="#kits">Kits</a>
       <a class="wide" href="#foundation">Foundation</a>
-      <a class="wide" href="#species">The species</a>
-      <a href="#start">Start</a>
+      <a class="wide" href="#anatomy">Anatomy</a>
+      <a class="wide" href="#how">Mutation</a>
+      <a class="wide" href="#kits">Kits</a>
+      <a class="wide" href="#species">Species</a>
       <a href="https://github.com/RayforceDB/teneral">GitHub</a>
+      <a class="btn solid" href="#start">Raise one</a>
     </nav>
-  </header>
-</div>
+  </div>
+</header>
 
 <main id="top">
   <div class="wrap hero">
     <div>
+      <div class="rule"></div>
+      <p class="label">Open source · its memory on RayforceDB</p>
       <h1>An agent distilled by evolution.</h1>
-      <p class="lede">Each teneral rebuilds itself around its owner's work, one measured generation at a time. What proves itself in one individual is offered back to the species, so a new clone starts from the distilled experience of every one before it, and then becomes its own.</p>
+      <p class="lede">Each teneral rebuilds itself around its owner's work, one measured generation at a time, and remembers its whole life while it does. What proves itself in one individual is offered back to the species, so a new clone starts from the distilled experience of every one before it, and then becomes its own.</p>
       <div class="actions">
         <a class="btn solid" href="#start">Raise one</a>
         <a class="btn" href="https://github.com/RayforceDB/teneral">Read the source</a>
       </div>
-      <p class="meta">Built on <a href="https://rayforcedb.com/">RayforceDB</a></p>
+      <p class="meta">Built on <a href="https://rayforcedb.com/">RayforceDB</a> · MIT</p>
     </div>
 
     <a class="modelwrap" href="#anatomy"><svg class="model" viewBox="0 -34 520 520" role="img" aria-label="One individual. At the bottom the stem, a dark rounded base. Above it two soft translucent forms: the body, with the soul as a light inside it, and over the body the smaller brain, with a dark crystal inside it, RayforceDB. Between them is the heart, a small form that beats. Around them all is the immune layer, a thin clear membrane with one opening."><defs>
@@ -212,65 +222,42 @@
 <radialGradient id="gmem" cx="50%" cy="50%" r="50%"><stop offset="0" style="stop-color:var(--soft);stop-opacity:0"/><stop offset=".78" style="stop-color:var(--soft);stop-opacity:0"/><stop offset="1" style="stop-color:var(--soft);stop-opacity:.2"/></radialGradient></defs><ellipse class="shadow" cx="158" cy="446" rx="150" ry="34"/><g class="puck"><path class="side" d="M8 384A150 62 0 0 0 308 384L308 418A150 62 0 0 1 8 418Z"/><ellipse class="top" cx="158" cy="384" rx="150" ry="62"/><ellipse class="sheen" cx="158" cy="384" rx="150" ry="62"/></g><ellipse class="mem" cx="156" cy="140" rx="134" ry="156"/><path class="memhi" d="M44 86A134 156 0 0 1 150 -15"/><ellipse class="shadow soft" cx="158" cy="372" rx="84" ry="24"/><g class="float"><ellipse class="halo" cx="186" cy="192" rx="40" ry="34"/><circle class="soulc" cx="186" cy="192" r="15"/><path class="gel" d="M54 186C50 140 96 104 150 108C190 111 204 128 232 138C262 149 270 176 256 204C240 238 190 252 140 248C92 244 58 226 54 186Z"/><ellipse class="spec" cx="112" cy="142" rx="24" ry="10" transform="rotate(-30 112 142)"/></g><g class="float late"><g class="slab base"><polygon class="l" points="136,53 158,64 158,75 136,64"/><polygon class="r" points="180,53 158,64 158,75 180,64"/><polygon class="t" points="158,42 180,53 158,64 136,53"/></g><path class="gel thin" transform="translate(256 -56) scale(-.62 .62)" d="M54 186C50 140 96 104 150 108C190 111 204 128 232 138C262 149 270 176 256 204C240 238 190 252 140 248C92 244 58 226 54 186Z"/><path class="fold" d="M112 44C128 28 148 32 158 20M146 86C168 90 188 76 200 56"/><ellipse class="spec" cx="187" cy="30" rx="13" ry="5.5" transform="rotate(28 187 30)"/></g><g class="float mid"><circle class="beat" cx="238" cy="101" r="14"/><circle class="gel heart" cx="238" cy="101" r="14"/><circle class="core" cx="238" cy="101" r="4.4"/><ellipse class="spec" cx="232" cy="94" rx="5" ry="2.4" transform="rotate(-30 232 94)"/></g><circle class="pore" cx="247" cy="255" r="7"/><path class="lead" d="M212 36L322 -4"/><circle class="dot" cx="212" cy="36" r="2.6"/><text class="nm" x="332" y="4">Brain</text><text class="ds" x="332" y="25">Thinks and remembers: its</text><text class="ds" x="332" y="44">journal, on RayforceDB.</text><path class="lead" d="M250 94L322 76"/><circle class="dot" cx="250" cy="94" r="2.6"/><text class="nm" x="332" y="84">Heart</text><text class="ds" x="332" y="105">Decides what it does when</text><text class="ds" x="332" y="124">nothing is asked of it.</text><path class="lead" d="M250 166L322 156"/><circle class="dot" cx="250" cy="166" r="2.6"/><text class="nm" x="332" y="164">Body</text><text class="ds" x="332" y="185">Acts and senses.</text><text class="ds" x="332" y="204">Soft: its own to rewrite.</text><path class="lead" d="M204 194L322 236"/><circle class="dot" cx="204" cy="194" r="2.6"/><text class="nm" x="332" y="244">Soul</text><text class="ds" x="332" y="265">Who it is. Written by</text><text class="ds" x="332" y="284">itself, never shared.</text><path class="lead" d="M254 257L322 316"/><circle class="dot" cx="254" cy="257" r="2.6"/><text class="nm" x="332" y="324">Immune</text><text class="ds" x="332" y="345">Every new generation</text><text class="ds" x="332" y="364">must pass through it.</text><path class="lead" d="M306 392L322 396"/><circle class="dot" cx="306" cy="392" r="2.6"/><text class="nm" x="332" y="404">Stem</text><text class="ds" x="332" y="425">Keeps it alive: wakes it,</text><text class="ds" x="332" y="444">and puts it back.</text></svg></a>
   </div>
 
-  <section id="what">
+  <div class="strip">
     <div class="wrap">
-      <p class="eyebrow">The name</p>
-      <h2>Soft, and already itself.</h2>
-      <p><strong>Teneral</strong> is what entomologists call an insect that has just shed its old skin: the new body is there, but it has not hardened yet. Here it is a generation of the agent's code that was just switched on and has not yet proven it works.</p>
-      <p>The question behind the project is plain: can an agent become more capable by rebuilding its own harness, step by step, and where does that stop helping? The model that does the thinking is fixed. Everything around it is the agent's to change.</p>
+      <div><b>01 Remembers</b><span>Its whole life, from the first day: briefer the further back, and every word still on disk.</span></div>
+      <div><b>02 Mutates</b><span>One commit at a time, through gates, and on probation until it has answered.</span></div>
+      <div><b>03 Is put back</b><span>A generation that cannot stand is rolled back, with the very library it ran on.</span></div>
+      <div><b>04 Gives back</b><span>What would serve any individual is offered to the species, and taken by all.</span></div>
+    </div>
+  </div>
 
+  <section id="what">
+    <div class="wrap head">
+      <div>
+        <p class="label"><i>00</i> The name</p>
+        <h2>Soft, and already itself.</h2>
+      </div>
+      <div>
+        <p><strong>Teneral</strong> is what entomologists call an insect that has just shed its old skin: the new body is there, but it has not hardened yet. Here it is a generation of the agent's code that was just switched on and has not yet proven it works.</p>
+        <p>The question behind the project is plain: can an agent become more capable by rebuilding its own harness, step by step, and where does that stop helping? The model that does the thinking is fixed. Everything around it is the agent's to change.</p>
+      </div>
     </div>
   </section>
 
-  <section id="anatomy">
+  <section id="memory" class="lit">
     <div class="wrap">
-      <p class="eyebrow">Anatomy</p>
-      <h2>One repository, laid out as the organism it holds.</h2>
-      <p>Every part of an individual is a directory of its code, and every part is its own to change. What it changes in its brain, body and heart it mutates into by itself. Anything else is the species', and it changes it by offering the change.</p>
-
-      <div class="two pair">
-        <div class="card">
-          <span class="path">brain/</span>
-          <h3>Brain</h3>
-          <p>What it thinks and remembers with: the model it calls, the journal of everything that happened to it, the memories it forms of that, and the engine it looks its own past up in.</p>
+      <div class="head">
+        <div>
+          <p class="label"><i>01</i> Memory</p>
+          <h2>It remembers its own life, and is examined on it.</h2>
         </div>
-        <div class="card">
-          <span class="path">body/</span>
-          <h3>Body</h3>
-          <p>What it acts and senses with: its tools, its shell, and the ways its owner, a clock and other individuals reach it. What belongs to one outside service is not here: it comes as a kit.</p>
-        </div>
-        <div class="card">
-          <span class="path">heart/</span>
-          <h3>Heart</h3>
-          <p>What moves it when nothing is asked of it: after a reply and while idle it picks one thing at a time, to look ahead, to remember, or to take up its agenda.</p>
-        </div>
-        <div class="card">
-          <span class="path">stem/</span>
-          <h3>Stem</h3>
-          <p>Like a brainstem, the part it does not steer. It wakes the agent, restarts it, and puts back the generation before when a new one cannot stand.</p>
-        </div>
-        <div class="card">
-          <span class="path">immune/</span>
-          <h3>Immune</h3>
-          <p>What decides whether a change takes: the gates each new generation must pass, the rule that holds everything outside its body to the species, and the hash of everything it runs on.</p>
+        <div>
+          <p>Most agents remember by cutting: when the conversation outgrows the model, the beginning goes. A teneral lives in episodes and forms a memory of each one once it is over, in its own words, while nothing else is asked of it.</p>
+          <p>What is recent it sees word for word. What is older it sees as its own memories, briefer the further back they lie, and what no longer fits is still named, line by line, in a table of contents. Underneath is the journal, which holds everything and is never rewritten, and which it can search and open at any point.</p>
         </div>
       </div>
 
-      <ul class="plain">
-        <li><strong>Soul</strong> is a few pages the individual writes about who it is. They are never committed and never shared.</li>
-        <li><strong>Species</strong> is its kin: the published line it descends from, takes from, and offers back to.</li>
-        <li><strong>Keeper</strong> is the owner's side, not part of the organism: the terminal, the setup, the word that sends back. The owner addresses it as <code>./one</code>.</li>
-      </ul>
-    </div>
-  </section>
-
-  <section id="memory">
-    <div class="wrap">
-      <p class="eyebrow">Memory</p>
-      <h2>It remembers its own life, and is examined on it.</h2>
-      <p>Most agents remember by cutting: when the conversation outgrows the model, the beginning goes. A teneral lives in episodes and forms a memory of each one once it is over, in its own words, while nothing else is asked of it. What is recent it sees word for word. What is older it sees as its own memories, briefer the further back they lie, and what no longer fits is still named, line by line, in a table of contents. Underneath both is the journal, which holds everything and is never rewritten, and which it can search and open at any point.</p>
-
-      <div class="life" role="img" aria-label="What an individual has in mind for one thought, from the oldest on the left to now on the right. Months ago: one memory stands for many episodes. Weeks ago: one memory for each episode. Then what it knows and means to do: facts with their sources, and open intentions. Then today, word for word. Under all of it runs the journal: every event, appended and never rewritten. Recall, open, timeline and about reach down into all of it.">
+            <div class="life" role="img" aria-label="What an individual has in mind for one thought, from the oldest on the left to now on the right. Months ago: one memory stands for many episodes. Weeks ago: one memory for each episode. Then what it knows and means to do: facts with their sources, and open intentions. Then today, word for word. Under all of it runs the journal: every event, appended and never rewritten. Recall, open, timeline and about reach down into all of it.">
         <svg viewBox="0 0 880 300" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" font-family="ui-sans-serif, system-ui, sans-serif">
           <g font-size="12.5" fill="currentColor" stroke="none" opacity=".62" text-anchor="middle">
             <text x="115" y="150">one memory for many episodes</text>
@@ -288,11 +275,11 @@
             <text x="725" y="64">today</text>
           </g>
           <path d="M40 44 H410" opacity=".5"/><path d="M48 38 l-8 6 8 6" opacity=".5"/>
-          <rect x="20" y="80" width="90" height="48" rx="12"/>
-          <rect x="120" y="80" width="90" height="48" rx="12"/>
-          <rect x="236" y="80" width="30" height="48" rx="9"/><rect x="274" y="80" width="30" height="48" rx="9"/><rect x="312" y="80" width="30" height="48" rx="9"/><rect x="350" y="80" width="30" height="48" rx="9"/><rect x="388" y="80" width="30" height="48" rx="9"/>
-          <rect x="446" y="80" width="132" height="48" rx="12" stroke-dasharray="5 6"/>
-          <rect x="604" y="74" width="256" height="60" rx="14" fill="currentColor"/>
+          <rect x="20" y="80" width="90" height="48" rx="2"/>
+          <rect x="120" y="80" width="90" height="48" rx="2"/>
+          <rect x="236" y="80" width="30" height="48" rx="2"/><rect x="274" y="80" width="30" height="48" rx="2"/><rect x="312" y="80" width="30" height="48" rx="2"/><rect x="350" y="80" width="30" height="48" rx="2"/><rect x="388" y="80" width="30" height="48" rx="2"/>
+          <rect x="446" y="80" width="132" height="48" rx="2" stroke-dasharray="5 6"/>
+          <rect x="604" y="74" width="256" height="60" rx="2" fill="currentColor"/>
           <text x="732" y="109" font-size="14" text-anchor="middle" stroke="none" fill="var(--paper)">word for word</text>
           <path d="M115 180 V224M332 180 V224M725 162 V224" stroke-dasharray="5 6"/>
           <path d="M20 236 H860" stroke-width="5"/>
@@ -300,11 +287,93 @@
         </svg>
       </div>
 
+      <div class="grid">
+        <div class="card">
+          <span class="n">01</span>
+          <h3>It lives in episodes</h3>
+          <p>A long silence, a new generation of itself, or sheer size ends one. The cut is made by rules, never by a model, so the same life always gives the same episodes.</p>
+        </div>
+        <div class="card">
+          <span class="n">02</span>
+          <h3>It remembers while idle</h3>
+          <p>Its own model is shown the journal as it stood when the episode ended, and asked what it will remember. Only a whole answer in form becomes a memory; a refusal never does.</p>
+        </div>
+        <div class="card">
+          <span class="n">03</span>
+          <h3>A life from its first day</h3>
+          <p>When memories outgrow their room, the oldest six become one memory of the whole stretch, formed from the episodes themselves, and six of those become one in turn.</p>
+        </div>
+        <div class="card">
+          <span class="n">04</span>
+          <h3>Nothing is out of sight</h3>
+          <p>Every memory names the event its stretch begins at. Memories that no longer fit a thought are listed in a table of contents, a line each, so the agent knows what it has and where to open it.</p>
+        </div>
+        <div class="card">
+          <span class="n">05</span>
+          <h3>It knows what holds now</h3>
+          <p>A fact is never changed: a later one names the fact it replaces, and says where it comes from. Whether a new fact is one already held is judged apart, by a request that never sees where it came from.</p>
+        </div>
+        <div class="card">
+          <span class="n">06</span>
+          <h3>Old memories say they are old</h3>
+          <p>Forming a memory, the agent says which earlier ones it made outdated, and in what. The old one stays and is found, and wherever it is shown it says what no longer holds. The ties are a graph the database walks.</p>
+        </div>
+        <div class="card">
+          <span class="n">07</span>
+          <h3>It is reminded, unasked</h3>
+          <p>It cannot look for what it no longer knows it knew. So at the start of a turn the past is asked once, with the words just said, and up to three memories that answer well are put before it. No model is asked.</p>
+        </div>
+        <div class="card">
+          <span class="n">08</span>
+          <h3>Found by words, and by meaning</h3>
+          <p><code>recall</code> finds events by their words, in any script. Beside the words the database keeps a vector of each, made with a multilingual model the seed pins by hash: a help, and never a condition.</p>
+        </div>
+        <div class="card">
+          <span class="n">09</span>
+          <h3>It knows who is who</h3>
+          <p>People, projects and repositories are a graph tied to the stretches about them. A person is not a name and not an account. Accounts are joined only on the owner's word; the agent may suppose, and asks.</p>
+        </div>
+        <div class="card">
+          <span class="n">10</span>
+          <h3>It keeps an agenda</h3>
+          <p>What it took on stays in every thought until a record says it was done. Looking ahead, it adds ideas of its own and questions for whoever can answer them; a clock tick offers the agenda, one thing at a time.</p>
+        </div>
+        <div class="card">
+          <span class="n">11</span>
+          <h3>An answer is a rule</h3>
+          <p>A yes is kept with the words it was said in and how far it goes, a no with its reason. What that covers is not asked about again, so the questions grow fewer.</p>
+        </div>
+        <div class="card">
+          <span class="n">12</span>
+          <h3>It keeps lessons</h3>
+          <p>What an experience taught it about how to act begins as a proposal and decides nothing. A later conversation, under changed code, keeps it or lets it lapse. Kept, it is shown when the work touches its topic.</p>
+        </div>
+        <div class="card">
+          <span class="n">13</span>
+          <h3>Its initiative is counted</h3>
+          <p>Of its own ideas: how many were done, given up, are still open. One closed in a generation that was then rolled back counts as given up. Once a day it tells its owner what it did unasked.</p>
+        </div>
+        <div class="card">
+          <span class="n">14</span>
+          <h3>Its health is one word</h3>
+          <p>Well, behind or failing, with the reasons. The owner sees it in the terminal's status line; the agent sees it in every thought for as long as anything is wrong.</p>
+        </div>
+        <div class="card">
+          <span class="n">15</span>
+          <h3>It sits an exam it wrote</h3>
+          <p>With each memory it sets a question the episode answers, in other words than were used. One in four is held out of the index, so the exam can tell what the memory finds unaided. No model is asked.</p>
+        </div>
+        <div class="card">
+          <span class="n">16</span>
+          <h3>You see what it sees</h3>
+          <p>The terminal and the page ask the running agent, and it answers with the functions it asks itself with. There is no second reading of the same life that could show an owner something else.</p>
+        </div>
+      </div>
 
       <h3 class="built">How it is built</h3>
-      <p>One thing is written and everything else is made from it. The journal is the record; the database is the journal laid out so that it can be asked, and can be made again from the journal at any time. A thought, a look back and the exam all ask the database, and what the agent forms while idle goes into the journal like everything else.</p>
+      <p class="wide" style="margin-top:0">One thing is written and everything else is made from it. The journal is the record; the database is the journal laid out so that it can be asked, and can be made again from the journal at any time. A thought, a look back and the exam all ask the database, and what the agent forms while idle goes into the journal like everything else.</p>
 
-      <div class="life" role="img" aria-label="How the memory is built, from top to bottom. First the journal: every event, appended and never rewritten. From it the database, RayforceDB, is made, and can be made again at any time: the events and their words, a memory of each stretch, what is known, the ties between memories and between facts, a graph of people and projects, and the agent's own questions as keys. Three things ask the database. A thought: a table of contents of the oldest memories, then memories, then what it knows, then today word for word. Looking back: recall, open, timeline and about. The exam: one question in four is held out of the index, and a change to the memory must find those no worse. Below, what happens while idle: the agent forms a memory of each stretch, names the facts, people and projects in it, says what no longer holds and sets a question; all of that is written to the journal.">
+            <div class="life" role="img" aria-label="How the memory is built, from top to bottom. First the journal: every event, appended and never rewritten. From it the database, RayforceDB, is made, and can be made again at any time: the events and their words, a memory of each stretch, what is known, the ties between memories and between facts, a graph of people and projects, and the agent's own questions as keys. Three things ask the database. A thought: a table of contents of the oldest memories, then memories, then what it knows, then today word for word. Looking back: recall, open, timeline and about. The exam: one question in four is held out of the index, and a change to the memory must find those no worse. Below, what happens while idle: the agent forms a memory of each stretch, names the facts, people and projects in it, says what no longer holds and sets a question; all of that is written to the journal.">
         <svg viewBox="-34 0 948 528" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" font-family="ui-sans-serif, system-ui, sans-serif">
           <!-- the journal -->
           <text x="440" y="24" font-size="14" text-anchor="middle" stroke="none" fill="currentColor">the journal</text>
@@ -315,12 +384,12 @@
           <text x="454" y="97" font-size="12.5" stroke="none" fill="currentColor" opacity=".62">laid out to be asked, and made again from the journal at any time</text>
 
           <!-- the database -->
-          <rect x="20" y="112" width="840" height="124" rx="16" stroke-dasharray="5 6"/>
+          <rect x="20" y="112" width="840" height="124" rx="2" stroke-dasharray="5 6"/>
           <text x="40" y="136" font-size="14" stroke="none" fill="currentColor">the database</text>
           <text x="146" y="136" font-size="12.5" stroke="none" fill="currentColor" opacity=".62">RayforceDB: tables and graphs, asked with queries</text>
           <g>
-            <rect x="38" y="150" width="124" height="68" rx="12"/><rect x="174" y="150" width="124" height="68" rx="12"/><rect x="310" y="150" width="124" height="68" rx="12"/>
-            <rect x="446" y="150" width="124" height="68" rx="12"/><rect x="582" y="150" width="124" height="68" rx="12"/><rect x="718" y="150" width="124" height="68" rx="12"/>
+            <rect x="38" y="150" width="124" height="68" rx="2"/><rect x="174" y="150" width="124" height="68" rx="2"/><rect x="310" y="150" width="124" height="68" rx="2"/>
+            <rect x="446" y="150" width="124" height="68" rx="2"/><rect x="582" y="150" width="124" height="68" rx="2"/><rect x="718" y="150" width="124" height="68" rx="2"/>
           </g>
           <g font-size="13.5" text-anchor="middle" stroke="none" fill="currentColor">
             <text x="100" y="186">events</text><text x="236" y="186">memories</text><text x="372" y="186">what is known</text>
@@ -338,23 +407,23 @@
 
           <!-- who asks -->
           <path d="M150 236 V264M440 236 V264M730 236 V264"/><path d="M144 257 l6 8 6 -8M434 257 l6 8 6 -8M724 257 l6 8 6 -8"/>
-          <rect x="20" y="272" width="260" height="132" rx="16"/><rect x="310" y="272" width="260" height="132" rx="16"/><rect x="600" y="272" width="260" height="132" rx="16"/>
+          <rect x="20" y="272" width="260" height="132" rx="2"/><rect x="310" y="272" width="260" height="132" rx="2"/><rect x="600" y="272" width="260" height="132" rx="2"/>
           <g font-size="14" stroke="none" fill="currentColor">
             <text x="38" y="298">a thought</text><text x="328" y="298">looking back</text><text x="618" y="298">the exam</text>
           </g>
           <!-- a thought: contents, memories, what it knows, today -->
-          <rect x="38" y="310" width="46" height="22" rx="7" stroke-dasharray="3 4"/><rect x="90" y="310" width="46" height="22" rx="7"/><rect x="142" y="310" width="46" height="22" rx="7" stroke-dasharray="5 6"/><rect x="194" y="310" width="68" height="22" rx="7" fill="currentColor"/>
+          <rect x="38" y="310" width="46" height="22" rx="2" stroke-dasharray="3 4"/><rect x="90" y="310" width="46" height="22" rx="2"/><rect x="142" y="310" width="46" height="22" rx="2" stroke-dasharray="5 6"/><rect x="194" y="310" width="68" height="22" rx="2" fill="currentColor"/>
           <!-- looking back: four tools -->
           <g>
-            <rect x="328" y="310" width="52" height="22" rx="11"/><rect x="386" y="310" width="46" height="22" rx="11"/><rect x="438" y="310" width="62" height="22" rx="11"/><rect x="506" y="310" width="50" height="22" rx="11"/>
+            <rect x="328" y="310" width="52" height="22" rx="2"/><rect x="386" y="310" width="46" height="22" rx="2"/><rect x="438" y="310" width="62" height="22" rx="2"/><rect x="506" y="310" width="50" height="22" rx="2"/>
           </g>
           <g font-size="11.5" text-anchor="middle" stroke="none" fill="currentColor">
             <text x="354" y="325">recall</text><text x="409" y="325">open</text><text x="469" y="325">timeline</text><text x="531" y="325">about</text>
           </g>
           <!-- the exam: one in four held out -->
           <g>
-            <rect x="618" y="310" width="22" height="22" rx="6" fill="currentColor"/><rect x="646" y="310" width="22" height="22" rx="6" fill="currentColor"/><rect x="674" y="310" width="22" height="22" rx="6" fill="currentColor"/>
-            <rect x="702" y="310" width="22" height="22" rx="6" style="stroke:var(--accent)" stroke-width="2"/>
+            <rect x="618" y="310" width="22" height="22" rx="2" fill="currentColor"/><rect x="646" y="310" width="22" height="22" rx="2" fill="currentColor"/><rect x="674" y="310" width="22" height="22" rx="2" fill="currentColor"/>
+            <rect x="702" y="310" width="22" height="22" rx="2" style="stroke:var(--accent)" stroke-width="2"/>
           </g>
           <text x="734" y="325" font-size="11.5" stroke="none" style="fill:var(--accent)">held out</text>
           <g font-size="12.5" stroke="none" fill="currentColor" opacity=".62">
@@ -364,7 +433,7 @@
           </g>
 
           <!-- while idle -->
-          <rect x="20" y="430" width="840" height="60" rx="16"/>
+          <rect x="20" y="430" width="840" height="60" rx="2"/>
           <text x="40" y="455" font-size="14" stroke="none" fill="currentColor">while idle</text>
           <g font-size="12.5" stroke="none" fill="currentColor" opacity=".62">
             <text x="116" y="455">it forms a memory of each stretch, names the facts, people and projects in it,</text>
@@ -375,97 +444,132 @@
         </svg>
       </div>
 
-      <div class="two">
-        <div class="card">
-          <h3>It lives in episodes</h3>
-          <p>A long silence, a new generation of itself, or sheer size ends one. The cut is made by rules, never by a model, so the same life always gives the same episodes.</p>
-        </div>
-        <div class="card">
-          <h3>It remembers while idle</h3>
-          <p>Its own model is shown the journal as it stood when the episode ended, and asked what it will remember. Only a whole answer in form becomes a memory; a refusal never does.</p>
-        </div>
-        <div class="card">
-          <h3>It knows what holds now</h3>
-          <p>A fact is never changed: a later one names the fact it replaces, and a memory that stopped holding is marked, with what holds instead. Whether a new fact is one already held is judged apart, by a request that never sees where it came from.</p>
-        </div>
-        <div class="card">
-          <h3>It knows who is who</h3>
-          <p>People, projects and repositories are a graph tied to the stretches about them. A person is not a name and not an account: five people may be called Anton, and one is in two services. Accounts are joined only on the owner's word; the agent may suppose, and asks.</p>
-        </div>
-        <div class="card">
-          <h3>Nothing is out of sight</h3>
-          <p>Every memory names the event its stretch begins at. Memories that no longer fit a thought are listed in a table of contents, a line each, so the agent knows what it has and where to open it.</p>
-        </div>
-        <div class="card">
-          <h3>It keeps an agenda</h3>
-          <p>What it took on stays in every thought until a record says it was done. Looking over its memories, it adds ideas of its own and questions for its owner; a clock tick offers the agenda, one thing at a time.</p>
-        </div>
-        <div class="card">
-          <h3>Its health is one word</h3>
-          <p>Well, behind or failing, with the reasons, worked out from the journal alone. The owner sees it in the terminal's status line; the agent sees it for as long as anything is wrong.</p>
-        </div>
-        <div class="card">
-          <h3>It sits an exam it wrote</h3>
-          <p>With each memory it sets a question the episode answers, in other words than were used. The questions become keys that lead a search to the answer; one in four is held out, so the exam can tell what the memory finds unaided. No model is asked.</p>
-        </div>
-      </div>
-
-      <p style="margin-top:34px"><strong>A memory that has to earn its changes.</strong> The agent may rewrite how it remembers, like everything else in its brain. But a mutation that touches its memory must find, of what the exam asks, no less than the generation running does, asked now of the same journal, and the answers are counted by the generation running, not by the candidate. The questions held out of the index are counted apart, so that a change cannot pass by finding only what it was told. A cleverer memory that remembers worse does not take.</p>
+      <p class="wide"><strong>A memory that has to earn its changes.</strong> The agent may rewrite how it remembers, like everything else in its brain. But a mutation that touches its memory must find, of what the exam asks, no less than the generation running does, asked now of the same journal, and the answers are counted by the generation running, not by the candidate. The questions held out of the index are counted apart, so that a change cannot pass by finding only what it was told. A cleverer memory that remembers worse does not take.</p>
 
       <ul class="plain">
         <li><strong>The owner's hand.</strong> With <code>/memory</code> the owner pins a stretch so it stays word for word, withdraws a memory or a fact that does not stand, or takes the conversation back to an earlier point. None of it is asked of a model.</li>
         <li><strong>Nothing is cut.</strong> A memory is a note in the journal beside what it is about. Whatever was replaced, withdrawn or taken back is still on disk, in the order it happened.</li>
         <li><strong>What a thought costs is chosen.</strong> Everything in a request is read again at every step, so the part shown word for word is held near a size picked for that, far below what the model could take.</li>
+        <li><strong>What it lived, and what it only read.</strong> A memory keeps the two apart, and a fact says whether it is the owner's word, the agent's own eyes, something read outside, or its own conclusion.</li>
       </ul>
     </div>
   </section>
 
   <section id="foundation">
     <div class="wrap">
-      <p class="eyebrow">Foundation</p>
-      <h2>Built on RayforceDB.</h2>
-      <p>An agent that keeps rebuilding itself needs ground that holds still while everything above it changes. In teneral that ground is two things: the journal, which is appended to and never rewritten, and <a href="https://rayforcedb.com/"><strong>RayforceDB</strong></a>, where an individual turns that record into what it knows. Memory is not a tool the agent picks up: it is part of its brain, beside the model it thinks with.</p>
-      <p>RayforceDB is a SIMD-accelerated columnar database in pure C with no dependencies. It runs inside the agent's own process, as a library: a question about its past is a function call that takes about a millisecond, however long it has lived. Columns go in and come back as typed arrays, with no protocol and no query text in between.</p>
+      <div class="head">
+        <div>
+          <p class="label"><i>02</i> Foundation</p>
+          <h2>Built on RayforceDB.</h2>
+        </div>
+        <div>
+          <p>An agent that keeps rebuilding itself needs ground that holds still while everything above it changes. In teneral that ground is two things: the journal, which is appended to and never rewritten, and <a href="https://rayforcedb.com/"><strong>RayforceDB</strong></a>, where an individual turns that record into what it knows. Memory is not a tool the agent picks up: it is part of its brain, beside the model it thinks with.</p>
+          <p>RayforceDB is a SIMD-accelerated columnar database in pure C with no dependencies. It runs beside the agent, in a process the body starts and stops, and the same library carries each question to it over shared memory. Looking a thing up takes about a millisecond, however long the agent has lived.</p>
+        </div>
+      </div>
 
-      <div class="two">
+      <div class="grid">
         <div class="card">
+          <span class="n">tables</span>
           <h3>Memory</h3>
           <p>The journal laid out in tables, a partition a day. Days that are over lie on disk and are mapped into memory; today is held in memory. Beside them, an index of every word it was told, said and did.</p>
         </div>
         <div class="card">
-          <h3>Measurement</h3>
-          <p>Every journal line carries the commit of the body that wrote it, and every exam the memory sits is journaled. So a mutation of the memory can be asked the one question that matters: does this generation remember as well as the one before?</p>
+          <span class="n">graphs</span>
+          <h3>Ties</h3>
+          <p>What replaced what, what made what outdated, who is who: tables of edges the database builds its graphs from, and walks with its own graph operations to the end of a line however long.</p>
         </div>
         <div class="card">
+          <span class="n">hash</span>
           <h3>Pinned with the generation</h3>
           <p>The engine is pinned in the brain by address and hash. It is verified by its hash at the gate, and a rollback brings the old library back together with the old code.</p>
         </div>
         <div class="card">
-          <h3>Rebuildable by rule</h3>
-          <p>The store is no truth of its own. It is built from the journal, goes on from where its own tables end, and is thrown away and built again when it cannot be read. A mutation that reshapes it writes to a new place; the body before it still finds data it understands.</p>
+          <span class="n">rule</span>
+          <h3>Rebuildable, and never in the way</h3>
+          <p>The store is no truth of its own: it is built from the journal and built again when it cannot be read. If the database dies, the agent reads its journal through, with the same answers, and starts it again.</p>
         </div>
       </div>
-      <p style="margin-top:34px"><strong>Two projects, one loop.</strong> teneral runs RayforceDB under a real workload every day. What an individual finds, it reports or patches upstream; what RayforceDB releases, an individual takes by changing one hash and asking to mutate.</p>
-      <div class="actions" style="margin-top:22px">
+
+      <p class="wide"><strong>Two projects, one loop.</strong> teneral runs RayforceDB under a real workload every day. What an individual finds, it reports or patches upstream; what RayforceDB releases, an individual takes by changing one hash and asking to mutate. Every journal line carries the commit of the body that wrote it, so a mutation of the memory can be asked the one question that matters: does this generation remember as well as the one before?</p>
+      <div class="actions" style="margin-top:24px">
         <a class="btn solid" href="https://rayforcedb.com/">RayforceDB</a>
         <a class="btn" href="https://github.com/RayforceDB/rayforce">Source and releases</a>
       </div>
     </div>
   </section>
 
+  <section id="anatomy" class="lit">
+    <div class="wrap">
+      <div class="head">
+        <div>
+          <p class="label"><i>03</i> Anatomy</p>
+          <h2>One repository, laid out as the organism it holds.</h2>
+        </div>
+        <div>
+          <p>Every part of an individual is a directory of its code, and every part is its own to change. What it changes in its brain, body and heart it mutates into by itself. Anything else is the species', and it changes it by offering the change.</p>
+        </div>
+      </div>
+
+      <div class="grid three">
+        <div class="card">
+          <span class="n">brain/</span>
+          <h3>Brain</h3>
+          <p>What it thinks and remembers with: the model it calls, the journal of everything that happened to it, the memories it forms of that, and the engine it looks its own past up in.</p>
+        </div>
+        <div class="card">
+          <span class="n">body/</span>
+          <h3>Body</h3>
+          <p>What it acts and senses with: its tools, its shell, and the ways its owner, a clock and other individuals reach it. What belongs to one outside service is not here: it comes as a kit.</p>
+        </div>
+        <div class="card">
+          <span class="n">heart/</span>
+          <h3>Heart</h3>
+          <p>What moves it when nothing is asked of it: after a reply and while idle it picks one thing at a time, to look ahead, to remember, or to take up its agenda.</p>
+        </div>
+        <div class="card">
+          <span class="n">stem/</span>
+          <h3>Stem</h3>
+          <p>Like a brainstem, the part it does not steer. It wakes the agent, restarts it, and puts back the generation before when a new one cannot stand.</p>
+        </div>
+        <div class="card">
+          <span class="n">immune/</span>
+          <h3>Immune</h3>
+          <p>What decides whether a change takes: the gates each new generation must pass, the rule that holds everything outside its body to the species, and the hash of everything it runs on.</p>
+        </div>
+        <div class="card">
+          <span class="n">soul/</span>
+          <h3>Soul</h3>
+          <p>A few pages the individual writes about who it is. They are never committed and never shared.</p>
+        </div>
+      </div>
+
+      <ul class="plain">
+        <li><strong>Species</strong> is its kin: the published line it descends from, takes from, and offers back to.</li>
+        <li><strong>Keeper</strong> is the owner's side, not part of the organism: the terminal, the page, the setup, the word that sends back. The owner addresses it as <code>./one</code>.</li>
+      </ul>
+    </div>
+  </section>
+
   <section id="how">
     <div class="wrap">
-      <p class="eyebrow">How it works</p>
-      <h2>A mutation is a commit that has to earn its place.</h2>
-      <p>The agent edits a copy of itself, commits, and asks to mutate. Its immune gates take that one commit into a clean checkout and decide. Until the new generation has answered once, it is on probation.</p>
+      <div class="head">
+        <div>
+          <p class="label"><i>04</i> Mutation</p>
+          <h2>A mutation is a commit that has to earn its place.</h2>
+        </div>
+        <div>
+          <p>The agent edits a copy of itself, commits, and asks to mutate. Its immune gates take that one commit into a clean checkout and decide. Until the new generation has answered once, it is on probation.</p>
+        </div>
+      </div>
 
-      <div class="life" role="img" aria-label="A running generation asks to mutate; the gates check the candidate; it is promoted to a new generation on probation, or rejected; a generation that cannot stand is rolled back.">
+            <div class="life" role="img" aria-label="A running generation asks to mutate; the gates check the candidate; it is promoted to a new generation on probation, or rejected; a generation that cannot stand is rolled back.">
         <svg viewBox="0 -84 880 284" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" font-family="ui-sans-serif, system-ui, sans-serif">
           <g font-size="12.5" fill="currentColor" stroke="none" opacity=".62" text-anchor="middle">
             <text x="480" y="-62">silent or crashing: rolled back, and told why</text>
             <text x="246" y="12">rejected: keeps running, told why</text>
             <text x="197" y="98">asks to mutate</text>
-            <text x="390" y="126" font-size="12">paths · organs · types · tests · smoke</text>
+            <text x="390" y="126" font-size="12">organs · types · tests · smoke · exam</text>
             <text x="583" y="98">promoted</text>
             <text x="90" y="186">running</text>
             <text x="700" y="186">teneral: on probation</text>
@@ -478,7 +582,7 @@
           </g>
           <circle cx="90" cy="110" r="34" fill="currentColor"/>
           <path d="M132 110 H262"/><path d="M254 104 l8 6 -8 6"/>
-          <rect x="270" y="72" width="240" height="76" rx="14"/>
+          <rect x="270" y="72" width="240" height="76" rx="2"/>
           <path d="M390 72 C390 22 112 18 100 70" stroke-dasharray="5 6"/><path d="M93 61 l7 10 8 -8"/>
           <path d="M518 110 H648"/><path d="M640 104 l8 6 -8 6"/>
           <circle cx="700" cy="110" r="34" stroke-dasharray="3 6" stroke-width="2.2"/>
@@ -490,35 +594,48 @@
 
       <ol class="steps">
         <li><strong>Motive first.</strong> The agent writes down what is wrong, where in its history it shows, and how it will know the change worked.</li>
-        <li><strong>The gates.</strong> A change to its own body, brain or heart goes straight on; anywhere else, its stem included, it must hold what the species holds. Then, in a fresh checkout: the type check, the tests of everything outside its body, its own tests, and a smoke run of the candidate against a stand-in model.</li>
+        <li><strong>The gates.</strong> A change to its own body, brain or heart goes straight on; anywhere else, its stem included, it must hold what the species holds. Then, in a fresh checkout: its organs and packages by their hashes, the type check, the tests of everything outside its body, its own tests, a start of its stem, and a smoke run of the candidate against a stand-in model.</li>
+        <li><strong>The exam, when the memory changed.</strong> Candidate and running generation are asked the same questions of the same journal, now. One that remembers worse is refused.</li>
         <li><strong>Promotion, on probation.</strong> The new body must report ready and then actually reply. A generation that crashes or stays silent is rolled back, and told why when it wakes.</li>
-        <li><strong>The owner can always step in.</strong> <code>Esc</code> interrupts a turn. <code>./one back</code> returns to any earlier generation.</li>
+        <li><strong>Judged by silence, never by the clock.</strong> A check, an install or a start that takes long is waited for while it works; only one that says nothing and does nothing is stopped. The same generation passes on a fast machine and on a slow one.</li>
+        <li><strong>The owner can always step in.</strong> <code>Esc</code> interrupts a turn. <code>./one back</code> returns to any earlier generation, and works when nothing else runs.</li>
       </ol>
     </div>
   </section>
 
-  <section id="kits">
+  <section id="kits" class="lit">
     <div class="wrap">
-      <p class="eyebrow">Kits</p>
-      <h2>The body is what every individual lives by. The rest is equipment.</h2>
-      <p>A chat service, a mailbox, a drive, a code index or a worker of another kind is of use to one agent and of none to the next. None of it is in the body. It comes as a <strong>kit</strong>: tools, senses and programs kept apart from the organism, taken when the work needs them and dropped when it does not. Taking a kit is no mutation and passes no gate.</p>
+      <div class="head">
+        <div>
+          <p class="label"><i>05</i> Kits</p>
+          <h2>The body is what every individual lives by. The rest is equipment.</h2>
+        </div>
+        <div>
+          <p>A chat service, a mailbox, a drive, a code index or a worker of another kind is of use to one agent and of none to the next. None of it is in the body. It comes as a <strong>kit</strong>: tools, senses and programs kept apart from the organism, taken when the work needs them and dropped when it does not. Taking a kit is no mutation and passes no gate.</p>
+          <div class="actions" style="margin-top:24px"><a class="btn" href="https://kits.teneral.rayforcedb.com/">The kits</a></div>
+        </div>
+      </div>
 
       <div class="grid">
         <div class="card">
+          <span class="n">env.core</span>
           <h3>One way in</h3>
           <p>A kit is handed one object by the body and nothing else. Through it the kit tells the agent what happened outside, always under the kit's own name and never as the owner's word.</p>
         </div>
         <div class="card">
+          <span class="n">./one setup</span>
           <h3>One setup</h3>
           <p>What a kit needs from the owner, an address, a key or a sign-in, it asks itself: <code>./one setup &lt;kit&gt;</code> leads through its steps, tries the answers where they are used, and keeps them where that kit alone reads them.</p>
         </div>
         <div class="card">
+          <span class="n">pairing</span>
           <h3>Whose word it is</h3>
           <p>No kit decides who the owner is. An account in a chat becomes the owner's by pairing: a code from the owner's terminal, sent from that account.</p>
         </div>
         <div class="card">
-          <h3>Primal kits</h3>
-          <p>A few kits every individual has. The species names them and pins the exact tree of each, so they arrive at birth and move only when the species moves them.</p>
+          <span class="n">kit take</span>
+          <h3>Primal, and kept current</h3>
+          <p>A few kits every individual has: the species pins the exact tree of each. The rest an agent takes itself, and when it looks at itself it is told which of them were mended since.</p>
         </div>
       </div>
     </div>
@@ -526,11 +643,17 @@
 
   <section id="species">
     <div class="wrap">
-      <p class="eyebrow">The species</p>
-      <h2>Each clone is its own individual. They grow from one species.</h2>
-      <p>The published <code>main</code> is the <strong>species</strong>. Every individual lives on a lineage of its own and diverges: in its body, brain and heart. Its stem stays the species'. What the species gains later, an individual takes in by itself, and what an individual learns, it can offer back.</p>
+      <div class="head">
+        <div>
+          <p class="label"><i>06</i> The species</p>
+          <h2>Each clone is its own individual. They grow from one species.</h2>
+        </div>
+        <div>
+          <p>The published <code>main</code> is the <strong>species</strong>. Every individual lives on a lineage of its own and diverges: in its body, brain and heart. Its stem stays the species'. What the species gains later, an individual takes in by itself, and what an individual learns, it can offer back.</p>
+        </div>
+      </div>
 
-      <div class="life" role="img" aria-label="The loop between an individual and its species. Your individual mutates around your work. A change worth sharing becomes an offer: one change, signed, checked and scanned. It is pushed to its fork and opened as a pull request on the species, where it is reviewed and merged. From the species it comes back to your individual and to every other one, each taking it by a merge.">
+            <div class="life" role="img" aria-label="The loop between an individual and its species. Your individual mutates around your work. A change worth sharing becomes an offer: one change, signed, checked and scanned. It is pushed to its fork and opened as a pull request on the species, where it is reviewed and merged. From the species it comes back to your individual and to every other one, each taking it by a merge.">
         <svg viewBox="-24 0 904 322" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" font-family="ui-sans-serif, system-ui, sans-serif">
           <g font-size="12.5" fill="currentColor" stroke="none" opacity=".62" text-anchor="middle">
             <text x="80" y="20">mutates around your work</text>
@@ -548,9 +671,9 @@
           </g>
           <circle cx="80" cy="90" r="34" fill="currentColor"/>
           <path d="M122 90 H190"/><path d="M182 84 l8 6 -8 6"/>
-          <rect x="198" y="56" width="170" height="68" rx="14"/>
+          <rect x="198" y="56" width="170" height="68" rx="2"/>
           <path d="M376 90 H486"/><path d="M478 84 l8 6 -8 6"/>
-          <rect x="494" y="56" width="130" height="68" rx="14"/>
+          <rect x="494" y="56" width="130" height="68" rx="2"/>
           <path d="M632 90 H708"/><path d="M700 84 l8 6 -8 6"/>
           <circle cx="762" cy="90" r="46" fill="currentColor"/>
           <text x="762" y="95" font-size="14" text-anchor="middle" stroke="none" fill="var(--paper)">the species</text>
@@ -560,16 +683,19 @@
         </svg>
       </div>
 
-      <div class="two">
+      <div class="grid three">
         <div class="card">
+          <span class="n">take</span>
           <h3>Taking from the species</h3>
           <p>The agent merges the species into its own workspace and asks to mutate. Outside its body, brain and heart the merge holds what the species holds, so nobody is asked, and a new stem that cannot start is put back by a small launcher.</p>
         </div>
         <div class="card">
+          <span class="n">offer</span>
           <h3>Offering back</h3>
-          <p>An offer is a branch with one change and nothing private. It is checked as a stranger would check it, and it goes out through the agent's own fork as a pull request. Nobody needs a right to write to the species. Other individuals can run it and report. The species' maintainers review it, and what they merge is signed.</p>
+          <p>An offer is a branch with one change and nothing private. It is checked as a stranger would check it, and it goes out through the agent's own fork as a pull request. Other individuals can run it and report. The species' maintainers review it, and what they merge is signed.</p>
         </div>
         <div class="card">
+          <span class="n">organs</span>
           <h3>Organs</h3>
           <p>A native dependency is pinned in the body by address and hash. It is verified and unpacked at the gate, and each generation runs with exactly its own version, so a rollback brings the old binary back too.</p>
         </div>
@@ -583,22 +709,34 @@
     </div>
   </section>
 
-  <section id="start">
+  <section id="start" class="lit">
     <div class="wrap">
-      <p class="eyebrow">Start</p>
-      <h2>Raise one.</h2>
-      <p>You need Docker and git. The first start asks which model to use, then the agent wakes for the first time, reads the letter written to it, looks at itself, and says hello.</p>
+      <div class="head">
+        <div>
+          <p class="label"><i>07</i> Start</p>
+          <h2>Raise one.</h2>
+          <p style="margin-top:22px">You need Docker and git. The first start asks which model to use, then the agent wakes for the first time, reads the letter written to it, looks at itself, and says hello.</p>
+          <p>It keeps running whether or not anyone is watching. It is woken by your words, a clock, messages from other individuals, what its kits bring in from outside, and whatever senses it builds for itself.</p>
+        </div>
+        <div>
 <pre><span class="c"># a clone is a new individual</span>
 git clone https://github.com/RayforceDB/teneral.git
 cd teneral
 
 ./one up      <span class="c"># choose a model, then it is born</span>
 ./one talk    <span class="c"># attach a terminal; Ctrl+C leaves it running</span>
+./one web     <span class="c"># the same conversation, as a page</span>
+./one acp     <span class="c"># or in an editor that speaks ACP</span>
 ./one back    <span class="c"># return it to the generation before</span></pre>
-      <p style="margin-top:26px">The agent keeps running whether or not anyone is watching. It is woken by your words, a clock, messages from other individuals, what its kits bring in from outside, and whatever senses it builds for itself.</p>
+        </div>
+      </div>
 
-      <h3 style="margin:44px 0 10px;font-size:20px">Then give back what it learns.</h3>
-      <p>Sooner or later it changes something in itself that would serve every other individual, and says so. Give it an account of its own on GitHub once, with a fork of the project, and from then on an offer costs you nothing: it is reviewed where it lands.</p>
+      <div class="head" style="margin-top:72px">
+        <div>
+          <h3 class="built" style="margin-top:0">Then give back what it learns.</h3>
+          <p>Sooner or later it changes something in itself that would serve every other individual, and says so. Give it an account of its own on GitHub once, with a fork of the project, and from then on an offer costs you nothing: it is reviewed where it lands.</p>
+        </div>
+        <div>
 <pre><span class="c"># once: the GitHub kit's setup signs it in to its own account, by a code</span>
 ./one setup github
 
@@ -608,6 +746,8 @@ cd teneral
 
 <span class="c"># and when the species has moved on: it merges by itself, or at once when you say</span>
 /update take       <span class="c"># take what every other individual has given</span></pre>
+        </div>
+      </div>
     </div>
   </section>
 </main>
@@ -615,7 +755,7 @@ cd teneral
 <footer>
   <div class="wrap">
     <span><img class="mark" src="mark.png" alt="">teneral · © 2026 Rayforce Technologies Inc. · MIT</span>
-    <span><a href="https://github.com/RayforceDB/teneral">github.com/RayforceDB/teneral</a> · built on <a href="https://rayforcedb.com/">RayforceDB</a></span>
+    <span><a href="https://github.com/RayforceDB/teneral">GitHub</a> · <a href="https://kits.teneral.rayforcedb.com/">Kits</a> · <a href="https://rayforcedb.com/">RayforceDB</a></span>
   </div>
 </footer>
 
