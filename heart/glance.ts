@@ -200,8 +200,10 @@ export async function decide(d: GlanceDeps): Promise<'look' | 'ignore' | null> {
     if (d.signal?.aborted) return null;
     decided = { verdict: 'look', why: `the glance could not be made: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}` };
   }
-  appendEvent(d.journal, d.gen, { type: 'note', kind: GLANCE_KIND, data: { of: talk.map(t => t.id), ...decided, ...(usage === undefined ? {} : { usage: { ...usage } }) } });
+  // What is to be looked at is handed on before it is marked as decided: a body killed in between glances at it
+  // again and may look twice, where the other order left talk marked as looked at that no turn was ever given.
   if (decided.verdict === 'look') for (const t of talk) d.emit({ source: t.source, text: t.text });
+  appendEvent(d.journal, d.gen, { type: 'note', kind: GLANCE_KIND, data: { of: talk.map(t => t.id), ...decided, ...(usage === undefined ? {} : { usage: { ...usage } }) } });
   return decided.verdict;
 }
 

@@ -67,8 +67,9 @@ test('talk that concerns the agent becomes the stimulus it would have been, and 
 
   const events = l.events();
   expect(overheard(events)).toHaveLength(0);
-  expect(events.at(-1)).toMatchObject({ type: 'stimulus', source: 'agent:parley', text: TALK.text });
-  expect(events.at(-2)).toMatchObject({ type: 'note', kind: GLANCE_KIND, data: { verdict: 'look', usage: { input: 900, output: 6 } } });
+  // Handed on first, marked as decided after: killed in between, it is glanced at again and not lost.
+  expect(events.at(-2)).toMatchObject({ type: 'stimulus', source: 'agent:parley', text: TALK.text });
+  expect(events.at(-1)).toMatchObject({ type: 'note', kind: GLANCE_KIND, data: { verdict: 'look', usage: { input: 900, output: 6 } } });
   expect(needsTurn(events)).toBe(true);
 });
 
