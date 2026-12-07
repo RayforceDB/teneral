@@ -67,6 +67,18 @@ test('a candidate that hangs before it is ready is killed and rolled back', asyn
   expect(readEvents(p.journal).map((e) => e.type)).toContain('generation.rolledback');
 });
 
+test('a body that takes long to be ready and says what it is at is waited for: the time is counted from its last word', async () => {
+  // Four times the limit before it is ready, with a word every quarter of it.
+  const r = await seedOnly(`${HEAD}
+for (let i = 0; i < 16; i++) { console.error('[memory] the journal is being laid out for the database'); await Bun.sleep(75); }
+appendEvent(journal, gen, { type: 'generation.ready', commit: gen });
+process.exit(0);
+`, { readyTimeoutMs: 300 });
+  expect(r.outcome).toBe('stopped');
+  expect(r.events.map((e) => e.type)).toContain('generation.ready');
+  expect(started(r.events)).toBe(1);
+});
+
 test('a candidate that fails the gates never runs', async () => {
   const r = await scenario('process.exit(1);\n', { ok: false, gate: 'tests', output: 'boom' });
   expect(r.outcome).toBe('stopped');
@@ -1410,7 +1422,7 @@ test('a promoted generation that is not ready in time and answers the stem\'s si
   expect(await supervise({ root: dir, gates: () => PASS, readyTimeoutMs: 300, restartDelayMs: 0, log: () => {} })).toBe('stopped');
   const rollback = readEvents(p.journal).find((e) => e.type === 'generation.rolledback');
   expect(rollback).toMatchObject({ commit: next, to: seed });
-  expect((rollback as { reason: string }).reason).toContain('was not ready within 0.3 s and was stopped');
+  expect((rollback as { reason: string }).reason).toContain('said nothing for 0.3 s without being ready, and was stopped');
   expect(JSON.parse(readFileSync(p.state, 'utf8'))).toEqual({ current: seed, previous: null });
 });
 
@@ -1423,7 +1435,7 @@ test('a promoted generation that leaves with 0 by itself before it is ready is g
 test('with nothing to go back to, a generation that is not ready in time and leaves with 0 halts the supervisor, and it says why', async () => {
   const r = await seedOnly(`${LEAVES_WITH_0}\nsetInterval(() => {}, 1000);\n`, { readyTimeoutMs: 300 });
   expect(r.outcome).toBe('halted');
-  expect(r.logs.join('\n')).toContain('was not ready within 0.3 s and there is nothing to roll back to');
+  expect(r.logs.join('\n')).toContain('said nothing for 0.3 s and was not ready and there is nothing to roll back to');
 });
 
 test('a model changed in .env starts the body again also when the body answers the stem\'s signal with 0', async () => {

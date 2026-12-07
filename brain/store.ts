@@ -248,12 +248,15 @@ function quoted(path: string): string {
   return `"${path}"`;
 }
 
+/** How often a store that is laying a journal out says how far it is. */
+const TOLD_MS = 5000;
+
 /**
  * Opens the store of `journal` in `dir`, building it when it is not there, and again from nothing
  * when it cannot be read or reaches past the journal. On return it holds every whole line the
  * journal has.
  */
-export function openStore(ray: Ray, journal: string, dir = storeDir(journal), projections: Projection[] = [], now: () => number = Date.now): Store {
+export function openStore(ray: Ray, journal: string, dir = storeDir(journal), projections: Projection[] = [], now: () => number = Date.now, told: (line: string) => void = () => {}): Store {
   const root = quoted(dir);
   const symbols = quoted(join(dir, '.sym'));
   const partition = (day: number, table: TableName): string => quoted(join(dir, dayName(day), table));
@@ -561,6 +564,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
     }
   }
 
+  let toldAt = Date.now();
   function layOut(lines: Line[]): number {
     let last = Number.isFinite(lastDay) ? lastDay : Number.NEGATIVE_INFINITY;
     for (let from = 0; from < lines.length;) {
@@ -597,6 +601,12 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
       dirty.add(day);
       last = day;
       reached = batch.at(-1)!.line.next;
+      // A long journal laid out again takes as long as the disk makes it: how far it is, is said as it goes, so that
+      // whoever waits for this body (stem/supervisor.ts) sees it at work and not silent.
+      if (Date.now() - toldAt >= TOLD_MS) {
+        toldAt = Date.now();
+        told(`[memory] the journal is being laid out for the database: ${Math.floor(reached / 1_000_000)} MB so far`);
+      }
       batch.forEach((b, i) => stepAll(b.line.event, rows + i));
       rows += batch.length;
       documents += batch.reduce((sum, b) => sum + (documentOf(b.line.event) === null ? 0 : 1), 0);

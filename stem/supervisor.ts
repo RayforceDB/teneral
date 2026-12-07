@@ -586,13 +586,14 @@ const STDERR_TAIL_BYTES = 4096;
  * what is still in the pipe after the body has exited, and no longer: something the body
  * started may hold the pipe open for good.
  */
-function forwardStderr(stream: ReadableStream<Uint8Array>, show: (chunk: Uint8Array) => void): { tail: () => Promise<string> } {
+function forwardStderr(stream: ReadableStream<Uint8Array>, show: (chunk: Uint8Array) => void, heard: () => void = () => {}): { tail: () => Promise<string> } {
   let kept = Buffer.alloc(0);
   const reader = stream.getReader();
   const drained = (async () => {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return;
+      heard();
       try { show(value); } catch { /* showing it is a courtesy; keeping it is not */ }
       kept = Buffer.concat([kept, value]).subarray(-STDERR_TAIL_BYTES);
     }
@@ -811,7 +812,9 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         stdin: 'inherit', stdout: 'inherit', stderr: 'pipe',
       });
       const startedAt = Date.now();
-      const said = forwardStderr(running.stderr, showStderr);
+      // Whatever the body says before it is ready shows it at work: the time it has to be ready is counted from its last word.
+      let heard = (): void => {};
+      const said = forwardStderr(running.stderr, showStderr, () => heard());
       const record: ChildRecord = { pid: running.pid, gen, cmd };
       try {
         // Aside and renamed: a record cut short names nobody, and a later supervisor would start a second body beside this one.
@@ -834,14 +837,22 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       terminate = stop;
       /** This run was ended by the stem because the generation was not ready in time. */
       let late = false;
-      timers.ready = setTimeout(() => {
-        // Nothing may throw out of a timer: a journal that cannot be read counts as not ready.
-        let ready = false;
-        try { ready = isReady(); } catch { /* not ready */ }
-        if (ready) return;
-        late = true;
-        stop();
-      }, readyTimeoutMs);
+      // Not a limit on how long a start may take: a body that lays out a long journal again on a slow disk takes what
+      // that takes, and says how far it is. The limit is on how long it may say nothing and not be ready.
+      const waitForReady = (): void => {
+        clearTimeout(timers.ready);
+        timers.ready = setTimeout(() => {
+          heard = () => {};
+          // Nothing may throw out of a timer: a journal that cannot be read counts as not ready.
+          let ready = false;
+          try { ready = isReady(); } catch { /* not ready */ }
+          if (ready) return;
+          late = true;
+          stop();
+        }, readyTimeoutMs);
+      };
+      heard = waitForReady;
+      waitForReady();
       /** This run was ended because the owner changed the model: the body is started again with it, and nothing is counted. */
       let reconfigured = false;
       timers.config = setInterval(() => {
@@ -923,7 +934,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       if (reconfigured && !silent && decision !== 'gate') continue;
       if (decision === 'stop') return 'stopped';
       if (decision === 'halt') {
-        const why = spent ? `kept crashing after ${restartBudget} restarts` : late ? `was not ready within ${readyTimeoutMs / 1000} s` : `exited with ${code}`;
+        const why = spent ? `kept crashing after ${restartBudget} restarts` : late ? `said nothing for ${readyTimeoutMs / 1000} s and was not ready` : `exited with ${code}`;
         log(`generation ${gen} ${why} and there is nothing to roll back to`);
         return 'halted';
       }
@@ -937,7 +948,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       }
       if (decision === 'rollback') {
         const to = state.previous!;
-        let reason = late ? `was not ready within ${readyTimeoutMs / 1000} s and was stopped` : `exited with ${code} before it was ready`;
+        let reason = late ? `said nothing for ${readyTimeoutMs / 1000} s without being ready, and was stopped` : `exited with ${code} before it was ready`;
         if (silent) reason = `started but did not reply within ${probationMs / 1000} s of being promoted, so it was stopped`;
         else if (spent) reason = `kept crashing after ${restartBudget} restarts`;
         else if (ready) reason = `crashed ${CRASH_LIMIT} times without a reply`;

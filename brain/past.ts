@@ -757,7 +757,7 @@ export function openPast(journal: string, library: string | null, log: (line: st
     try {
       const ray = openRay({ library });
       try {
-        const store = openStore(ray, journal, undefined, projections());
+        const store = openStore(ray, journal, undefined, projections(), undefined, log);
         if (store.rebuilt !== null) log(`[memory] the store was built again from the journal: ${store.rebuilt}`);
         return storePast(journal, ray, store, true, log);
       } catch (err) {
@@ -797,7 +797,7 @@ export async function openServedPast(journal: string, organsDir: string | null, 
         // The library and the program are the two halves of one archive. Put there by hand, one of them may be of another
         // build, and then they exchange values each in a form of its own: said, and not used.
         if (!builtFrom(serverAt(organsDir), ray.commit)) throw new Error(`the database's program at ${serverAt(organsDir)} was not built from ${ray.commit}, as the library beside it was`);
-        const store = openStore(ray, journal, undefined, projections());
+        const store = openStore(ray, journal, undefined, projections(), undefined, log);
         if (store.rebuilt !== null) log(`[memory] the store was built again from the journal: ${store.rebuilt}`);
         return { served: storePast(journal, ray, store, true, log), server, build: `build ${ray.commit}${ray.build === '' ? '' : ` (${ray.build})`}${ray.transport === undefined ? '' : `, over ${ray.transport}`}` };
       } catch (err) {

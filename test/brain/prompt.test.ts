@@ -51,7 +51,7 @@ test('it names every variable the stem gives the body', () => {
 });
 
 test('it says ready must be journaled in time, and that only a ready generation may mutate', () => {
-  expect(flat).toMatch(/Within 60 seconds of starting you must append a `generation\.ready` event with your own generation id/);
+  expect(flat).toMatch(/When you start you append a `generation\.ready` event with your own generation id\. Until you have, you may not be silent on stderr for 60 seconds/);
   expect(flat).toMatch(/rolled back at once/);
   expect(flat).toMatch(/Only a ready generation may mutate/);
 });
