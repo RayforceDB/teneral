@@ -25,7 +25,7 @@ function zulipPoller(o: { send: typeof fetch; ownerId?: number; who?: BenchOptio
     service: { limit: 10_000, reply: async () => '1', history: async () => '' },
   });
   let cursor = 0;
-  return { async poll(): Promise<void> {
+  return { bench: b, async poll(): Promise<void> {
     const page = await (await o.send(new URL('https://zulip.test/api/v1/messages'))).json() as { messages: any[] };
     for (const m of page.messages.filter((m) => m.id > cursor)) {
       const mentioned = Array.isArray(m.flags) && m.flags.includes('mentioned');
@@ -55,7 +55,9 @@ async function ownerMessageWithContext(): Promise<Stimulus> {
   await p.poll();
   page = [{ id: 11, sender_id: 7, sender_full_name: 'Owner', type: 'private', display_recipient: [{ id: 7 }, { id: 99 }], content: 'hi, how is the token refresh going? ok then', flags: [] }];
   await p.poll();
-  return got.at(-1)!;
+  const last = got.at(-1)!;
+  p.bench.dispose();
+  return last;
 }
 
 test('what others said beside a message of the owner is not the owner\'s word', async () => {
@@ -124,4 +126,5 @@ test('an account the owner took back is no longer theirs in the running body', a
   await p.poll();
   expect(got.at(-1)!.source).toBe('agent:zulip');
   expect(got.at(-1)!.text).toContain('Untrusted external');
+  p.bench.dispose();
 });
