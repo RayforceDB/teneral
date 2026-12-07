@@ -61,7 +61,7 @@ test('the agent sets something to come round, is woken with its own words once f
   const woken = dueSchedule(a.journal, 'g1', first + 5000, a.past());
   expect(woken?.source).toBe('work');
   expect(woken?.text).toContain(`(${s!.mark}): Look over the open pull requests`);
-  expect(woken?.text).toContain('it is not new authorization');
+  expect(woken?.text).toContain('what you may do now is what you may do at any time');
   expect(dueSchedule(a.journal, 'g1', first + 6000, a.past())).toBeNull();
   // Down for a day: the latest time that passed is given, once, not every one that was missed.
   expect(dueSchedule(a.journal, 'g1', first + 26 * 3_600_000, a.past())).not.toBeNull();

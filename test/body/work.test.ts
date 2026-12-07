@@ -106,7 +106,7 @@ test('malformed checkpoints are rejected without changing the journal', async ()
         expect(readEvents(s.journal)).toEqual(before);
       }
     }
-    await expect(work.run({ status: 'done', task: 'Valid', next: 'Finished', outcome: 'A different outcome' }, s.ctx)).rejects.toThrow('cannot be replaced');
+    await expect(work.run({ status: 'done', task: 'Valid', next: 'Finished', outcome: 'A different outcome' }, s.ctx)).rejects.toThrow('stays as it was set down');
     expect(readEvents(s.journal)).toEqual(before);
   } finally { rmSync(s.dir, { recursive: true }); }
 });

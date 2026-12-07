@@ -77,7 +77,7 @@ test('clock emits on its interval until stopped', async () => {
   expect(got[0]!.text).toMatch(/^Clock tick at \d{4}-/);
   expect(got[0]!.text).not.toMatch(/no ?one is waiting/i);
   // A tick says what it is and how to end it with nothing; it sends nobody looking for work or at what waits.
-  for (const phrase of ['time of your own', 'Do what it names and no more', 'not looked at before its time', 'nothing is to be found to do', '[teneral: no reply]']) expect(got[0]!.text).toContain(phrase);
+  for (const phrase of ['time of your own', 'Take up what it names', 'not looked at before its time', 'you set down with intend', '[teneral: no reply]']) expect(got[0]!.text).toContain(phrase);
   for (const phrase of ['discovery', 'candidates', 'initiative']) expect(got[0]!.text).not.toContain(phrase);
   expect(routineClock(got[0]!.text)).toBe(true);
   expect(routineClock('Clock tick at 2026-11-19T10:13:39.847Z. Your owner has not written since their last message. One bounded follow-up')).toBe(true);

@@ -77,7 +77,7 @@ test('fresh setups receive reusable follow-through guidance without personal not
 test('a fresh seed is told that initiative is its own, with no permission to wait for', async () => {
   const prompt = await Bun.file(new URL('../../brain/prompt.md', import.meta.url)).text();
   const system = composeSystem(prompt, soulDir(), '/tmp/discovery-journal');
-  for (const phrase of ['The time when your owner is away is yours', 'you do not need leave to begin', 'when you look ahead at rest, not on a tick', "is not your owner's word"]) expect(system).toContain(phrase);
+  for (const phrase of ['The time when your owner is away is yours', 'you do not need leave to begin', 'An idea may come at any moment', "is not your owner's word"]) expect(system).toContain(phrase);
   for (const phrase of ['Standing permission for initiative', 'keep their approval requirements', 'owner-authorized goals', 'delegated authority']) expect(system).not.toContain(phrase);
   const letter = await Bun.file(new URL('../../BIRTH.md', import.meta.url)).text();
   expect(letter).toContain('When I am away, the time is yours');

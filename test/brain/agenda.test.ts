@@ -300,7 +300,7 @@ test('a report covers only the agent\'s own ideas, not delegated work or an inhe
 
   const mark = known([own]).intentions[0]!.mark;
   const ownText = (own as { data: { text: string } }).data.text;
-  const resumed = ev({ type: 'stimulus', source: 'work', text: `Resume ${mark}, the previously recorded owner-authorized task. This scheduler reminder is not new authorization. Task: ${ownText}` });
+  const resumed = ev({ type: 'stimulus', source: 'work', text: `Resume ${mark}, the task you recorded. Take its concrete next step, then record progress, completion, or a blocker with work. Task: ${ownText}` });
   const ownWork = ev({ type: 'assistant', text: '', toolCalls: [{ id: 'o', name: 'bash', args: {} }] });
   const done = ev({ type: 'note', kind: 'memory.intention.done.v1', data: { intention: own.id, how: 'fewer repeated questions' } });
   const ask = reportAsk([taken, paused, own, ...delegated, ...pausedTick, resumed, ownWork, done], NOW);

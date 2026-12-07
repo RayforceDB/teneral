@@ -271,7 +271,7 @@ test('a reply past the hop limit is refused', async () => {
   const peerInbox = withPeer(ctx);
   const file = deliver(ctx.inbox, { v: 1, id: 'q2', from: 'bob', to: 'me', replyTo: null, ts: 't', hops: MAX_HOPS, text: '?' });
   archive(ctx.inbox, file, 'seen');
-  await expect(tool('send').run({ to: 'bob', text: 'again', replyTo: 'q2' }, ctx)).rejects.toThrow(/ask your owner/);
+  await expect(tool('send').run({ to: 'bob', text: 'again', replyTo: 'q2' }, ctx)).rejects.toThrow('begin a new message that is not a reply');
   expect(collect(peerInbox)).toEqual([]);
 });
 

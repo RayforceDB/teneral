@@ -475,7 +475,7 @@ const send: Tool = {
       if (original === null) throw new Error(`no received message with id ${replyTo}`);
       hops = original.hops + 1;
     }
-    if (hops > MAX_HOPS) throw new Error(`this exchange has reached ${MAX_HOPS} replies; ask your owner before going on`);
+    if (hops > MAX_HOPS) throw new Error(`this exchange has reached ${MAX_HOPS} replies, one answering the other. Two agents that each answer whatever the other said go on for as long as both run, at their owners' cost, and neither can tell from inside. So it stops here: if there is more to say, begin a new message that is not a reply, and say in it what is still open`);
 
     // The peer's own id when the owner wrote it down, else the name it is known by here: the receiver
     // takes what lies in its inbox either way, and is shown this as what it was called.

@@ -372,7 +372,7 @@ export const chatSend: Tool = {
         && String((e.args as Record<string, unknown> | null)?.service ?? '').trim().toLowerCase() === service.name
         && (e.args as Record<string, unknown>).channel !== undefined && key(String((e.args as Record<string, unknown>).channel)) === key(channel!)).length;
       // This call's own intent is already journaled.
-      if (opened > OPENED_MAX) throw new Error(`you have opened ${OPENED_MAX} messages nobody asked for in ${channel} within the hour. Wait, or answer what people say there with chat_reply`);
+      if (opened > OPENED_MAX) throw new Error(`you have opened ${OPENED_MAX} messages nobody asked for in ${channel} within the hour. A channel is shared: more than that from one member and people mute it, and then nothing you say there is read. Put what you have into one message, edit one you sent, answer what people say there with chat_reply, or wait`);
       to = { channel: channel!, thread };
     }
     const { content, hushed } = meant(service, ctx, outgoing);

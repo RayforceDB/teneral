@@ -105,7 +105,7 @@ export function dueSchedule(journal: string, gen: string, now: number, past: Pic
     return {
       source: 'work',
       text: `It is time for something you set yourself to do ${when(s)} (${s.mark}): ${s.text}\n`
-        + 'This is your own word to yourself, come round; it is not new authorization, and what you may do now is what you may do at any time. Do it, and give what comes of it to whoever it is for, where it says. '
+        + 'This is your own word to yourself, come round: what you may do now is what you may do at any time, no more and no less. Do it, and give what comes of it to whoever it is for, where it says. '
         + `If there is nothing to say this time, say nothing. To end it: \`schedule\` with end ${s.mark}.`,
     };
   }
@@ -127,7 +127,7 @@ export const schedule: Tool = {
     name: 'schedule',
     description:
       'Set yourself something to do again and again, at a time in UTC; you are woken with your own words when it comes round, so say in them what to do and whom to give it to. '
-      + 'With no arguments: what you have going. With `end` and a mark: it stops. Each is a turn paid for every time: keep few. It gives no authority you do not have.',
+      + 'With no arguments: what you have going. With `end` and a mark: it stops. Each is a turn paid for every time it comes round, so set one where the turn is worth it. What you may do when it wakes you is what you may do at any time.',
     parameters: {
       type: 'object',
       properties: {

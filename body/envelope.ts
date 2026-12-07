@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 /** Bump only with a parser that still accepts every older version. */
 export const ENVELOPE_VERSION = 1;
-/** Replies in one exchange before a sender must stop and ask its owner. */
+/** Replies in one exchange, each answering the last, before it stops: two agents that answer whatever the other said never end by themselves. A message that is not a reply begins a new one. */
 export const MAX_HOPS = 4;
 export const MAX_TEXT = 20_000;
 /** The most bytes a file in an inbox may be and still be read: the text at four bytes a character, each perhaps escaped, and room for the rest. */
