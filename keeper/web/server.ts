@@ -1,6 +1,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
+import { onChange } from '../../brain/changes';
+import { paths } from '../../stem/supervisor';
 import { readEvents } from '../../brain/journal';
 import { readState } from '../../stem/supervisor';
 import { install, ownerCommand, publishing, reports } from '../../species/offer';
@@ -51,7 +53,6 @@ export interface WebOptions {
   /** The secret of this run. Made when not given. */
   secret?: string;
   env?: Record<string, string | undefined>;
-  pollMs?: number;
 }
 
 export interface Web {
@@ -183,8 +184,11 @@ export async function web(o: WebOptions): Promise<Web> {
   const js = await script();
   const encoder = new TextEncoder();
   const streams = new Set<{ send: () => void }>();
-  const timer = setInterval(() => { if (session.poll()) for (const s of streams) s.send(); }, o.pollMs ?? 250);
-  // Where the agent stands can change with no line added: its supervisor went away, a generation was promoted.
+  // The journal and the body's pulse are looked at when they are written.
+  const reread = (): void => { if (session.poll()) for (const s of streams) s.send(); };
+  const where = paths(o.root);
+  const watched = [...new Set([dirname(where.journal), dirname(where.pulse)])].map((dir) => onChange(dir, reread, (why) => console.error(`[web] ${dir} cannot be watched (${why}): the page shows what was there when it was opened`)));
+  // Where the agent stands can change with nothing written: its supervisor went away, or a pulse grew old. That is told by the clock.
   const slow = setInterval(() => { session.version += 1; for (const s of streams) s.send(); }, 2000);
 
   const cookieOf = (request: Request): string => (new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`).exec(request.headers.get('cookie') ?? '')?.[1] ?? '');
@@ -315,7 +319,7 @@ export async function web(o: WebOptions): Promise<Web> {
   return {
     address: `${base.origin}/?k=${secret}`,
     fetch,
-    stop: () => { clearInterval(timer); clearInterval(slow); streams.clear(); },
+    stop: () => { for (const end of watched) end(); clearInterval(slow); streams.clear(); },
   };
 }
 

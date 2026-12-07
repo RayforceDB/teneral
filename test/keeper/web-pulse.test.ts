@@ -99,7 +99,7 @@ test('a real Responses request advances a live web SSE stream and clears it on r
     hostname: '127.0.0.1', port: 0, idleTimeout: 0,
     fetch: async (request) => (await page).fetch(request),
   });
-  const page = web({ root: p.root, host: '127.0.0.1', port: server.port!, env: {}, pollMs: 20 });
+  const page = web({ root: p.root, host: '127.0.0.1', port: server.port!, env: {} });
   mkdirSync(p.candidate, { recursive: true });
   const cmd = [process.execPath, '--no-env-file', join(import.meta.dir, '../../body/main.ts')];
   const body = Bun.spawn(cmd, {

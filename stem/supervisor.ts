@@ -1,5 +1,5 @@
 import {
-  existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+  existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { identity } from '../body/envelope';
 import { BODY_CMD, DEFAULT_CHECKS, allowance, bodyEnv, dropLeftoverGateTrees, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, stemDiff, strayModules, type GateResult } from '../immune/gates';
@@ -520,8 +520,6 @@ export interface Options {
   probationMs?: number;
   /** A run that lasted at least this long before ending abnormally gives the generation its restart budget back. Default 1 hour. */
   stableRunMs?: number;
-  /** How often `.env` is looked at for the owner changing the model or its provider (stem/configuration.ts). Default 2 s. */
-  configPollMs?: number;
   /** Where the body's stderr is shown as it comes. Default: this process's stderr. */
   stderr?: (chunk: Uint8Array) => void;
   log?: (line: string) => void;
@@ -573,7 +571,6 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
   const restartBudget = opts.restartBudget ?? 10;
   const probationMs = opts.probationMs ?? 600_000;
   const stableRunMs = opts.stableRunMs ?? 3_600_000;
-  const configPollMs = opts.configPollMs ?? 2_000;
   const showStderr = opts.stderr ?? ((chunk: Uint8Array) => { process.stderr.write(chunk); });
   const log = opts.log ?? ((line: string) => console.error(`[teneral] ${line}`));
   const gates = opts.gates
@@ -782,7 +779,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         log(`cannot record the body of generation ${gen} in ${p.child}: ${reasonOf(err)}; it was stopped`);
         return 'halted';
       }
-      const timers: { ready?: ReturnType<typeof setTimeout>; kill?: ReturnType<typeof setTimeout>; probation?: ReturnType<typeof setTimeout>; config?: ReturnType<typeof setInterval> } = {};
+      const timers: { ready?: ReturnType<typeof setTimeout>; kill?: ReturnType<typeof setTimeout>; probation?: ReturnType<typeof setTimeout> } = {};
       // Ask first; a generation that does not go within the grace period is killed outright.
       const stop = () => {
         if (timers.kill !== undefined) return;
@@ -810,7 +807,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       waitForReady();
       /** This run was ended because the owner changed the model: the body is started again with it, and nothing is counted. */
       let reconfigured = false;
-      timers.config = setInterval(() => {
+      const changed = (): void => {
         // Once told to stop, a body is not told again, and what `.env` says then is taken up before the next start.
         if (timers.kill !== undefined || stopping) return;
         const to = configuration.take();
@@ -819,7 +816,18 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         log(`the owner changed the model to ${describe(to)}; starting the agent again with it`);
         try { noteProvider(p, gen, to); } catch { /* the note is a courtesy; the change is not */ }
         stop();
-      }, configPollMs);
+      };
+      // `.env` is looked at when it is written, not on a timer: the install's directory is watched, since a file
+      // that is replaced whole is another file than the one a watch of it would hold.
+      let settings: FSWatcher | undefined;
+      try {
+        settings = watch(p.root, (_how, name) => { if (name === null || name === '.env') changed(); });
+        settings.on('error', (err) => log(`.env is no longer watched (${err.message}): a change of the model is taken up when the agent next starts`));
+      } catch (err) {
+        log(`.env cannot be watched (${err instanceof Error ? err.message : String(err)}): a change of the model is taken up when the agent next starts`);
+      }
+      // What was written between the last look and the watch beginning.
+      changed();
       /** This run was ended because a newly promoted generation stayed silent. */
       let silent = false;
       if (probation) {
@@ -852,7 +860,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       clearTimeout(timers.ready);
       clearTimeout(timers.kill);
       clearTimeout(timers.probation);
-      clearInterval(timers.config);
+      settings?.close();
       terminate = null;
       rmSync(p.child, { force: true });
       const lastWords = await said.tail();

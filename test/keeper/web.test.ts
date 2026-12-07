@@ -28,7 +28,7 @@ async function stage(more: (journal: string) => void = () => {}): Promise<{ root
   appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'what is in the workspace?' });
   appendEvent(journal, 'g1', { type: 'assistant', text: 'Two files: **a.txt** and b.txt.', toolCalls: [], usage: { input: 1000, output: 20, cached: 800 } });
   more(journal);
-  const page = await web({ root, host: '127.0.0.1', port: 4100, secret: 'the-secret-of-this-run', env: { TENERAL_MODEL: 'a-model' }, pollMs: 10 });
+  const page = await web({ root, host: '127.0.0.1', port: 4100, secret: 'the-secret-of-this-run', env: { TENERAL_MODEL: 'a-model' } });
   const cookie = 'teneral_web=the-secret-of-this-run';
   const ask: Awaited<ReturnType<typeof stage>>['ask'] = (path, init = {}) => {
     const { cookie: sent, host, ...rest } = init;
@@ -65,7 +65,8 @@ test('nothing is answered without the secret of this run, to another host than i
     // To change anything a request names this page as where it comes from.
     expect((await s.ask('/say', post({ text: 'hello' }, null))).status).toBe(403);
     expect((await s.ask('/say', post({ text: 'hello' }, 'http://evil.test'))).status).toBe(403);
-    expect(readdirSync(s.root)).not.toContain('.teneral');
+    // Nothing was left for the agent: the page watches `.teneral`, and so makes it, but no line of the owner's lies there.
+    expect(readdirSync(join(s.root, '.teneral'))).not.toContain('owner');
   } finally { s.page.stop(); }
 });
 

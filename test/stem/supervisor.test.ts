@@ -1273,7 +1273,7 @@ setInterval(() => {}, 1000);
     writeFileSync(join(dir, '.env'), env('second'));
   }, 20);
   try {
-    expect(await supervise({ root: dir, ...QUIET, configPollMs: 20, log: (line) => said.push(line) })).toBe('stopped');
+    expect(await supervise({ root: dir, ...QUIET, log: (line) => said.push(line) })).toBe('stopped');
     expect(process.env.TENERAL_MODEL).toBe('second');
   } finally {
     clearInterval(owner);
@@ -1437,7 +1437,7 @@ else setInterval(() => {}, 1000);
     writeFileSync(join(dir, '.env'), env('second'));
   }, 20);
   try {
-    expect(await supervise({ root: dir, ...QUIET, configPollMs: 20 })).toBe('stopped');
+    expect(await supervise({ root: dir, ...QUIET })).toBe('stopped');
   } finally {
     clearInterval(owner);
     names.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { onChange } from '../brain/changes';
 import { dirname, join } from 'node:path';
 import { archive, collect, type Arrival } from './envelope';
 import { peerName, readPeers } from './peers';
@@ -117,24 +118,6 @@ export function clockTick(now: number, at: number | undefined, mayTick: () => bo
 
 /** What a kit's sensors are called in the source they journal under (`agent:<name>`), while the kit is loaded (body/kit-core.ts): no message from the inbox arrives under such a name. */
 export const KIT_SENSOR_NAMES = new Set<string>();
-
-/**
- * Calls `look` when something in `dir` changes: a file made there, renamed into it, written or removed. Nothing is
- * looked at on a timer: what arrives is acted on when it arrives, and a body that waits for nothing does nothing.
- * The directory is made when it is not there. Where it cannot be watched, `said` is told why, once, and what
- * lies there is taken at the next start. Returns what ends the watching.
- */
-export function onChange(dir: string, look: () => void, said: (why: string) => void): () => void {
-  try {
-    mkdirSync(dir, { recursive: true });
-    const watching = watch(dir, () => look());
-    watching.on('error', (err) => said(err instanceof Error ? err.message : String(err)));
-    return () => watching.close();
-  } catch (err) {
-    said(err instanceof Error ? err.message : String(err));
-    return () => {};
-  }
-}
 
 /** Messages other agents and programs dropped into this agent's inbox directory. */
 export function inbox(dir: string, id: string, peersFile?: string): Sensor {
