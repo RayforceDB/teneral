@@ -501,7 +501,9 @@ test('a kit tells of what is nobody\'s word on a side line of its own, says who 
   expect(line.delivered()).toEqual([]);
   expect(() => line.side('Owner:x')).toThrow('named in a few small letters');
   // What the kit journals under is not a name a sender of the inbox can take (body/sensors.ts).
-  expect([...KIT_SENSOR_NAMES].sort()).toEqual(['toy', 'toy-reaction']);
+  // Its own two, among whatever another test of this process left registered.
+  const own = (): string[] => [...KIT_SENSOR_NAMES].filter((name) => name.startsWith('toy')).sort();
+  expect(own()).toEqual(['toy', 'toy-reaction']);
   // How the agent listens in a place is asked of the body.
   expect([line.mode({ id: '9', name: '#quiet' }), line.mode({ id: '5', name: '#general' })]).toEqual(['muted', 'ambient']);
   // The agent was added to a place: it is told once, with who the service says is there.
@@ -510,7 +512,7 @@ test('a kit tells of what is nobody\'s word on a side line of its own, says who 
   expect(b.got.at(-1)?.text).toContain('Toy joined 5');
   expect(b.got.at(-1)?.text).toContain('You are in #general.');
   b.dispose();
-  expect([...KIT_SENSOR_NAMES]).toEqual([]);
+  expect(own()).toEqual([]);
 });
 
 test('a kit that brings no chat service tells on a plain line under its own name, and has that or a chat service, not both', async () => {

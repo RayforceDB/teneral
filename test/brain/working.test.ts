@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { SELF_KIND, reflectQuestion, standingText, turnsDue } from '../../brain/agenda';
 import type { JournalEvent } from '../../brain/journal';
 import { known } from '../../brain/known';
-import type { } from '../../brain/lessons';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
 import { openStore } from '../../brain/store';
 import { WORKING_DAYS, WORKING_KIND, aloneText, neverCalled, wokeOf, wokeText, workersOf, workingBadge } from '../../brain/working';

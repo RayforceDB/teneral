@@ -1,9 +1,9 @@
 import { WHO_SPEAKS } from '../brain/owned';
 import type { JournalEvent } from '../brain/journal';
 import { chat, type Chat, type ChatMessage, type ChatWords, type Mode, type Speaker } from './chat';
-import { MaybeSent, register, unregister, type ChatService } from './chat-tools';
+import { MaybeSent, chatReply, register, unregister, type ChatService } from './chat-tools';
 import { KIT_SENSOR_NAMES, type Stimulus } from './sensors';
-import type { } from './tools';
+import type { ToolContext } from './tools';
 import type { Driver, Quota, TurnEnd, TurnSpec } from './driver';
 import { endedFromHere, promptOf, runLines, saysLimit, scribe, type Ran, type Scribe } from './driver-cli';
 import { program } from './path';
@@ -146,6 +146,8 @@ export interface KitCore {
   worker: (spec: KitWorker) => WorkerHand;
   /** Brings a chat service, under the kit's own name. Once for a kit. */
   chat: (spec: KitChat) => ChatLine;
+  /** Answers a message as `chat_reply` does: for a kit's own tool that answers by it (the Zulip kit's `zulip_reply`, which what the kit tells the agent names). */
+  reply: (message: string, content: string, ctx: ToolContext, signal?: AbortSignal, everyone?: boolean) => Promise<string>;
   /**
    * The kit's own notes in the agent's journal: what it must find again after a restart and cannot
    * ask the service, such as how far it read. A kind is the kit's own: it begins with the kit's name
@@ -230,6 +232,7 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
     setting: (name) => readKitSettings(deps.auth, kit)[name],
     profile: () => (deps.auth === undefined || deps.auth === '' ? null : kitProfile(deps.auth, kit)),
     maybeSent: (message) => new MaybeSent(message),
+    reply: (message, content, ctx, signal, everyone) => chatReply.run({ message, content, ...(everyone === true ? { everyone: true } : {}) }, ctx, signal),
     notes(kind) {
       // A kit reads and writes its own notes and no others: not the agent's memory, and not another kit's.
       if (!kind.startsWith(`${kit}.`) || !/^[a-z0-9][a-z0-9._-]{0,80}$/.test(kind)) throw new Error(`the kit ${kit} keeps notes only of its own kinds, which begin with "${kit}."`);
@@ -343,5 +346,5 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
 /** The core of a kit read where there is no agent to bring anything to: a check, a test of the loader. */
 export function noCore(api: number): KitCore {
   const no = (): never => { throw new Error('this kit is read where there is no running agent: nothing can be brought to it here'); };
-  return { api, id: '', setting: () => undefined, profile: () => null, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
+  return { api, id: '', setting: () => undefined, profile: () => null, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
 }
