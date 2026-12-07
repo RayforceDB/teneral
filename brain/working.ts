@@ -175,7 +175,7 @@ export function wokeOf(events: JournalEvent[], since: number): Woke[] {
       turn.turns += 1;
       did = false; said = false;
     } else if (e.type === 'assistant' && turn !== null) {
-      turn.input += e.usage?.input ?? 0;
+      turn.input += Number(e.usage?.input) || 0;
       if ((e.toolCalls?.length ?? 0) > 0) did = true;
       const words = e.text.trim();
       said = words !== '' && words !== QUIET_REPLY;

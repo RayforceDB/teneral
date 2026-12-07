@@ -220,6 +220,8 @@ test('a tab is sent what it shows as numbers and lists, and the agent on GitHub 
     expect(github.login).toBe('MicaTeneral');
     // Only what names a repository as GitHub names one is kept: the page makes an address of it.
     expect(github.seen.map((x) => [x.repo, x.number, x.pull, x.title, x.what])).toEqual([['RayforceDB/teneral', 152, true, 'A title', 'pull request']]);
+    // What is of the agent's past is asked of the running body (body/door.ts), stood in for here.
+    const early = openDoor(s.journal, journalPast(s.journal), { gen: 'g1', budget: () => 200_000 });
     const usage = await (await s.ask('/view?what=usage')).json() as { spans: { name: string; requests: number; input: number; cached: number }[] };
     expect(usage.spans.at(-1)).toMatchObject({ requests: 1, input: 1000, cached: 800 });
     const gens = await (await s.ask('/view?what=generations')).json() as { list: { commit: string; current: boolean }[] };
@@ -230,10 +232,11 @@ test('a tab is sent what it shows as numbers and lists, and the agent on GitHub 
     expect(await (await s.ask('/view?what=offers')).json()).toEqual({ unsent: 0, stale: 0, list: [] });
     expect((await s.ask('/view?what=anything')).status).toBe(404);
     expect((await s.ask('/view?what=usage', { cookie: null })).status).toBe(403);
+    early.close();
     // The agent's past is asked of the running body: with none running that is said, and with one it answers what the agent itself is told.
     const none = await (await s.ask('/past?ask=known')).json() as { why?: string };
     expect(none.why).toContain('the agent is not running');
-    const door = openDoor(s.journal, journalPast(s.journal));
+    const door = openDoor(s.journal, journalPast(s.journal), { gen: 'g', budget: () => 200_000 });
     try {
       const stands = await (await s.ask('/past?ask=stands')).json() as { by: string; events: number };
       expect(stands.by).toBe('journal');
@@ -454,14 +457,17 @@ test('an image pasted into the page is kept as the terminal keeps one, and goes 
 
 test('what the terminal shows on asking, the page shows too: a pulse, the memory, what was spent, the generations', async () => {
   const s = await stage();
+  let door: ReturnType<typeof openDoor> | undefined;
   try {
     const run = async (line: string): Promise<{ title: string; lines: string[] }> => await (await s.ask('/command', post({ line }))).json() as { title: string; lines: string[] };
     expect((await run('/heart')).lines).toEqual(['Asked for one pulse now: the agent looks at what is its own to do.']);
     const owner = join(s.root, '.teneral', 'owner');
     expect(readdirSync(owner).filter((name) => name.endsWith('.txt')).map((name) => readFileSync(join(owner, name), 'utf8'))).toEqual(['/heart']);
+    expect((await run('/usage')).lines[0]).toContain('the agent is not running');
+    door = openDoor(s.journal, journalPast(s.journal), { gen: 'g1', budget: () => 200_000 });
     expect((await run('/memory')).title).toBe("the agent's memory");
     expect((await run('/usage')).lines.join('\n')).toContain('1');
     expect((await run('/generations')).title).toBe('the generations it has lived in');
     expect((await run('/usage now')).lines).toEqual(['/usage takes nothing after it.']);
-  } finally { s.page.stop(); }
+  } finally { door?.close(); s.page.stop(); }
 });

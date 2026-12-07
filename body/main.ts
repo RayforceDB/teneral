@@ -78,7 +78,7 @@ const say = teller((data) => { appendEvent(journal, gen, { type: 'note', kind: T
 const past = await openServedPast(journal, organs === '' ? null : organs, say);
 ended.from(() => past.notes([TROUBLE_KIND, OVER_KIND]));
 // The owner's page and terminal ask the past here, by the functions the agent asks it with (body/door.ts).
-const door = openDoor(journal, past, say);
+const door = openDoor(journal, past, { gen, budget: () => budgetChoice.budgetChars }, say);
 process.once('exit', () => door.close());
 // What the body reads of the journal, asked of the past: the notes of some kinds, what the owner typed, and the end of the
 // journal from the latest thing said to the agent on. None of it is the journal held whole.

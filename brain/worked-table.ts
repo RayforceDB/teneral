@@ -100,7 +100,7 @@ export function workedProjection(): Projection {
           const words = e.text.trim();
           const calls = e.toolCalls ?? [];
           if (state.turn !== null) {
-            state.turn.input += e.usage?.input ?? 0;
+            state.turn.input += Number(e.usage?.input) || 0;
             if (calls.length > 0) state.turn.did = true;
             state.turn.said = words !== '' && words !== QUIET_REPLY;
             changed = true;

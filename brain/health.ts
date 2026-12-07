@@ -1,7 +1,8 @@
 import { PASSED_TICKS, idleTicks } from './agenda';
 import { episodes } from './episodes';
-import { QUESTIONS_MIN, lastResult, rate, type Result } from './exam';
+import { QUESTIONS_MIN, RESULT_KIND, lastResult, rate, type Result } from './exam';
 import type { JournalEvent } from './journal';
+import type { Past } from './past';
 import { agenda, known, type Known } from './known';
 import { countsOf, type MemoryCounts } from './memory-table';
 
@@ -64,6 +65,11 @@ export interface HealthParts extends MemoryCounts {
   exam: ReturnType<typeof lastResult>;
   /** `idleTicks` of the conversation. */
   idle: number;
+}
+
+/** How the memory stands as of `now`, asked of the past. */
+export function healthFrom(past: Pick<Past, 'counts' | 'notes' | 'stands'>, now: number, of: Known): Health {
+  return healthOf({ ...past.counts(), known: of, exam: lastResult(past.notes([RESULT_KIND])), idle: past.stands().idle }, now);
 }
 
 export function healthOf(parts: HealthParts, now: number): Health {

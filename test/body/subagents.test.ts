@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { HANDS, SUBAGENT_KIND, Subagents, branchOf, copyWorkspace, endedSubagent, endedText, handBack, limitsFrom, subagentTool, subagents, type Limits, type Subagent } from '../../body/subagents';
 import { ownSpend } from '../../brain/agenda';
 import { ProviderError } from '../../brain/provider';
-import { usageReport } from '../../keeper/usage';
+import { usageReport } from '../keeper/costs-of';
 import { TOOLS, type ToolContext } from '../../body/tools';
 import { appendEvent, readEvents } from '../../brain/journal';
 import type { ChatMessage, Provider, Reply, ToolSpec } from '../../brain/provider';

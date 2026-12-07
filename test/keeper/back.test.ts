@@ -7,6 +7,7 @@ import { git } from '../../immune/run';
 import { appendEvent, readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { init, paths, supervise } from '../../stem/supervisor';
 import { commitAll, makeRepo, writeFiles } from '../helpers';
+import { livedIn } from './costs-of';
 
 // --- synthetic journals ---
 
@@ -98,7 +99,7 @@ test('a named generation is refused when it cannot be the one meant, each time s
 
 test('the list shows every generation lived in, oldest first, with when it became ready, its replies, and which is current', () => {
   const events = [...lived(S), reply(S), ...mutated(A, S), promoted(C, A), started(C), rolledback(C, A), started(A), reply(A), reply(A)];
-  const rows = generations(events, A);
+  const rows = generations(livedIn(events), A);
   expect(rows.map((r) => r.commit)).toEqual([S, A, C]);
   expect(rows.map((r) => r.replies)).toEqual([2, 3, 0]);
   expect(rows.map((r) => r.current)).toEqual([false, true, false]);

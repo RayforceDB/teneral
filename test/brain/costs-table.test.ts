@@ -1,0 +1,71 @@
+import { expect, test } from 'bun:test';
+import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { JournalEvent } from '../../brain/journal';
+import { journalPast, projections, storePast } from '../../brain/past';
+import { openStore } from '../../brain/store';
+import { library, ray } from './rayforce';
+
+// What the requests cost and the generations lived in, asked of the database: the sums it makes and
+// the table it keeps say what the journal read through says, also after the store is opened again
+// from what it wrote, and as the journal grows.
+
+const NOW = Date.parse('2027-01-15T12:00:00Z');
+let n = 0;
+const ev = (minutesAgo: number, gen: string, body: Record<string, unknown>): JournalEvent => ({ v: 1, id: `c${++n}`, ts: new Date(NOW - minutesAgo * 60_000).toISOString(), gen, ...body }) as JournalEvent;
+const said = (minutesAgo: number, source: string, gen = 'g2'): JournalEvent => ev(minutesAgo, gen, { type: 'stimulus', source, text: 'x' });
+const reply = (minutesAgo: number, usage: unknown, gen = 'g2'): JournalEvent => ev(minutesAgo, gen, { type: 'assistant', text: 'ok', toolCalls: [], ...(usage === undefined ? {} : { usage }) });
+const note = (minutesAgo: number, kind: string, data: unknown, gen = 'g2'): JournalEvent => ev(minutesAgo, gen, { type: 'note', kind, data });
+
+function life(): JournalEvent[] {
+  return [
+    ev(4000, 'g1', { type: 'generation.started', commit: 'g1' }), ev(3999, 'g1', { type: 'generation.ready', commit: 'g1' }),
+    said(3000, 'terminal', 'g1'), reply(2999, { input: 1000, output: 10 }, 'g1'),
+    ev(2000, 'g1', { type: 'generation.promoted', commit: 'g2', previous: 'g1' }), ev(1999, 'g2', { type: 'generation.started', commit: 'g2' }), ev(1998, 'g2', { type: 'generation.ready', commit: 'g2' }),
+    said(120, "agent:it's \"quoted\" (and) {odd}"), reply(119, { input: 2000, output: 20, cached: 500 }),
+    said(30, 'terminal'), reply(29, { input: 4000, output: 40, cached: 4000 }), reply(28, { input: 4000, output: 5, cached: 9999 }),
+    reply(27, undefined), reply(26, 'much'), reply(25, { input: 'many', output: -1 }),
+    note(20, 'memory.episode.v1', { usage: { input: 700, output: 70 } }), note(19, 'memory.reflection.v1', { usage: { input: 300, output: 30, cached: 100 } }),
+    note(18, 'body.subagent.v1', { name: 'w', state: 'ended', usage: { input: 5000, output: 600, cached: 2600, requests: 4 } }),
+    note(17, 'chat.glance.v1', { usage: { input: 90, output: 3 } }),
+    ev(10, 'g2', { type: 'generation.rolledback', commit: 'g3', to: 'g2', reason: 'it would not start' }),
+  ];
+}
+
+test.skipIf(!library)('the database sums what the requests cost, and keeps the generations lived in, as the journal read through has them', () => {
+  const all = life();
+  const dir = mkdtempSync(join(tmpdir(), 'teneral-test-costs-'));
+  const journal = join(dir, 'journal.jsonl');
+  const line = (e: JournalEvent): string => `${JSON.stringify(e)}\n`;
+  writeFileSync(journal, all.slice(0, 9).map(line).join(''));
+  const read = journalPast(journal);
+  let past = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
+  const same = (): void => {
+    for (const generation of ['g2', 'g1', "no 'such\" gen", null]) expect(past.costs(NOW, generation)).toEqual(read.costs(NOW, generation));
+    expect(past.lived()).toEqual(read.lived());
+  };
+  same();
+  for (const e of all.slice(9)) { appendFileSync(journal, line(e)); same(); }
+  // Opened again from what it wrote.
+  past.persist();
+  past = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
+  same();
+  const costs = past.costs(NOW, 'g2');
+  expect(Object.fromEntries(costs.spans.map((s) => [s.name, s.spent.requests]))).toEqual({ 'the last hour': 10, 'the last 24 hours': 11, 'this generation': 11, 'this whole life': 12 });
+  expect(costs.sources.map((s) => s.name)).toEqual(['terminal', 'subagents', "agent:it's \"quoted\" (and) {odd}", 'remembering', 'looking ahead', 'glancing']);
+  expect(past.lived()).toEqual([
+    { commit: 'g1', readyAt: all[1]!.ts, replies: 1 }, { commit: 'g2', readyAt: all[6]!.ts, replies: 6 }, { commit: 'g3', readyAt: null, replies: 0 },
+  ]);
+}, 120_000);
+
+test('a journal read through gives the same costs and generations with no database', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'teneral-test-costs-'));
+  const journal = join(dir, 'journal.jsonl');
+  writeFileSync(journal, life().map((e) => `${JSON.stringify(e)}\n`).join(''));
+  const past = journalPast(journal);
+  const span = Object.fromEntries(past.costs(NOW, 'g2').spans.map((s) => [s.name, s.spent]));
+  expect(span['the last hour']).toEqual({ requests: 10, input: 14_090, cached: 10_700, output: 748 });
+  expect(span['this whole life']).toEqual({ requests: 12, input: 17_090, cached: 11_200, output: 778 });
+  expect(past.lived().map((g) => [g.commit, g.replies])).toEqual([['g1', 1], ['g2', 6], ['g3', 0]]);
+});

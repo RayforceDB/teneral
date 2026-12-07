@@ -3,6 +3,7 @@ import { readsState } from '../brain/states-table';
 import { appendEvent, type JournalEvent, type Usage } from '../brain/journal';
 import type { Provider } from '../brain/provider';
 import { QUIET_REPLY } from '../brain/quiet';
+import { GLANCE_KIND } from '../brain/idle';
 import { clip } from '../body/text';
 import type { Stimulus } from '../body/sensors';
 
@@ -30,8 +31,7 @@ import type { Stimulus } from '../body/sensors';
 
 /** Talk that was overheard and waits for a glance: the stimulus it becomes, and the lines alone. */
 export const OVERHEARD_KIND = 'chat.overheard.v1';
-/** What a glance decided, of which overheard notes, and what it cost. */
-export const GLANCE_KIND = 'chat.glance.v1';
+export { GLANCE_KIND };
 /** The ignored talk of these overheard notes now stands in the conversation. */
 export const SETTLED_KIND = 'chat.glance.settled.v1';
 

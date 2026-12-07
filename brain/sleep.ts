@@ -4,9 +4,9 @@ import { WITHDRAW_KIND as refusalWithdrawal } from './owned';
 import { type EventBody, type JournalEvent, type Usage } from './journal';
 import { frameAsOf, knownAsOf, notesAsOf } from './frame';
 import { assemble, buildMessages } from './memory';
-import { DEFAULT_LOGBOOK_CHARS, MEMORY_MARK, entries, sizeOf, type Entry } from './logbook';
+import { DEFAULT_LOGBOOK_CHARS, MEMORY_MARK, entries, sizeOf, type Entry, pinnedOf } from './logbook';
 import { episodes, thin, type Episode } from './episodes';
-import { PIN_KIND, UNPIN_KIND, pinned, standing } from './owned';
+import { standing } from './owned';
 import { LESSON_KIND, LESSON_LIMIT, type Lesson } from './lessons';
 import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
 import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, keyOf, named, type EntityKind } from './entities-table';
@@ -477,15 +477,7 @@ function fromPast(past: Past): Read {
     remembered() {
       const all = past.remembered();
       const kept = past.kept();
-      const marked = pinned(past.notes([PIN_KIND, UNPIN_KIND]));
-      const held = new Set<number>();
-      if (marked.size > 0) {
-        for (const seq of past.places([...marked]).values()) {
-          const place = kept.findIndex((e) => e.fromSeq <= seq && seq < e.toSeq);
-          if (place !== -1) held.add(place);
-        }
-      }
-      return { all, kept, pinned: held };
+      return { all, kept, pinned: pinnedOf(past, kept) };
     },
     last: () => past.standingFrom(Math.max(0, past.count() - 1)),
     proposed: () => proposedIn(past.notes([PROCEDURE_KIND])),

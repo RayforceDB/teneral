@@ -45,6 +45,8 @@ export const idleOf = (state: IdleState): number => (state.clock && state.worked
 export const REPORT_MARK = /\bR\d{8}\b/;
 
 export const SUBAGENT_KIND = 'body.subagent.v1';
+/** What a glance decided, of which overheard notes, and what it cost (heart/glance.ts). */
+export const GLANCE_KIND = 'chat.glance.v1';
 
 /**
  * What counting the cost of the agent's own time holds between two events: whether the turn being
@@ -86,7 +88,7 @@ export function ownStep(state: OwnState, e: JournalEvent): number {
     state.own = e.source === 'clock' || (mark !== undefined && (state.marks ?? []).includes(mark));
     return 0;
   }
-  if (state.own && e.type === 'assistant' && e.usage !== undefined) return (e.usage.input ?? 0) + (e.usage.output ?? 0);
+  if (state.own && e.type === 'assistant' && e.usage !== undefined) return (Number(e.usage.input) || 0) + (Number(e.usage.output) || 0);
   if (e.type !== 'note' || typeof e.data !== 'object' || e.data === null) return 0;
   if (e.kind === SUBAGENT_KIND) {
     const d = e.data as { name?: unknown; state?: unknown; usage?: { input?: unknown; output?: unknown } };

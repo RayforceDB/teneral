@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { dirname } from 'node:path';
 import { reflect } from '../../../brain/agenda.ts';
 import { appendEvent, readEvents } from '../../../brain/journal.ts';
-import { openPast } from '../../../brain/past.ts';
+import { journalPast, openPast } from '../../../brain/past.ts';
 import { memoryCommand } from '../../../keeper/memory.ts';
 
 const [journal, phase, library] = process.argv.slice(2);
@@ -58,5 +58,5 @@ if (['absent', 'db', 'dbNear', 'cap'].includes(phase)) {
   assert.equal(prompt.includes('Decide which of your own work should wait'), asks);
   const events = readEvents(journal);
   assert.deepEqual(events.findLast(e => e.kind === 'working.counted.v1').data.spend, { tokens, cap });
-  assert(memoryCommand(events, '', now).lines.some(s => s.includes(line)));
+  assert(memoryCommand(journalPast(journal), '', now, () => 200_000).lines.some(s => s.includes(line)));
 }

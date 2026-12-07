@@ -8,6 +8,9 @@ import type { Alive } from '../../../keeper/tui/model';
 import { TalkScreen, type TalkScreenOptions } from '../../../keeper/tui/talk';
 import type { Caps } from '../../../keeper/tui/theme';
 import { fakeTerm, type FakeTerm } from './vt';
+import { answer } from '../../../body/door';
+import { journalPast } from '../../../brain/past';
+import { surveyOffers, type MemorySurvey } from '../../../keeper/tui/survey';
 
 // The talk client on a made-up terminal, over a journal the test writes: keys go in as the bytes a
 // terminal sends, and what comes out is read as the characters the owner would see: the screen,
@@ -66,7 +69,9 @@ export function stage(cols: number, rows: number, o: { caps?: Partial<Caps>; env
   let serial = 0;
   mkdirSync(join(root, '.teneral'), { recursive: true });
   writeFileSync(join(root, '.teneral', 'id'), '5e1f0a9c-1111-4222-8333-444455556666\n');
-  const app = new TalkScreen({ term, paths: p, env: { TENERAL_MODEL: 'gpt-6.1-sol', TENERAL_HOST_DIR: '/home/owner/work/teneral', ...(o.helper !== undefined ? { TENERAL_CLIP: 'stage' } : {}), ...o.env }, banner: o.banner ?? null, cage: o.cage ?? null, now: () => T0 + clock.at, alive: () => alive, lifelineMs: o.lifelineMs, ...(o.survey ? { survey: o.survey } : {}) });
+  // The body the client asks, stood in for: its own answers (body/door.ts), of the journal read through.
+  const body = <T>(journal: string, ask: string, args: Record<string, unknown> = {}): T => answer(journalPast(journal), ask, args, { gen: A, budget: () => 200_000 }) as T;
+  const app = new TalkScreen({ ask: async (journal, ask, args) => body(journal, ask, args), survey: { memory: (journal, now) => body<MemorySurvey>(journal, 'survey', { now }), offers: surveyOffers }, term, paths: p, env: { TENERAL_MODEL: 'gpt-6.1-sol', TENERAL_HOST_DIR: '/home/owner/work/teneral', ...(o.helper !== undefined ? { TENERAL_CLIP: 'stage' } : {}), ...o.env }, banner: o.banner ?? null, cage: o.cage ?? null, now: () => T0 + clock.at, alive: () => alive, lifelineMs: o.lifelineMs, ...(o.survey ? { survey: o.survey } : {}) });
   // The client attaches when the story first looks at it, so that what a test journals before that is the history it finds.
   let opened = o.open === false;
   const attach = () => {

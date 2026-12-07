@@ -1,8 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { extname, join } from 'node:path';
-import { SUBAGENT_KIND, subagents } from '../../body/subagents';
-import { readEvents, type JournalEvent } from '../../brain/journal';
+import { readEvents } from '../../brain/journal';
 import { readState } from '../../stem/supervisor';
 import { install, ownerCommand, publishing, reports } from '../../species/offer';
 import { askBody } from '../door';
@@ -11,16 +10,15 @@ import { askBody } from '../door';
 const PAST_ASKS = new Set(['episodes', 'merges', 'episode', 'around', 'known', 'lessons', 'find', 'chosen', 'tallied', 'stands']);
 import { reportOf } from './report';
 import { rate } from '../../brain/exam';
-import { health } from '../../brain/health';
-import { known } from '../../brain/known';
 import { installRoot } from '../../stem/supervisor';
 import { formatList, generations } from '../back';
-import { memoryCommand } from '../memory';
+import type { Answer as MemoryAnswer } from '../memory';
 import { modelCommand } from '../model';
 import { interrupt, leaveWord, tell } from '../owner';
 import { IMAGES_PER_MESSAGE, IMAGE_MAX_BYTES, NotKept, describe, keepFitted, look, withMarkers } from '../tui/images';
 import { clean } from '../tui/text';
-import { formatUsage, usageReport } from '../usage';
+import { formatUsage, type UsageAnswer } from '../usage';
+import type { LivedRow } from '../../brain/lived-table';
 import { MARK, PAGE, STYLE, initial } from './page';
 import { Session } from './state';
 
@@ -76,10 +74,11 @@ async function script(): Promise<string> {
 }
 
 /** A worker's own last steps, from its own journal: as `peek` shows them to the agent. */
-function stepsOf(root: string, journal: string, name: string): { lines: { kind: 'told' | 'said' | 'tool' | 'result'; text: string }[] } | { why: string } {
-  let record;
-  try { record = subagents(readEvents(journal).filter((e) => e.type === 'note' && e.kind === SUBAGENT_KIND)).get(name); } catch { record = undefined; }
-  if (record === undefined) return { why: `no worker named ${clean(name).slice(0, 40)}` };
+async function stepsOf(root: string, journal: string, name: string): Promise<{ lines: { kind: 'told' | 'said' | 'tool' | 'result'; text: string }[] } | { why: string }> {
+  // Where the worker lives is asked of the body; its own journal, which no database holds, is then read here.
+  let record: { dir: string } | null;
+  try { record = (await askBody<{ worker: { dir: string } | null }>(journal, 'worker', { name })).worker; } catch (err) { return { why: clean(err instanceof Error ? err.message : String(err)).slice(0, 300) }; }
+  if (record === null) return { why: `no worker named ${clean(name).slice(0, 40)}` };
   // Its journal lies under the install, wherever the note says the agent sees it.
   const file = join(root, '.teneral', 'subagents', record.dir.split('/').at(-1) ?? '', 'journal.jsonl');
   if (!existsSync(file)) return { why: 'its journal is not there any more' };
@@ -97,25 +96,26 @@ function stepsOf(root: string, journal: string, name: string): { lines: { kind: 
  * made of, for the page to draw. The words of those commands stay what the terminal says; a page
  * has room for a bar and a card where a terminal has a line.
  */
-function viewOf(root: string, session: Session, what: string, events: JournalEvent[], env: Record<string, string | undefined>): unknown {
-  const now = Date.now();
+async function viewOf(root: string, session: Session, what: string): Promise<unknown> {
   let current = '';
   try { current = readState(session.p).current; } catch { /* never started here */ }
+  // What is of the agent's past is asked of the running body, which asks its database (body/door.ts): nothing of the journal is read here.
+  const ask = <T>(name: string, args: Record<string, unknown> = {}): Promise<T> => askBody<T>(session.p.journal, name, args);
   switch (what) {
     case 'usage': {
-      const r = usageReport(events, now, current || null);
+      const r = await ask<UsageAnswer>('usage');
       return { spans: r.spans.map((x) => ({ name: clean(x.name), ...x.spent })), sources: r.sources.map((x) => ({ name: clean(x.name), ...x.spent })) };
     }
     case 'generations':
-      return { list: generations(events, current).map((g) => ({ commit: clean(g.commit).slice(0, 40), readyAt: g.readyAt === null ? null : Date.parse(g.readyAt), replies: g.replies, current: g.current })).reverse().slice(0, 200) };
+      return { list: generations((await ask<{ list: LivedRow[] }>('lived')).list, current).map((g) => ({ commit: clean(g.commit).slice(0, 40), readyAt: g.readyAt === null ? null : Date.parse(g.readyAt), replies: g.replies, current: g.current })).reverse() };
     case 'memory': {
-      const held = known(events), h = health(events, now, held);
+      const [{ health: h, facts, intentions }, page] = await Promise.all([ask<UsageAnswer>('usage'), ask<MemoryAnswer>('memory', { arg: '' })]);
       const part = (x: { questions: number } | undefined): { questions: number; share: number } | null => (x === undefined || x.questions === 0 ? null : { questions: x.questions, share: rate(x as Parameters<typeof rate>[0]) });
       return {
         state: h.state, reasons: h.reasons.map(clean), remembered: h.remembered, waiting: h.waiting, quarantined: h.quarantined, overdue: h.overdue,
-        oldest: h.oldest === null ? null : Date.parse(h.oldest), facts: held.facts.length, intentions: held.intentions.length,
+        oldest: h.oldest === null ? null : Date.parse(h.oldest), facts, intentions,
         exam: h.exam === null ? null : { at: Date.parse(h.exam.at), recall: part(h.exam.recall), plain: part(h.exam.plain), told: part(h.exam.told) },
-        lines: clean(memoryCommand(events, '', now, env).lines.join('\n')).split('\n'),
+        lines: clean(page.lines.join('\n')).split('\n'),
       };
     }
     case 'offers': {
@@ -146,22 +146,29 @@ function viewOf(root: string, session: Session, what: string, events: JournalEve
 async function command(root: string, session: Session, line: string, env: Record<string, string | undefined>): Promise<{ title: string; lines: string[] } | null> {
   const [name = '', ...rest] = line.trim().split(/\s+/);
   const arg = rest.join(' ');
-  const events = () => readEvents(session.p.journal);
   const current = (): string => { try { return readState(session.p).current; } catch { return ''; } };
+  // What is of the agent's past is asked of the running body (body/door.ts); with none running that is said.
+  const asked = async (title: string, lines: () => Promise<string[]>): Promise<{ title: string; lines: string[] }> => {
+    try { return { title, lines: await lines() }; } catch (err) { return { title, lines: [`It could not be asked: ${err instanceof Error ? err.message : String(err)}`] }; }
+  };
   switch (name) {
     case '/heart':
       if (arg !== '') return { title: 'a pulse', lines: ['/heart takes nothing after it.'] };
       tell(session.p.owner, '/heart');
       return { title: 'a pulse', lines: ['Asked for one pulse now: the agent looks at what is its own to do.'] };
-    case '/memory': {
-      const answer = memoryCommand(events(), arg, Date.now(), env);
-      // The word goes to the body, which journals it between turns; this only says what was asked.
-      if (answer.word !== undefined) leaveWord(session.p.owner, answer.word);
-      return { title: "the agent's memory", lines: answer.lines };
-    }
+    case '/memory':
+      return asked("the agent's memory", async () => {
+        const answer = await askBody<MemoryAnswer>(session.p.journal, 'memory', { arg });
+        // The word goes to the body, which journals it between turns; this only says what was asked.
+        if (answer.word !== undefined) leaveWord(session.p.owner, answer.word);
+        return answer.lines;
+      });
     case '/model': return { title: 'the model', lines: await modelCommand(root, arg) };
-    case '/usage': return arg !== '' ? { title: 'what the requests cost', lines: ['/usage takes nothing after it.'] } : { title: 'what the requests cost', lines: formatUsage(usageReport(events(), Date.now(), current() || null)) };
-    case '/generations': return { title: 'the generations it has lived in', lines: formatList(generations(events(), current())).split('\n') };
+    case '/usage':
+      if (arg !== '') return { title: 'what the requests cost', lines: ['/usage takes nothing after it.'] };
+      return asked('what the requests cost', async () => formatUsage(await askBody<UsageAnswer>(session.p.journal, 'usage'), Date.now()));
+    case '/generations':
+      return asked('the generations it has lived in', async () => formatList(generations((await askBody<{ list: LivedRow[] }>(session.p.journal, 'lived')).list, current())).split('\n'));
     default: {
       const lines = ownerCommand(root, line);
       return lines === null ? null : { title: name.slice(1), lines };
@@ -176,8 +183,6 @@ export async function web(o: WebOptions): Promise<Web> {
   const js = await script();
   const encoder = new TextEncoder();
   const streams = new Set<{ send: () => void }>();
-  /** The whole journal as it was last read for a tab, and when: held a few seconds, never kept. */
-  let whole: { at: number; events: JournalEvent[] } | null = null;
   const timer = setInterval(() => { if (session.poll()) for (const s of streams) s.send(); }, o.pollMs ?? 250);
   // Where the agent stands can change with no line added: its supervisor went away, a generation was promoted.
   const slow = setInterval(() => { session.version += 1; for (const s of streams) s.send(); }, 2000);
@@ -268,15 +273,8 @@ export async function web(o: WebOptions): Promise<Web> {
       try { return json(reportOf(session.p.journal, o.root, since, Number.isFinite(to) && to > since ? Math.min(to, now) : now)); } catch (err) { return json({ why: `It could not be worked out: ${err instanceof Error ? clean(err.message) : 'no reason was given'}` }, 500); }
     }
     if (url.pathname === '/view') {
-      // The journal is read whole for these, as the terminal's commands read it; a second tab within a few seconds reads what the first did.
-      const now = Date.now();
-      if (whole === null || now - whole.at > 15_000) {
-        whole = { at: now, events: readEvents(session.p.journal) };
-        const read = whole;
-        setTimeout(() => { if (whole === read) whole = null; }, 20_000);
-      }
       let view: unknown;
-      try { view = viewOf(o.root, session, url.searchParams.get('what') ?? '', whole.events, o.env ?? process.env); } catch (err) { return json({ why: `It could not be worked out: ${err instanceof Error ? clean(err.message) : 'no reason was given'}` }, 500); }
+      try { view = await viewOf(o.root, session, url.searchParams.get('what') ?? ''); } catch (err) { return json({ why: `It could not be worked out: ${clean(err instanceof Error ? err.message : String(err)).slice(0, 300)}` }); }
       return view === null ? refused(404, 'nothing is here') : json(view);
     }
     if (url.pathname === '/past') {
@@ -291,7 +289,7 @@ export async function web(o: WebOptions): Promise<Web> {
       const call = session.call(url.searchParams.get('id') ?? '');
       return call === null ? json({ why: 'that call is no longer kept here: the journal has it' }, 404) : json(call);
     }
-    if (url.pathname === '/steps') return json(stepsOf(o.root, session.p.journal, url.searchParams.get('name') ?? ''));
+    if (url.pathname === '/steps') return json(await stepsOf(o.root, session.p.journal, url.searchParams.get('name') ?? ''));
     if (url.pathname === '/events') {
       const sent = new Map<number, number>();
       let last = -1;

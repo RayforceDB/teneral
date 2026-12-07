@@ -2,6 +2,13 @@ import { chmodSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { JournalEvent } from '../brain/journal';
 import type { Past } from '../brain/past';
+import { healthBadge, healthFrom } from '../brain/health';
+import { waitsBadge } from '../brain/known';
+import { OVER_KIND, TROUBLE_KIND, troubles } from '../brain/trouble';
+import { WORKING_KIND, workingBadge } from '../brain/working';
+import { SUBAGENT_KIND } from '../brain/idle';
+import { subagents } from './subagents';
+import { memoryCommand } from '../keeper/memory';
 import type { Chosen, TalliedBy } from '../brain/store';
 
 // A door in the body for its owner's tools. The agent asks its past through the database, and its
@@ -26,6 +33,8 @@ const MEMORY = 20_000;
 
 const cut = (value: unknown, most = TEXT): string => { const text = typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value); return text.length > most ? `${text.slice(0, most)}…` : text; };
 const count = (value: unknown, usual: number, most: number): number => (typeof value === 'number' && Number.isInteger(value) && value > 0 ? Math.min(value, most) : usual);
+/** The moment a question is asked as of: the asker's own clock where it gives one, as its page is drawn by that. */
+const at = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : Date.now());
 const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {});
 const texts = (value: unknown, most: number): string[] | undefined => (Array.isArray(value) && value.length > 0 && value.length <= most && value.every((x) => typeof x === 'string' && x.length <= 200) ? value as string[] : undefined);
 
@@ -55,7 +64,10 @@ function chosen(raw: unknown): Chosen {
 }
 
 /** What one question is answered with. Throws for one that is not understood. */
-export function answer(past: Past, ask: string, raw: unknown): unknown {
+/** What the body says of itself to what it answers: the generation it lives, and the characters of a request it works with now. */
+export interface Living { gen: string; budget: () => number }
+
+export function answer(past: Past, ask: string, raw: unknown, living: Living): unknown {
   const a = record(raw);
   switch (ask) {
     case 'episodes': {
@@ -126,6 +138,33 @@ export function answer(past: Past, ask: string, raw: unknown): unknown {
       const by = a.by === 'type' || a.by === 'source' || a.by === 'day' ? a.by as TalliedBy : null;
       return { rows: past.tallied(chosen(a.q), by).slice(0, MOST) };
     }
+    case 'usage': {
+      // What the requests cost, summed by the database, and how the memory stands: the owner's /usage.
+      const now = at(a.now), held = past.known();
+      return { ...past.costs(now, living.gen === '' ? null : living.gen), health: healthFrom(past, now, held), facts: held.facts.length, intentions: held.intentions.length };
+    }
+    case 'worker': {
+      // Where a subagent of that name lives: its own journal is there, for whoever shows its steps.
+      const found = typeof a.name === 'string' ? subagents(past.notes([SUBAGENT_KIND])).get(a.name) : undefined;
+      return { worker: found === undefined ? null : { dir: found.dir } };
+    }
+    case 'survey': {
+      // For the status line of the owner's terminal: how the memory stands, what the open work waits for, and what failed in the agent's own working in the last day.
+      const now = at(a.now), held = past.known();
+      return {
+        badge: [healthBadge(healthFrom(past, now, held)) || 'memory well · exam pending', workingBadge(past.notes([WORKING_KIND]))].filter((part) => part !== '').join(' · '),
+        waits: waitsBadge(held, now),
+        troubled: troubles(past.notes([TROUBLE_KIND, OVER_KIND]), now - 24 * 3_600_000),
+      };
+    }
+    case 'lived':
+      // The generations lived in, oldest first: the owner's /generations.
+      return { list: past.lived() };
+    case 'memory': {
+      // The owner's /memory, with whatever follows it: the lines to show and, where something is to be done, the word the owner's tool then leaves for the body.
+      if (typeof a.arg !== 'string' || a.arg.length > 200) throw new Error('memory takes what follows /memory, at most 200 characters');
+      return memoryCommand(past, a.arg, at(a.now), living.budget);
+    }
     case 'stands':
       return { by: past.by, events: past.count(), counts: past.counts() };
     default:
@@ -137,7 +176,7 @@ export function answer(past: Past, ask: string, raw: unknown): unknown {
  * Opens the door. A line that is no question is answered with why; one that takes the body's past
  * down with it is answered so too, and the door stays. Returns how to close it.
  */
-export function openDoor(journal: string, past: Past, log: (line: string) => void = () => {}): { close(): void } {
+export function openDoor(journal: string, past: Past, living: Living, log: (line: string) => void = () => {}): { close(): void } {
   const path = doorAt(journal);
   try { rmSync(path, { force: true }); } catch { /* none was left */ }
   const pending = new WeakMap<object, string>();
@@ -157,7 +196,7 @@ export function openDoor(journal: string, past: Past, log: (line: string) => voi
             try {
               const asked = JSON.parse(line) as { ask?: unknown; args?: unknown };
               if (typeof asked.ask !== 'string') throw new Error('a question names what is asked');
-              reply = { ok: true, answer: answer(past, asked.ask, asked.args) };
+              reply = { ok: true, answer: answer(past, asked.ask, asked.args, living) };
             } catch (err) {
               reply = { ok: false, why: (err instanceof Error ? err.message : String(err)).slice(0, 400) };
             }

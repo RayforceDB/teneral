@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { LINEAGE_BRANCH, gitOk, short } from '../immune/run';
 import { appendEvent, readEvents, type JournalEvent } from '../brain/journal';
+import { livedOf, livedStart, livedStep, type Lived, type LivedRow } from '../brain/lived-table';
 import {
   SET_ASIDE, dropLock, installRoot, paths, readState, saveState, takeLock,
 } from '../stem/supervisor';
@@ -18,43 +19,11 @@ import {
 export const OWNER_REASON = SET_ASIDE;
 
 
-interface History {
-  /** The generation that was current, each time it changed, oldest first. A generation returned to appears again. */
-  timeline: string[];
-  /** Every commit the journal names as a generation, in the order first met. */
-  known: string[];
-  /** When each generation first journaled `generation.ready` under its own id. */
-  readyAt: Map<string, string>;
-  /** Assistant events per generation. */
-  replies: Map<string, number>;
-}
-
-function history(events: JournalEvent[]): History {
-  const timeline: string[] = [];
-  const known: string[] = [];
-  const readyAt = new Map<string, string>();
-  const replies = new Map<string, number>();
-  const know = (commit: string) => { if (!known.includes(commit)) known.push(commit); };
-  const becomes = (commit: string) => {
-    know(commit);
-    if (timeline.at(-1) !== commit) timeline.push(commit);
-  };
-  for (const e of events) {
-    if (e.type === 'generation.started') becomes(e.commit);
-    else if (e.type === 'generation.promoted') {
-      know(e.previous);
-      becomes(e.commit);
-    } else if (e.type === 'generation.rolledback') {
-      know(e.commit);
-      becomes(e.to);
-    } else if (e.type === 'generation.ready') {
-      know(e.gen);
-      if (!readyAt.has(e.gen)) readyAt.set(e.gen, e.ts);
-    } else if (e.type === 'assistant') {
-      replies.set(e.gen, (replies.get(e.gen) ?? 0) + 1);
-    }
-  }
-  return { timeline, known, readyAt, replies };
+/** The history of generations as the journal has it, read through: `./one back` works with no body running. */
+function history(events: JournalEvent[]): Lived {
+  const h = livedStart();
+  for (const e of events) livedStep(h, e);
+  return h;
 }
 
 export interface Generation {
@@ -65,13 +34,10 @@ export interface Generation {
   current: boolean;
 }
 
-/** The generations this individual has lived in, oldest first. */
-export function generations(events: JournalEvent[], current: string): Generation[] {
-  const h = history(events);
-  const commits = h.known.includes(current) ? h.known : [...h.known, current];
-  return commits.map((commit) => ({
-    commit, readyAt: h.readyAt.get(commit) ?? null, replies: h.replies.get(commit) ?? 0, current: commit === current,
-  }));
+/** The generations this individual has lived in, oldest first, from the rows the past gives (`lived` in brain/past.ts). */
+export function generations(rows: LivedRow[], current: string): Generation[] {
+  const all = rows.some((row) => row.commit === current) ? rows : [...rows, { commit: current, readyAt: null, replies: 0 }];
+  return all.map((row) => ({ ...row, current: row.commit === current }));
 }
 
 export function formatList(rows: Generation[]): string {
@@ -157,7 +123,7 @@ export function goBack(root: string, wanted: string | null, opts: { dryRun?: boo
     if (!choice.ok) return no(choice.why);
     const from = state.current;
     const to = choice.target;
-    const row = generations(events, from).find((g) => g.commit === to)!;
+    const row = generations(livedOf(history(events)), from).find((g) => g.commit === to)!;
     const about = `${short(to)}, which became ready ${row.readyAt} and gave ${row.replies} ${row.replies === 1 ? 'reply' : 'replies'}`;
     if (opts.dryRun) return { ok: true, from, to, message: `Would go from ${short(from)} back to ${about}.` };
 
@@ -206,7 +172,7 @@ export function main(args: string[], root: string, out: (line: string) => void, 
       return 1;
     }
     try {
-      out(formatList(generations(readEvents(p.journal), readState(p).current)));
+      out(formatList(generations(livedOf(history(readEvents(p.journal))), readState(p).current)));
     } catch (e) {
       err(e instanceof Error ? e.message : String(e));
       return 1;

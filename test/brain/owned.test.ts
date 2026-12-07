@@ -12,7 +12,15 @@ import { journalPast, timeline } from '../../brain/past';
 import type { Provider } from '../../brain/provider';
 import { EPISODE_KIND, MERGE_KIND, remembered } from '../../brain/remembered';
 import { sleep, waiting } from '../../brain/sleep';
-import { markOf, memoryCommand } from '../../keeper/memory';
+import { markOf, memoryCommand as asked } from '../../keeper/memory';
+import { configuredBudget } from '../../body/adaptive-budget';
+
+/** `/memory` as a body answers it, of events held here: they are written out as a journal, and the past is that journal read through. */
+function memoryCommand(events: JournalEvent[], arg: string, now: number, env: Record<string, string | undefined> = {}) {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-test-memory-')), 'journal.jsonl');
+  writeFileSync(journal, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  return asked(journalPast(journal), arg, now, () => configuredBudget(events, env).budgetChars);
+}
 
 let n = 0;
 let clock = 0;
@@ -170,7 +178,7 @@ test('/memory shows how the memory stands, with a mark for everything the owner 
 test('the owner page loads in a fresh process despite the agenda/health import cycle', () => {
   const run = Bun.spawnSync([
     process.execPath, '--eval',
-    'import { memoryCommand } from "./keeper/memory.ts"; const answer = memoryCommand([], "", 0); if (answer.lines.length === 0) process.exit(1);',
+    'import { memoryCommand } from "./keeper/memory.ts"; import { journalPast } from "./brain/past.ts"; const answer = memoryCommand(journalPast("/nonexistent/journal.jsonl"), "", 0, () => 200000); if (answer.lines.length === 0) process.exit(1);',
   ], { cwd: join(import.meta.dir, '..', '..'), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
   expect(run.stderr.toString()).toBe('');
   expect(run.exitCode).toBe(0);

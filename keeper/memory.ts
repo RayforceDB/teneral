@@ -2,17 +2,17 @@
 // What the owner says here is carried to the body as a word (brain/owned.ts) and journaled there;
 // nothing on this page is asked of a model, and nothing here writes to the journal itself.
 
-import { episodes, type Episode } from '../brain/episodes';
-import type { JournalEvent } from '../brain/journal';
-import { initiative, initiativeText } from '../brain/agenda';
+import { initiativeOf, initiativeText } from '../brain/agenda';
+import { healthFrom } from '../brain/health';
 import { MEASURES, ownerLines } from '../brain/measures';
 import { MEASURE_NOTES, ownList } from '../brain/own-measures';
 import { WORKING_KIND } from '../brain/working';
-import { affected, agenda, known } from '../brain/known';
-import { PIN_SHARE, pinnedAmong } from '../brain/logbook';
-import { configuredBudget } from '../body/adaptive-budget';
-import { standing, type Word } from '../brain/owned';
-import { remembered, type Memory, type Merge } from '../brain/remembered';
+import { affected, agenda } from '../brain/known';
+import { PIN_SHARE, pinnedOf } from '../brain/logbook';
+import type { Placed } from '../brain/memory-table';
+import type { Word } from '../brain/owned';
+import type { Past } from '../brain/past';
+import type { Memory, Merge, Remembered } from '../brain/remembered';
 import { memoryLine } from './usage';
 
 /** What `/memory` answers with: lines to show and, when the owner said something to be done, the word to carry over. */
@@ -39,13 +39,13 @@ const HOW = [
 ];
 
 /** The page: how the memory stands, what is pinned, the latest memories, what is known and meant, each with its mark. */
-function page(events: JournalEvent[], now: number): string[] {
-  const all = remembered(events);
-  const kept = episodes(events, all.spans).filter((e) => e.why === 'kept');
-  const held = known(events);
-  const pins = [...pinnedAmong(events, kept)].sort((a, b) => a - b);
+function page(past: Past, now: number): string[] {
+  const all = past.remembered();
+  const kept = past.kept();
+  const held = past.known();
+  const pins = [...pinnedOf(past, kept)].sort((a, b) => a - b);
   const memories = [...all.memories.values()].filter((m) => m.outcome !== 'quiet');
-  const lines = [memoryLine(events, now) || 'Memory: nothing is remembered yet. An episode is remembered once it is over and the agent has nothing else to do.'];
+  const lines = [memoryLine(healthFrom(past, now, held), held.facts.length, held.intentions.length, now) || 'Memory: nothing is remembered yet. An episode is remembered once it is over and the agent has nothing else to do.'];
   if (pins.length > 0) lines.push('', 'Pinned, shown to the agent as it happened:', ...pins.map((i) => `  ${when(kept[i]!.start)} to ${when(kept[i]!.end)}  ${brief(all.memories.get(kept[i]!.first)?.title ?? '')}`));
   if (all.merges.length > 0) lines.push('', 'Memories of several episodes:', ...all.merges.map((m: Merge) => `  ${markOf(m.id)}  ${when(m.start)} to ${when(m.end)}  ${brief(m.title)}`));
   if (memories.length > 0) {
@@ -70,46 +70,46 @@ function page(events: JournalEvent[], now: number): string[] {
     lines.push('', 'Questions the agent has for others:');
     lines.push(...others.map((i) => `  ${i.mark}  ${asked(i).padEnd(16)}  for ${brief(i.to!, 40)}: ${brief(i.text, 70)}`));
   }
-  const measured = initiativeText(initiative(events));
+  const measured = initiativeText(initiativeOf(held, past.ofType('generation.rolledback'), past.stands().idle));
   if (measured !== '') lines.push('', `What has come of the agent's initiative (said as it is said to the agent): ${measured}.`);
   // How it works, as it was last counted for the agent itself: the same counts, from the same list (brain/measures.ts).
-  const counted = events.findLast((e) => e.type === 'note' && e.kind === WORKING_KIND);
+  const counted = past.notes([WORKING_KIND]).at(-1);
   // The species' measures and the ones the agent set itself, in one list.
-  const own = ownList(events.filter((e) => e.type === 'note' && MEASURE_NOTES.includes(e.kind)));
+  const own = ownList(past.notes(MEASURE_NOTES));
   const shown = counted === undefined || counted.type !== 'note' ? [] : ownerLines(counted.data, [...MEASURES, ...own]);
   if (shown.length > 0) lines.push('', `How it works, as last counted for the agent itself (${when(counted!.ts)}); it is asked to decide about each:`, ...shown.map((m) => `  ${m.what}: ${m.text}`));
   return [...lines, '', ...HOW];
 }
 
 /** The episode a mark means: the one a memory of that mark is of. Null when no memory has it. */
-function episodeOf(mark: string, events: JournalEvent[]): { first: string; title: string } | null {
-  const all = remembered(events);
+function episodeOf(mark: string, all: Remembered): { first: string; title: string } | null {
   const memory = [...all.memories.values()].find((m) => markOf(m.id) === mark);
   return memory === undefined ? null : { first: memory.from, title: memory.title };
 }
 
 /**
- * What the owner's `/memory <arg>` means, against the journal as it is now. A word is given only
- * for something that can be done: what cannot is refused here, with the reason, and never sent.
+ * What the owner's `/memory <arg>` means, against the agent's past as it is now: the running body
+ * answers it (body/door.ts), asking its past as it asks for itself. A word is given only for
+ * something that can be done: what cannot is refused here, with the reason, and never sent.
+ * `room` is the characters of a request the body works with now.
  */
-export function memoryCommand(journaled: JournalEvent[], arg: string, now: number, env: Record<string, string | undefined> = {}): Answer {
-  const events = standing(journaled);
+export function memoryCommand(past: Past, arg: string, now: number, room: () => number): Answer {
   const [verb = '', ...rest] = arg.trim().split(/\s+/).filter((part) => part !== '');
   const mark = rest[0] ?? '';
   switch (verb) {
     case '':
-      return { lines: page(events, now) };
+      return { lines: page(past, now) };
     case 'pin':
     case 'unpin': {
-      const all = remembered(events);
-      const cut = episodes(events, all.spans);
-      let target: Episode | undefined;
+      const all = past.remembered();
+      const cut = past.episodes();
+      let target: Placed | undefined;
       let what: string;
       if (mark === '') {
         target = cut.at(-1);
         what = 'the stretch going on now';
       } else {
-        const named = episodeOf(mark, events);
+        const named = episodeOf(mark, all);
         if (named === null) return { lines: [`No memory has the mark ${mark}. /memory lists them.`] };
         target = cut.find((e) => e.first === named.first);
         what = `the stretch remembered as "${brief(named.title, 50)}"`;
@@ -117,23 +117,21 @@ export function memoryCommand(journaled: JournalEvent[], arg: string, now: numbe
       if (target === undefined) return { lines: ['There is nothing in the journal to pin yet.'] };
       if (verb === 'unpin') return { lines: [`Unpinned: ${what} may be told as a memory again.`], word: { do: 'unpin', event: target.first } };
       // Checked here, so that a pin is refused when it is made and not broken later without a word: what is pinned has a share of the room, and no more.
-      const kept = cut.filter((e) => e.why === 'kept');
-      const already = [...pinnedAmong(events, kept)].reduce((sum, i) => sum + (kept[i]!.first === target!.first ? 0 : kept[i]!.chars), 0);
-      let room: number;
-      try { room = Math.floor(configuredBudget(journaled, env).budgetChars * PIN_SHARE); }
-      catch (err) { return { lines: [`Not pinned: ${err instanceof Error ? err.message : String(err)}`] }; }
-      if (already + target.chars > room) {
-        return { lines: [`Not pinned: ${what} is ${target.chars} characters, and with what is pinned already (${already}) that is more than the ${room} that pinned stretches may take. Unpin something first.`] };
+      const kept = past.kept();
+      const already = [...pinnedOf(past, kept)].reduce((sum, i) => sum + (kept[i]!.first === target!.first ? 0 : kept[i]!.chars), 0);
+      const most = Math.floor(room() * PIN_SHARE);
+      if (already + target.chars > most) {
+        return { lines: [`Not pinned: ${what} is ${target.chars} characters, and with what is pinned already (${already}) that is more than the ${most} that pinned stretches may take. Unpin something first.`] };
       }
       return {
-        lines: [`Pinned: ${what} stays in front of the agent word for word (${target.chars} characters now; pinned stretches may take ${room} together).`],
+        lines: [`Pinned: ${what} stays in front of the agent word for word (${target.chars} characters now; pinned stretches may take ${most} together).`],
         word: { do: 'pin', event: target.first },
       };
     }
     case 'withdraw': {
       if (mark === '') return { lines: ['/memory withdraw <mark> names what does not stand: a memory (M…), a fact (F…) or an intention (I…). /memory lists them.'] };
-      const all = remembered(events);
-      const held = known(events);
+      const all = past.remembered();
+      const held = past.known();
       const memory = [...all.memories.values(), ...all.merges].find((m) => markOf(m.id) === mark);
       const item = [...held.facts, ...held.intentions].find((i) => i.mark === mark);
       if (memory !== undefined) {
@@ -149,9 +147,10 @@ export function memoryCommand(journaled: JournalEvent[], arg: string, now: numbe
     case 'back': {
       const n = mark === '' ? 1 : Number(mark);
       if (!Number.isInteger(n) || n < 1) return { lines: ['/memory back [n] takes a whole number of your messages: /memory back 2'] };
-      const mine = events.filter((e) => e.type === 'stimulus' && e.source === 'terminal');
-      const to = mine.at(-n);
-      if (to === undefined) return { lines: [`You have said ${mine.length} things to the agent; there are not ${n} to take back.`] };
+      // What the owner typed, of the conversation as it stands, the newest first.
+      const typed = { type: 'stimulus', sources: ['terminal'] };
+      const to = past.chosen(typed, true, n)[n - 1];
+      if (to === undefined) return { lines: [`You have said ${past.tallied(typed, null)[0]?.n ?? 0} things to the agent; there are not ${n} to take back.`] };
       return {
         lines: [
           `Taken back to before "${brief((to as { text?: unknown }).text as string, 60)}" (${when(to.ts)}). What was said and done from there on is set aside: the agent no longer sees it and does not find it.`,

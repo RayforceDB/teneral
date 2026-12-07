@@ -2,12 +2,14 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import { dirname, join } from 'node:path';
 import { formatList, generations } from '../back';
 import { helpRows, takes, type Command } from '../commands';
-import { formatUsage, usageReport } from '../usage';
-import { journalSize, readEvents, readEventsFrom, type JournalEvent } from '../../brain/journal';
+import { formatUsage, type UsageAnswer } from '../usage';
+import { askBody } from '../door';
+import type { Answer as MemoryAnswer } from '../memory';
+import type { LivedRow } from '../../brain/lived-table';
+import { journalSize, readEventsFrom, type JournalEvent } from '../../brain/journal';
 import { install, ownerCommand, pending } from '../../species/offer';
 import { interrupt, leaveWord, tell } from '../owner';
 import { pairingCommand } from '../pairing';
-import { memoryCommand } from '../memory';
 import { modelCommand } from '../model';
 import { configured } from '../../stem/configuration';
 import { JOB_KIND, jobHistory, jobStatus, type JobRecord } from '../../body/jobs';
@@ -26,7 +28,7 @@ import { complete, entered, offer, type Typed } from './slash';
 import { clean, type Line, type Span } from './text';
 import { SPIN_MS, glyphs, type Glyphs } from './theme';
 import { TROUBLE_KIND, type Trouble } from '../../brain/trouble';
-import { memoryApart, offersApart, surveyMemory, surveyOffers, type MemorySurvey, type OffersSurvey } from './survey';
+import { offersApart, surveyOffers, type MemorySurvey, type OffersSurvey } from './survey';
 import { beatOf, beatWords, cacheUse, contextUse, elapsed, entryRows, gap, liveRows, shortDir, status, welcome, type BarAction, type Look, type Offered } from './view';
 
 // The talk client: `./one talk` at a terminal. The owner's lines go out through the owner channel
@@ -221,9 +223,11 @@ export interface TalkScreenOptions {
    * a journal to be read; an answer that comes later is painted when it comes.
    */
   survey?: {
-    memory: (journal: string, now: number) => MemorySurvey | Promise<MemorySurvey>;
+    memory?: (journal: string, now: number) => MemorySurvey | Promise<MemorySurvey>;
     offers: (root: string, env: Record<string, string | undefined>) => OffersSurvey | Promise<OffersSurvey>;
   };
+  /** Asks the running body about its past (keeper/door.ts): a test gives its own. */
+  ask?: typeof askBody;
 }
 
 /** Something asked of the helper on the owner's machine, and what to do with the answer. */
@@ -523,6 +527,8 @@ export class TalkScreen {
   private memory: { read: number; made: number; size: number; badge: string; waits: string } = { read: 0, made: 0, size: -1, badge: '', waits: '' };
   /** What failed in the agent's own working in the last day (brain/trouble.ts), read with the memory's badge; and the newest of it the owner has looked at. */
   private troubled: Trouble[] = [];
+  /** Asks the running body about its past: everything this client says of it comes that way, and nothing of the journal is read for it. */
+  private ask<T>(journal: string, ask: string, args: Record<string, unknown> = {}): Promise<T> { return (this.o.ask ?? askBody)<T>(journal, ask, args); }
   private troubleSeen = '';
   /** A survey asked of another program that has not answered yet: none is asked beside it. */
   private readonly surveying = { memory: false, offers: false };
@@ -546,7 +552,7 @@ export class TalkScreen {
     };
     let asked: MemorySurvey | Promise<MemorySurvey>;
     try {
-      asked = (this.o.survey?.memory ?? surveyMemory)(journal, now);
+      asked = this.o.survey?.memory !== undefined ? this.o.survey.memory(journal, now) : this.ask<MemorySurvey>(journal, 'survey', { now });
     } catch {
       took(null, now);
       return ['', ''];
@@ -1071,28 +1077,21 @@ export class TalkScreen {
         this.last = last ?? this.last;
         return;
       }
-      case '/generations': {
-        let list: string;
-        try {
-          const events = readEvents(this.o.paths.journal);
-          const current = this.standing.current ?? readState(this.o.paths).current;
-          list = formatList(generations(events, current));
-        } catch (err) {
-          list = `They could not be read: ${err instanceof Error ? err.message : String(err)}`;
-        }
-        return this.page('generations, oldest first', clean(list).split('\n'));
-      }
+      case '/generations':
+        // Asked of the running body, which asks its database (body/door.ts).
+        void this.ask<{ list: LivedRow[] }>(this.o.paths.journal, 'lived')
+          .then((lived) => formatList(generations(lived.list, this.standing.current ?? readState(this.o.paths).current)))
+          .catch((err: unknown) => `They could not be asked: ${err instanceof Error ? err.message : String(err)}`)
+          .then((list) => this.page('generations, oldest first', clean(list).split('\n')));
+        return;
       case '/reasoning':
         return this.reasoning();
-      case '/usage': {
-        let lines: string[];
-        try {
-          lines = formatUsage(usageReport(readEvents(this.o.paths.journal), this.now(), this.standing.current));
-        } catch (err) {
-          lines = [`It could not be read: ${err instanceof Error ? err.message : String(err)}`];
-        }
-        return this.page('what the model was asked for', lines);
-      }
+      case '/usage':
+        void this.ask<UsageAnswer>(this.o.paths.journal, 'usage', { now: this.now() })
+          .then((told) => formatUsage(told, this.now()))
+          .catch((err: unknown) => [`It could not be asked: ${err instanceof Error ? err.message : String(err)}`])
+          .then((lines) => this.page('what the model was asked for', lines));
+        return;
       case '/model': {
         // The owner's word about the model (keeper/model.ts): written to .env once tested, where the stem finds it. The agent is not told by the command itself.
         if (arg !== '' && arg !== 'list') this.say(`Testing ${clean(arg)} with two requests ${this.g.ellipsis}`);
@@ -1122,19 +1121,19 @@ export class TalkScreen {
         } catch (err) {
           return this.say(`That could not be sent: ${err instanceof Error ? err.message : String(err)}`);
         }
-      case '/memory': {
-        let lines: string[];
-        try {
-          const answer = memoryCommand(readEvents(this.o.paths.journal), arg, this.now(), this.o.env);
-          // The word goes to the body, which journals it between turns; this client only says what was asked.
-          if (answer.word !== undefined) leaveWord(this.o.paths.owner, answer.word);
-          lines = answer.lines;
-        } catch (err) {
-          lines = [`It could not be done: ${err instanceof Error ? err.message : String(err)}`];
-        }
-        const shown = clean(lines.join('\n')).split('\n');
-        return shown.length <= 2 ? this.say(shown.join(' ')) : this.page('the agent\'s memory', shown);
-      }
+      case '/memory':
+        void this.ask<MemoryAnswer>(this.o.paths.journal, 'memory', { arg, now: this.now() })
+          .then((answer) => {
+            // The word goes to the body, which journals it between turns; this client only says what was asked.
+            if (answer.word !== undefined) leaveWord(this.o.paths.owner, answer.word);
+            return answer.lines;
+          })
+          .catch((err: unknown) => [`It could not be done: ${err instanceof Error ? err.message : String(err)}`])
+          .then((lines) => {
+            const shown = clean(lines.join('\n')).split('\n');
+            if (shown.length <= 2) this.say(shown.join(' ')); else this.page('the agent\'s memory', shown);
+          });
+        return;
       case '/update':
       case '/publish': {
         const lines = clean((ownerCommand(this.o.paths.root, `${name} ${arg}`) ?? []).join('\n')).split('\n');
@@ -1480,7 +1479,7 @@ export class TalkScreen {
 export async function runTalkScreen(p: Paths, env: Record<string, string | undefined>, banner: string | null, cage: string | null = null): Promise<number> {
   const filled = { ...env };
   for (const key of ['TENERAL_MODEL', 'TENERAL_PROVIDER', 'TENERAL_HEARTBEAT_MINUTES'] as const) filled[key] ??= envLine(p.root, key);
-  const app = new TalkScreen({ term: terminal(env), paths: p, env: filled, banner, cage, survey: { memory: memoryApart, offers: offersApart } });
+  const app = new TalkScreen({ term: terminal(env), paths: p, env: filled, banner, cage, survey: { offers: offersApart } });
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => app.close(0));
   const failed = (err: unknown) => {
     app.close(1);

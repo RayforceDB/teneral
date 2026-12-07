@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test';
 import type { JournalEvent } from '../../brain/journal';
 import { cacheUse } from '../../keeper/tui/view';
-import { GLANCING, LOOKING_AHEAD, REMEMBERING, formatUsage, memoryLine, share, usageReport } from '../../keeper/usage';
+import { GLANCING, LOOKING_AHEAD, REMEMBERING, formatUsage as format, memoryLine as line, share, type UsageAnswer } from '../../keeper/usage';
+import { usageReport } from './costs-of';
 
 const NOW = Date.parse('2027-01-15T12:00:00Z');
+const formatUsage = (r: UsageAnswer): string[] => format(r, NOW);
+const memoryLine = (events: JournalEvent[], now: number): string => { const r = usageReport(events, now, null); return line(r.health, r.facts, r.intentions, now); };
 const at = (minutesAgo: number): string => new Date(NOW - minutesAgo * 60_000).toISOString();
 const ev = (e: Record<string, unknown>): JournalEvent => e as unknown as JournalEvent;
 const said = (source: string, minutesAgo: number): JournalEvent => ev({ type: 'stimulus', source, text: 'x', ts: at(minutesAgo), gen: 'g2' });

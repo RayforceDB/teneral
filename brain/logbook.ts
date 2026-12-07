@@ -5,7 +5,8 @@ import { imageChars } from '../body/images';
 import { episodes, shownChars, type Episode } from './episodes';
 import { health, healthNote, type Health } from './health';
 import { known, knownText, type Known } from './known';
-import { pinned } from './owned';
+import { PIN_KIND, UNPIN_KIND, pinned } from './owned';
+import type { Past } from './past';
 import { lessonText } from './lessons';
 import { outdatedStretches } from './links';
 import { remembered, type Memory, type Merge, type QuarantineData, type Remembered } from './remembered';
@@ -109,6 +110,18 @@ export interface Pins {
   verbatim: (place: number) => ChatMessage[];
   /** Characters pinned stretches may take together. */
   room: number;
+}
+
+/** The same asked of the past: `kept` are its remembered episodes, each with the numbers of its events. */
+export function pinnedOf(past: Pick<Past, 'notes' | 'places'>, kept: { fromSeq: number; toSeq: number }[]): Set<number> {
+  const held = new Set<number>();
+  const marked = pinned(past.notes([PIN_KIND, UNPIN_KIND]));
+  if (marked.size === 0) return held;
+  for (const seq of past.places([...marked]).values()) {
+    const place = kept.findIndex((e) => e.fromSeq <= seq && seq < e.toSeq);
+    if (place !== -1) held.add(place);
+  }
+  return held;
 }
 
 /** The places, among `kept`, of the episodes that hold an event the owner pinned. */

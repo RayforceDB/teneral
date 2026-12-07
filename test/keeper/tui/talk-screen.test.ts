@@ -10,7 +10,15 @@ import { clockText } from '../../../body/sensors';
 import { IMAGE_MAX_BYTES } from '../../../keeper/tui/images';
 import { ENTRY_LIMIT } from '../../../keeper/tui/model';
 import { ago, lineage } from '../../../keeper/tui/talk';
-import { memoryApart, offersApart, surveyMemory, surveyOffers, waitsBadge, type MemorySurvey, type OffersSurvey } from '../../../keeper/tui/survey';
+import { offersApart, surveyOffers, type MemorySurvey, type OffersSurvey } from '../../../keeper/tui/survey';
+import { waitsBadge } from '../../../brain/known';
+import { answer, openDoor } from '../../../body/door';
+import { askBody } from '../../../keeper/door';
+import { journalPast } from '../../../brain/past';
+
+const LIVING = { gen: 'g', budget: () => 200_000 };
+/** The survey as a body answers it, of the journal read through. */
+const surveyMemory = (journal: string, now: number): MemorySurvey => answer(journalPast(journal), 'survey', { now }, LIVING) as MemorySurvey;
 import { gif, jpeg, png } from './pictures';
 import { A, B, C, T0, expectFrame, stage, type Stage } from './stage';
 import { sequences } from './vt';
@@ -865,16 +873,20 @@ test('how the memory stands is not read from the journal between two keys: it is
   expect(reads).toBe(3);
 });
 
-test('a survey made by a program of its own says what one made here says', async () => {
+test('a survey asked of the body through its door says what the body answers, and one made by a program of its own says what one made here says', async () => {
   const s = stage(90, 24, { open: false });
   settled(s);
   s.journal(more({ type: 'note', kind: 'body.trouble.v1', data: { where: 'memory', text: 'the store could not be written' } }), 1000);
   const now = T0 + 5000;
-  expect(await memoryApart(s.p.journal, now)).toEqual(surveyMemory(s.p.journal, now));
-  expect((await memoryApart(s.p.journal, now)).troubled.map((t) => t.where)).toEqual(['memory']);
+  const door = openDoor(s.p.journal, journalPast(s.p.journal), LIVING);
+  try {
+    const asked = await askBody<MemorySurvey>(s.p.journal, 'survey', { now });
+    expect(asked).toEqual(surveyMemory(s.p.journal, now));
+    expect(asked.troubled.map((t) => t.where)).toEqual(['memory']);
+  } finally { door.close(); }
   expect(await offersApart(s.p.root, {})).toEqual(surveyOffers(s.p.root, {}));
-  // A journal that is not there is an answer that fails, never one that hangs.
-  expect(await memoryApart(join(s.p.root, 'nowhere', 'journal.jsonl'), now).then(() => 'answered', () => 'failed')).toBe(await Promise.resolve().then(() => surveyMemory(join(s.p.root, 'nowhere', 'journal.jsonl'), now)).then(() => 'answered', () => 'failed'));
+  // With no body running there is nobody to ask: an answer that fails, never one that hangs.
+  expect(await askBody(join(s.p.root, 'nowhere', 'journal.jsonl'), 'survey').then(() => 'answered', () => 'failed')).toBe('failed');
 }, 30_000);
 
 test('the agent starts working while the owner reads an older page: paged back down and left, the terminal holds every line of the reply once', () => {
@@ -1197,7 +1209,7 @@ test('Tab and /tools: what is printed stays as it is; the last calls are shown o
   expect(s.all()).not.toContain('      today');
 });
 
-test('/help, /generations and /plain print a page into the conversation; an unknown command is not sent, and a line that merely starts with a slash is', () => {
+test('/help, /generations and /plain print a page into the conversation; an unknown command is not sent, and a line that merely starts with a slash is', async () => {
   const s = stage(90, 60);
   settled(s);
   s.journal({ type: 'generation.promoted', commit: B, previous: A }, 1000, B);
@@ -1222,6 +1234,8 @@ test('/help, /generations and /plain print a page into the conversation; an unkn
   expect(s.term.vt.block).not.toBeNull();
 
   s.type('/generations\r');
+  // Asked of the body: the page comes when the answer does.
+  await Bun.sleep(0);
   const list = s.all();
   expect(list).toMatch(/ {2}── generations, oldest first ─+\n {4}a1b2c3d4a1b2 {2}ready 2027-\S+ +1 reply\n {2}\* e5f6a7b8e5f6 {2}ready 2027-\S+ +1 reply {2}current/);
   s.type('/plain\r');

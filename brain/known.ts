@@ -433,3 +433,35 @@ export function ownerSaid(events: JournalEvent[], idea: Intention, words: string
   const found = events.slice(from + 1).findLast((e) => e.type === 'stimulus' && standsIn(ownWords(e), words));
   return (found as (JournalEvent & { type: 'stimulus' }) | undefined) ?? null;
 }
+
+/**
+ * What the agent's open work waits for, in a few words, for the line that says how it stands: an
+ * agent at rest with nothing to do and one at rest because everything it holds waits read the
+ * same word, and its owner could not tell that it stood. In the order that matters to the owner:
+ * what waits for them; what is ready to be taken; what the agent set a time to look at again,
+ * with the soonest; what waits for something to arrive with no time set to look, which nothing
+ * will ever take up if that thing does not come; and what is set to follow those.
+ */
+export function waitsBadge(held: Known, now: number): string {
+  let you = 0, ready = 0, timed = 0, untimed = 0, behind = 0;
+  let soonest = Infinity;
+  for (const i of held.intentions) {
+    if (i.waits) { if (i.to === undefined) you += 1; continue; }
+    const w = i.work;
+    if (w === undefined) continue;
+    if (w.status === 'queued') ready += 1;
+    // What waits on a question put to the owner is counted by the question, which is one whatever number of things wait on it.
+    else if (w.ownerDecision !== undefined) continue;
+    else if (w.after !== undefined) behind += 1;
+    else if (w.checkAt !== undefined) { timed += 1; soonest = Math.min(soonest, w.checkAt); }
+    else untimed += 1;
+  }
+  const at = !Number.isFinite(soonest) ? '' : soonest <= now ? 'now' : new Date(soonest).toISOString().slice(11, 16) + ' UTC';
+  return [
+    you === 0 ? '' : `${you} for you`,
+    ready === 0 ? '' : `${ready} ready`,
+    timed === 0 ? '' : `${timed} looked at ${at}`,
+    untimed === 0 ? '' : `${untimed} wait with no time set`,
+    behind === 0 ? '' : `${behind} behind them`,
+  ].filter((part) => part !== '').join(' · ');
+}

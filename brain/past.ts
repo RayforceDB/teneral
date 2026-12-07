@@ -11,6 +11,8 @@ import { FACT_KIND, known, type Known } from './known';
 import { frameProjection, standsFrom, type Stands } from './frame-table';
 import { idleTicks, ownStart, ownStep } from './idle';
 import { ownSpentSince, spendProjection } from './spend-table';
+import { livedFrom, livedOf, livedProjection, livedStart, livedStep, type LivedRow } from './lived-table';
+import { costStart, costStep, costsFrom, costsOf, costsProjection, type Cost, type Costs } from './costs-table';
 import { workedFrom, workedProjection } from './worked-table';
 import { workedOf, type Worked } from './measures';
 import { countOf, countStates, firstOf, firstStates, lastOf, lastStates, newestState, statesOf, statesProjection, type StateRow } from './states-table';
@@ -99,6 +101,10 @@ export interface Past {
   about(name: string): About;
   /** The tokens the agent's own time took from `since` on, in milliseconds (`ownSpend` in brain/agenda.ts). */
   ownSpent(since: number): number;
+  /** What the requests cost as of `now`: by span of time, and over the last day by what woke the agent (brain/costs-table.ts). `generation` is the one being lived, null when none is. */
+  costs(now: number, generation: string | null): Costs;
+  /** The generations the individual has lived in, oldest first (brain/lived-table.ts). */
+  lived(): LivedRow[];
   /** The numbers of the events with these ids, of those that stand. */
   places(ids: string[]): Map<string, number>;
   /** What is remembered: the memories, the stretches no memory could be formed of, and the wider memories (brain/remembered.ts). */
@@ -158,7 +164,7 @@ function reader(journal: string): (() => Line[]) & { all: () => Line[] } {
 }
 
 /** What is made from the events and kept in tables of the store, for everything that asks the database. */
-export const projections = (): Projection[] => [knownProjection(), memoryProjection(), tiesProjection(), frameProjection(), lessonsProjection(), spendProjection(), wakesProjection(), statesProjection(), entitiesProjection(), usesProjection(), workedProjection()];
+export const projections = (): Projection[] => [knownProjection(), memoryProjection(), tiesProjection(), frameProjection(), lessonsProjection(), spendProjection(), costsProjection(), livedProjection(), wakesProjection(), statesProjection(), entitiesProjection(), usesProjection(), workedProjection()];
 
 /** How many of the best memories lend weight to the events of their stretches, and how much of their own score they lend. */
 const LENDERS = 3;
@@ -360,6 +366,17 @@ export function journalPast(journal: string): Past {
       const state = wakeStart();
       lines.all().forEach((line, seq) => { wakeStep(state, line.event, seq); });
       return quietOf(state.wakes, source, mark, run);
+    },
+    lived() {
+      const state = livedStart();
+      for (const { event } of lines.all()) livedStep(state, event);
+      return livedOf(state);
+    },
+    costs(now, generation) {
+      const state = costStart();
+      const rows: Cost[] = [];
+      for (const { event } of lines.all()) { const cost = costStep(state, event); if (cost !== null) rows.push(cost); }
+      return costsOf(rows, now, generation);
     },
     ownSpent(since) {
       const state = ownStart();
@@ -590,6 +607,16 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
       store.sync();
       store.settle();
       return ownSpentSince(ray, since);
+    },
+    lived() {
+      store.sync();
+      store.settle();
+      return livedFrom(ray);
+    },
+    costs(now, generation) {
+      store.sync();
+      store.settle();
+      return costsFrom(ray, now, generation);
     },
     quiet(source, mark, run) {
       store.sync();
@@ -972,6 +999,8 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
     settled: () => through((past) => past.settled()),
     stands: () => through((past) => past.stands()),
     ownSpent: (since) => through((past) => past.ownSpent(since)),
+    lived: () => through((past) => past.lived()),
+    costs: (now, generation) => through((past) => past.costs(now, generation)),
     quiet: (source, mark, run) => through((past) => past.quiet(source, mark, run)),
     entities: () => through((past) => past.entities()),
     about: (name) => through((past) => past.about(name)),

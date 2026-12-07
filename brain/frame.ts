@@ -9,7 +9,7 @@ import { RECENT, lessonPlaces, lessonTextOf, lessonsOf, windowWhole } from './le
 import { conversationBefore, lessonsBefore, lessonsFrom } from './lessons-table';
 import type { Placed } from './memory-table';
 import { LATER_NOTES, LINK_NOTES, laterNoteOf, outdatedStretches } from './links';
-import { MEMORY_MARK, knowingOf, swapped, type Head, type Sizes } from './logbook';
+import { MEMORY_MARK, knowingOf, swapped, type Head, type Sizes, pinnedOf } from './logbook';
 import { OVERLAP_EPISODES, assemble, buildMessages, frameOf, narrow, needsTurn, owes, type Frame, type Sight, type View } from './memory';
 import type { ChatMessage } from './provider';
 import { BACK_KIND, PIN_KIND, UNPIN_KIND, WITHDRAW_KIND, pinned } from './owned';
@@ -54,14 +54,7 @@ function framed(past: Past, room: number, chosen: Sizes, sees: boolean, end: num
   const { whole } = past.countedBefore(0);
 
   // The episodes that hold an event the owner pinned: such a stretch is shown as it happened wherever it lies.
-  const marked = pinned(past.notes([PIN_KIND, UNPIN_KIND]));
-  const held = new Set<number>();
-  if (marked.size > 0) {
-    for (const seq of past.places([...marked]).values()) {
-      const place = kept.findIndex((e) => e.fromSeq <= seq && seq < e.toSeq);
-      if (place !== -1) held.add(place);
-    }
-  }
+  const held = pinnedOf(past, kept);
 
   // Where the part at hand begins: as `narrow` has it.
   const count = swapped({ kept, whole }, room, chosen);
