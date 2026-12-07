@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KIT_API, KIT_PROMPT_CAP, gitTreeOf, kitHash, kitsPrompt, loadKits, readInstalled, writeInstalled } from '../../body/kits';
-import { kitTool } from '../../body/kit-tools';
+import { kitTool, kitsBehind } from '../../body/kit-tools';
+import { kitsText } from '../../brain/agenda';
 import type { ToolContext } from '../../body/tools';
 import { commandDirs } from '../../body/path';
 import { journalPast } from '../../brain/past';
@@ -203,12 +204,17 @@ test('the kit tool lists what the repository holds, finds by words, shows one, t
   expect(loaded.loaded.map((k) => `${k.name}: ${k.prompt}`)).toEqual(['browser: opens pages']);
   expect(await kit.run({ action: 'list' }, ctx)).toContain('- browser 1.0.0 [yours]');
   expect(readdirSync(dir).filter((name) => name.startsWith('.take-'))).toEqual([]);
+  // What a take that was killed left laid out goes at the next take, once nothing was written in it for a minute.
+  const left = join(dir, '.take-killed');
+  mkdirSync(left);
+  utimesSync(left, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
 
   // A newer one in the repository is said, and taken in place of the old.
   put(repo, 'browser', { version: '1.1.0', description: 'Opens web pages.' }, 'export default { prompt: "opens pages better" };');
   commit(repo, 'newer');
   expect(await kit.run({ action: 'list' }, ctx)).toContain('- browser 1.1.0 [yours at 1.0.0; `take` brings 1.1.0]');
   expect(await kit.run({ action: 'take', name: 'browser' }, ctx)).toContain('took, in place of 1.0.0, browser 1.1.0');
+  expect(existsSync(left)).toBe(false);
   expect((await loadKits(dir, env)).loaded[0]?.prompt).toBe('opens pages better');
 
   expect(kit.run({ action: 'take', name: 'future' }, ctx)).rejects.toThrow('it would not load');
@@ -217,6 +223,34 @@ test('the kit tool lists what the repository holds, finds by words, shows one, t
   expect(existsSync(join(dir, 'browser'))).toBe(false);
   expect(await loadKits(dir, env)).toEqual({ loaded: [], problems: [] });
   expect(kit.run({ action: 'drop', name: 'browser' }, ctx)).rejects.toThrow('you have no kit named browser');
+});
+
+test('the kits that are behind what their repository publishes are told by what they hold, and a primal one is the species\' to say', async () => {
+  const repo = kitRepo({ browser: 'export default {};', clangd: 'export default {};', pinned: 'export default {};' });
+  const dir = kitsDir();
+  const kit = kitTool(dir, { repository: repo });
+  const ctx = ctxOf('terminal');
+  for (const name of ['browser', 'clangd', 'pinned']) await kit.run({ action: 'take', name }, ctx);
+  const primal = { commit: '0'.repeat(40), kits: ['pinned'], trees: {} };
+  expect(await kitsBehind(dir, { primal })).toEqual([]);
+  // One mended under a new version, one under the same version, and the primal one: the first two are behind.
+  put(repo, 'browser', { version: '1.1.0' }, 'export default { prompt: "better" };');
+  put(repo, 'clangd', {}, 'export default { prompt: "mended, and nobody raised the version" };');
+  put(repo, 'pinned', { version: '2.0.0' }, 'export default { prompt: "newer" };');
+  commit(repo, 'mended');
+  expect(await kitsBehind(dir, { primal })).toEqual([
+    { name: 'browser', yours: '1.0.0', published: '1.1.0', source: repo },
+    { name: 'clangd', yours: '1.0.0', published: '1.0.0', source: repo },
+  ]);
+  const said = kitsText(await kitsBehind(dir, { primal }));
+  expect(said).toContain(`browser (yours is 1.0.0, ${repo} publishes 1.1.0); clangd (yours is 1.0.0, ${repo} publishes another under the same version).`);
+  expect(said).toContain('Take each now with `kit` (`take`), or say what holds it up and put that on your agenda.');
+  // Taken, it is behind no more; and a repository that is gone is read as it last was, with nothing new to say.
+  await kit.run({ action: 'take', name: 'browser' }, ctx);
+  expect((await kitsBehind(dir, { primal })).map((k) => k.name)).toEqual(['clangd']);
+  rmSync(repo, { recursive: true, force: true });
+  expect((await kitsBehind(dir, { primal })).map((k) => k.name)).toEqual(['clangd']);
+  expect(kitsText([])).toBe('');
 });
 
 test('a kit from another place than the species\' repository is taken only while the owner is asking', async () => {

@@ -85,15 +85,16 @@ function lastWritten(path: string): number {
  * Removes from the caches `dirs` what an install or an unpacking that was killed left unfinished. One that is
  * still being made, by another program beside this one, is told from one that was left by silence, as a body
  * is: something is written in it all the time it is made, and one in which nothing was written for a minute
- * has nobody making it. Never throws: what cannot be listed or removed stays. Returns what was removed.
+ * has nobody making it. `named` says which names are unfinished things, where a directory holds other dotted
+ * names that are not. Never throws: what cannot be listed or removed stays. Returns what was removed.
  */
-export function dropLeftUnfinished(dirs: readonly string[], now = Date.now()): string[] {
+export function dropLeftUnfinished(dirs: readonly string[], now = Date.now(), named: RegExp = UNFINISHED): string[] {
   const dropped: string[] = [];
   for (const dir of dirs) {
     let names: string[] = [];
     try { names = readdirSync(dir); } catch { continue; }
     for (const name of names) {
-      if (!UNFINISHED.test(name)) continue;
+      if (!named.test(name)) continue;
       const path = join(dir, name);
       try {
         if (now - lastWritten(path) < LEFT_AFTER_MS) continue;

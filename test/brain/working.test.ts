@@ -148,4 +148,8 @@ test('on the day the look turns to the agent itself it is told where it stands w
   // Not on a look that does not turn to the agent itself, and not when there is nothing to say.
   expect(reflectQuestion(held, '', at, '', { review: false, outward: false }, both)).not.toContain('Where you stand with your species');
   expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, none)).not.toContain('Where you stand with your species');
+  // The same day, and the same way, it is told which of its kits are behind what is published.
+  expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, none, 'zulip (…).')).toContain('Kits of yours that are behind: zulip (…).');
+  expect(reflectQuestion(held, '', at, '', { review: false, outward: false }, none, 'zulip (…).')).not.toContain('Kits of yours');
+  expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, none, '')).not.toContain('Kits of yours');
 });

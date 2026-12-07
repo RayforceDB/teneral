@@ -26,7 +26,7 @@ import { TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, ter
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { REFLECTION_KIND, followUps, shownToLook, lookDueAt, lookedAt, offered, reportAsk, settle, standingText, tickDueOf, worthATick } from '../brain/agenda';
+import { REFLECTION_KIND, followUps, shownToLook, lookDueAt, lookedAt, offered, reportAsk, settle, kitsText, standingText, tickDueOf, worthATick } from '../brain/agenda';
 import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -41,7 +41,7 @@ import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, readInstalled, type Kits, type KitSensor } from './kits';
 import { kitSettingsFile } from './kit-settings';
 import { kitCore, names } from './kit-core';
-import { primalOf, kitTool } from './kit-tools';
+import { primalOf, kitTool, kitsBehind } from './kit-tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
 import { JOB_KIND, endedJob, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
@@ -663,6 +663,7 @@ async function rest(): Promise<boolean> {
       append: (bodies) => { if (working) formed.push(bodies); else appendEvents(journal, gen, bodies); },
       asked: past,
       species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind, own: s.own.length }); },
+      kits: async () => kitsText(await kitsBehind(kitsDir, { primal })),
     }).then((slept) => {
       const said = { remembered: 'formed a memory', merged: 'made several memories into one', reflected: 'looked over what it is doing', quarantined: 'no memory could be formed of one stretch; it stays in the journal as it happened' };
       if (slept === 'remembered' || slept === 'merged' || slept === 'reflected' || slept === 'quarantined') say(`[memory] ${said[slept]}`);

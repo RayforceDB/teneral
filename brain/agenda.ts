@@ -230,8 +230,18 @@ export function standingText(s: { name: string; behind: number; own: number }): 
   ].filter(Boolean).join(' ');
 }
 
+/**
+ * Which of the agent's kits are not what their repository publishes now, said so that it asks a decision. A kit is
+ * equipment the agent took once: nothing told it that the kit had been mended since, and it went on with the old one.
+ */
+export function kitsText(behind: { name: string; yours: string; published: string; source: string }[]): string {
+  if (behind.length === 0) return '';
+  const each = behind.map((k) => `${k.name} (yours is ${k.yours}, ${k.source} publishes ${k.published === k.yours ? 'another under the same version' : k.published})`);
+  return `${each.join('; ')}. Take each now with \`kit\` (\`take\`), or say what holds it up and put that on your agenda.`;
+}
+
 /** What the agent is asked, after everything a turn would show it. */
-export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false, outward: false }, species = ''): string {
+export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false, outward: false }, species = '', kits = ''): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
   const stale = held.intentions.filter((i) => !i.waits && i.work?.status === 'waiting' && !i.work.ownerDecision && now - Date.parse(i.work.at ?? i.at) >= STALE_DAYS * DAY_MS);
   return [
@@ -257,6 +267,7 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
       + 'And name one judgement you made alone since you last looked, a design, a measurement, a reading of what someone wanted, that someone you know could check: a person or another agent, of whatever kind. Asking them is a thing for your agenda too. '
       + 'Here the proof is owed the other way round: a change to a thing that measures badly needs no more proof than the measure, and leaving it as it is needs a reason, which you set down.']),
     ...(!turned.review || species === '' ? [] : [`Where you stand with your species: ${species}`]),
+    ...(!turned.review || kits === '' ? [] : [`Kits of yours that are behind: ${kits}`]),
     ...(!turned.outward ? [] : ['And this week look outward. Others build what you are and write about it: papers, write-ups, the source of other systems. '
       + 'Take one thing you do badly and find how it is solved elsewhere; read it for the mechanism, and say what of it would mend you and what it would cost. '
       + 'Put that reading on your agenda if you have not done it. What you take, you describe by what is wrong in you and what the change does, on your own numbers: '
@@ -391,7 +402,10 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   // Counted by git in the body's checkout, and only on the day the look turns to the agent itself.
   let species = '';
   if (turned.review) try { species = d.species?.() ?? ''; } catch { /* asked another day */ }
-  const question = [reflectQuestion(held, initiativeText(counted), at, all.text, turned, species), quota.text].filter(Boolean).join('\n\n');
+  // Asked of the kits' repository, on the same day.
+  let kits = '';
+  if (turned.review) try { kits = await d.kits?.() ?? ''; } catch { /* asked another day */ }
+  const question = [reflectQuestion(held, initiativeText(counted), at, all.text, turned, species, kits), quota.text].filter(Boolean).join('\n\n');
   // The ordinary frame can contain the very dialogue (or component memories) the writer refused.
   // When anything is skipped, send the agenda and measured metadata, not that frame.
   const system = d.system();
