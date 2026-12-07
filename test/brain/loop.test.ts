@@ -852,7 +852,7 @@ test('a turn says it is being written for from its first moment to its last, als
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-typing-')), 'journal.jsonl');
   appendEvent(journal, 'g', { type: 'stimulus', source: 'agent:zulip', text: 'Zulip private 9' });
   const seen: string[] = [];
-  const base = { budgetChars: 200_000, journal, gen: 'g', tools: [], system: () => 'SYS', ctx: { journal, gen: 'g', mutationCommit: null } as never,
+  const base = { budgetChars: 200_000, journal, gen: 'g', tools: [], system: () => 'SYS', ctx: { journal, past: journalPast(journal), gen: 'g', mutationCommit: null } as never,
     onTyping: (s?: { source: string }) => (on: boolean) => { seen.push(`${s?.source} ${on}`); } };
   await runTurn({ ...base, provider: async () => { seen.push('asked'); return { text: 'Here.', toolCalls: [] }; } });
   expect(seen).toEqual(['agent:zulip true', 'asked', 'agent:zulip false']);

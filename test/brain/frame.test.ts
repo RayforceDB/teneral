@@ -445,7 +445,7 @@ real('whether a turn is owed is the same asked of the past as read from the whol
     if (upTo > from) appendFileSync(journal, line(all[upTo - 1]!));
     const want = needsTurn(all.slice(0, upTo));
     expect(turnOwed(past, journal)).toBe(want);
-    expect(turnOwed(undefined, journal)).toBe(want);
+    expect(turnOwed(journalPast(journal), journal)).toBe(want);
     answers.add(want);
   }
   expect(answers.size).toBe(2);

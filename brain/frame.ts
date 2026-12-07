@@ -253,15 +253,9 @@ export function frameAsOf(past: Past, episode: Placed, room: number, chosen: Siz
  * where that lies and the journal is read from there. The journal is read whole when there is no
  * past, when nothing was ever said, or when a conversation was taken back since.
  */
-export function turnOwed(past: Past | undefined, journal: string): boolean {
-  if (past?.by === 'store') {
-    try {
-      const from = past.asked();
-      const tail = from === null ? [] : readEventsFrom(journal, from);
-      if (tail[0]?.type === 'stimulus' && !tail.some((e) => e.type === 'note' && e.kind === BACK_KIND)) return owes(tail);
-    } catch (err) {
-      console.error(`[memory] whether a turn is owed was read from the journal, not asked of the database: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
+export function turnOwed(past: Past, journal: string): boolean {
+  const from = past.asked();
+  const tail = from === null ? [] : readEventsFrom(journal, from);
+  if (tail[0]?.type === 'stimulus' && !tail.some((e) => e.type === 'note' && e.kind === BACK_KIND)) return owes(tail);
   return needsTurn(readEvents(journal));
 }

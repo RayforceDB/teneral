@@ -86,13 +86,12 @@ export const journalSuffixReads: { path: string; bytes: number }[] = [];
 
 /**
  * One turn's view of the journal: from the latest thing said to the agent on, which is all a turn
- * reads of it, and what is added while the turn runs. Where the turn has a past, the place of
- * that thing is asked of it and the journal is read from there; without one the journal is read
- * whole. `whole` says which. Only the small suffix added during the turn is reparsed.
+ * reads of it, and what is added while the turn runs. The place of that thing is asked of the past
+ * and the journal is read from there; it is read whole only when nothing was said yet. `whole`
+ * says which. Only the small suffix added during the turn is reparsed.
  */
-function turnJournal(journal: string, past?: Past): { read: () => JournalEvent[]; refresh: () => void; whole: boolean } {
-  let from: number | null = null;
-  try { from = past?.by === 'store' ? past.asked() : null; } catch { /* the journal is read whole */ }
+function turnJournal(journal: string, past: Past): { read: () => JournalEvent[]; refresh: () => void; whole: boolean } {
+  let from = past.asked();
   let events = from === null ? readEvents(journal) : readEventsFrom(journal, from);
   // What the place led to is the thing said, or the journal is another than the past knows: then it is read whole.
   if (from !== null && events[0]?.type !== 'stimulus') { from = null; events = readEvents(journal); }
@@ -199,7 +198,7 @@ export const NO_OP_RESULT = 'Not run: this call does nothing. A turn ends with a
 
 export async function runTurn(d: TurnDeps): Promise<'done' | 'mutation' | 'interrupted'> {
   // The thing just said, asked of the past where the turn has one: the journal is not read through for it.
-  const said = d.signal?.aborted ? undefined : d.ctx.past !== undefined ? d.ctx.past.latest('stimulus') ?? undefined : readEvents(d.journal).findLast((e) => e.type === 'stimulus');
+  const said = d.signal?.aborted ? undefined : d.ctx.past.latest('stimulus') ?? undefined;
   const stimulus = said?.type === 'stimulus' ? said : undefined;
   const typing = d.onTyping?.(stimulus);
   typing?.(true);

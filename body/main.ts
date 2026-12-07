@@ -85,14 +85,10 @@ process.once('exit', () => door.close());
 const noted = (...kinds: string[]): JournalEvent[] => past.notes(kinds);
 const ownerTyped = (): JournalEvent[] => past.stimuli(['terminal', PAIRED_SOURCE]);
 const sinceSaid = (): JournalEvent[] => {
-  if (past.by === 'store') {
-    try {
-      const from = past.asked();
-      const tail = from === null ? [] : readEventsFrom(journal, from);
-      if (tail[0]?.type === 'stimulus') return tail;
-    } catch { /* read whole, below */ }
-  }
-  return readEvents(journal);
+  const from = past.asked();
+  const tail = from === null ? [] : readEventsFrom(journal, from);
+  // Nothing was said yet, or the place leads to something else than a thing said: the journal whole.
+  return tail[0]?.type === 'stimulus' ? tail : readEvents(journal);
 };
 const workspace = env('TENERAL_WORKSPACE');
 // Which provider, over which protocol, with which credentials: brain/provider.ts reads that from the environment.
