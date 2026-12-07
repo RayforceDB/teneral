@@ -76,3 +76,19 @@ test('the door is a socket beside the journal: a tool asks one thing and is answ
   expect(existsSync(doorAt(journal))).toBe(false);
   await expect(askBody(journal, 'stands')).rejects.toBeInstanceOf(NoBody);
 });
+
+test('an answer of megabytes, in letters of several bytes, arrives whole and as it was written', async () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-test-door-')), 'journal.jsonl');
+  const said = 'ж…'.repeat(4_000);
+  writeFileSync(journal, Array.from({ length: 300 }, (_, i) => `${JSON.stringify(ev(new Date(Date.parse('2026-11-13T10:00:00.000Z') + i * 1000).toISOString(), { type: 'stimulus', source: 'terminal', text: `${i} ${said}` }))}\n`).join(''));
+  const door = openDoor(journal, journalPast(journal), LIVING);
+  try {
+    const { list } = await askBody<{ list: { text: string }[] }>(journal, 'chosen', { q: { type: 'stimulus' }, limit: 300, oldest: true });
+    expect(list).toHaveLength(300);
+    // More than any socket takes at once: 300 texts of 8,000 characters, most of them three bytes each.
+    expect(list.reduce((sum, e) => sum + Buffer.byteLength(e.text), 0)).toBeGreaterThan(5_000_000);
+    list.forEach((e, i) => expect(e.text).toBe(`${`${i} ${said}`.slice(0, 8_000)}…`));
+  } finally {
+    door.close();
+  }
+}, 30_000);

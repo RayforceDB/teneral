@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import type { JournalEvent } from '../brain/journal';
 import type { Past } from '../brain/past';
 import { healthBadge, healthFrom } from '../brain/health';
@@ -179,17 +180,34 @@ export function answer(past: Past, ask: string, raw: unknown, living: Living): u
 export function openDoor(journal: string, past: Past, living: Living, log: (line: string) => void = () => {}): { close(): void } {
   const path = doorAt(journal);
   try { rmSync(path, { force: true }); } catch { /* none was left */ }
-  const pending = new WeakMap<object, string>();
+  // Of each client: its question as far as it has come, read as text across the pieces it arrives in, and what of the answers the socket has not taken yet.
+  type Client = { decoder: StringDecoder; text: string; unsent: Buffer[] };
+  const clients = new WeakMap<object, Client>();
+  type Writes = { write(data: Buffer): number };
+  // A socket takes what fits and says how much: the rest is kept and sent when it says it has room again (`drain`).
+  const flush = (socket: Writes, client: Client): void => {
+    while (client.unsent.length > 0) {
+      const next = client.unsent[0]!;
+      const taken = socket.write(next);
+      if (taken < 0) { client.unsent = []; return; }
+      if (taken < next.length) { client.unsent[0] = next.subarray(taken); return; }
+      client.unsent.shift();
+    }
+  };
   try {
     const server = Bun.listen({
       unix: path,
       socket: {
+        open(socket) { clients.set(socket, { decoder: new StringDecoder('utf8'), text: '', unsent: [] }); },
+        drain(socket) { const client = clients.get(socket); if (client !== undefined) flush(socket, client); },
         data(socket, chunk) {
-          const text = (pending.get(socket) ?? '') + Buffer.from(chunk).toString('utf8');
+          const client = clients.get(socket);
+          if (client === undefined) return;
+          const text = client.text + client.decoder.write(Buffer.from(chunk));
           // A question is small: more than this without a line's end is no question.
           if (text.length > 64_000) { socket.end(); return; }
           const lines = text.split('\n');
-          pending.set(socket, lines.pop() ?? '');
+          client.text = lines.pop() ?? '';
           for (const line of lines) {
             if (line.trim() === '') continue;
             let reply: unknown;
@@ -200,8 +218,9 @@ export function openDoor(journal: string, past: Past, living: Living, log: (line
             } catch (err) {
               reply = { ok: false, why: (err instanceof Error ? err.message : String(err)).slice(0, 400) };
             }
-            socket.write(`${JSON.stringify(reply)}\n`);
+            client.unsent.push(Buffer.from(`${JSON.stringify(reply)}\n`, 'utf8'));
           }
+          flush(socket, client);
         },
         error() { /* a client that went away asks nothing more */ },
       },
