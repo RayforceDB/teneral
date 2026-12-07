@@ -10,11 +10,11 @@ import { conversationBefore, lessonsBefore, lessonsFrom } from './lessons-table'
 import type { Placed } from './memory-table';
 import { LATER_NOTES, LINK_NOTES, laterNoteOf, outdatedStretches } from './links';
 import { MEMORY_MARK, knowingOf, swapped, type Head, type Sizes, pinnedOf } from './logbook';
-import { OVERLAP_EPISODES, assemble, buildMessages, frameOf, narrow, needsTurn, owes, type Frame, type Sight, type View } from './memory';
+import { OVERLAP_EPISODES, assemble, buildMessages, frameOf, narrow, owes, type Frame, type Sight, type View } from './memory';
 import type { ChatMessage } from './provider';
 import { BACK_KIND, PIN_KIND, UNPIN_KIND, WITHDRAW_KIND, pinned } from './owned';
 import { EPISODE_KIND, MERGE_KIND, QUARANTINE_KIND, remembered } from './remembered';
-import { readEvents, readEventsFrom, type JournalEvent } from './journal';
+import { readEventsFrom, type JournalEvent } from './journal';
 import type { Past } from './past';
 import type { Ray } from './ray';
 import { reply } from './wire';
@@ -243,12 +243,14 @@ export function frameAsOf(past: Past, episode: Placed, room: number, chosen: Siz
 /**
  * Whether a turn is owed (`needsTurn` in brain/memory.ts), asked without reading the journal
  * through: nothing before the latest thing said to the agent bears on it, so the past is asked
- * where that lies and the journal is read from there. The journal is read whole when there is no
- * past, when nothing was ever said, or when a conversation was taken back since.
+ * where that lies and the journal is read from there. When a conversation was taken back since,
+ * the latest thing said that still stands is asked for, and the conversation as it stands from
+ * there on; with nothing said that stands, the little that does stand is asked for whole.
  */
 export function turnOwed(past: Past, journal: string): boolean {
   const from = past.asked();
   const tail = from === null ? [] : readEventsFrom(journal, from);
   if (tail[0]?.type === 'stimulus' && !tail.some((e) => e.type === 'note' && e.kind === BACK_KIND)) return owes(tail);
-  return needsTurn(readEvents(journal));
+  const said = past.chosen({ type: 'stimulus' }, true, 1)[0];
+  return owes(past.standingFrom(said === undefined ? 0 : past.places([said.id]).get(said.id) ?? 0));
 }
