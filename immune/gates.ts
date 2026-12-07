@@ -360,21 +360,29 @@ interface Running {
 }
 
 /**
- * What stays behind to end a started command when the process that started it is gone. A command
- * has a process group of its own, so that all of it can be stopped; for the same reason nothing
- * stops it when its starter is killed outright: a test run cut by a time limit in the middle of a
- * smoke run left the body it had started alive for good, with a database of its own, asking a
- * stand-in model that was no longer there. This looks twice a second, in a group of its own so that
- * it outlives its starter, and ends by itself when the command's group is empty.
+ * What a started command runs under, so that it ends when the process that started it is gone. A
+ * command has a process group of its own, so that all of it can be stopped; for the same reason
+ * nothing stops it when its starter is killed outright: a test run cut by a time limit in the
+ * middle of a smoke run left the body it had started alive for good, with a database of its own,
+ * asking a stand-in model that was no longer there.
+ *
+ * So the command is started by this, which leads the group and holds the reading end of a pipe
+ * whose writing end only the starter has. The starter writes nothing; when it is gone, however it
+ * went, the pipe ends, and this kills the whole group, itself with it. Nothing is looked at on a
+ * timer, and there is no moment in which the command runs and this does not. It ends with the
+ * command's own exit code, and leaves a request to end to the command: it outlives a SIGTERM, so
+ * that the command has its time to end well.
  */
-const WATCH = `
-const starter = Number(process.argv.at(-2)), group = Number(process.argv.at(-1));
-setInterval(() => {
-  try { process.kill(-group, 0); } catch (e) { if (e.code !== 'EPERM') process.exit(0); }
-  if (process.ppid === starter) return;
-  try { process.kill(-group, 'SIGKILL'); } catch {}
-  process.exit(0);
-}, 500);
+const UNDER = `
+const { spawn } = require('node:child_process');
+const [cmd, ...args] = JSON.parse(process.argv.at(-1));
+process.on('SIGTERM', () => {});
+const gone = () => { try { process.kill(0, 'SIGKILL'); } catch {} process.exit(1); };
+process.stdin.on('end', gone); process.stdin.on('close', gone); process.stdin.on('error', gone);
+process.stdin.resume();
+const c = spawn(cmd, args, { stdio: ['ignore', 'inherit', 'inherit'] });
+c.on('error', (e) => { process.stderr.write('could not start ' + [cmd, ...args].join(' ') + ': ' + e.message + '\\n'); process.exit(127); });
+c.on('exit', (code) => process.exit(code ?? 1));
 `;
 
 /**
@@ -384,13 +392,10 @@ setInterval(() => {
 function start(cmd: readonly string[], cwd: string, env: Record<string, string>, keepBytes = 4_000_000): Running {
   const stdout = new Tail(keepBytes);
   const stderr = new Tail(keepBytes);
-  const child = spawn(cmd[0]!, cmd.slice(1), { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  // Its input is the pipe that ends with this process: nothing is ever written to it, and it is never closed here.
+  const child = spawn(process.execPath, ['-e', UNDER, JSON.stringify(cmd)], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  child.stdin!.on('error', () => { /* it ended first */ });
   const pid = child.pid ?? 0;
-  if (pid > 0) {
-    try {
-      spawn(process.execPath, ['-e', WATCH, String(process.pid), String(pid)], { detached: true, stdio: 'ignore' }).unref();
-    } catch { /* nothing to watch it with: it is stopped as before, by whoever started it */ }
-  }
   child.stdout!.on('data', (chunk: Buffer) => stdout.push(chunk));
   child.stderr!.on('data', (chunk: Buffer) => stderr.push(chunk));
   let finished = false;
