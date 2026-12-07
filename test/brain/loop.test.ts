@@ -11,6 +11,7 @@ import { ARRIVED, needsTurn } from '../../brain/memory';
 import { decideBudget } from '../../body/adaptive-budget';
 
 import { appendEvent, readEvents } from '../../brain/journal';
+import { INTENTION_KIND } from '../../brain/known';
 import { buildMessages } from '../../brain/memory';
 
 function setup(replies: Reply[], tools: Tool[] = []) {
@@ -983,5 +984,18 @@ test('only consecutive matching typed refusals stop dispatch, including within a
     expect(ran).toBe(expected);
     expect(s.seen.length).toBe(expected === 2 ? 2 : 3);
     expect(readEvents(s.journal).filter(e => e.type === 'tool.result')).toHaveLength(3);
+  }
+});
+
+test('two invalid work wait retries stop without creating a commitment', async () => {
+  const { work } = await import('../../body/work');
+  for (const selectors of [{ check: 0 }, { ownerAsk: 'Which color?', check: 5 }, { ownerAsk: 'Which color?', after: 'I00000000' }, { after: 'I00000000' }]) {
+    const reply = (id: string) => ({ text: '', toolCalls: [{ id, name: 'work', args: { status: 'waiting', task: 'Review', next: 'Wait', ...selectors } }] });
+    const s = setup([reply('1'), reply('2')], [work]);
+    await runTurn(s.deps);
+    expect(s.seen).toHaveLength(2);
+    const events = readEvents(s.journal);
+    expect(events.filter(e => e.type === 'tool.result')).toHaveLength(2);
+    expect(events.some(e => e.type === 'note' && e.kind === INTENTION_KIND)).toBe(false);
   }
 });
