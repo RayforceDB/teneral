@@ -7,6 +7,7 @@ import { TOOLS, type ToolContext } from '../../body/tools';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { journalPast } from '../../brain/past';
 
 let serial = 0;
 function ev(body: EventBody, at: string, gen = 'g1'): JournalEvent {
@@ -78,7 +79,7 @@ test('one switch disables both loading and writing', () => {
 async function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'lesson-tool-'));
   const journal = join(dir, 'journal');
-  const ctx: ToolContext = { workspace: dir, soul: dir, journal, gen: 'g1', mutationCommit: null, id: 'test', inbox: dir, peers: join(dir, 'peers') };
+  const ctx: ToolContext = { workspace: dir, soul: dir, journal, past: journalPast(journal), gen: 'g1', mutationCommit: null, id: 'test', inbox: dir, peers: join(dir, 'peers') };
   const tool = TOOLS.find(t => t.spec.name === 'lesson')!;
   const add = (body: EventBody, gen = 'g1') => appendEvent(journal, gen, body);
   return { dir, ctx, tool, add };

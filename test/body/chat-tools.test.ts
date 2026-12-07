@@ -23,7 +23,7 @@ function parley(more: Partial<ChatService> = {}) {
   register(service);
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-chat-')), 'journal.jsonl');
   appendEvent(journal, 'g', { type: 'stimulus', source: 'birth', text: 'Hello.' });
-  return { sent, ctx: { journal, gen: 'g', workspace: '/nowhere' } as ToolContext };
+  return { sent, ctx: { journal, past: journalPast(journal), gen: 'g', workspace: '/nowhere' } as ToolContext };
 }
 
 test('a message is named by its service and id, and nothing else passes for one', () => {
@@ -223,6 +223,7 @@ for (const outcome of ['error', 'partial', 'unknown', 'empty receipt']) {
 // --- what a message may carry beyond its words, and "is writing" once the agent has answered ---
 
 import { typingFor, type Carried } from '../../body/chat-tools';
+import { journalPast } from '../../brain/past';
 
 test('choices and a file go to a service that says it carries them, with the last part of a long answer; one that does not is sent nothing', async () => {
   const got: (Carried | undefined)[] = [];

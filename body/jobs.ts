@@ -138,21 +138,11 @@ function stop(journal: string, gen: string, job: JobRecord, reason: string): str
   return status === 'gone' ? 'gone' : 'stopped';
 }
 
-export function stopJob(journal: string, gen: string, name: string): string {
-  const job = jobHistory(readRegistry(journal)).get(name);
+/** Stops the job of that name. `notes` are the notes of jobs, asked of the past by whoever calls. */
+export function stopJob(journal: string, gen: string, name: string, notes: JournalEvent[]): string {
+  const job = jobHistory(notes).get(name);
   if (job === undefined) throw new Error(`unknown background job: ${name}`);
   return stop(journal, gen, job, 'requested');
-}
-
-/** Where the notes of jobs are asked for: the body sets it to its past (`jobNotesFrom`). Without it, or when that cannot answer (the body is ending), the journal is read. */
-let asked: (() => JournalEvent[]) | null = null;
-export function jobNotesFrom(notes: (() => JournalEvent[]) | null): void { asked = notes; }
-
-function readRegistry(journal: string): JournalEvent[] {
-  if (asked !== null) {
-    try { return asked(); } catch { /* the journal, below */ }
-  }
-  return readEvents(journal);
 }
 
 export function listJobs(events: JournalEvent[]): string {
@@ -162,9 +152,9 @@ export function listJobs(events: JournalEvent[]): string {
 }
 
 /** Called before a new generation starts any work. Same-generation restarts retain manageable jobs. */
-export function stopPreviousJobs(journal: string, gen: string): string[] {
+export function stopPreviousJobs(journal: string, gen: string, notes: JournalEvent[]): string[] {
   const stopped: string[] = [];
-  for (const job of jobHistory(readRegistry(journal)).values()) {
+  for (const job of jobHistory(notes).values()) {
     if (job.gen === gen || job.state !== 'running') continue;
     const result = stop(journal, gen, job, 'generation-exit');
     if (result === 'stopped') stopped.push(job.name);

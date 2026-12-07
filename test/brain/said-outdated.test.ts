@@ -27,7 +27,7 @@ function life() {
 function context(events: JournalEvent[]): ToolContext {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-said-')), 'journal.jsonl');
   writeFileSync(journal, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
-  return { workspace: '/tmp', journal, gen: 'g1', mutationCommit: null, id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp' };
+  return { workspace: '/tmp', journal, past: journalPast(journal), gen: 'g1', mutationCommit: null, id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp' };
 }
 const outdated = TOOLS.find((t) => t.spec.name === 'outdated')!;
 

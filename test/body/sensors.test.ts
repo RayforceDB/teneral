@@ -24,6 +24,7 @@ import { appendEvent, readEvents } from '../../brain/journal';
 import { deliver, ENVELOPE_VERSION, identity } from '../../body/envelope';
 import { TOOLS } from '../../body/tools';
 import { interrupt, tell, leavePairing } from '../../keeper/owner';
+import { journalPast } from '../../brain/past';
 
 async function* lines(...items: string[]) {
   for (const item of items) yield item;
@@ -145,7 +146,7 @@ test('what one individual sends reaches the other, and so does the envelope the 
   const aliceId = identity(join(root, 'alice', '.teneral'));
   const peers = join(root, 'alice-peers.json');
   writeFileSync(peers, JSON.stringify({ bob: bob.inbox }));
-  const ctx = { workspace: root, journal: join(root, 'journal.jsonl'), gen: 'g', mutationCommit: null, id: aliceId, inbox: join(root, 'alice', 'inbox'), peers, soul: join(root, 'soul') };
+  const ctx = { workspace: root, journal: join(root, 'journal.jsonl'), past: journalPast(join(root, 'journal.jsonl')), gen: 'g', mutationCommit: null, id: aliceId, inbox: join(root, 'alice', 'inbox'), peers, soul: join(root, 'soul') };
   const out = await TOOLS.find((t) => t.spec.name === 'send')!.run({ to: 'bob', text: 'hello bob' }, ctx);
   mkdirSync(bob.inbox, { recursive: true });
   writeFileSync(join(bob.inbox, 'note-1.json'), '{"v": 1, "id": "note-1", "from": "script", "to": "anyone", "replyTo": null, "ts": "2026-11-11T12:00:00Z", "hops": 0, "text": "hello"}');

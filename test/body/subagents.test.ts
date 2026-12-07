@@ -29,7 +29,7 @@ function life(provider: Provider, limits: Partial<Limits> = {}) {
   appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'go' });
   let ended = 0;
   /** A body over this journal and workspace: the first one, or another after a restart. */
-  const body = (model: Provider = provider, gen = 'g1'): Subagents => new Subagents({ budgetChars: 200_000, journal, gen, workspace, dir: join(root, 'subagents'), provider: model, tools: TOOLS, id: 'me', limits: { max: 3, steps: 30, ms: 60_000, tokens: 1_000_000, ...limits }, rateWaitMs: 5, onEnded: () => { ended += 1; } });
+  const body = (model: Provider = provider, gen = 'g1'): Subagents => new Subagents({ notes: () => readEvents(journal), budgetChars: 200_000, journal, gen, workspace, dir: join(root, 'subagents'), provider: model, tools: TOOLS, id: 'me', limits: { max: 3, steps: 30, ms: 60_000, tokens: 1_000_000, ...limits }, rateWaitMs: 5, onEnded: () => { ended += 1; } });
   const all = body();
   const until = async (what: string, done: () => boolean): Promise<void> => {
     for (let i = 0; i < 400; i++) { if (done()) return; await Bun.sleep(10); }
@@ -402,7 +402,7 @@ test('after a restart with fewer places than were running, each goes on in the c
   l.all.stopAll();
   await Bun.sleep(50);
   // The owner lowered the limit before the body came back.
-  const next = new Subagents({ budgetChars: 200_000, journal: l.journal, gen: 'g1', workspace: l.workspace, dir: join(l.root, 'subagents'), provider: async () => say('Done.'), tools: TOOLS, id: 'me', limits: { max: 1, steps: 30, ms: 60_000, tokens: 1_000_000 } });
+  const next = new Subagents({ notes: () => readEvents(l.journal), budgetChars: 200_000, journal: l.journal, gen: 'g1', workspace: l.workspace, dir: join(l.root, 'subagents'), provider: async () => say('Done.'), tools: TOOLS, id: 'me', limits: { max: 1, steps: 30, ms: 60_000, tokens: 1_000_000 } });
   expect(next.recover()).toEqual({ resumed: ['one', 'two'], closed: [] });
   await l.until('both end', () => l.record('one')?.state === 'ended' && l.record('two')?.state === 'ended');
   for (const name of ['one', 'two']) {
@@ -433,7 +433,7 @@ test('what one turn of a worker is belongs to its kind: the keeper gives a drive
   let woken = 0;
   const never: Provider = async () => { throw new Error('the provider is the own driver\'s, and no driver here is that'); };
   const all = new Subagents({
-    budgetChars: 200_000,
+    notes: () => readEvents(journal), budgetChars: 200_000,
     journal, gen: 'g1', workspace, dir: join(root, 'subagents'), provider: never, tools: TOOLS, id: 'me', onEnded: () => { woken += 1; },
     drivers: [{
       name: 'own',

@@ -34,7 +34,7 @@ function life(turn: (spec: TurnSpec, n: number) => Promise<TurnEnd> | TurnEnd, r
   const never: Provider = async () => { throw new Error('no subagent of its own is started here'); };
   const other: Driver = { name: 'other', ready, turn: async (spec) => { seen.push(spec); return turn(spec, seen.length); } };
   const body = (gen = 'g1'): Subagents => new Subagents({
-    budgetChars: 200_000,
+    notes: () => readEvents(journal), budgetChars: 200_000,
     journal, gen, workspace, dir: join(root, 'subagents'), provider: never, tools: TOOLS, id: 'me', more: [other],
     tiers: tiersFrom({ other: { light: { model: 'small', effort: 'low' }, heavy: { model: 'big', effort: 'high' } } }),
   });

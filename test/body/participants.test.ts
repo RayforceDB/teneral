@@ -12,7 +12,7 @@ import type { Stimulus } from '../../body/sensors';
 const fresh = (): { journal: string; ctx: ToolContext } => {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-people-')), 'journal.jsonl');
   appendEvent(journal, 'g', { type: 'stimulus', source: 'agent:parley', text: 'Parley whisper 1\nhello' });
-  return { journal, ctx: { journal, gen: 'g', workspace: '/nowhere' } as ToolContext };
+  return { journal, ctx: { journal, past: journalPast(journal), gen: 'g', workspace: '/nowhere' } as ToolContext };
 };
 const know = TOOLS.find((t) => t.spec.name === 'know')!;
 
@@ -136,6 +136,7 @@ test('the first time the agent hears from a place it is told who is there, and e
 import { contact } from '../../body/chat-tools';
 import { contacts } from '../../body/participants';
 import { HEARD_KIND, openCommunity } from '../../body/community';
+import { journalPast } from '../../brain/past';
 
 /** A journal in which Ann, a bot and another agent were met, and the owner has spoken. */
 function met() {

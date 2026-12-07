@@ -47,7 +47,7 @@ export interface ToolContext {
   /** The directory `look` keeps images under, as `memory/images`, when it is not the one the journal's own path gives: a subagent's journal lies elsewhere. */
   images?: string;
   /** The agent's past, for the tools that ask it. body/main.ts opens it over the database when there is one; a context without it reads the journal through. */
-  past?: Past;
+  past: Past;
   /** Who said what where, laid out for asking (body/community.ts). A context without it goes through the journal's notes. */
   community?: Community;
   /** Immutable know-how packages in Rayforce, when the database is available. */
@@ -397,7 +397,7 @@ const jobs: Tool = {
   async run(args, ctx) {
     const action = str(args, 'action');
     if (action === 'list') return listJobs(pastOf(ctx).notes([JOB_KIND]));
-    if (action === 'stop') return `${str(args, 'name')}: ${stopJob(ctx.journal, ctx.gen, str(args, 'name'))}`;
+    if (action === 'stop') return `${str(args, 'name')}: ${stopJob(ctx.journal, ctx.gen, str(args, 'name'), pastOf(ctx).notes([JOB_KIND]))}`;
     throw new Error('action must be list or stop');
   },
 };

@@ -2,14 +2,19 @@ import { test, expect } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendEvent, readEvents } from '../../brain/journal';
+import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal';
+import { standing } from '../../brain/owned';
 import { agenda, INTENTION_KIND, known, knownText } from '../../brain/known';
 import { library, ray } from '../brain/rayforce';
 import { openStore } from '../../brain/store';
 import { knownProjection, knownFrom } from '../../brain/known-table';
 import { mended } from '../../brain/loop';
 import { toAsk } from '../../brain/agenda';
-import { dueWork, heldByInterrupt, work, workDueAt } from '../../body/work';
+import { dueWorkOf, heldByInterrupt, work, workDueAtOf } from '../../body/work';
+
+const workDueAt = (events: JournalEvent[], now = Date.now()) => workDueAtOf(known(standing(events)), now);
+
+const dueWork = (journal: string, gen: string, now: number) => dueWorkOf(journal, gen, now, journalPast(journal).known());
 
 /** The heart asks `dueWork` between turns (heart/coordinator.ts); here a timer stands in for it, held off while `busy`. */
 const resumeWork = (journal: string, gen: string, busy: () => boolean, now: () => number, ms: number) => (emit: (s: { source: string; text: string }) => void): (() => void) => {
@@ -18,10 +23,11 @@ const resumeWork = (journal: string, gen: string, busy: () => boolean, now: () =
 };
 import { chatSend, register } from '../../body/chat-tools';
 import { TOOLS, type ToolContext } from '../../body/tools';
+import { journalPast } from '../../brain/past';
 
 const setup = () => {
   const dir = mkdtempSync(join(tmpdir(), 'work-journal-'));
-  return { dir, journal: join(dir, 'journal.jsonl'), ctx: { journal: join(dir, 'journal.jsonl'), gen: 'g1' } as ToolContext };
+  return { dir, journal: join(dir, 'journal.jsonl'), ctx: { journal: join(dir, 'journal.jsonl'), past: journalPast(join(dir, 'journal.jsonl')), gen: 'g1' } as ToolContext };
 };
 const item = (journal: string, task: string) => known(readEvents(journal)).intentions.find((i) => i.text === task);
 

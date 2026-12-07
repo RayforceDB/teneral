@@ -6,12 +6,13 @@ import { measureTool } from '../../body/measure-tool';
 import type { ToolContext } from '../../body/tools';
 import { appendEvent, readEvents } from '../../brain/journal';
 import { MEASURE_DROPPED_KIND, MEASURE_KIND, MEASURE_TIED_KIND } from '../../brain/own-measures';
+import { journalPast } from '../../brain/past';
 
 function context(): ToolContext {
   const data = mkdtempSync(join(tmpdir(), 'teneral-measure-'));
   const soul = join(data, 'soul');
   mkdirSync(soul, { recursive: true });
-  return { workspace: data, journal: join(data, 'journal.jsonl'), gen: 'gen', mutationCommit: null, id: 'me', inbox: join(data, 'inbox'), peers: join(data, 'peers.json'), soul } as ToolContext;
+  return { workspace: data, journal: join(data, 'journal.jsonl'), past: journalPast(join(data, 'journal.jsonl')), gen: 'gen', mutationCommit: null, id: 'me', inbox: join(data, 'inbox'), peers: join(data, 'peers.json'), soul } as ToolContext;
 }
 const run = (ctx: ToolContext, args: Record<string, unknown>): Promise<string> => measureTool.run(args, ctx);
 const READS = { id: 'file-reads', what: 'the journal read as a file', count: { type: 'tool.intent', name: 'bash', has: ['TENERAL_JOURNAL'] }, days: 1, above: 1, decide: 'Decide which tool should have answered them' };

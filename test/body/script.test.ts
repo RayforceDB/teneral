@@ -9,10 +9,11 @@ import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal'
 import { runTurn } from '../../brain/loop';
 import { buildMessages } from '../../brain/memory';
 import type { ChatMessage, Provider, Reply } from '../../brain/provider';
+import { journalPast } from '../../brain/past';
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'teneral-script-'));
-  const ctx: ToolContext = { workspace: dir, journal: join(dir, 'journal.jsonl'), gen: 'g1', mutationCommit: null, id: 'me', inbox: join(dir, 'inbox'), peers: join(dir, 'peers.json'), soul: dir };
+  const ctx: ToolContext = { workspace: dir, journal: join(dir, 'journal.jsonl'), past: journalPast(join(dir, 'journal.jsonl')), gen: 'g1', mutationCommit: null, id: 'me', inbox: join(dir, 'inbox'), peers: join(dir, 'peers.json'), soul: dir };
   return { dir, ctx };
 }
 

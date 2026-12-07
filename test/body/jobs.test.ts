@@ -3,8 +3,9 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOLS } from '../../body/tools';
-import { endedJob, jobHistory, jobNotesFrom, jobsLeftRunning, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
+import { endedJob, jobHistory, jobsLeftRunning, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
 import { readEvents } from '../../brain/journal';
+import { journalPast } from '../../brain/past';
 
 function tool(name: string) {
   const found = TOOLS.find((t) => t.spec.name === name);
@@ -14,7 +15,7 @@ function tool(name: string) {
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'teneral-jobs-'));
-  return { dir, ctx: { workspace: dir, journal: join(dir, 'journal.jsonl'), gen: 'g1', mutationCommit: null, id: 'mica', inbox: join(dir, 'inbox'), peers: join(dir, 'peers.json'), soul: dir } };
+  return { dir, ctx: { workspace: dir, journal: join(dir, 'journal.jsonl'), past: journalPast(join(dir, 'journal.jsonl')), gen: 'g1', mutationCommit: null, id: 'mica', inbox: join(dir, 'inbox'), peers: join(dir, 'peers.json'), soul: dir } };
 }
 
 const alive = (pid: number): boolean => {
@@ -46,7 +47,7 @@ test('a previous generation group is stopped before the next generation works', 
   const { ctx } = setup();
   await tool('bash').run({ name: 'old-generation', command: 'sleep 300 >/dev/null 2>&1 & echo $! > pid' }, ctx);
   const pid = Number(readFileSync(join(ctx.workspace, 'pid'), 'utf8'));
-  expect(stopPreviousJobs(ctx.journal, 'g2')).toEqual(['old-generation']);
+  expect(stopPreviousJobs(ctx.journal, 'g2', readEvents(ctx.journal))).toEqual(['old-generation']);
   expect(await gone(pid)).toBe(true);
   expect(jobHistory(readEvents(ctx.journal)).get('old-generation')?.reason).toBe('generation-exit');
 });
@@ -56,7 +57,7 @@ test('same-generation restart lists rather than silently killing its jobs', asyn
   try {
     await tool('bash').run({ name: 'same-generation', command: 'sleep 300 >/dev/null 2>&1 & echo $! > pid' }, ctx);
     const pid = Number(readFileSync(join(ctx.workspace, 'pid'), 'utf8'));
-    expect(stopPreviousJobs(ctx.journal, ctx.gen)).toEqual([]);
+    expect(stopPreviousJobs(ctx.journal, ctx.gen, readEvents(ctx.journal))).toEqual([]);
     expect(alive(pid)).toBe(true);
     expect(await tool('jobs').run({ action: 'list' }, ctx)).toContain('same-generation: running');
     await tool('jobs').run({ action: 'stop', name: 'same-generation' }, ctx);
@@ -161,18 +162,10 @@ test('as the process ends its jobs are stopped from the journal: nothing is aske
   const { dir, ctx } = setup();
   await tool('bash').run({ name: 'left', command: 'sleep 300 >/dev/null 2>&1 & echo $! > pid' }, ctx);
   const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
-  // The body asks its past for the notes of jobs while it lives. At the exit the past is not asked:
-  // it would answer from the journal and note a trouble, the database having been stopped first.
-  let asked = 0;
-  jobNotesFrom(() => { asked += 1; return readEvents(ctx.journal); });
-  try {
-    stopCurrentJobs(ctx.journal, ctx.gen);
-    expect(asked).toBe(0);
-    expect(await gone(pid)).toBe(true);
-    expect(jobHistory(readEvents(ctx.journal)).get('left')?.state).toBe('stopped');
-  } finally {
-    jobNotesFrom(null);
-  }
+  // At the exit the past is not asked: the database was stopped first, and the journal is read.
+  stopCurrentJobs(ctx.journal, ctx.gen);
+  expect(await gone(pid)).toBe(true);
+  expect(jobHistory(readEvents(ctx.journal)).get('left')?.state).toBe('stopped');
 });
 
 test('a job killed as the process ended is told once at the next start, and one the agent stopped itself is not', async () => {

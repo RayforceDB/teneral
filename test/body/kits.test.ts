@@ -6,6 +6,7 @@ import { KIT_API, KIT_PROMPT_CAP, gitTreeOf, kitHash, kitsPrompt, loadKits, read
 import { kitTool } from '../../body/kit-tools';
 import type { ToolContext } from '../../body/tools';
 import { commandDirs } from '../../body/path';
+import { journalPast } from '../../brain/past';
 
 const env = { workspace: '/w', journal: '/j' };
 
@@ -156,7 +157,7 @@ function ctxOf(source: string): ToolContext {
   const dir = mkdtempSync(join(tmpdir(), 'kits-ctx-'));
   const journal = join(dir, 'journal.jsonl');
   writeFileSync(journal, `${JSON.stringify({ v: 1, id: 'e1', gen: 'g', ts: new Date().toISOString(), type: 'stimulus', source, text: 'take it' })}\n`);
-  return { workspace: dir, journal, gen: 'g', mutationCommit: null } as unknown as ToolContext;
+  return { workspace: dir, journal, past: journalPast(journal), gen: 'g', mutationCommit: null } as unknown as ToolContext;
 }
 
 test('the kit tool lists what the repository holds, finds by words, shows one, takes it and drops it', async () => {
@@ -518,7 +519,7 @@ test('a kit brings a kind of worker under its own name, with its tiers; the agen
   const { kitCore } = await import('../../body/kit-core');
   const dir = mkdtempSync(join(tmpdir(), 'teneral-kit-worker-'));
   try {
-    const subagents = new Subagents({ journal: join(dir, 'journal.jsonl'), gen: 'g', workspace: dir, dir: join(dir, 'subagents'), tools: [], id: 'a', provider: async () => ({ text: '', toolCalls: [] }), budgetChars: 1000, tiers: { toy: { heavy: { effort: 'mine' } } } });
+    const subagents = new Subagents({ notes: () => [], journal: join(dir, 'journal.jsonl'), gen: 'g', workspace: dir, dir: join(dir, 'subagents'), tools: [], id: 'a', provider: async () => ({ text: '', toolCalls: [] }), budgetChars: 1000, tiers: { toy: { heavy: { effort: 'mine' } } } });
     const made = kitCore('toy', { api: 2, id: 'a', emit: () => null, owners: () => ({ is: () => false, claim: () => false, any: () => false }), who: () => '', peer: () => () => false, mode: () => 'ambient', heard: () => () => {}, delivered: () => [], concerns: () => true, entered: () => '', notes: { put: () => {}, all: () => [] }, keepImage: async () => '', imageMaxBytes: 0, say: () => {}, gen: 'g', species: () => null, worker: (driver, tiers) => subagents.bring(driver, tiers as never) });
     expect(() => subagents.start('w', 'do it', undefined, undefined, { who: 'toy' })).toThrow('A kind of another maker comes with its kit');
     const hand = made.core.worker({

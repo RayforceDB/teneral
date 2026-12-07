@@ -9,6 +9,7 @@ import { writeKitSettings } from '../../body/kit-settings';
 import { KIT_API } from '../../body/kits';
 import type { Stimulus } from '../../body/sensors';
 import type { ToolContext } from '../../body/tools';
+import { journalPast } from '../../brain/past';
 
 // A bench for a kit's own tests: the body's real core (body/kit-core.ts) over a journal in a
 // directory of its own, with no model and no other sensor. A kit lies in another repository and
@@ -84,7 +85,7 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
     /** Where the bench lies. The test that made it takes it away when it is done. */
     dir, workspace, journal, got, logs, paired, events, workers,
     /** What the body's tools are run with here. */
-    ctx: { workspace, journal, gen: 'g' } as ToolContext,
+    ctx: { workspace, journal, past: journalPast(journal), gen: 'g' } as ToolContext,
     /** What the kit set down of one kind, oldest first. */
     notes: (kind: string): unknown[] => events().flatMap((e) => (e.type === 'note' && e.kind === kind ? [e.data] : [])),
     /** A stimulus as the kit's sensor would have journaled it, for a test of the hands alone. */

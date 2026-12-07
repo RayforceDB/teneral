@@ -21,7 +21,7 @@ function context(workspace: string, gen = 'gen'): ToolContext {
   const soul = join(data, 'soul');
   mkdirSync(soul, { recursive: true });
   return {
-    workspace, journal: join(data, 'journal.jsonl'), gen, mutationCommit: null,
+    workspace, journal: join(data, 'journal.jsonl'), past: journalPast(join(data, 'journal.jsonl')), gen, mutationCommit: null,
     id: 'me', inbox: join(data, 'inbox'), peers: join(data, 'peers.json'), soul,
   };
 }
@@ -418,6 +418,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { buildMessages } from '../../brain/memory';
 import { imageStore } from '../../body/images';
 import { appendEvent } from '../../brain/journal';
+import { journalPast } from '../../brain/past';
 
 const PNG_BYTES = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 

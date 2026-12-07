@@ -1,7 +1,6 @@
 import { ToolRefusal } from '../brain/tool-refusal';
 import { pastOf } from './asked';
-import { appendEvent, readEvents, type JournalEvent } from '../brain/journal';
-import { standing } from '../brain/owned';
+import { appendEvent } from '../brain/journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, byMark, known, type Intention, type Known, type WorkState } from '../brain/known';
 import type { Tool } from './tools';
 import type { Stimulus } from './sensors';
@@ -123,13 +122,9 @@ export const work: Tool = {
  * The agent's own work that has come due, as what it is told of it; null when none has. One
  * automatic resumption for the first ready commitment, never for an unsure or waiting item; or,
  * with nothing ready, a look at something whose time to look again has come. What is told is
- * journaled first, so it is told once. It is the heart that asks, between turns (heart/coordinator.ts).
+ * journaled first, so it is told once. It is the heart that asks, between turns (heart/coordinator.ts), with what
+ * is known as the past gives it.
  */
-export function dueWork(journal: string, gen: string, now = Date.now(), events: JournalEvent[] = readEvents(journal)): Stimulus | null {
-  return dueWorkOf(journal, gen, now, known(standing(events)));
-}
-
-/** The same from what is known, wherever that is read. */
 export function dueWorkOf(journal: string, gen: string, now: number, held: Known): Stimulus | null {
   const item = agenda(held, new Date(now).toISOString().slice(0, 10)).find((i) => i.work?.status === 'queued' && i.work.resumeAt <= now);
   if (item?.work === undefined) {
@@ -164,12 +159,7 @@ function followers(held: ReturnType<typeof known>): Intention | undefined {
   return held.intentions.find((i) => !i.waits && i.work?.status === 'waiting' && i.work.after !== undefined && !open.has(i.work.after));
 }
 
-/** When the next of that comes due, as a time; undefined when no work waits for a time. What `dueWork` would take, and nothing it would pass over. */
-export function workDueAt(events: JournalEvent[], now = Date.now()): number | undefined {
-  return workDueAtOf(known(standing(events)), now);
-}
-
-/** The same from what is known, wherever that is read. */
+/** When the next of that comes due, as a time; undefined when no work waits for a time. What `dueWorkOf` would take, and nothing it would pass over. */
 export function workDueAtOf(held: Known, now = Date.now()): number | undefined {
   const times = [
     ...agenda(held, new Date(now).toISOString().slice(0, 10)).flatMap((i) => (i.work?.status === 'queued' ? [i.work.resumeAt] : [])),

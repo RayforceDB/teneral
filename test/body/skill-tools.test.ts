@@ -6,6 +6,7 @@ import { SKILL_TOOLS, seedRecoverySkill } from '../../body/skill-tools';
 import type { ToolContext } from '../../body/tools';
 import { readEvents } from '../../brain/journal';
 import { selectSkill, skillState } from '../../brain/skills';
+import { journalPast } from '../../brain/past';
 
 function context(): ToolContext {
   const root = mkdtempSync(join(tmpdir(), 'teneral-skill-tools-'));
@@ -13,7 +14,7 @@ function context(): ToolContext {
   mkdirSync(workspace); mkdirSync(soul);
   mkdirSync(join(workspace, 'brain', 'skill-packages'), { recursive: true });
   cpSync(join(process.cwd(), 'brain/skill-packages/lost-response-recovery'), join(workspace, 'brain/skill-packages/lost-response-recovery'), { recursive: true });
-  return { workspace, journal: join(root, 'journal.jsonl'), gen: 'gen', mutationCommit: null,
+  return { workspace, journal: join(root, 'journal.jsonl'), past: journalPast(join(root, 'journal.jsonl')), gen: 'gen', mutationCommit: null,
     id: 'me', inbox: join(root, 'inbox'), peers: join(root, 'peers.json'), soul,
     toolNames: [...SKILL_TOOLS.map(t => t.spec.name), 'bash'] };
 }

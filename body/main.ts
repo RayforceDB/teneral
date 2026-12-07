@@ -44,7 +44,7 @@ import { kitCore, names } from './kit-core';
 import { primalOf, kitTool } from './kit-tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
-import { JOB_KIND, endedJob, jobNotesFrom, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
+import { JOB_KIND, endedJob, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
 import { foregroundPrompt } from './prompt';
 import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce, enter, meet, supposeAll, whoLines } from './participants';
 import type { ChatMessage, Mode, Speaker } from './chat';
@@ -84,8 +84,6 @@ process.once('exit', () => door.close());
 // journal from the latest thing said to the agent on. None of it is the journal held whole.
 const noted = (...kinds: string[]): JournalEvent[] => past.notes(kinds);
 const ownerTyped = (): JournalEvent[] => past.stimuli(['terminal', PAIRED_SOURCE]);
-// A job is stopped by its notes, which are asked of the past.
-jobNotesFrom(() => noted(JOB_KIND));
 const sinceSaid = (): JournalEvent[] => {
   if (past.by === 'store') {
     try {
@@ -272,7 +270,7 @@ try {
 try { const again = keepVerified(ctx); if (again > 0) say(`[skills] verified ${again} enabled ${again === 1 ? 'skill' : 'skills'} for this generation`); } catch (err) { say(`[skills] the enabled skills could not be verified again: ${err instanceof Error ? err.message : String(err)}`); }
 // A previous generation's process groups must not write into the candidate under the new gates.
 // Same-generation restarts keep their registry so `jobs` can list and stop them deliberately.
-const stoppedJobs = stopPreviousJobs(journal, gen);
+const stoppedJobs = stopPreviousJobs(journal, gen, noted(JOB_KIND));
 if (stoppedJobs.length > 0) say(`[jobs] stopped previous-generation groups: ${stoppedJobs.join(', ')}`);
 // What was stopped under the agent, by this start or as the process before it ended, is told to it once, with its other
 // work: such a job is closed in the journal as it is killed, so nothing else would ever say that it had ended.

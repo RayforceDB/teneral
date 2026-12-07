@@ -5,6 +5,7 @@ import { ROUND_LIMIT_REPLY } from '../brain/quiet';
 import type { Driver, Outcome, Rate, Spent, TurnEnd, TurnSpec } from './driver';
 import { DEFAULT_IMAGES, imageStore } from './images';
 import type { Tool, ToolContext } from './tools';
+import { journalPast } from '../brain/past';
 
 // The agent's own kind of worker: its own loop of turns (brain/loop.ts) over a journal of the
 // worker's, on the agent's model, with the agent's hands and none of its voice. What it does is
@@ -106,7 +107,7 @@ export function ownDriver(o: OwnOptions): Driver {
       const reader = spec.work === null;
       const hands = new Set(HANDS);
       // What it looks at is kept beside its own journal, and shown to it from there: the journal's path does not lead to the agent's store.
-      const ctx: ToolContext = { workspace: spec.work ?? `${spec.dir}/work`, journal, gen: o.gen, mutationCommit: null, id: o.id, inbox: `${spec.dir}/inbox`, peers: `${spec.dir}/peers.json`, soul: `${spec.dir}/notes`, images: spec.dir };
+      const ctx: ToolContext = { workspace: spec.work ?? `${spec.dir}/work`, journal, past: journalPast(journal), gen: o.gen, mutationCommit: null, id: o.id, inbox: `${spec.dir}/inbox`, peers: `${spec.dir}/peers.json`, soul: `${spec.dir}/notes`, images: spec.dir };
       const turn = { journal, gen: o.gen, ctx, system: () => (reader ? READER_SYSTEM : SYSTEM), budgetChars: o.budgetChars, stoppedBy: STOPPED, ...(reader ? {} : { sight: { load: imageStore(spec.dir), max: DEFAULT_IMAGES } }) };
       // One that goes on after a restart has the steps it had not taken yet, and has spent what its journal says it spent.
       const before = readEvents(journal).filter((e) => e.type === 'assistant');
