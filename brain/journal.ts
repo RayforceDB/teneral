@@ -4,6 +4,9 @@ import {
 } from 'node:fs';
 import { dirname } from 'node:path';
 
+/** A day, in ms. */
+export const DAY_MS = 86_400_000;
+
 // The journal: the agent's memory as it lies on disk, one event a line, appended and never
 // rewritten. It is part of the brain. The stem writes its own events here as well, with the
 // functions below, and reads the file to know what a generation did.

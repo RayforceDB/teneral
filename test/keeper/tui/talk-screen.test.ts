@@ -293,7 +293,7 @@ test('a turn in progress: the owner\'s line waits until the journal has it, a to
 });
 
 test('reasoning and context use are shown when the body journals them, and nothing stands in their place when it does not', () => {
-  const s = stage(100, 30, { env: { TENERAL_PROVIDER: 'openai', TENERAL_REASONING_EFFORT: 'high' } });
+  const s = stage(100, 30, { env: { TENERAL_PROVIDER: 'openai' } });
   settled(s);
   s.say('what is in body/?', 0);
   s.journal({ type: 'assistant', text: 'Ten files.', toolCalls: [] }, 2000);
@@ -318,9 +318,9 @@ test('reasoning and context use are shown when the body journals them, and nothi
   s.type('\x12');
   expect(s.all()).toContain('what it thought, in 2 stretches');
   expect(s.all()).toContain('  Then report the total only.');
-  // The newest request's tokens against the model's window, at the right under the tip; the effort beside the model.
+  // The newest request's tokens against the model's window, at the right under the tip.
   expect(rows(s.live()).at(-2)).toMatch(/memory well · exam pending.*context 9% \(90\.3k\/1\.05M\)$/);
-  expect(rows(s.live()).at(-2)).toMatch(/^ gpt-6\.1-sol  effort high  resting  /);
+  expect(rows(s.live()).at(-2)).toMatch(/^ gpt-6\.1-sol  resting  /);
   // A model whose window is not known: the count alone.
   const other = stage(100, 30, { env: { TENERAL_MODEL: 'some-local-model' } });
   settled(other);

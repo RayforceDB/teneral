@@ -1,4 +1,5 @@
 import type { Stimulus } from './sensors';
+import { DAY_MS } from '../brain/journal';
 import { QUIET_REPLY } from '../brain/quiet';
 import { EARLIER_TALK } from '../brain/owned';
 
@@ -238,7 +239,6 @@ export function chat(o: ChatOptions): Chat {
   // How many times running each place woke it for talk no person had a part in, with nothing said there by the agent since; and when each such wake was, in all places.
   const unpeopled = new Map<string, number>();
   let unpeopledAt: number[] = [];
-  const DAY_MS = 24 * 3_600_000;
   const unpeopledLeft = (): number => { unpeopledAt = unpeopledAt.filter(at => now() - at < DAY_MS); return Math.max(0, a.unpeopledDay - unpeopledAt.length); };
   // A service that shows the agent its own message tells of it a second time, after or before the tool does: the pair counts once.
   const unmatched = { tool: new Map<string, number[]>(), service: new Map<string, number[]>() };

@@ -31,10 +31,10 @@ test('the live region: a blank row, the input in its box across the width, and t
   ]);
   // With room, the generation is there too, and the tip stands before the context.
   expect(text(liveRows(live(140, 24))).at(-1)).toMatch(/^ gpt-6\.1-sol {2}resting {2}…\/data\/work\/teneral {2}generation 3 a1b2c3d {3,}\/help lists the keys and commands {2}context 8% \(71\.9k\/1\.05M\)$/);
-  // Nothing known of the context, nothing attached: the footer is one row. Reasoning effort, when known, is beside the model.
-  const bare = text(liveRows(live(100, 24, { context: '', about: ['gpt-6.1-sol', 'effort high', 'resting'] })));
+  // Nothing known of the context, nothing attached: the footer is one row.
+  const bare = text(liveRows(live(100, 24, { context: '', about: ['gpt-6.1-sol', 'resting'] })));
   expect(bare).toHaveLength(5);
-  expect(bare.at(-1)).toMatch(/^ gpt-6\.1-sol  effort high  resting {20,}\/help lists the keys and commands$/);
+  expect(bare.at(-1)).toMatch(/^ gpt-6\.1-sol  resting {20,}\/help lists the keys and commands$/);
   expect(bare.at(-1)).toHaveLength(99);
 });
 

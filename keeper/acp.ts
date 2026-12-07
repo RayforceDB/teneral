@@ -10,7 +10,7 @@ import { interrupt, tell } from './owner';
 import { commandOf, helpRows } from './commands';
 import { modelCommand } from './model';
 import { pairingLine } from './pairing';
-import { AT_REST, Follower, track, type Turn } from './talk';
+import { AT_REST, Follower, HISTORY_BYTES, track, type Turn } from './talk';
 
 // The agent as an agent of the Agent Client Protocol: `./one acp` runs this inside the agent's
 // container, and an editor or a workbench that speaks the protocol (JSON-RPC 2.0, one message a
@@ -105,7 +105,7 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
   const asked: Asked[] = [];
   const size = journalSize(o.journal);
   let turn: Turn = AT_REST;
-  try { turn = readEventsFrom(o.journal, Math.max(0, size - 256_000)).reduce(track, AT_REST); } catch { /* a journal that cannot be read: taken to be at rest */ }
+  try { turn = readEventsFrom(o.journal, Math.max(0, size - HISTORY_BYTES)).reduce(track, AT_REST); } catch { /* a journal that cannot be read: taken to be at rest */ }
   const follower = new Follower(o.journal, size);
 
   const out = (message: Record<string, unknown>): void => o.send(JSON.stringify({ jsonrpc: '2.0', ...message }));

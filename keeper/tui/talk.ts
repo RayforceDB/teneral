@@ -16,7 +16,7 @@ import { configured } from '../../stem/configuration';
 import { JOB_KIND, jobHistory, jobStatus, type JobRecord } from '../../body/jobs';
 import * as providers from '../../brain/providers';
 import { holder, readState, type Paths } from '../../stem/supervisor';
-import { Follower } from '../talk';
+import { Follower, HISTORY_BYTES } from '../talk';
 import { EMPTY, attach, edit, insert, sent, type Edit } from './editor';
 import {
   Clip, IMAGES_PER_MESSAGE, IMAGE_MAX_BYTES, NotKept, keepFitted, look, namedLikeImage, pathsIn, sizeText, whyNoClipboard, withMarkers,
@@ -43,7 +43,6 @@ import { beatOf, beatWords, cacheUse, contextUse, elapsed, entryRows, gap, liveR
 // scrollback; only the live region at the bottom is redrawn (see `Inline` in screen.ts).
 
 /** How far back the journal is read on attaching, as in the plain client. */
-const HISTORY_BYTES = 256_000;
 /** How much of that is shown at once: the last few things the owner said, and what came of them. */
 const SHOWN_EXCHANGES = 3;
 const SHOWN_ENTRIES = 40;
@@ -517,7 +516,9 @@ export class TalkScreen {
     const took = (found: MemorySurvey | null, at: number): void => {
       if (found !== null) this.troubled = found.troubled;
       // A journal that cannot be read says nothing of the memory.
-      this.memory = { read: at, made: at, size, badge: found?.badge ?? '', waits: found?.waits ?? '' };
+      // What another program answered is taken for what it is only where it is that: two short texts.
+      const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+      this.memory = { read: at, made: at, size, badge: text(found?.badge), waits: text(found?.waits) };
     };
     let asked: MemorySurvey | Promise<MemorySurvey>;
     try {
@@ -1051,7 +1052,7 @@ export class TalkScreen {
         void this.ask<{ list: LivedRow[] }>(this.o.paths.journal, 'lived')
           .then((lived) => formatList(generations(lived.list, this.standing.current ?? readState(this.o.paths).current)))
           .catch((err: unknown) => `They could not be asked: ${err instanceof Error ? err.message : String(err)}`)
-          .then((list) => this.page('generations, oldest first', clean(list).split('\n')));
+          .then((list) => { if (!this.closed) this.page('generations, oldest first', clean(list).split('\n')); });
         return;
       case '/reasoning':
         return this.reasoning();
@@ -1059,7 +1060,7 @@ export class TalkScreen {
         void this.ask<UsageAnswer>(this.o.paths.journal, 'usage', { now: this.now() })
           .then((told) => formatUsage(told, this.now()))
           .catch((err: unknown) => [`It could not be asked: ${err instanceof Error ? err.message : String(err)}`])
-          .then((lines) => this.page('what the model was asked for', lines));
+          .then((lines) => { if (!this.closed) this.page('what the model was asked for', lines); });
         return;
       case '/model': {
         // The owner's word about the model (keeper/model.ts): written to .env once tested, where the stem finds it. The agent is not told by the command itself.
@@ -1099,6 +1100,8 @@ export class TalkScreen {
           })
           .catch((err: unknown) => [`It could not be done: ${err instanceof Error ? err.message : String(err)}`])
           .then((lines) => {
+            // The owner left meanwhile: the terminal is theirs again, and nothing more is written to it.
+            if (this.closed) return;
             const shown = clean(lines.join('\n')).split('\n');
             if (shown.length <= 2) this.say(shown.join(' ')); else this.page('the agent\'s memory', shown);
           });
@@ -1384,7 +1387,6 @@ export class TalkScreen {
       : null;
 
     const model = clean(this.o.env.TENERAL_MODEL ?? '').slice(0, 40);
-    const effort = clean(this.o.env.TENERAL_REASONING_EFFORT ?? '').slice(0, 16);
     const at = s.current === null ? 0 : s.known.indexOf(s.current) + 1;
     const generation = s.current === null ? '' : `${at > 0 ? `gen ${at} ` : ''}${shortSha(s.current)}`;
     const state = active ? '' : word;
@@ -1410,7 +1412,7 @@ export class TalkScreen {
       subagents: s.subagents,
       edit: this.edit,
       inputFocused: this.bar === null,
-      about: [model, effort === '' ? '' : `effort ${effort}`, state, ...(background ? [remembering === '' ? 'background: agenda' : 'background: remembering'] : []), ...this.memoryBadges(now), shortDir(clean(this.o.env.TENERAL_HOST_DIR || this.o.paths.root), g), generation],
+      about: [model, state, ...(background ? [remembering === '' ? 'background: agenda' : 'background: remembering'] : []), ...this.memoryBadges(now), shortDir(clean(this.o.env.TENERAL_HOST_DIR || this.o.paths.root), g), generation],
       tip: this.tips()[tip % this.tips().length]!,
       context,
       hint,

@@ -3,7 +3,7 @@ import { requestBudget } from './budget';
 import { WORKING_KIND } from './working';
 import { MEASURES, measure, workedOf, type Source } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
-import { type EventBody, type JournalEvent, type Usage, appendEvents } from './journal';
+import { type EventBody, type JournalEvent, type Usage, appendEvents, DAY_MS } from './journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
 import { DECISION_KIND, formationAnswer, formationQuestion, type Evidence } from './formation';
 import { MEMORY_MARK } from './logbook';
@@ -97,7 +97,6 @@ const OFFERED_CHARS = 240;
  * second, and so on. After the last it is asked no more: it stays where the owner sees it (`/memory`), and nobody is nagged.
  */
 export const REMIND_DAYS = [1, 3, 7];
-export const DAY_MS = 24 * 3_600_000;
 
 /** What waits for an answer and is to be put now: never asked, or asked long enough ago with no answer. */
 export function toAsk(held: Known, now: number): Intention[] {

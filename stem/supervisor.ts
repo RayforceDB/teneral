@@ -3,7 +3,7 @@ import {
 import { dirname, join } from 'node:path';
 import { identity } from '../body/envelope';
 import { BODY_CMD, DEFAULT_CHECKS, allowance, bodyEnv, dropLeftoverGateTrees, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, stemDiff, strayModules, type GateResult } from '../immune/gates';
-import { LINEAGE_BRANCH, git, gitOk, gitRun, run } from '../immune/run';
+import { LINEAGE_BRANCH, git, gitOk, gitRun, run, reasonOf, COMMIT, pause } from '../immune/run';
 export { allowance };
 import {
   appendEvent, isMutationRejection, isMutationRequest, journalSize, readEvents, readEventsFrom, type JournalEvent,
@@ -112,9 +112,7 @@ export function installRoot(stemDir: string, env: Record<string, string | undefi
   return home.endsWith(join('.teneral', 'live')) ? dirname(dirname(home)) : home;
 }
 
-const COMMIT = /^[0-9a-f]{40}$/;
 const isCommit = (value: unknown): value is string => typeof value === 'string' && COMMIT.test(value);
-const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 export function readState(p: Paths): State {
   let parsed: unknown;
@@ -430,13 +428,12 @@ interface ChildRecord {
   cmd: string[];
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 async function goneWithin(pid: number, ms: number): Promise<boolean> {
   const deadline = Date.now() + ms;
   while (pidAlive(pid)) {
     if (Date.now() >= deadline) return false;
-    await sleep(20);
+    await pause(20);
   }
   return true;
 }
@@ -540,7 +537,7 @@ function forwardStderr(stream: ReadableStream<Uint8Array>, show: (chunk: Uint8Ar
   })().catch(() => {});
   return {
     tail: async () => {
-      await Promise.race([drained, sleep(500)]);
+      await Promise.race([drained, pause(500)]);
       void reader.cancel().catch(() => {});
       return kept.toString('utf8').trim();
     },

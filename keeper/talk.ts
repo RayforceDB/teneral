@@ -139,6 +139,9 @@ export interface Turn {
 
 export const AT_REST: Turn = { busy: false, late: 0, burst: null };
 
+/** How much of the journal's end a client reads when it attaches: the conversation it shows at once, and where the agent stands in its turn. */
+export const HISTORY_BYTES = 256_000;
+
 /** Stimuli journaled this close together were taken in by one pass of a sensor, before the model was asked. */
 const BURST_MS = 100;
 
@@ -223,7 +226,6 @@ export class Follower {
 }
 
 /** How far back the history shown on attaching looks. The journal can be any size; this much of its end is read. */
-const HISTORY_BYTES = 256_000;
 /** The longest a typed line or a reply is shown in the history. */
 const HISTORY_TEXT = 2000;
 

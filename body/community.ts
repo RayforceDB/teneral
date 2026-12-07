@@ -1,4 +1,5 @@
 import type { JournalEvent } from '../brain/journal';
+import { DAY_MS } from '../brain/journal';
 import { toRayNs, type Column, type Ray, type Table } from '../brain/ray';
 import { contacts, CONTACT_KIND } from './participants';
 
@@ -59,7 +60,6 @@ const ANSWER_WEIGHT = 2;
 export const HALF_LIFE_DAYS = 21;
 /** The raw weight at which a tie is said as about 63 of 100. */
 const TIE_SCALE = 12;
-const DAY_MS = 86_400_000;
 /** A tie's raw weight as a number from 0 to 100. */
 export const tieOf = (raw: number): number => Math.round(100 * (1 - Math.exp(-raw / TIE_SCALE)));
 /** How a tie is said in a word. */

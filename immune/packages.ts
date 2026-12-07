@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { watchSilence } from './silence';
-import { run } from './run';
+import { run, reasonOf } from './run';
 
 // Packages are what the body takes from the npm registry: tools it runs and modules it imports.
 // It declares them in body/package.json and pins every one, with the hash of its archive, in
@@ -31,7 +31,6 @@ export const INSTALL_SILENCE_MS = 60_000;
 /** The two files as one commit holds them; `lock` is null when it has no lock. */
 export interface Packages { manifest: string; lock: string | null }
 
-const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /**
  * What is wrong with the two files, in words the agent can act on, or null when they can be

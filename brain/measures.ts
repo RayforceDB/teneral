@@ -1,4 +1,5 @@
 import type { JournalEvent } from './journal';
+import { DAY_MS } from './journal';
 import type { Lesson } from './lessons';
 import type { Chosen, TalliedBy } from './store';
 import { QUIET_REPLY } from './quiet';
@@ -15,7 +16,6 @@ import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, neverCalled, wokeOf
 // sees mends nothing. And a count shown without a decision asked was passed over for weeks. So a
 // measure is not whole until it has all three, and the test of this file holds every one to that.
 
-const DAY_MS = 86_400_000;
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 export interface Spend { tokens: number; cap: number | null }

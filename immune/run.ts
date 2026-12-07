@@ -20,6 +20,13 @@ export function run(cmd: string[], o: { cwd?: string; stdin?: Buffer | string; e
 }
 
 /** What a program that failed said, for a reader: its stderr, or its stdout when it said nothing there. */
+/** Why something failed, from whatever was thrown. */
+export const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+/** A commit's full name. */
+export const COMMIT = /^[0-9a-f]{40}$/;
+/** Resolves after `ms`. */
+export const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
 export const saidBy = (r: Ran): string => (r.stderr || r.stdout.toString()).trim();
 
 /** git in `dir`, as it ended. */

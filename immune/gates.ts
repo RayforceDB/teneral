@@ -10,9 +10,9 @@ import { ENGINES_FILE, ORGANS_FILE, organRoot, parsePins, provideOrgans, type Or
 import { PACKAGES_FILE, PACKAGES_LOCK, linkPackages, providePackages, type Installer, type Packages } from './packages';
 import { protectedChanges } from './protected';
 import { judgeCopies, judgeOutside, type OutsideOptions } from './species-rule';
-import { QUESTIONS_MIN, cloze, examine, lastResult, questionsOf, rate } from '../brain/exam';
+import { QUESTIONS_MIN, cloze, examine, questionsOf, rate } from '../brain/exam';
 import { importClosure } from './closure';
-import { git, gitRaw, gitRun, run } from './run';
+import { git, gitRaw, gitRun, run, pause } from './run';
 
 export interface GateResult {
   ok: boolean;
@@ -338,7 +338,6 @@ class Tail {
   }
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 /** Signals the whole process group a command was started in, so what it started goes with it. */
 function signalGroup(pid: number, signal: NodeJS.Signals): void {
@@ -421,10 +420,10 @@ function start(cmd: readonly string[], cwd: string, env: Record<string, string>,
   const stop = async (graceMs: number): Promise<boolean> => {
     if (finished || pid === 0) return true;
     signalGroup(pid, 'SIGTERM');
-    await Promise.race([exited, sleep(graceMs)]);
+    await Promise.race([exited, pause(graceMs)]);
     if (finished) return true;
     signalGroup(pid, 'SIGKILL');
-    await Promise.race([exited, sleep(5_000)]);
+    await Promise.race([exited, pause(5_000)]);
     return finished;
   };
   return { pid, stdout, stderr, exited, done: () => finished, stop };
@@ -749,11 +748,12 @@ export const EXAM_SLACK = 0.02;
  * (`bun brain/exam.ts --answer`), against a copy of the journal; the counting is done here, by the
  * code of the generation that is running, so that no candidate grades itself.
  *
- * Both sit the same exam: the generation running is asked the same questions of the same copy, in
- * its own checkout. What it scored when it last sat the exam was on an older journal with other
- * questions, and a candidate that remembers exactly as well was refused for the difference between
- * the two days. That older score is the measure only where the running generation cannot be asked. Returns why the candidate fails, or null: when it passes, when it leaves the
- * memory as it is, and when there is nothing yet to hold it against.
+ * Both sit the same exam: the generation running is asked the same questions of the same copy, in a
+ * checkout of its own commit that the gate makes for it. What it scored when it last sat the exam
+ * was on an older journal with other questions, and is no measure of a candidate. Returns why the
+ * candidate fails, or null: when it passes, when it leaves the memory as it is, when there are too
+ * few questions, and when the generation running gives no answers of its own to hold it against,
+ * which is said.
  */
 async function memoryExam(
   root: string, from: string, to: string, tree: string, env: Record<string, string>, journal: string,
@@ -763,10 +763,9 @@ async function memoryExam(
   if (from === to || !existsSync(journal)) return pass;
   if (git(root, 'diff', '--name-only', from, to, '--', ...memoryFiles(root, from, to)).trim() === '') return pass;
   const events = readEvents(journal);
-  const held = lastResult(events);
   const own = questionsOf(events);
   const questions = own.length >= QUESTIONS_MIN ? own : [...own, ...cloze(events)];
-  if (held === null || questions.length < QUESTIONS_MIN) return pass;
+  if (questions.length < QUESTIONS_MIN) return pass;
   if (!existsSync(join(tree, 'brain', 'exam.ts'))) return { interrupted: false, problem: 'the candidate changes the memory and has no brain/exam.ts: a memory that cannot be examined is not taken' };
   const tmp = join(tree, GATE_TMP);
   const [copy, asked, answers] = [join(tmp, 'exam-journal.jsonl'), join(tmp, 'exam-questions.jsonl'), join(tmp, 'exam-answers.json')];
@@ -784,27 +783,37 @@ async function memoryExam(
   const given = Array.isArray(found) ? found : [];
   const answerOf = new Map(questions.map((q, i) => [q.question, Array.isArray(given[i]) ? (given[i] as unknown[]).filter((id): id is string => typeof id === 'string') : []]));
   const score = examine((question) => answerOf.get(question) ?? [], questions);
-  // The generation running, asked the same now, where its checkout is at hand and is that generation.
-  let now: ReturnType<typeof examine> | null = null;
+  // The generation running, asked the same now, in a checkout of its own commit with its own packages.
+  const theirs = join(tmp, 'exam-answers-running.json');
+  const again = join(tmp, 'exam-journal-running.jsonl');
+  // A copy of its own: the candidate has had its hands on the other one.
+  copyFileSync(journal, again);
+  const was = makeGateTree(root, from);
   let running: Map<string, string[]> | null = null;
-  const live = join(root, '.teneral', 'live');
-  if (existsSync(join(live, 'brain', 'exam.ts')) && git(live, 'rev-parse', 'HEAD').trim() === from) {
-    const theirs = join(tmp, 'exam-answers-running.json');
-    const again = join(tmp, 'exam-journal-running.jsonl');
-    // A copy of its own: the candidate has had its hands on the other one.
-    copyFileSync(journal, again);
-    const b = await runCheck(['bun', 'brain/exam.ts', '--answer', again, asked, theirs], live, env, o);
-    if (b.interrupted) return { interrupted: true, problem: null };
-    try {
-      const told: unknown = JSON.parse(readFileSync(theirs, 'utf8'));
-      const list = Array.isArray(told) ? told : null;
-      if (list !== null) {
-        running = new Map(questions.map((q, i) => [q.question, Array.isArray(list[i]) ? (list[i] as unknown[]).filter((id): id is string => typeof id === 'string') : []]));
-        now = examine((question) => running!.get(question) ?? [], questions);
-      }
-    } catch { /* it could not be asked: held against what it last scored, below */ }
+  try {
+    const had = await providePackages(root, packagesAt(root, from), { signal: o.signal });
+    if (had.problem !== undefined) {
+      if (had.interrupted) return { interrupted: true, problem: null };
+      return { interrupted: false, problem: `${had.problem}\nthe generation running could not be given its packages to sit the memory's exam, so the candidate could not be held against it. This says nothing of the candidate` };
+    }
+    linkPackages(was, had.dir);
+    if (existsSync(join(was, 'brain', 'exam.ts'))) {
+      const b = await runCheck(['bun', 'brain/exam.ts', '--answer', again, asked, theirs], was, env, o);
+      if (b.interrupted) return { interrupted: true, problem: null };
+      try {
+        const told: unknown = JSON.parse(readFileSync(theirs, 'utf8'));
+        if (Array.isArray(told)) running = new Map(questions.map((q, i) => [q.question, Array.isArray(told[i]) ? (told[i] as unknown[]).filter((id): id is string => typeof id === 'string') : []]));
+      } catch { /* it gave no answers: said below */ }
+    }
+  } finally {
+    dropGateTree(root, was);
   }
-  const measure = now ?? held.recall;
+  if (running === null) {
+    console.error(`[gates] the generation running (${from.slice(0, 12)}) gives no answers to the memory's exam, so there is nothing to hold the candidate against: its memory is taken unexamined`);
+    return pass;
+  }
+  const answered = running;
+  const now = examine((question) => answered.get(question) ?? [], questions);
   const percent = (share: number): string => `${Math.round(share * 100)}%`;
   // The questions held out of the index are the ones nothing was told the answer to (`heldOut` in brain/recall.ts): the
   // others are found by being keys, whatever else a candidate does to the memory, so they would hide a memory that finds
@@ -812,22 +821,21 @@ async function memoryExam(
   const apart = questions.filter((q) => q.held === true);
   if (apart.length >= QUESTIONS_MIN) {
     const unaided = examine((question) => answerOf.get(question) ?? [], apart);
-    const theirs = running !== null ? examine((question) => running!.get(question) ?? [], apart) : held.held ?? null;
-    if (theirs !== null && rate(unaided) + Math.max(EXAM_SLACK, 1 / unaided.questions) < rate(theirs)) {
+    const theirs = examine((question) => answered.get(question) ?? [], apart);
+    if (rate(unaided) + Math.max(EXAM_SLACK, 1 / unaided.questions) < rate(theirs)) {
       return {
         interrupted: false,
         problem: `this mutation changes the memory and finds worse what it was not told the answer to: of the ${unaided.questions} questions held out of the index the candidate finds the answer to ${unaided.passed} (${percent(rate(unaided))}), `
-          + `and the generation running ${running !== null ? `finds ${theirs.passed} (${percent(rate(theirs))}), asked now of the same journal` : `found ${percent(rate(theirs))} when it last sat the exam`}. bun brain/exam.ts shows which.`,
+          + `and the generation running finds ${theirs.passed} (${percent(rate(theirs))}), asked now of the same journal. bun brain/exam.ts shows which.`,
       };
     }
   }
   // Never less than one question's worth: with few questions, one more or less is chance.
-  if (rate(score) + Math.max(EXAM_SLACK, 1 / score.questions) >= rate(measure)) return pass;
+  if (rate(score) + Math.max(EXAM_SLACK, 1 / score.questions) >= rate(now)) return pass;
   return {
     interrupted: false,
     problem: `this mutation changes the memory and remembers worse: of ${score.questions} questions the candidate finds the answer to ${score.passed} (${percent(rate(score))}), `
-      + (now !== null ? `and the generation running finds the answer to ${now.passed} of the same questions (${percent(rate(now))}), asked now of the same journal. bun brain/exam.ts shows which.`
-        : `and the generation running found ${percent(rate(held.recall))} when it last sat the exam (${held.at.slice(0, 16).replace('T', ' ')} UTC). bun brain/exam.ts shows which.`),
+      + `and the generation running finds the answer to ${now.passed} of the same questions (${percent(rate(now))}), asked now of the same journal. bun brain/exam.ts shows which.`,
   };
 }
 

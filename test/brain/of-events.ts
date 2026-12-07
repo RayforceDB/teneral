@@ -1,6 +1,6 @@
-import { DAY_MS, initiativeOf, reflectionDueOf, type Initiative } from '../../brain/agenda';
+import { initiativeOf, reflectionDueOf, type Initiative } from '../../brain/agenda';
 import { idleTicks, ownStart, ownStep } from '../../brain/idle';
-import type { JournalEvent } from '../../brain/journal';
+import { DAY_MS, type JournalEvent } from '../../brain/journal';
 import { known } from '../../brain/known';
 
 // What a body asks of its past, made here from events a test holds: as a journal read through gives it.

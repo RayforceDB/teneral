@@ -6,6 +6,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { crc32, createGunzip, inflateRawSync } from 'node:zlib';
+import { reasonOf } from './run';
 
 // An organ is a native dependency the body adopts: a release archive somebody else published,
 // pinned in the body by its hash. The pin is in git and mutates with the body; the bytes are not.
@@ -143,7 +144,6 @@ export const archiveOf = (root: string, organ: Organ): string => archivePath(roo
 /** Where the archive with this hash is unpacked. */
 export const treePath = (root: string, sha256: string): string => join(organCache(root).trees, sha256);
 
-const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /** SHA-256 of a file, read in pieces. */
 function hashFile(path: string): string {

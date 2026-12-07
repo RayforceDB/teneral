@@ -1,4 +1,4 @@
-import { appendEvent, type JournalEvent } from '../brain/journal';
+import { appendEvent, type JournalEvent, DAY_MS } from '../brain/journal';
 import { MEASURES, ownerLines, type Measure, type Source } from '../brain/measures';
 import {
   DAYS_MOST, MEASURE_DROPPED_KIND, MEASURE_KIND, MEASURE_NOTES, MEASURE_TIED_KIND, OWN_MOST, asMeasure, chosenBy, countOf, defined, isBad, keyOf, ownMeasures, shownOf,
@@ -10,7 +10,6 @@ import type { Tool, ToolContext } from './tools';
 // The registry of measures as a tool of the agent's own (brain/own-measures.ts): it reads every
 // measure it is counted by, the species' and its own, and it makes, tries, ties and drops its own.
 
-const DAY_MS = 86_400_000;
 
 const SELECTOR = {
   type: 'object',

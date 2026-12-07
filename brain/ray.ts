@@ -1,4 +1,5 @@
 import { CString, dlopen, ptr, toArrayBuffer, type Pointer } from 'bun:ffi';
+import { DAY_MS } from './journal';
 import { join } from 'node:path';
 
 // RayforceDB as the agent reaches it. The database is a shared library. It is used in one of two
@@ -86,7 +87,6 @@ const ARRAYS: Record<Fixed, { name: string; new (length: number): unknown }> = {
 
 /** The database counts time from here. */
 const EPOCH_MS = Date.UTC(2000, 0, 1);
-const DAY_MS = 86_400_000;
 /** A journal time (ISO 8601) as the database's nanoseconds. Throws for what is not a time. */
 export function toRayNs(iso: string): bigint {
   const ms = Date.parse(iso);

@@ -645,21 +645,22 @@ await Bun.write(answers, JSON.stringify(questions.map((q, i) => (i < ${right} ? 
   return { journal, examiner };
 }
 
-test('a mutation that changes the memory and remembers worse than the running generation is refused, with the two scores', async () => {
-  const { journal, examiner } = examined(20, 29);
-  const { dir, seed } = makeRepo({ 'brain/exam.ts': examiner, 'brain/recall.ts': 'export const a = 1;\n' });
-  writeFiles(dir, { 'brain/recall.ts': 'export const a = 2;\n' });
-  const next = commitAll(dir, 'a cleverer recall');
-  const result = await runGates(dir, seed, next, NO_CHECKS, { journal });
+test('a mutation that changes the memory and remembers worse than the running generation is refused, with the two scores of the same exam', async () => {
+  // The generation running finds 29 of 30, asked now; the gate asks it in a checkout of its own commit.
+  const running = examined(29, 29);
+  const { dir, seed } = makeRepo({ 'brain/exam.ts': running.examiner, 'brain/recall.ts': 'export const a = 1;\n' });
+  writeFiles(dir, { 'brain/exam.ts': examined(20, 29).examiner, 'brain/recall.ts': 'export const a = 2;\n' });
+  const result = await runGates(dir, seed, commitAll(dir, 'a cleverer recall'), NO_CHECKS, { journal: running.journal });
   expect(result).toMatchObject({ ok: false, gate: 'memory' });
-  expect(result.output).toContain('of 30 questions the candidate finds the answer to 20 (67%), and the generation running found 97%');
+  expect(result.output).toContain('of 30 questions the candidate finds the answer to 20 (67%), and the generation running finds the answer to 29 of the same questions (97%), asked now of the same journal');
+  // Nothing of the checkout the gate made for the generation running is left.
+  expect(readdirSync(join(dir, '.teneral')).filter((name) => name.startsWith('gate-'))).toEqual([]);
 });
 
-test('where the running generation can be asked, both sit the same exam: what it scored on another day does not refuse a candidate that remembers as well', async () => {
+test('what the running generation scored on another day is no measure: a candidate that finds what it finds today passes, and one that finds less does not', async () => {
   // The running generation scored 29 of 30 when it last sat the exam; asked today, on today's journal, it finds 20.
   const running = examined(20, 29);
   const { dir, seed } = makeRepo({ 'brain/exam.ts': running.examiner, 'brain/recall.ts': 'export const a = 1;\n' });
-  git(dir, 'worktree', 'add', '-q', '--detach', join(dir, '.teneral', 'live'), seed);
   // A candidate that finds the same 20 is no worse, though 20 is far below the 29 of that other day.
   writeFiles(dir, { 'brain/recall.ts': 'export const a = 2;\n' });
   expect(await runGates(dir, seed, commitAll(dir, 'the same memory, moved'), NO_CHECKS, { journal: running.journal })).toEqual({ ok: true, gate: 'all', output: '' });
@@ -668,6 +669,14 @@ test('where the running generation can be asked, both sit the same exam: what it
   const result = await runGates(dir, seed, commitAll(dir, 'a worse recall'), NO_CHECKS, { journal: running.journal });
   expect(result).toMatchObject({ ok: false, gate: 'memory' });
   expect(result.output).toContain('of 30 questions the candidate finds the answer to 10 (33%), and the generation running finds the answer to 20 of the same questions (67%), asked now of the same journal');
+});
+
+test('where the generation running gives no answers of its own there is nothing to hold a candidate against, and its memory is taken', async () => {
+  const { journal } = examined(20, 29);
+  // The generation running has an exam that fails; the candidate mends it.
+  const { dir, seed } = makeRepo({ 'brain/exam.ts': 'process.exit(1);\n', 'brain/recall.ts': 'export const a = 1;\n' });
+  writeFiles(dir, { 'brain/exam.ts': examined(5, 29).examiner, 'brain/recall.ts': 'export const a = 2;\n' });
+  expect(await runGates(dir, seed, commitAll(dir, 'an exam that answers'), NO_CHECKS, { journal })).toEqual({ ok: true, gate: 'all', output: '' });
 });
 
 test('a candidate is held apart to the questions the index was never told the answer to: finding those worse is refused though the whole score hides it', async () => {
@@ -689,8 +698,9 @@ const questions = (await Bun.file(asked).text()).split('\\n').filter((l) => l !=
 const missed = ${JSON.stringify(missed)};
 await Bun.write(answers, JSON.stringify(questions.map((q) => (missed.includes(q.split(' ')[1]) ? ['somewhere-else'] : ['answer-' + q.split(' ')[1]]))));
 `;
-  const { dir, seed } = makeRepo({ 'brain/exam.ts': examiner(apart.slice(0, 2)), 'brain/recall.ts': 'export const a = 1;\n' });
-  writeFiles(dir, { 'brain/recall.ts': 'export const a = 2;\n' });
+  // The generation running finds them all.
+  const { dir, seed } = makeRepo({ 'brain/exam.ts': examiner([]), 'brain/recall.ts': 'export const a = 1;\n' });
+  writeFiles(dir, { 'brain/exam.ts': examiner(apart.slice(0, 2)), 'brain/recall.ts': 'export const a = 2;\n' });
   const result = await runGates(dir, seed, commitAll(dir, 'keys only'), NO_CHECKS, { journal });
   expect(result).toMatchObject({ ok: false, gate: 'memory' });
   expect(result.output).toContain(`of the ${apart.length} questions held out of the index the candidate finds the answer to ${apart.length - 2}`);
@@ -808,8 +818,8 @@ test('the files the memory is made of are whatever the exam of either commit loa
   writeFiles(dir, { 'brain/apart.ts': 'export const a = 2;\n' });
   const apart = commitAll(dir, 'beside the memory');
   expect(await runGates(dir, seed, apart, NO_CHECKS, { journal })).toEqual({ ok: true, gate: 'all', output: '' });
-  // Loaded by the exam: the candidate sits it, and this one finds 20 of 30 where 29 were found.
-  writeFiles(dir, { 'brain/vectors.ts': 'export const near = 2;\n' });
+  // Loaded by the exam: the candidate sits it, and this one finds 10 of 30 where the generation running finds 20.
+  writeFiles(dir, { 'brain/vectors.ts': 'export const near = 2;\n', 'brain/exam.ts': `import './vectors';\n${examined(10, 29).examiner}` });
   const next = commitAll(dir, 'the vectors');
   expect(memoryFiles(dir, apart, next)).toContain('brain/vectors.ts');
   expect(closureAt(dir, next, ['brain/exam.ts'])).toEqual(['brain/exam.ts', 'brain/vectors.ts']);

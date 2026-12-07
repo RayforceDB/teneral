@@ -43,5 +43,5 @@
 ╭─────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ ›                                                                                               │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
- gpt-6.1-sol  effort high  resting  memory well · exam pending            context 9% (90.3k/1.05M)
+ gpt-6.1-sol  resting  memory well · exam pending  …/work/teneral         context 9% (90.3k/1.05M)
   ◉ memory   ≡ more                                                                     ↓  actions

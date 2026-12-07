@@ -10,7 +10,7 @@ import { isProtected } from '../immune/protected';
 import { speciesRef as resolveSpecies } from './species';
 import { authDir, userAgent } from '../brain/providers';
 import { envAt } from '../stem/configuration';
-import { gitOk, gitRaw as git, run, short } from '../immune/run';
+import { gitOk, gitRaw as git, run, short, reasonOf, COMMIT } from '../immune/run';
 import { writeWhole } from '../immune/whole';
 
 // Offering a change to the species, and witnessing somebody else's offer.
@@ -35,8 +35,6 @@ import { writeWhole } from '../immune/whole';
 // honest agent from publishing by mistake what it should not, and gives the human who merges
 // something to go by.
 
-const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-const COMMIT = /^[0-9a-f]{40}$/;
 
 // --- settings ---
 
@@ -254,9 +252,9 @@ export function scan(root: string, base: string, tip: string, secrets: readonly 
   // private layout merely because the species has not merged it yet. This is a narrow receipt of
   // the existing promotion, not permission to publish other new top-level paths.
   try {
-    const current = JSON.parse(readFileSync(join(root, '.teneral', 'state.json'), 'utf8')) as { current?: unknown };
-    if (typeof current.current === 'string' && COMMIT.test(current.current)) {
-      for (const entry of git(root, 'ls-tree', '-z', '--name-only', current.current).split('\0').filter(Boolean)) {
+    const current = currentOf(root);
+    if (current !== null) {
+      for (const entry of git(root, 'ls-tree', '-z', '--name-only', current).split('\0').filter(Boolean)) {
         if (/^[a-z][a-z0-9_-]*$/.test(entry)) layout.add(entry);
       }
     }
@@ -544,12 +542,18 @@ export function install(root: string, env: Record<string, string | undefined> = 
   return { root, s: settings(root, env), auth: authDir(root), owner: join(root, '.teneral', 'owner'), id: identity(join(root, '.teneral')) };
 }
 
-/** The generation that is current, for the journal; the checkout's own commit before there is a state. */
-function generation(root: string): string {
+/** The generation the install's state names as current: null before there is a state, or where it cannot be read. */
+function currentOf(root: string): string | null {
   try {
     const current = (JSON.parse(readFileSync(join(root, '.teneral', 'state.json'), 'utf8')) as { current?: unknown }).current;
-    if (typeof current === 'string' && COMMIT.test(current)) return current;
-  } catch { /* never started */ }
+    return typeof current === 'string' && COMMIT.test(current) ? current : null;
+  } catch { return null; }
+}
+
+/** The generation that is current, for the journal; the checkout's own commit before there is a state. */
+function generation(root: string): string {
+  const current = currentOf(root);
+  if (current !== null) return current;
   return git(root, 'rev-parse', 'HEAD').trim();
 }
 
