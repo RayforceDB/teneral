@@ -1,7 +1,7 @@
 import { DECISION_KIND, REFUSAL_KIND } from "../../brain/formation";
 import { REFLECT_EVERY } from "../../brain/agenda";
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { projections, storePast } from '../../brain/past';

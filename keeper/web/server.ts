@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { extname, join } from 'node:path';
@@ -40,8 +39,6 @@ import { Session } from './state';
 // the host this server was told is its own, and, to change anything, has to be the page itself.
 
 const COOKIE = 'teneral_web';
-/** The most of a change that is sent to a browser: the rest is read with git. */
-const CHANGE_LINES = 3000;
 const STEPS = 40;
 /** What a kept picture is served as, by how its name ends. No SVG: one opened by itself would be a page of this origin. */
 const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
@@ -114,7 +111,6 @@ function viewOf(root: string, session: Session, what: string, events: JournalEve
     case 'memory': {
       const held = known(events), h = health(events, now, held);
       const part = (x: { questions: number } | undefined): { questions: number; share: number } | null => (x === undefined || x.questions === 0 ? null : { questions: x.questions, share: rate(x as Parameters<typeof rate>[0]) });
-      const chars = Number(env.TENERAL_CONTEXT_CHARS);
       return {
         state: h.state, reasons: h.reasons.map(clean), remembered: h.remembered, waiting: h.waiting, quarantined: h.quarantined, overdue: h.overdue,
         oldest: h.oldest === null ? null : Date.parse(h.oldest), facts: held.facts.length, intentions: held.intentions.length,
@@ -158,7 +154,6 @@ async function command(root: string, session: Session, line: string, env: Record
       tell(session.p.owner, '/heart');
       return { title: 'a pulse', lines: ['Asked for one pulse now: the agent looks at what is its own to do.'] };
     case '/memory': {
-      const chars = Number(env.TENERAL_CONTEXT_CHARS);
       const answer = memoryCommand(events(), arg, Date.now(), env);
       // The word goes to the body, which journals it between turns; this only says what was asked.
       if (answer.word !== undefined) leaveWord(session.p.owner, answer.word);

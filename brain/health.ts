@@ -1,12 +1,12 @@
 import { PASSED_TICKS, idleTicks } from './agenda';
-import { episodes, type Episode } from './episodes';
+import { episodes } from './episodes';
 import { QUESTIONS_MIN, lastResult, rate, type Result } from './exam';
 import type { JournalEvent } from './journal';
 import { agenda, known, type Known } from './known';
 import { countsOf, type MemoryCounts } from './memory-table';
 
 export { countsOf };
-import { remembered, type Remembered } from './remembered';
+import { remembered } from './remembered';
 
 // How the agent's memory stands, as one word with its reasons. A memory fails quietly: episodes
 // pile up unremembered, a model that will not answer in form leaves stretches with no memory at

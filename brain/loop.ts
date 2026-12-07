@@ -7,7 +7,7 @@ import { requestFrom } from './frame';
 import type { ChatMessage } from './provider';
 import type { Past } from './past';
 import { stemNote, type Sight, type View } from './memory';
-import { IMAGE_REFUSAL_KIND, imageChars, imageRoute, refusedImages, type ImageRoute } from '../body/images';
+import { IMAGE_REFUSAL_KIND, imageChars, refusedImages, type ImageRoute } from '../body/images';
 import type { Provider, Reply } from './provider';
 import type { Usage } from './journal';
 import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, ROUND_LIMIT_REPLY, SAME_REQUEST_REPLY, quietEnd, quietReply } from './quiet';

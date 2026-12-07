@@ -2,10 +2,9 @@ import { CHATGPT_USAGE_URL, PROVIDERS, type ProviderEntry } from '../../brain/pr
 import { GITHUB_NEXT, NEEDS_CALLBACK, NEXT_STEP, PLAN_NOTICE, setup, type Dialogue, type ModelChoice, type SetupOptions, type TestResult, type TestStep } from '../setup';
 import { EMPTY, edit, layout, type Edit } from './editor';
 import { ACCENT, BOLD, DIM, GOOD, WARN, Pages, isCtrl, isKey, type Option, type Page, type PagesOptions } from './pages';
-import { KeyParser, type Key } from './keys';
-import { Lifeline, Screen, flowHeight, terminal, type Row, type Term } from './screen';
-import { clean, clip, width as cells, wrap, type Line } from './text';
-import { SPIN_MS, glyphs, type Glyphs, type Style } from './theme';
+import { flowHeight, terminal, type Row, type Term } from './screen';
+import { clean, width as cells, type Line } from './text';
+import { type Style } from './theme';
 import { duration, elapsed } from './view';
 
 // The setup as screens: the steps of keeper/setup.ts, one page at a time. The dialogue itself,

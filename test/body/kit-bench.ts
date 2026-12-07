@@ -60,7 +60,7 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
   /** The kind of worker the kit brought, with what a tier is for it. */
   const workers: { driver: import('../../body/driver').Driver; tiers: unknown }[] = [];
   const events = (): JournalEvent[] => (o.held ? o.held.events() : readEvents(journal));
-  const made = kitCore(kit, manifest, {
+  const made = kitCore(kit, {
     api: KIT_API, id: 'bench',
     emit: () => (s) => { if (o.emit) o.emit(s); if (!o.held) appendEvent(journal, 'g', { type: 'stimulus', ...s }); got.push(s); },
     owners: () => o.owners ?? { is: (id) => paired.has(id), claim: () => false, any: () => paired.size > 0 },

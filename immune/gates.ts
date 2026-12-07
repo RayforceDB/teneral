@@ -192,11 +192,6 @@ export function bodyEntries(dir: string, commit: string): BodyEntry[] {
   });
 }
 
-/** Bytes of the files `commit` holds under body/, brain/ and heart/. */
-export function bodySize(dir: string, commit = 'HEAD'): number {
-  return bodyEntries(dir, commit).reduce((total, entry) => total + entry.size, 0);
-}
-
 /** Regular and executable files. Anything else (a symlink, a nested repo) is not plain. */
 const PLAIN_MODES = new Set(['100644', '100755']);
 

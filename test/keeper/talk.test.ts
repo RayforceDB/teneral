@@ -1,13 +1,11 @@
 import { expect, test } from 'bun:test';
 import {
-  appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
-} from 'node:fs';
+  appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { helpRows } from '../../keeper/commands';
 import { appendEvent, readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { INTERRUPT_SUFFIX } from '../../keeper/owner';
-import { git } from '../../immune/gates';
 import { ownerCommand } from '../../species/offer';
 import { makeRepo } from '../helpers';
 import {

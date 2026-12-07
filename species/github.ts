@@ -1,7 +1,6 @@
-import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { run, type Ran } from './offerkey';
 import { userAgent } from '../brain/providers';
 
@@ -34,28 +33,6 @@ function kitToken(auth: string): string {
 export const DEFAULT_API = 'https://api.github.com';
 /** The version of the REST API the requests are written for, as the pages above name it. */
 export const API_VERSION = '2026-03-10';
-
-/** Sets the token among the kit's answers, leaving the others as they are. Owner-only, and whole or not at all. */
-export function saveToken(auth: string, token: string): void {
-  const value = token.trim();
-  if (value === '' || /\s/.test(value)) throw new Error('a token is one word, with no spaces in it');
-  const file = join(auth, TOKEN_FILE);
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  let kept: Record<string, unknown> = {};
-  try {
-    const was: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    if (typeof was === 'object' && was !== null && !Array.isArray(was)) kept = was as Record<string, unknown>;
-  } catch { /* none yet */ }
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  const fd = openSync(tmp, 'wx', 0o600);
-  try {
-    writeSync(fd, `${JSON.stringify({ ...kept, token: value }, null, 2)}\n`);
-  } finally {
-    closeSync(fd);
-  }
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
-}
 
 export function hasToken(auth: string): boolean {
   return kitToken(auth) !== '';

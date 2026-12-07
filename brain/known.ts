@@ -1,5 +1,5 @@
 import type { JournalEvent } from './journal';
-import { WITHDRAW_KIND, fromOwner, ownWords, standsIn } from './owned';
+import { WITHDRAW_KIND, ownWords, standsIn } from './owned';
 
 // What the agent knows and what it means to do, as they lie in the journal. Beside the memory of
 // an episode (brain/remembered.ts) there are two smaller things that outlive it.

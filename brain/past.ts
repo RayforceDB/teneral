@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs';
-import { readEvents, type JournalEvent } from './journal';
+import { type JournalEvent } from './journal';
 import { episodes, type Episode } from './episodes';
 import { BACK_KIND, standing, wasSaid, fromOwner } from './owned';
 import { RayError, libraryAt, openRay, type Ray, toRayDay } from './ray';
@@ -24,7 +24,7 @@ import { counted } from './wire';
 import { MEMORY, countedBefore, countsFrom, countsOf, episodesFrom, keptFrom, memoryProjection, rememberedFrom, type MemoryCounts, type Placed } from './memory-table';
 import { remembered, type Remembered } from './remembered';
 import { TIES, tiesProjection } from './ties-table';
-import { CHOSEN_MOST, boundAs, openStore, readLine, scan, type Chosen, type Line, type Projection, type Store, type TalliedBy } from './store';
+import { boundAs, openStore, readLine, scan, type Chosen, type Line, type Projection, type Store, type TalliedBy } from './store';
 import { clip } from '../body/text';
 
 // The past as the agent can ask for it: found by words, opened where something happened, and

@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
-  existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync,
-} from 'node:fs';
+  existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { appendEvent, readEvents } from '../../brain/journal';
 import {
@@ -560,9 +559,8 @@ try { process.kill(Number(process.env.TEST_ORPHAN), 0); process.exit(9); } catch
 
 test('the body of a crashed supervisor is stopped before a replacement takes over', async () => {
   const { dir } = makeRepo({ 'body/main.ts': 'process.exit(0);\n' });
-  const state = init(dir);
+  init(dir);
   const p = paths(dir);
-  const cmd = ['bun', 'body/main.ts'];
   const orphan = Bun.spawn([process.execPath, process.execPath, 'body/main.ts'], {
     cwd: p.live, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
     env: { ...process.env, TEST_ORPHAN_BODY: '1' },

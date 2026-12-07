@@ -11,7 +11,6 @@ import { library, ray } from './rayforce';
 
 const real = test.skipIf(library === null);
 const source = join(process.cwd(), 'brain/skill-packages/lost-response-recovery');
-let serial = 0;
 const journal = (): string => join(mkdtempSync(join(tmpdir(), 'teneral-skills-')), 'journal.jsonl');
 function note(path: string, data: Record<string, unknown>): JournalEvent {
   return appendEvent(path, 'gen', { type: 'note', kind: SKILL_NOTE, data });

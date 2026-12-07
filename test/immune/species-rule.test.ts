@@ -52,7 +52,7 @@ const PASSED = { ok: true, gate: 'all', output: '' };
 // --- the rule ---
 
 test('the species is taken whole: a commit of it copied onto the lineage is refused, in the body as outside it, and the same change taken by a merge passes', async () => {
-  const { root, work, seed } = local();
+  const { root, work } = local();
   const first = species(root, { 'body/a.ts': 'export const a = 2;\n' }, 'the species mends the body');
   const second = species(root, { 'keeper/talk.ts': 'export const talk = 2;\n' }, 'the species mends the keeper');
   // The lineage has a commit of its own, so that a commit of the species put on top of it is a copy and not that commit itself.

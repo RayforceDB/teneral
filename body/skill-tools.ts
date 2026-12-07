@@ -2,7 +2,7 @@ import { pastOf } from './asked';
 import { OFFERED_KIND, type Offer } from '../brain/reminded';
 import { readsState } from '../brain/states-table';
 import type { Tool, ToolContext } from './tools';
-import { appendEvent, readEvents } from '../brain/journal';
+import { appendEvent } from '../brain/journal';
 import {
   SKILL_NOTE, OUTCOME_NAMES, fingerprint, latestVerification, offerOf, openSkillRegistry, packageAt, readPackage, scaffold, selectSkill, showSkill, skillState,
   storePackage, verifyPackage, type SkillPackage, type SkillRegistry,

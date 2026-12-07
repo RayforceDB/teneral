@@ -9,7 +9,7 @@ import { fakeTerm } from './vt';
 
 // The kits' screens, driven as an owner would: keys in, and the screen read back as text.
 
-const ENTER = '\r', DOWN = '\x1b[B';
+const ENTER = '\r';
 function install(kits: Record<string, { manifest: Record<string, unknown>; files?: Record<string, string> }>): string {
   const root = mkdtempSync(join(tmpdir(), 'kit-screens-'));
   const installed: Record<string, unknown> = {};

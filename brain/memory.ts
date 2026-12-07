@@ -1,10 +1,10 @@
 import { requestBudget } from './budget';
-import { RESULT_END, RESULT_HEAD, RESULT_WHOLE, eventChars, shownChars } from './episodes';
+import { RESULT_END, RESULT_HEAD, RESULT_WHOLE, eventChars } from './episodes';
 import type { JournalEvent } from './journal';
 import { known, type Known } from './known';
-import { backNote, standing, OWNER_PREFIX, fromOwner } from './owned';
+import { backNote, standing } from './owned';
 import { asText, stemNote } from './stemnote';
-import { answers, counted, imagePlaces, reply, showsImages, stimulusText, wireNames } from './wire';
+import { answers, counted, reply, showsImages, stimulusText, wireNames } from './wire';
 import { MEMORY_MARK, headOf, logbook, sizeOf, swapped, type Head, type Sizes } from './logbook';
 import { DEFAULT_IMAGES, IMAGES_PER_MESSAGE, imageChars, splitMarkers, type Image } from '../body/images';
 import type { ChatMessage, WireToolCall } from './provider';

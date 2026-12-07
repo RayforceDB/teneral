@@ -1,6 +1,5 @@
 import { stemNote } from './stemnote';
 import type { JournalEvent } from './journal';
-import { standing } from './owned';
 import { CUT_MARK, stoppedAtLimit } from './quiet';
 
 /** Written before a request. The id is the last journal event that request may contain. */

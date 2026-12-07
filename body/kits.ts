@@ -213,7 +213,7 @@ function shaped(made: unknown, taken: Set<string>): Kit | string {
  */
 export async function loadKits(
   dir: string, env: Omit<KitEnv, 'dir' | 'fetched' | 'core'>, taken: Iterable<string> = [], load: (file: string) => Promise<unknown> = (file) => import(file),
-  coreOf: (kit: string, manifest: Record<string, unknown>) => KitCore = () => noCore(KIT_API),
+  coreOf: (kit: string) => KitCore = () => noCore(KIT_API),
   /** The kits the species pins, each with the tree it is to be (gitTreeOf): one that is here as anything else is not loaded. */
   pinned: Readonly<Record<string, string>> = {},
 ): Promise<Kits> {
@@ -296,7 +296,7 @@ export async function loadKits(
         writeFileSync(join(dir, LOADING), `${name} ${version}\n`);
         const module = await load(`${file}?${record.sha256.slice(0, 16)}`) as { default?: unknown };
         const given = module?.default;
-        const made: unknown = typeof given === 'function' ? await (given as (env: KitEnv) => unknown)({ dir: kitDir, ...env, fetched, core: coreOf(name, manifest) }) : given;
+        const made: unknown = typeof given === 'function' ? await (given as (env: KitEnv) => unknown)({ dir: kitDir, ...env, fetched, core: coreOf(name) }) : given;
         const kept = shaped(made, names_taken);
         if (typeof kept === 'string') { refuse(kept); continue; }
         kit = kept;

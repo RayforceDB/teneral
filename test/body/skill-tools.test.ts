@@ -57,7 +57,7 @@ test('the management lifecycle exposes only exact enabled verified content', asy
 
 test('registration is content-idempotent and unknown runners cannot become packages', async () => {
   const ctx = context();
-  const hash = await register(ctx);
+  await register(ctx);
   expect(await tool('skill').run({ action: 'register', path: 'brain/skill-packages/lost-response-recovery' }, ctx)).toContain('Already registered');
   expect(readEvents(ctx.journal)).toHaveLength(1);
   const state = skillState(readEvents(ctx.journal), ctx.journal);

@@ -1,6 +1,5 @@
 import { ToolRefusal } from '../brain/tool-refusal';
 import { pastOf } from './asked';
-import { existsSync, readFileSync } from 'node:fs';
 import { appendEvent, readEvents, type JournalEvent } from '../brain/journal';
 import { standing } from '../brain/owned';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, byMark, known, type Intention, type Known, type WorkState } from '../brain/known';

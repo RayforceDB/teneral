@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { identity } from '../body/envelope';
 import { DEFAULT_CHECKS, allowance, dropGateTree, repoRoot, runGates, type Check, type GateResult } from '../immune/gates';

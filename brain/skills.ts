@@ -496,7 +496,6 @@ export function openSkillRegistry(ray: Ray, journal: string, events: () => Journ
       if (!existsSync(join(skillsRoot(journal), skill.hash))) storePackage(journal, skill);
     } catch { /* corrupt rows are never package authority */ }
   }
-  const state = skillState(events(), journal);
   // Registry writes use full deterministic snapshots. Packages are few and small; this keeps
   // interrupted writes recoverable without treating an in-memory projection as authoritative.
   const persist = (): void => {

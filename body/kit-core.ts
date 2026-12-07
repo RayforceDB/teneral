@@ -222,7 +222,7 @@ const ownLines = (text: string): string => { const at = text.indexOf(`\n${WHO_SP
  * The core one kit is handed, and how what it brought through it is taken away again when the kit
  * is dropped or read anew.
  */
-export function kitCore(kit: string, manifest: Record<string, unknown>, deps: CoreDeps): { core: KitCore; dispose: () => void } {
+export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: () => void } {
   let brought = false, plain = false, works = false;
   let gone: (() => void) | null = null;
   const sides: string[] = [];

@@ -407,7 +407,7 @@ test('a kit brings a chat service through the core, and whose word is the owner\
   const lines: string[] = [];
   process.env.TOY_URL = 'https://toy.example'; process.env.TOY_SECRET_ELSEWHERE = 'no';
   const sent: string[] = [];
-  const { core, dispose } = kitCore('toy', { settings: ['TOY_URL'] }, deps);
+  const { core, dispose } = kitCore('toy', deps);
   // Nothing of the environment is a kit's setting, whatever its manifest lists: a setting is what the owner answered in its setup.
   expect(core.setting('TOY_URL')).toBeUndefined();
   expect(core.setting('TOY_SECRET_ELSEWHERE')).toBeUndefined();
@@ -519,7 +519,7 @@ test('a kit brings a kind of worker under its own name, with its tiers; the agen
   const dir = mkdtempSync(join(tmpdir(), 'teneral-kit-worker-'));
   try {
     const subagents = new Subagents({ journal: join(dir, 'journal.jsonl'), gen: 'g', workspace: dir, dir: join(dir, 'subagents'), tools: [], id: 'a', provider: async () => ({ text: '', toolCalls: [] }), budgetChars: 1000, tiers: { toy: { heavy: { effort: 'mine' } } } });
-    const made = kitCore('toy', {}, { api: 2, id: 'a', emit: () => null, owners: () => ({ is: () => false, claim: () => false, any: () => false }), who: () => '', peer: () => () => false, mode: () => 'ambient', heard: () => () => {}, delivered: () => [], concerns: () => true, entered: () => '', notes: { put: () => {}, all: () => [] }, keepImage: async () => '', imageMaxBytes: 0, say: () => {}, gen: 'g', species: () => null, worker: (driver, tiers) => subagents.bring(driver, tiers as never) });
+    const made = kitCore('toy', { api: 2, id: 'a', emit: () => null, owners: () => ({ is: () => false, claim: () => false, any: () => false }), who: () => '', peer: () => () => false, mode: () => 'ambient', heard: () => () => {}, delivered: () => [], concerns: () => true, entered: () => '', notes: { put: () => {}, all: () => [] }, keepImage: async () => '', imageMaxBytes: 0, say: () => {}, gen: 'g', species: () => null, worker: (driver, tiers) => subagents.bring(driver, tiers as never) });
     expect(() => subagents.start('w', 'do it', undefined, undefined, { who: 'toy' })).toThrow('A kind of another maker comes with its kit');
     const hand = made.core.worker({
       ready: () => ({ ok: false, why: 'Toy is not signed in' }),

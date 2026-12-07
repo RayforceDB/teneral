@@ -23,7 +23,6 @@ const out = (root: string, ...args: string[]): string | null => {
   const r = run(root, ...args);
   return r.code === 0 ? r.stdout.trim() : null;
 };
-const short = (commit: string): string => commit.slice(0, 12);
 
 /**
  * Which ref is the species. `upstream` is TENERAL_UPSTREAM: `<remote>/<branch>` when its first

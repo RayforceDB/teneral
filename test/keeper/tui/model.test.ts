@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { OWNER_REASON } from '../../../keeper/back';
 import type { EventBody, JournalEvent } from '../../../brain/journal';
-import { ENTRY_LIMIT, Transcript, UNBORN, endsWithQuestion, isMutationTool, stand, stateWord, unfinished, type Entry, type Standing } from '../../../keeper/tui/model';
+import { ENTRY_LIMIT, Transcript, UNBORN, endsWithQuestion, stand, stateWord, unfinished, type Entry, type Standing } from '../../../keeper/tui/model';
 import { soulName, soulNameIn } from '../../../keeper/tui/talk';
 import { clockText } from '../../../body/sensors';
 

@@ -1,15 +1,21 @@
 import { afterAll, expect, spyOn, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { deliver } from '../../body/envelope';
 import { git, sh, type GateResult } from '../../immune/gates';
-import { TOKEN_FILE, api, githubRemote, hasToken, saveToken, GitHubError } from '../../species/github';
+import { TOKEN_FILE, api, githubRemote, hasToken, GitHubError } from '../../species/github';
+
+/** The token as `./one setup github` leaves it among the kit's answers. */
+function saveToken(auth: string, token: string): void {
+  const file = join(auth, TOKEN_FILE);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, `${JSON.stringify({ token }, null, 2)}\n`, { mode: 0o600 });
+}
 import { readEvents } from '../../brain/journal';
 import {
   SECTIONS, WAITING, approvePending, check, checkBranch, cleanReport, formatReport, goesOut, hubOf, install, main, outletOf, ownSecrets, ownerCommand, pending, publish, publishing, readReport, readWitness,
-  scan, settings, sign, slugOf, speciesHead, speciesRef, speciesUpdate, retireStale, retiredText, withdrawOffer, witness,
-} from '../../species/offer';
+  scan, settings, sign, slugOf, speciesHead, speciesRef, speciesUpdate, retireStale, retiredText, witness } from '../../species/offer';
 import { KEY_FILE, commitSigner, ensureKey, readKey, signCommits } from '../../species/offerkey';
 import * as github from '../../species/github';
 import { APPROVALS_DIR, APPROVAL_SUFFIX, approve, approved, tell, useApproval } from '../../keeper/owner';
@@ -1100,10 +1106,7 @@ test('a request without a sign-in says who signs the agent in, and an error neve
   const auth = join(mkdtempSync(join(tmpdir(), 'teneral-token-')), 'auth');
   const hub = { url: 'x', slug: SLUG, api: 'http://127.0.0.1:9' };
   await expect(api(hub, auth, 'GET', '/x')).rejects.toThrow(/\.\/one setup github/);
-  expect(() => saveToken(auth, 'two words')).toThrow(/one word/);
-  saveToken(auth, `  ${TOKEN}\n`);
-  expect(JSON.parse(readFileSync(join(auth, TOKEN_FILE), 'utf8'))).toEqual({ token: TOKEN });
-  expect(statSync(join(auth, TOKEN_FILE)).mode & 0o777).toBe(0o600);
+  saveToken(auth, TOKEN);
   const err = await api(hub, auth, 'GET', '/x', undefined, (async () => { throw new Error('socket closed'); }) as unknown as typeof fetch).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(GitHubError);
   expect((err as Error).message).toContain('socket closed');

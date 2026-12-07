@@ -7,7 +7,6 @@ import { gitRemote } from '../species/github';
 import { install as speciesInstall, retireStale, retiredText } from '../species/offer';
 import { git, repoRoot } from '../immune/gates';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, tiersFrom } from './subagents';
-import { program } from './path';
 import { GLANCE_SAID, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
 import { dueWorkOf, heldByInterrupt, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
@@ -18,25 +17,24 @@ import { appendEvent, appendEvents, readEvents, readEventsFrom, type JournalEven
 import { PAIRED_SOURCE } from '../brain/owners';
 import { frameFrom, turnOwed } from '../brain/frame';
 import { swapped } from '../brain/logbook';
-import { assemble, needsTurn } from '../brain/memory';
+import { assemble } from '../brain/memory';
 import { DEFAULT_IMAGES, IMAGE_MAX_BYTES, imageRoute, imageStore, keepImage, rootOf } from './images';
 import { runTurn, mayStayQuiet } from '../brain/loop';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { PATIENCE, describeDelay, failureKind, refusalNote, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
 import { TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, tickAt, watchJournal, type Sensor, type Stimulus } from './sensors';
 import { RESULT_KIND, due, sit } from '../brain/exam';
-import { BACK_KIND, noteOf, parseWord, standing, type Word } from '../brain/owned';
+import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
 import { REFLECTION_KIND, followUps, lookDueAt, lookedAt, offered, reportAsk, settle, standingText, tickDueOf, worthATick } from '../brain/agenda';
-import { WORK_KIND, known } from '../brain/known';
+import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
 import { bringModel, modelPin, modelState } from '../brain/model';
 import { OVER_KIND, TROUBLE_KIND, ender, teller } from '../brain/trouble';
 import { REMINDED_KIND, chooseReminder, lately, lookedBy } from '../brain/reminded';
 import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
-import { libraryAt } from '../brain/ray';
-import { memoryHealth, sleep, waitingOf } from '../brain/sleep';
+import { sleep } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
@@ -52,7 +50,7 @@ import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce,
 import type { ChatMessage, Mode, Speaker } from './chat';
 import { HEARD_KIND, communityReads, openCommunity, type Heard, type How } from './community';
 import { QUIET_RUN, attentionChosen, ensureHeard, modeFrom, typingFor } from './chat-tools';
-import { Heart, REST_MINUTES, agendaFor, heartCommand, restIn, restInOf } from '../heart/coordinator';
+import { Heart, REST_MINUTES, heartCommand, restInOf } from '../heart/coordinator';
 
 function env(name: string): string {
   const value = process.env[name];
@@ -201,8 +199,8 @@ const kitsChanged = (): number => { try { return statSync(join(kitsDir, '.instal
 /** How what each kit brought through its core is taken away when the kits are read anew. */
 const kitDisposers: (() => void)[] = [];
 /** What a kit may ask of this agent (body/kit-core.ts). Each part is asked when the kit uses it: most of it is made further down this file. */
-const coreOf = (kit: string, manifest: Record<string, unknown>) => {
-  const made = kitCore(kit, manifest, {
+const coreOf = (kit: string) => {
+  const made = kitCore(kit, {
     api: KIT_API, id,
     emit: () => (startKitSensors === null ? null : emit),
     owners: (service) => ownersOn(service),
