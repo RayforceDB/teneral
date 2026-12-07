@@ -1,6 +1,6 @@
-import { followUps, idleTicks, offered, reportAsk, toAsk } from '../brain/agenda';
-import { known, type Known } from '../brain/known';
-import { fromOwner, standing } from '../brain/owned';
+import { followUps, toAsk } from '../brain/agenda';
+import { type Known } from '../brain/known';
+import { fromOwner } from '../brain/owned';
 import { QUIET_REPLY, ROUND_LIMIT_REPLY } from '../brain/quiet';
 import type { JournalEvent } from '../brain/journal';
 import { type Stimulus } from '../body/sensors';
@@ -80,10 +80,6 @@ export function afterTurn(state: HeartState, events: JournalEvent[], enabled = t
 /** Something the agent can take up now by itself: a ready step, an idea of its own, or a question not yet put. */
 export function pulseNeeded(held: Known, now: number): boolean {
   return held.intentions.some(i => !i.waits && (i.work?.status === 'queued' || i.origin === 'own')) || toAsk(held, now).length > 0;
-}
-export function agendaFor(events: JournalEvent[], now = Date.now(), reportMs?: number): string {
-  const current = standing(events), held = known(current);
-  return offered(held, now, idleTicks(current), reportAsk(current, now, reportMs));
 }
 /** What the heart knows of the agent's life. It reads no journal: each is asked of the past (body/main.ts). */
 export interface HeartAsks {

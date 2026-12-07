@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendEvent, readEvents } from '../../brain/journal';
+import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal';
 import { needsTurn } from '../../brain/memory';
 import { known } from '../../brain/known';
 import { standing } from '../../brain/owned';
@@ -10,9 +10,18 @@ import type { ChatMessage, Provider } from '../../brain/provider';
 import { QUIET_REPLY } from '../../brain/quiet';
 import type { Stimulus } from '../../body/sensors';
 import { Heart } from '../../heart/coordinator';
-import { GLANCE_KIND, GLANCE_SYSTEM, decide, glance, overheard, setDown, settleIgnored, unsettled, verdictOf } from '../../heart/glance';
+import { agendaFor } from './agenda-for';
+import { GLANCE_KIND, GLANCE_SYSTEM, decide, glance, lastSaid, overheard, setDown, settleIgnored, unsettled, verdictOf } from '../../heart/glance';
 import { QUIET_RUN, modeOf } from '../../body/chat-tools';
 import { memberOf } from '../../body/chat';
+
+/** What a body gives a glance to ask, answered here from the events of a journal read through. */
+const asksOf = (events: () => JournalEvent[]) => ({
+  said: () => lastSaid(standing(events())),
+  agenda: (now: number) => agendaFor(standing(events()), now),
+  waiting: () => overheard(events()),
+  ignored: () => unsettled(events()),
+});
 
 const TALK: Stimulus & { overheard: string } = {
   source: 'agent:parley',
@@ -34,7 +43,7 @@ function life(answer: (messages: ChatMessage[]) => string | Error) {
   };
   const events = () => readEvents(journal);
   const emit = (s: Stimulus): void => { appendEvent(journal, 'g', { type: 'stimulus', source: s.source, text: s.text }); };
-  const run = () => glance({ journal, gen: 'g', provider, who: () => '# Mica\nI keep the gates of this project.', events, emit });
+  const run = () => glance({ journal, gen: 'g', provider, who: () => '# Mica\nI keep the gates of this project.', asks: asksOf(events), emit });
   return { journal, asked, events, emit, run, provider };
 }
 
@@ -94,7 +103,7 @@ test('beside a running turn an ignore is only decided: it is written into the co
   const l = life(() => 'IGNORE: nothing to do with the gates');
   setDown(l.journal, 'g', l.events(), TALK);
   const before = l.events().filter(e => e.type !== 'note').length;
-  const deps = { journal: l.journal, gen: 'g', provider: l.provider, who: () => '', events: l.events, emit: l.emit };
+  const deps = { journal: l.journal, gen: 'g', provider: l.provider, who: () => '', asks: asksOf(l.events), emit: l.emit };
   expect(await decide(deps)).toBe('ignore');
   // Nothing but notes was added: no reply stands among the steps of the turn that is running.
   expect(l.events().filter(e => e.type !== 'note').length).toBe(before);
@@ -155,7 +164,7 @@ test('a glance given up for something that arrived decides nothing: the talk wai
   const provider: Provider = (_messages, _tools, options) => new Promise((_resolve, reject) => {
     options?.signal?.addEventListener('abort', () => reject(new Error('the request was given up')), { once: true });
   });
-  const run = glance({ journal: l.journal, gen: 'g', provider, who: () => '# Mica', events: l.events, emit: l.emit, signal: gone.signal });
+  const run = glance({ journal: l.journal, gen: 'g', provider, who: () => '# Mica', asks: asksOf(l.events), emit: l.emit, signal: gone.signal });
   gone.abort();
   expect(await run).toBeNull();
   expect(l.events().some((e) => e.type === 'note' && e.kind === GLANCE_KIND)).toBe(false);

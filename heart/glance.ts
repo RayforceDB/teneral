@@ -1,12 +1,10 @@
 import type { Past } from '../brain/past';
 import { readsState } from '../brain/states-table';
 import { appendEvent, type JournalEvent, type Usage } from '../brain/journal';
-import { standing } from '../brain/owned';
 import type { Provider } from '../brain/provider';
 import { QUIET_REPLY } from '../brain/quiet';
 import { clip } from '../body/text';
 import type { Stimulus } from '../body/sensors';
-import { agendaFor } from './coordinator';
 
 // A glance: the cheap look that comes before a turn, for talk that addressed nobody.
 //
@@ -132,12 +130,6 @@ export const GLANCE_SYSTEM = [
 
 const RECENT = 3;
 
-/** What a glance is shown: small, and the same whatever the journal's size. */
-export function glanceText(events: JournalEvent[], who: string, talk: Overheard[], now = Date.now()): string {
-  const current = standing(events);
-  return glanceTextOf(lastSaid(current), agendaFor(current, now), who, talk);
-}
-
 /** How many of its latest replies a glance is shown. */
 export const GLANCE_SAID = 3;
 
@@ -146,7 +138,7 @@ export function lastSaid(current: JournalEvent[]): string[] {
   return current.flatMap(e => e.type === 'assistant' && typeof e.text === 'string' && e.text.trim() !== '' && e.text.trim() !== QUIET_REPLY ? [e.text] : []).slice(-RECENT);
 }
 
-/** The same from what the agent last said and its agenda, wherever they are read. */
+/** What a glance is shown, from what the agent last said and its agenda: small, and the same whatever the journal's size. */
 export function glanceTextOf(said: string[], agenda: string, who: string, talk: Overheard[]): string {
   return [
     '--- who the agent is ---', clip(who.trim() === '' ? '(nothing is set down)' : who.trim(), 1500),
@@ -170,9 +162,8 @@ export interface GlanceDeps {
   provider: Provider;
   /** Who the agent is, in its own words: the head of its soul. */
   who: () => string;
-  events: () => JournalEvent[];
-  /** Where given, the glance asks these and reads `events` only for the overheard talk and what was decided of it, which may then be those notes alone. */
-  asks?: { said: () => string[]; agenda: (now: number) => string; waiting: () => Overheard[]; ignored: () => Overheard[] };
+  /** What the glance knows of the agent's life, each asked of the past: it reads no journal. */
+  asks: { said: () => string[]; agenda: (now: number) => string; waiting: () => Overheard[]; ignored: () => Overheard[] };
   /** Journals a stimulus and lets the turn it owes begin, as for anything that arrives. */
   emit: (s: Stimulus) => void;
   /** Aborts when something arrived that calls for a turn: the request is given up and the talk waits. */
@@ -186,12 +177,12 @@ export interface GlanceDeps {
  * Returns the verdict, or null when nothing waited or `signal` gave the request up. Never throws: what cannot be glanced at is looked at.
  */
 export async function decide(d: GlanceDeps): Promise<'look' | 'ignore' | null> {
-  const talk = d.asks !== undefined ? d.asks.waiting() : overheard(d.events());
+  const talk = d.asks.waiting();
   if (talk.length === 0) return null;
   let decided: { verdict: 'look' | 'ignore'; why: string };
   let usage: Usage | undefined;
   try {
-    const reply = await d.provider([{ role: 'system', content: GLANCE_SYSTEM }, { role: 'user', content: d.asks !== undefined ? glanceTextOf(d.asks.said(), d.asks.agenda(d.now?.() ?? Date.now()), d.who(), talk) : glanceText(d.events(), d.who(), talk, d.now?.() ?? Date.now()) }], [], d.signal === undefined ? {} : { signal: d.signal });
+    const reply = await d.provider([{ role: 'system', content: GLANCE_SYSTEM }, { role: 'user', content: glanceTextOf(d.asks.said(), d.asks.agenda(d.now?.() ?? Date.now()), d.who(), talk) }], [], d.signal === undefined ? {} : { signal: d.signal });
     usage = reply.usage;
     decided = reply.toolCalls.length > 0 ? { verdict: 'look', why: 'the glance gave no plain answer' } : verdictOf(reply.text);
   } catch (err) {
@@ -209,7 +200,7 @@ export async function decide(d: GlanceDeps): Promise<'look' | 'ignore' | null> {
 
 /** The whole of it, between turns: what was ignored earlier is written down, what waits is decided, and what that ignored is written down too. */
 export async function glance(d: GlanceDeps): Promise<'look' | 'ignore' | null> {
-  const ignored = (): JournalEvent[] | Overheard[] => (d.asks !== undefined ? d.asks.ignored() : d.events());
+  const ignored = (): Overheard[] => d.asks.ignored();
   settleIgnored(d.journal, d.gen, ignored());
   const decided = await decide(d);
   if (decided === 'ignore') settleIgnored(d.journal, d.gen, ignored());

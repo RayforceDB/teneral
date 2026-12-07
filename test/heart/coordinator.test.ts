@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
-import { Heart, afterTurn, agendaFor, heartCommand, restInOf, type HeartAsks, type HeartState } from '../../heart/coordinator';
+import { Heart, afterTurn, heartCommand, restInOf, type HeartAsks, type HeartState } from '../../heart/coordinator';
 import { appendEvent, readEvents, type EventBody } from '../../brain/journal';
 import { join } from 'node:path';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { known } from '../../brain/known';
+import { agendaFor } from './agenda-for';
 import { needsTurn } from '../../brain/memory';
 import { standing } from '../../brain/owned';
 import { journalPast } from '../../brain/past';

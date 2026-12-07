@@ -404,7 +404,7 @@ function heardOn(service: string): (m: ChatMessage, how: How) => void {
 // A stimulus is on disk before anything reacts to it, so a crash right after cannot lose it.
 // A glance reads the overheard talk and what was decided of it, what the agent last said, and its agenda: each asked of the past.
 const glanceDeps = () => ({
-  journal, gen, provider: glanceProvider, who: soulHead, emit, events: (): JournalEvent[] => [],
+  journal, gen, provider: glanceProvider, who: soulHead, emit,
   asks: { said: saidLately, agenda: (now: number) => agendaByDay(now), waiting: () => waitingTalk(past), ignored: () => ignoredTalk(past) },
 });
 /** What the agent last said in words (`lastSaid` in heart/glance.ts): looked for from the journal's end, further back while too few are found. */
