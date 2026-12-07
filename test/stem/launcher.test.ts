@@ -22,7 +22,7 @@ import { join } from 'node:path';
 const root = process.env.TENERAL_ROOT;
 const t = join(root, '.teneral');
 const note = (text) => appendFileSync(join(root, 'stems.log'), text + '\\n');
-const where = import.meta.dir === join(root, 'stem') ? 'the install' : import.meta.dir === join(t, 'live', 'stem') || import.meta.dir === join(t, 'live', 'kernel') ? 'live' : import.meta.dir;
+const where = import.meta.dir === join(root, 'stem') ? 'the install' : import.meta.dir === join(t, 'live', 'stem') ? 'live' : import.meta.dir;
 const journal = (e) => {
   mkdirSync(join(root, 'memory'), { recursive: true });
   appendFileSync(join(root, 'memory', 'journal.jsonl'), JSON.stringify({ ...e, v: 1, id: String(Math.random()), ts: new Date().toISOString() }) + '\\n');
@@ -102,9 +102,6 @@ test('the stem of a generation is the one in its checkout when it states a launc
   expect(stemOf(dir, live)).toEqual({ home: dir, dir: 'stem', problem: null });
   writeFiles(live, { 'stem/main.ts': '' });
   expect(stemOf(dir, live)).toEqual({ home: dir, dir: 'stem', problem: null });
-  // A generation from before the directory had this name keeps its supervisor in kernel/, and is started from there.
-  writeFiles(live, { 'kernel/launch.json': '{ "launcher": 1 }' });
-  expect(stemOf(dir, live)).toEqual({ home: live, dir: 'kernel', problem: null });
   writeFiles(live, { 'stem/launch.json': `{ "launcher": ${LAUNCHER} }` });
   expect(stemOf(dir, live)).toEqual({ home: live, dir: 'stem', problem: null });
   writeFiles(live, { 'stem/launch.json': `{ "launcher": ${LAUNCHER + 1} }` });

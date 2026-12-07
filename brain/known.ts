@@ -44,8 +44,6 @@ export const FORGET_KIND = 'memory.forget.v1';
 export const ALLOWED_KIND = 'memory.intention.allowed.v1';
 /** A saved commitment's progress. The intention remains the one agenda item; these notes only update its work state. */
 export const WORK_KIND = 'memory.work.v1';
-/** A legacy JSON task already considered by the importer, including one later closed or withdrawn. */
-export const LEGACY_WORK_KIND = 'memory.work.import.v1';
 
 /** Where a fact comes from. `owner`: the owner said it. `seen`: the agent saw it itself. `read`: it stood in something from outside. `inferred`: the agent concluded it. */
 export const SOURCES = ['owner', 'seen', 'read', 'inferred'] as const;

@@ -23,8 +23,6 @@ export const MUTATION_EXIT = 75;
 export const CRASH_LIMIT = 3;
 /** Rejections in a row of one and the same commit before the supervisor stops and leaves it to the owner. */
 export const REJECTION_LIMIT = 3;
-/** What the stem says once at its start when TENERAL_APPROVAL is still set. */
-export const APPROVAL_GONE = 'TENERAL_APPROVAL is set and no longer does anything: no mutation waits for the owner. What a mutation holds outside the body must be what the species holds (README, "The species is the word"); the line can be removed from .env';
 /** How often one and the same commit may be promoted and rolled back before it is refused unchanged. */
 export const ROLLBACK_LIMIT = 2;
 
@@ -212,32 +210,10 @@ export function init(root: string): State {
   for (const dir of [p.live, p.candidate]) sh(['git', 'worktree', 'lock', '--reason', WORKTREE_LOCK, dir], root);
   linkModules(root, p.live);
   linkModules(root, p.candidate);
-  restoreKept(root, p.candidate);
   if (known) return known;
   const state: State = { current: head, previous: null };
   saveState(p, state);
   return state;
-}
-
-/**
- * After `./one reset`: the credentials the agent before kept for its services (a chat's key, a
- * board's token) were set aside in `.teneral/kept`, because the workspace they lived in went with
- * the past. They go into the new workspace's own `.teneral/`, where the body looks for them, and
- * the place they waited in is removed. A file already there is never replaced.
- */
-function restoreKept(root: string, candidate: string): void {
-  const kept = join(root, '.teneral', 'kept');
-  if (!existsSync(kept)) return;
-  const home = join(candidate, '.teneral');
-  mkdirSync(home, { recursive: true, mode: 0o700 });
-  for (const name of readdirSync(kept)) {
-    const to = join(home, name);
-    if (!existsSync(to)) {
-      copyFileSync(join(kept, name), to);
-      chmodSync(to, 0o600);
-    }
-  }
-  rmSync(kept, { recursive: true, force: true });
 }
 
 /** Make the live worktree exactly `commit`: no other checkout, no local edits, no stray files. */
@@ -680,7 +656,6 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         + 'Code that imports one passes the gates here and is broken in every other install: what the body takes belongs in body/package.json');
     }
     // A setting from before the species was the word for what lies outside the body: an old .env may still hold it.
-    if (process.env.TENERAL_APPROVAL !== undefined) log(APPROVAL_GONE);
     /** Crashes in a row with no reply in between. */
     let crashes = 0;
     /** Restarts of this generation after a crash, in total. */

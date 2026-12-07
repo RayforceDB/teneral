@@ -254,8 +254,8 @@ export function closureAt(dir: string, commit: string, entries: readonly string[
   return importClosure(entries, (path) => (files.has(path) ? gitRaw(dir, 'show', `${commit}:${path}`) : null));
 }
 
-/** Where a stem is started from, under the name the directory has now and the one it had before. */
-export const STEM_ENTRIES: readonly string[] = ['stem/main.ts', 'kernel/main.ts'];
+/** Where a stem is started from. */
+export const STEM_ENTRIES: readonly string[] = ['stem/main.ts'];
 
 /**
  * The paths in which commits `a` and `b` differ that the stem of either is made of: what it is
@@ -719,7 +719,7 @@ export interface GateOptions {
 /** The files a memory is made of. A candidate that differs in any of them from the generation running is examined. */
 export const MEMORY_FILES = [
   'entities-table', 'episodes', 'exam', 'frame', 'frame-table', 'known', 'known-table', 'lessons', 'lessons-table', 'links', 'logbook', 'memory', 'memory-table', 'owned', 'past',
-  'ray', 'rayserver', 'recall', 'remembered', 'semantic', 'semantic-map', 'shown', 'sleep', 'store', 'ties-table', 'uses-table', 'wire',
+  'ray', 'rayserver', 'recall', 'remembered', 'shown', 'sleep', 'store', 'ties-table', 'uses-table', 'wire',
 ].map((name) => `brain/${name}.ts`);
 /** Where the memory's exam is sat from: what that file loads is what answers it. */
 const EXAM_ENTRY = 'brain/exam.ts';

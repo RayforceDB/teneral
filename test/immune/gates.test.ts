@@ -797,7 +797,7 @@ test('the closure of a file is itself and everything it loads through relative i
     'brain/unrelated.ts': 'export const u = 1;\n',
   };
   const read = (path: string): string | null => files[path] ?? null;
-  expect(importClosure(['stem/main.ts', 'kernel/main.ts'], read)).toEqual(['body/text.ts', 'brain/providers.ts', 'keeper/tui/index.ts', 'stem/launch.json', 'stem/main.ts']);
+  expect(importClosure(['stem/main.ts'], read)).toEqual(['body/text.ts', 'brain/providers.ts', 'keeper/tui/index.ts', 'stem/launch.json', 'stem/main.ts']);
   expect(importClosure(['nowhere.ts'], read)).toEqual([]);
 });
 

@@ -3,7 +3,7 @@ import { chmodSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { CAGE, cageDifferences, cageNotice, notTheSpecies, someOf, speciesBase } from '../../immune/species-rule';
 import { git, runGates, type GateOptions, type GateResult } from '../../immune/gates';
-import { APPROVAL_GONE, init, paths, supervise } from '../../stem/supervisor';
+import { init, paths } from '../../stem/supervisor';
 import { commitAll, makeRepo, writeFiles } from '../helpers';
 
 // The species is the word for everything outside the free paths: the rule the gate keeps, how the
@@ -385,41 +385,6 @@ test('a generation from before the launcher, with no launch.json, can take a new
   const { root, work, seed } = local({ 'stem/k.ts': 'export const k = 1;\n', 'body/a.ts': 'a\n' });
   species(root, { 'stem/k.ts': 'export const k = 2;\n' });
   expect((await gate(work, seed, take(work))).ok).toBe(true);
-});
-
-// --- a setting from before ---
-
-test('an old .env with TENERAL_APPROVAL changes nothing: whatever it says the rule is the same, and the stem says once that it does nothing', async () => {
-  // What an old .env says reaches the stem as its environment, which is where it is read.
-  const { dir: root, seed } = makeRepo({ ...SEED, 'body/main.ts': 'process.exit(0);\n' });
-  init(root);
-  const p = paths(root);
-  const own = change(p.candidate, { 'stem/k.ts': 'export const k = 2;\n' });
-  const body = change(p.candidate, { 'stem/k.ts': SEED['stem/k.ts'], 'body/a.ts': 'export const a = 2;\n' });
-  const before = process.env.TENERAL_APPROVAL;
-  try {
-    for (const mode of ['ask', 'auto', 'off']) {
-      process.env.TENERAL_APPROVAL = mode;
-      // No word of the owner's lets a change of the agent's own through, and none is needed for the body.
-      git(p.candidate, 'checkout', '-q', '--detach', own);
-      expect(await gate(p.candidate, seed, own)).toMatchObject({ ok: false, gate: 'species' });
-      git(p.candidate, 'checkout', '-q', '--detach', body);
-      expect(await gate(p.candidate, seed, body)).toEqual(PASSED);
-    }
-    process.env.TENERAL_APPROVAL = 'ask';
-    const logs: string[] = [];
-    // The body exits cleanly at once: the supervisor starts, says its line and stops.
-    expect(await supervise({ root, agentCmd: ['true'], log: (line) => logs.push(line), restartDelayMs: 10 })).toBe('stopped');
-    expect(logs.filter((line) => line === APPROVAL_GONE)).toHaveLength(1);
-    expect(APPROVAL_GONE).toContain('TENERAL_APPROVAL is set and no longer does anything');
-    delete process.env.TENERAL_APPROVAL;
-    const quiet: string[] = [];
-    await supervise({ root, agentCmd: ['true'], log: (line) => quiet.push(line), restartDelayMs: 10 });
-    expect(quiet).not.toContain(APPROVAL_GONE);
-  } finally {
-    if (before === undefined) delete process.env.TENERAL_APPROVAL;
-    else process.env.TENERAL_APPROVAL = before;
-  }
 });
 
 test('a list of paths for a line: the first few, and how many more', () => {

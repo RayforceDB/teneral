@@ -3,7 +3,7 @@ import { pastOf } from './asked';
 import { existsSync, readFileSync } from 'node:fs';
 import { appendEvent, readEvents, type JournalEvent } from '../brain/journal';
 import { standing } from '../brain/owned';
-import { DONE_KIND, INTENTION_KIND, LEGACY_WORK_KIND, WORK_KIND, agenda, byMark, known, type Intention, type Known, type WorkState } from '../brain/known';
+import { DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, byMark, known, type Intention, type Known, type WorkState } from '../brain/known';
 import type { Tool } from './tools';
 import type { Stimulus } from './sensors';
 import { lookedAt, ownerDecisions } from '../brain/agenda';
@@ -22,29 +22,6 @@ export interface WorkUpdate {
   after?: string;
   ownerAsk?: string;
 }
-interface LegacyWork extends WorkUpdate { attempts: number; due: number }
-
-/** Read the retired JSON queue. It is never written again; the journal is the only live store. */
-function legacy(path: string): LegacyWork[] {
-  if (!existsSync(path)) return [];
-  const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
-  const one = (w: unknown): w is LegacyWork => {
-    if (w === null || typeof w !== 'object') return false;
-    const a = w as Record<string, unknown>;
-    return ['queued', 'waiting', 'done'].includes(String(a.status))
-      && typeof a.task === 'string' && a.task.trim() !== '' && a.task.length <= 2000
-      && typeof a.next === 'string' && a.next.trim() !== '' && a.next.length <= 4000
-      && Number.isSafeInteger(a.attempts) && (a.attempts as number) >= 0 && Number.isFinite(a.due)
-      && ['outcome', 'recovery', 'evidence'].every((k) => a[k] === undefined || (typeof a[k] === 'string' && (a[k] as string).length <= 2000));
-  };
-  const items = one(value) ? [value] : (value as { version?: unknown; items?: unknown })?.version === 1
-    && Array.isArray((value as { items: unknown }).items) ? (value as { items: unknown[] }).items : null;
-  if (items === null || items.length > 100 || !items.every(one) || new Set(items.map((w) => w.task)).size !== items.length) {
-    throw new Error('Invalid legacy agenda; inspect and recover it before importing');
-  }
-  return items;
-}
-
 function state(status: 'queued' | 'waiting', next: string, attempts: number, resumeAt: number, old?: WorkState, update?: WorkUpdate): WorkState {
   const result: WorkState = { status, next, attempts, resumeAt };
   for (const key of ['outcome', 'recovery', 'evidence'] as const) {
@@ -52,37 +29,6 @@ function state(status: 'queued' | 'waiting', next: string, attempts: number, res
     if (value !== undefined) result[key] = value;
   }
   return result;
-}
-
-/** Import every legacy task once. Closed, withdrawn and already imported tasks are not resurrected. */
-export function importLegacyWork(journal: string, gen: string, path: string): number {
-  const items = legacy(path);
-  if (items.length === 0) return 0;
-  const all = readEvents(journal);
-  const imported = new Set(all.filter((e) => e.type === 'note' && e.kind === LEGACY_WORK_KIND).map((e) => e.type === 'note' ? String((e.data as { task?: unknown }).task) : ''));
-  const historical = new Map<string, string>();
-  for (const e of all) if (e.type === 'note' && e.kind === INTENTION_KIND) {
-    const text = (e.data as { text?: unknown }).text;
-    if (typeof text === 'string' && !historical.has(text)) historical.set(text, e.id);
-  }
-  const open = new Map(known(standing(all)).intentions.map((i) => [i.text, i]));
-  let added = 0;
-  for (const w of items) {
-    if (imported.has(w.task)) continue;
-    const existing = open.get(w.task);
-    if (existing !== undefined && w.status !== 'done') {
-      const work = state(w.status, w.next, w.attempts, w.due, existing.work, w);
-      appendEvent(journal, gen, { type: 'note', kind: WORK_KIND, data: { intention: existing.id, work } });
-      added += 1;
-    } else if (historical.get(w.task) === undefined && w.status !== 'done') {
-      const work = state(w.status, w.next, w.attempts, w.due, undefined, w);
-      appendEvent(journal, gen, { type: 'note', kind: INTENTION_KIND, data: { text: w.task, work } });
-      added += 1;
-    }
-    // The receipt also covers a legacy task already represented by a closed intention.
-    appendEvent(journal, gen, { type: 'note', kind: LEGACY_WORK_KIND, data: { task: w.task, status: w.status } });
-  }
-  return added;
 }
 
 /** A mark as brain/known.ts gives them, and nothing else. */

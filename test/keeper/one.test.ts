@@ -148,7 +148,6 @@ async function lived(): Promise<{ dir: string; bin: string; old: string; newest:
   writeFileSync(join(dir, '.teneral', 'auth', 'github-token'), 'ghp_token\n', { mode: 0o600 });
   writeFileSync(join(dir, '.teneral', 'auth', 'offer-key'), 'signing key\n', { mode: 0o600 });
   writeFileSync(join(dir, '.teneral', 'organs', 'cached'), 'a library\n');
-  writeFileSync(join(dir, '.teneral', 'candidate', '.teneral', 'zulip.json'), '{"api_key":"zulip-key"}\n', { mode: 0o600 });
   writeFileSync(join(dir, '.teneral', 'candidate', '.teneral', 'notes.md'), 'not a credential\n', { mode: 0o644 });
   const bin = join(base, 'bin');
   await Bun.$`mkdir -p ${bin}`.quiet();
@@ -190,14 +189,12 @@ test.skipIf(bash === null)('one reset moves a life aside and keeps what it was g
   expect(existsSync(join(past, 'teneral', 'candidate', 'mine.txt'))).toBe(true);
   expect(existsSync(join(past, 'teneral', 'state.json'))).toBe(true);
   expect(sh(l.dir, 'git', 'log', '-1', '--format=%s', `past/${stamp}`)).toBe('lineage: my own change');
-  // What it was given stays: the provider, the sign-ins, the id, the cache, and the credentials for its services.
+  // What it was given stays: the provider, the sign-ins, the id and the cache.
   expect(readFileSync(join(l.dir, '.env'), 'utf8')).toContain('SECRET_KEY=provider-key');
   expect(readFileSync(join(l.dir, '.teneral', 'auth', 'github-token'), 'utf8')).toBe('ghp_token\n');
   expect(readFileSync(join(l.dir, '.teneral', 'auth', 'offer-key'), 'utf8')).toBe('signing key\n');
   expect(readFileSync(join(l.dir, '.teneral', 'id'), 'utf8')).toBe('the-install-id\n');
   expect(existsSync(join(l.dir, '.teneral', 'organs', 'cached'))).toBe(true);
-  expect(readdirSync(join(l.dir, '.teneral', 'kept'))).toEqual(['zulip.json']);
-  expect(readFileSync(join(l.dir, '.teneral', 'kept', 'zulip.json'), 'utf8')).toBe('{"api_key":"zulip-key"}\n');
 });
 
 test.skipIf(bash === null)('one reset refuses before it moves anything when the code cannot become the newest, and --keep-code leaves the code alone', async () => {

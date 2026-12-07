@@ -41,8 +41,8 @@ usage: ./one <command>
   reset [--yes]   begin again here as a newborn: the journal, the memory, the soul and the lineage
                   are moved aside into .teneral/past/<time>/ (nothing is deleted), the code
                   becomes the species' newest, and the next ./one up is a birth. Kept: .env,
-                  the sign-ins and tokens in .teneral/auth, this install's id and signing key,
-                  and the credentials the agent kept for its services. --keep-code leaves the
+                  the sign-ins and tokens in .teneral/auth (what each kit was set up with among
+                  them), this install's id and signing key. --keep-code leaves the
                   code as it is
   offer <command> what the agent offers to the species: `offer list` shows what was checked and
                   sent, `offer withdraw <commit>` takes one back before it goes out, `offer
@@ -632,12 +632,9 @@ stem_home() {
   esac
 }
 
-# The file of one of the owner's commands there. A generation from before these commands had a
-# directory of their own keeps them all in kernel/, and is answered from there.
+# The file of one of the owner's commands there.
 owner_tool() {
-  local home
-  home="$(stem_home)"
-  if [ -f "$home/keeper/$1.ts" ]; then echo "$home/keeper/$1.ts"; else echo "$home/kernel/$1.ts"; fi
+  echo "$(stem_home)/keeper/$1.ts"
 }
 
 # The file of a command of the owner's that this checkout holds too (the setup, the offers), relative
@@ -844,8 +841,8 @@ case "$command" in
     echo "This ends the life that was lived in $(basename "$PWD") and makes room for a new one."
     echo "  moved aside, into .teneral/past/: the journal and the memory, the soul, the inbox, the lineage"
     echo "    and everything else the agent made here. Nothing is deleted"
-    echo "  kept: .env, the sign-ins and tokens in .teneral/auth, the install's id and signing key,"
-    echo "    and the credentials the agent kept for its services"
+    echo "  kept: .env, the sign-ins and tokens in .teneral/auth (what each kit was set up with among them),"
+    echo "    the install's id and signing key"
     if [ "$keep_code" -eq 0 ]; then
       echo "  the code becomes $upstream, at $(git rev-parse --short "$species")"
     else
@@ -868,22 +865,13 @@ case "$command" in
 
     past=".teneral/past/$(date -u +%Y%m%dT%H%M%SZ)"
     mkdir -p "$past/teneral"
-    # What the agent kept for its services sits in its workspace, in files only the owner can read
-    # (a Zulip key, a board's token). They are set where the stem puts them back into the new
-    # workspace when it makes one (stem/supervisor.ts); everything else there goes with the past.
-    if [ -d .teneral/candidate/.teneral ]; then
-      mkdir -p .teneral/kept
-      chmod 700 .teneral/kept
-      find .teneral/candidate/.teneral -maxdepth 1 -type f ! -perm -g=r ! -perm -o=r -size -256k -exec cp -p {} .teneral/kept/ \;
-      rmdir .teneral/kept 2>/dev/null || true
-    fi
     for made in memory soul inbox; do
       if [ -e "$made" ]; then mv "$made" "$past/$made"; fi
     done
     for made in .teneral/* .teneral/.[!.]*; do
       [ -e "$made" ] || continue
       case "$(basename "$made")" in
-        auth | id | organs | past | kept) ;;
+        auth | id | organs | past) ;;
         *) mv "$made" "$past/teneral/" ;;
       esac
     done

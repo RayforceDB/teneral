@@ -11,8 +11,7 @@ import { dirname, join } from 'node:path';
 // what to do when a stem that was just brought in does not work. It imports nothing of the
 // project, on purpose: every line here is a line no mutation can mend.
 //
-// The contract between this launcher and a stem, version 2 (version 1 knew the directory `stem/` only as `kernel/`;
-// a generation that still has it under that name is started from there):
+// The contract between this launcher and a stem, version 2:
 // - A stem says in `stem/launch.json`, as `{ "launcher": N }`, the lowest launcher version it
 //   can be started by. A generation without that file is from before the launcher: its stem
 //   cannot run from `.teneral/live`, and the install's own stem supervises it, as it always did.
@@ -33,7 +32,6 @@ import { dirname, join } from 'node:path';
 export const LAUNCHER = 2;
 /** The directory of a generation that holds its supervisor and says which launcher it needs; and the name it had before. */
 const OWN = 'stem';
-const FORMER = 'kernel';
 /** A supervisor exits with this to say: the generation changed and its stem is not mine; start that one. */
 export const RELAUNCH_EXIT = 85;
 /** The launcher exits with this when the generation's stem needs a newer launcher than this one. */
@@ -91,15 +89,9 @@ function json(path: string): unknown {
  */
 export function stemOf(root: string, live: string): { home: string; dir: string; problem: string | null } {
   let text: string | null = null;
-  // `stem/` is where a generation keeps what supervises it; one from before that name keeps it in `kernel/`.
-  let dir = OWN;
-  for (const named of [OWN, FORMER]) {
-    try {
-      text = readFileSync(join(live, named, 'launch.json'), 'utf8');
-      dir = named;
-      break;
-    } catch { /* not under this name */ }
-  }
+  // `stem/` is where a generation keeps what supervises it.
+  const dir = OWN;
+  try { text = readFileSync(join(live, dir, 'launch.json'), 'utf8'); } catch { /* it has none */ }
   if (text === null) return { home: root, dir: OWN, problem: null };
   const needs = (parsed(text) as { launcher?: unknown } | null)?.launcher;
   if (typeof needs !== 'number' || !Number.isInteger(needs) || needs < 1) {

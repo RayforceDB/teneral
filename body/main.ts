@@ -9,7 +9,7 @@ import { git, repoRoot } from '../immune/gates';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, tiersFrom } from './subagents';
 import { program } from './path';
 import { GLANCE_SAID, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
-import { dueWorkOf, heldByInterrupt, importLegacyWork, workDueAtOf } from './work';
+import { dueWorkOf, heldByInterrupt, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -312,13 +312,6 @@ for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
 // A job the agent left running is not stopped for that: the same generation is started again and finds it, and tells
 // the agent when it ends; another generation stops it before it works (above).
 process.on('exit', () => { if (!toldToStop) stopCurrentJobs(journal, gen); });
-// One-time import only: after this the journal is the live agenda, and the JSON file is never rewritten.
-try {
-  const imported = importLegacyWork(journal, gen, process.env.TENERAL_LEGACY_WORK_FILE ?? join(workspace, '.teneral', 'work.json'));
-  if (imported > 0) say(`[work] imported ${imported} active commitments into the journal agenda`);
-} catch (err) {
-  say(`[work] legacy agenda not imported: ${err instanceof Error ? err.message : String(err)}`);
-}
 
 let quitting = false;
 let working = false;
