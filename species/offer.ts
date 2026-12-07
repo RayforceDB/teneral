@@ -1168,12 +1168,6 @@ export async function main(
         }
         return say(approvePending(i, shown.report.commit));
       }
-      case 'token':
-        // The command that stored a token the owner typed. It put an owner's own account, with whatever that account
-        // may write to, into the agent's shell, and what the agent then published appeared under the owner's name.
-        err('`offer token` is gone. An offer goes out under the agent\'s own account on GitHub, never its owner\'s: ./one setup github signs the agent in to its account (/login github in ./one talk does the same).');
-        err('An agent the maintainer trusts is added to the species\' repository by its own account; any other publishes from that account\'s fork.');
-        return 1;
       case '': case 'help': case '-h': case '--help':
         out(USAGE);
         return 0;

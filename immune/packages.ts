@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { run } from './run';
 
 // Packages are what the body takes from the npm registry: tools it runs and modules it imports.
 // It declares them in body/package.json and pins every one, with the hash of its archive, in
@@ -157,13 +158,14 @@ export async function providePackages(
     }
     // Every generation that pins this pair shares the tree, so it is closed to writing: an install
     // run through the link in a worktree fails instead of changing what an older generation was gated with.
-    Bun.spawnSync(['chmod', '-R', 'a-w', join(dir, 'node_modules')]);
+    const closed = run(['chmod', '-R', 'a-w', join(dir, 'node_modules')]);
+    if (closed.code !== 0) return { problem: `the packages were installed and could not be closed to writing: ${closed.stderr.trim().slice(0, 300)}` };
     return { dir };
   } catch (err) {
     return { problem: `the packages could not be prepared: ${reasonOf(err)}` };
   } finally {
     if (existsSync(tmp)) {
-      Bun.spawnSync(['chmod', '-R', 'u+w', tmp]);
+      run(['chmod', '-R', 'u+w', tmp]);
       rmSync(tmp, { recursive: true, force: true });
     }
   }

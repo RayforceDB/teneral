@@ -135,9 +135,9 @@ export type OutsideVerdict =
   /** `fault`: the species could not be reached, so the refusal may be of a commit the species has by now; it is not held against the commit. */
   | { ok: false; gate: string; output: string; fault?: boolean };
 
-/** The launcher version the stem of `commit` says it needs: a number, null for a stem from before the launcher, or why it cannot be told. */
-export function launcherNeeded(dir: string, commit: string): number | null | { problem: string } {
-  if (gitPaths(dir, 'ls-tree', '-z', '--name-only', commit, '--', 'stem/launch.json').length === 0) return null;
+/** The launcher version the stem of `commit` says it needs, or why it cannot be told. A stem that says nothing is started by no launcher (stem/launcher.ts). */
+export function launcherNeeded(dir: string, commit: string): number | { problem: string } {
+  if (gitPaths(dir, 'ls-tree', '-z', '--name-only', commit, '--', 'stem/launch.json').length === 0) return { problem: 'it has no stem/launch.json, which says by which launcher a stem can be started' };
   let needs: unknown = null;
   try { needs = (JSON.parse(run(dir, 'show', `${commit}:stem/launch.json`).stdout.toString()) as { launcher?: unknown } | null)?.launcher; } catch { /* said below */ }
   if (typeof needs !== 'number' || !Number.isInteger(needs) || needs < 1) return { problem: 'its stem/launch.json does not say which launcher version it needs' };
@@ -182,14 +182,14 @@ export function judgeOutside(root: string, from: string, to: string, changed: st
   }
   const no = (output: string): OutsideVerdict => ({ ok: false, gate: STEM_GATE, output });
   const needs = launcherNeeded(root, to);
-  if (typeof needs === 'object' && needs !== null) {
+  if (typeof needs === 'object') {
     return no(`this commit changes files outside ${AREA} (${someOf(stem)}), and its stem cannot be started here: ${needs.problem}. Put stem/launch.json back as it was.`);
   }
   if (o.launcher === undefined || o.launcher === null) {
     return no(`this commit changes files outside ${AREA} (${someOf(stem)}), so it brings another stem, and this supervisor was not started by the launcher (stem/launcher.ts), which is what starts another stem. `
       + `So ${UPDATE}; an install run without the container is started with bun start.`);
   }
-  if (needs !== null && needs > o.launcher) {
+  if (needs > o.launcher) {
     return no(`the stem of this commit says it needs launcher version ${needs}, and this install's launcher is version ${o.launcher}. The launcher is your owner's install, and no mutation changes it: ${UPDATE}. Nothing else is wrong with this commit so far.`);
   }
   return { ok: true };

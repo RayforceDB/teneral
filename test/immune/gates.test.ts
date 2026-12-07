@@ -832,9 +832,9 @@ test('the seed\'s own stem loads files the agent changes on its own word, and a 
 /** A stem that can be asked to show it loads, as the seed's can: `rest` is what it does when asked. */
 const CHECKED_STEM = (rest: string) => `if (process.argv[2] === '--check') {\n${rest}\n}\nthrow new Error('this test never supervises');\n`;
 
-test('a candidate whose stem does not load is refused at its own gate, with what it said; one that loads passes, and a stem from before it could be asked is not asked', async () => {
-  const run = async (main: string | null) => {
-    const { dir, seed } = makeRepo({ 'body/a.ts': 'export const a = 1;\n', ...(main === null ? {} : { 'stem/main.ts': main }) });
+test('a candidate whose stem does not load is refused at its own gate, with what it said; one that loads passes', async () => {
+  const run = async (main: string) => {
+    const { dir, seed } = makeRepo({ 'body/a.ts': 'export const a = 1;\n', 'stem/main.ts': main });
     writeFiles(dir, { 'body/a.ts': 'export const a = 2;\n' });
     return runGates(dir, seed, commitAll(dir, 'the body alone'), NO_CHECKS, { stemCheck: true, killGraceMs: 200 });
   };
@@ -847,9 +847,8 @@ test('a candidate whose stem does not load is refused at its own gate, with what
   expect(broken.fault).toBeUndefined();
   expect(broken.output).toContain('STEM-CHECK-MARK');
   expect(broken.output).toContain('bun stem/main.ts --check');
-  // A stem that would take the argument for a start is never given it.
-  expect(await run("throw new Error('started');\n")).toEqual({ ok: true, gate: 'all', output: '' });
-  expect(await run(null)).toEqual({ ok: true, gate: 'all', output: '' });
+  // Every stem is asked: one that does not know the question fails at it.
+  expect(await run("throw new Error('started');\n")).toMatchObject({ ok: false, gate: STEM_CHECK_GATE });
 }, 60_000);
 
 test('the seed\'s own stem shows that it loads, with the owner\'s commands, and changes nothing', () => {

@@ -294,7 +294,7 @@ export function dropGateTree(root: string, tree: string): void {
   try { rmSync(tree, { recursive: true, force: true }); } catch { /* left for the owner; the next gate run will say why it cannot start */ }
   // Only this gate's registration: a repository-wide prune can forget candidate/live
   // when their back-pointer is temporarily missing during recovery.
-  rmSync(join(root, '.git', 'worktrees', basename(tree)), { recursive: true, force: true });
+  try { rmSync(join(root, '.git', 'worktrees', basename(tree)), { recursive: true, force: true }); } catch { /* git forgets it at its next prune of this worktree */ }
 }
 
 /** Inside a gate checkout: the checks' temp directory, and the throwaway install the smoke run lives in. Both dot-named, so bun's test scan skips them. */
@@ -658,15 +658,11 @@ export const STEM_CHECK_FLAG = '--check';
  * (the providers, the journal's readers, the memory the exam is counted with), which a mutation
  * changes on its own word; the tests run with a bare environment and the smoke run starts only the
  * body, so a change there that the stem cannot load passed every gate and showed at the next start,
- * when no stem was left to go back with. A stem from before it could be asked this is not asked.
+ * when no stem was left to go back with.
  */
 async function stemCheck(
   tree: string, env: Record<string, string>, o: { signal?: AbortSignal; graceMs: number; timeoutMs: number; provider?: string },
 ): Promise<{ problem: string | null; interrupted: boolean }> {
-  const main = join(tree, 'stem', 'main.ts');
-  let source = '';
-  try { source = readFileSync(main, 'utf8'); } catch { /* no stem of its own under that name */ }
-  if (!source.includes(`'${STEM_CHECK_FLAG}'`)) return { problem: null, interrupted: false };
   // An install that is not there: nothing of the real one is read, and nothing is made.
   const home = join(tree, GATE_SMOKE, 'stem-check');
   const r = await runCheck(['bun', 'stem/main.ts', STEM_CHECK_FLAG], tree, {

@@ -1,5 +1,5 @@
 import {
-  existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+  existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { identity } from '../body/envelope';
 import { BODY_CMD, DEFAULT_CHECKS, allowance, bodyEnv, dropLeftoverGateTrees, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, stemDiff, strayModules, type GateResult } from '../immune/gates';
@@ -14,7 +14,7 @@ import { authDir, providerFor } from '../brain/providers';
 import { cageNotice } from '../immune/species-rule';
 import { isInert } from '../immune/protected';
 import { describe, watchConfiguration, type Managed } from './configuration';
-import { writeWhole } from '../immune/whole';
+import { dropLeftAside, writeWhole } from '../immune/whole';
 
 /** The agent exits with this code to ask for a mutation. */
 export const MUTATION_EXIT = 75;
@@ -631,6 +631,12 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
     }
     const leftover = dropLeftoverGateTrees(p.root);
     if (leftover.length > 0) log(`removed gate checkouts left by an earlier run: ${leftover.join(', ')}`);
+    // What a writer killed in the middle of a file left beside it (immune/whole.ts), where this install's files are written.
+    const kits = join(p.auth, 'kits');
+    let ofKits: string[] = [];
+    try { ofKits = readdirSync(kits).map((name) => join(kits, name)); } catch { /* no kit has signed in */ }
+    const aside = dropLeftAside([join(p.root, '.teneral'), p.owner, p.auth, kits, ...ofKits, join(p.root, '.teneral', 'offers'), p.inbox, p.soul]);
+    if (aside.length > 0) log(`removed ${aside.length} unfinished ${aside.length === 1 ? 'file' : 'files'} a killed writer left`);
     // The cage is the owner's and stays as it is, whatever the generation's commit holds; the owner is only told.
     const cage = cageNotice(p.root, dirname(import.meta.dir));
     if (cage !== null) log(cage);

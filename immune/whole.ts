@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 // The one way a file is written here so that whoever reads it sees all of it or none: written aside,
@@ -38,4 +38,35 @@ export function writeWhole(path: string, data: string | Uint8Array, o: { mode?: 
     const fd = openSync(dir, 'r');
     try { fsyncSync(fd); } finally { closeSync(fd); }
   } catch { /* the rename stands; only its lasting through a power loss is not known */ }
+}
+
+/** The name `writeWhole` writes aside under: `.<name>.<pid>.<eight hex>.tmp`. */
+const ASIDE = /^\..+\.[0-9]+\.[0-9a-f]{8}\.tmp$/;
+/**
+ * A file written aside is renamed within the moment it was written in. One that still lies there a
+ * minute later was left by a writer that was killed in that moment: nothing will rename it, nothing
+ * reads it, and it may hold a copy of a sign-in.
+ */
+const LEFT_AFTER_MS = 60_000;
+
+/**
+ * Removes what killed writers left written aside in `dirs`, not below them. Never throws: what cannot be
+ * listed or removed stays. Returns what was removed. `now` is for tests.
+ */
+export function dropLeftAside(dirs: readonly string[], now = Date.now()): string[] {
+  const dropped: string[] = [];
+  for (const dir of dirs) {
+    let names: string[] = [];
+    try { names = readdirSync(dir); } catch { continue; }
+    for (const name of names) {
+      if (!ASIDE.test(name)) continue;
+      const path = join(dir, name);
+      try {
+        if (now - statSync(path).mtimeMs < LEFT_AFTER_MS) continue;
+        rmSync(path, { force: true });
+        dropped.push(path);
+      } catch { /* stays */ }
+    }
+  }
+  return dropped;
 }

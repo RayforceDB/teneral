@@ -24,7 +24,7 @@ import { FREE, HELD, isProtected } from '../../immune/protected';
 import { userAgent } from '../../brain/providers';
 import { talk } from '../../keeper/talk';
 import { startFakeHub, type FakeHub } from './fakehub';
-import { commitAll, writeFiles } from '../helpers';
+import { commitAll, writeFiles, LOADS_STEM } from '../helpers';
 import { stage } from '../keeper/tui/stage';
 
 // Offering a change to the species, against a stand-in for GitHub (./fakehub.ts): a bare repository
@@ -66,6 +66,7 @@ const SEED: Record<string, string> = {
   '.gitignore': 'node_modules\nsoul\nmemory\ninbox\n.teneral\n.env\n',
   'tsconfig.json': readFileSync(join(PROJECT, 'tsconfig.json'), 'utf8'),
   'stem/k.ts': 'export const k: number = 1;\n',
+  'stem/main.ts': LOADS_STEM,
   'test/stem/k.test.ts': passing('k', 'stem/k', 1),
   'body/a.ts': 'export const a: number = 1;\n',
   'body/main.ts': MINI_BODY,
@@ -688,7 +689,6 @@ t('/offers shows what was checked and what was sent; nothing of the agent\'s own
   // The command line: an approval is for a witness alone, so an offer of one's own has none to be given; and it stores no token.
   const said: string[] = [];
   expect(await main(['approve', commit.slice(0, 7)], w.root, (l) => said.push(l), (l) => said.push(l), false)).toBe(1);
-  expect(await main(['token'], w.root, (l) => said.push(l), (l) => said.push(l), false)).toBe(1);
   expect(said.join('\n')).toContain('not a terminal');
   expect(await main(['approve', commit.slice(0, 7)], w.root, (l) => said.push(l), (l) => said.push(l), true)).toBe(1);
   expect(said.at(-1)).toContain(`No witness that starts with ${commit.slice(0, 7)} is waiting for you`);
