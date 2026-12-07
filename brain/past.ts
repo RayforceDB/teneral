@@ -1111,11 +1111,9 @@ export interface TimelineEntry {
 
 /**
  * The episodes whose time overlaps `from`..`to` (ISO times, either may be left out), in order, with
- * what is remembered of each. Asked of `past`, which asks the tables of the database where it has
- * them; a journal's path is read through, as before there were tables.
+ * what is remembered of each, asked of the past.
  */
-export function timeline(past: Pick<Past, 'episodes' | 'remembered'> | string, from?: string, to?: string): TimelineEntry[] {
-  const asked = typeof past === 'string' ? journalPast(past) : past;
+export function timeline(asked: Pick<Past, 'episodes' | 'remembered'>, from?: string, to?: string): TimelineEntry[] {
   const lo = from === undefined ? Number.NEGATIVE_INFINITY : Date.parse(from);
   const hi = to === undefined ? Number.POSITIVE_INFINITY : Date.parse(to);
   if (Number.isNaN(lo) || Number.isNaN(hi)) throw new Error('`from` and `to` must be times such as 2026-11-14 or 2026-11-14T09:30:00Z');

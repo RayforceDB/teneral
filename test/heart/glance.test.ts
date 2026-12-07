@@ -59,9 +59,9 @@ test('only a plain "ignore" is one; anything else is a look', () => {
 test('talk that concerns the agent becomes the stimulus it would have been, and a turn is owed', async () => {
   const l = life(() => 'LOOK: it asks about the gate, which the agent is rebuilding');
   expect(await l.run()).toBeNull();
-  expect(setDown(l.journal, 'g', l.events(), TALK)).toBe(true);
+  expect(setDown(l.journal, 'g', overheard(l.events()), TALK)).toBe(true);
   // The same talk given again by its adapter waits once.
-  expect(setDown(l.journal, 'g', l.events(), TALK)).toBe(false);
+  expect(setDown(l.journal, 'g', overheard(l.events()), TALK)).toBe(false);
   expect(needsTurn(l.events())).toBe(false);
   expect(overheard(l.events())).toHaveLength(1);
 
@@ -86,8 +86,8 @@ test('talk that concerns the agent becomes the stimulus it would have been, and 
 
 test('talk that does not is settled as nothing to say: it stands in the conversation and no turn is owed', async () => {
   const l = life(() => 'IGNORE: people talking among themselves');
-  setDown(l.journal, 'g', l.events(), TALK);
-  setDown(l.journal, 'g', l.events(), { ...TALK, text: TALK.text.replace('room 7', 'room 8') });
+  setDown(l.journal, 'g', overheard(l.events()), TALK);
+  setDown(l.journal, 'g', overheard(l.events()), { ...TALK, text: TALK.text.replace('room 7', 'room 8') });
   expect(await l.run()).toBe('ignore');
   // Both in one request.
   expect(l.asked).toHaveLength(1);
@@ -101,7 +101,7 @@ test('talk that does not is settled as nothing to say: it stands in the conversa
 
 test('beside a running turn an ignore is only decided: it is written into the conversation between turns, once', async () => {
   const l = life(() => 'IGNORE: nothing to do with the gates');
-  setDown(l.journal, 'g', l.events(), TALK);
+  setDown(l.journal, 'g', overheard(l.events()), TALK);
   const before = l.events().filter(e => e.type !== 'note').length;
   const deps = { journal: l.journal, gen: 'g', provider: l.provider, who: () => '', asks: asksOf(l.events), emit: l.emit };
   expect(await decide(deps)).toBe('ignore');
@@ -114,14 +114,14 @@ test('beside a running turn an ignore is only decided: it is written into the co
   expect(l.asked).toHaveLength(1);
   expect(unsettled(l.events())).toHaveLength(0);
   expect(l.events().slice(-2).map(e => e.type)).toEqual(['stimulus', 'assistant']);
-  expect(settleIgnored(l.journal, 'g', l.events())).toBe(0);
+  expect(settleIgnored(l.journal, 'g', unsettled(l.events()))).toBe(0);
 });
 
 test('what a glance ignored is no silent wake: a channel does not go to mentions for it', async () => {
   const l = life(() => 'IGNORE: chatter');
   const channel = { id: 'c1', name: '#build' };
   const talk = (n: number) => ({ ...TALK, text: `Parley room ${n}\nthis is talk in ${memberOf(channel.name)}, shown once it paused.\nline ${n}` });
-  for (let n = 0; n < QUIET_RUN + 2; n++) { setDown(l.journal, 'g', l.events(), talk(n)); await l.run(); }
+  for (let n = 0; n < QUIET_RUN + 2; n++) { setDown(l.journal, 'g', overheard(l.events()), talk(n)); await l.run(); }
   expect(modeOf(l.events(), 'parley', channel)).toEqual({ mode: 'ambient', why: 'default' });
   // The same talk answered with silence by turns of its own does send it there.
   for (let n = 0; n < QUIET_RUN; n++) {
@@ -134,7 +134,7 @@ test('what a glance ignored is no silent wake: a channel does not go to mentions
 test('a glance that cannot be made, or that answers anything else, costs no message: it is a look', async () => {
   for (const answer of [() => new Error('provider answered 500'), () => 'Sure! Here is my analysis of the conversation.']) {
     const l = life(answer);
-    setDown(l.journal, 'g', l.events(), TALK);
+    setDown(l.journal, 'g', overheard(l.events()), TALK);
     expect(await l.run()).toBe('look');
     expect(needsTurn(l.events())).toBe(true);
     expect(overheard(l.events())).toHaveLength(0);
@@ -150,7 +150,7 @@ test('the heart glances between turns, before anything of its own, and the turn 
     glance: async () => { glances += 1; await l.run(); },
   });
   expect(await heart.next()).toBe('wait');
-  setDown(l.journal, 'g', l.events(), TALK);
+  setDown(l.journal, 'g', overheard(l.events()), TALK);
   expect(await heart.next()).toBe('glance');
   expect(glances).toBe(1);
   expect(await heart.next()).toBe('turn');
@@ -158,7 +158,7 @@ test('the heart glances between turns, before anything of its own, and the turn 
 
 test('a glance given up for something that arrived decides nothing: the talk waits, and costs no turn', async () => {
   const l = life(() => 'ignore: lunch');
-  setDown(l.journal, 'g', l.events(), TALK);
+  setDown(l.journal, 'g', overheard(l.events()), TALK);
   const gone = new AbortController();
   // The request as a provider ends it when its caller gives it up.
   const provider: Provider = (_messages, _tools, options) => new Promise((_resolve, reject) => {

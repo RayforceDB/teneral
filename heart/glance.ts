@@ -96,9 +96,7 @@ export function unsettled(events: JournalEvent[]): Overheard[] {
  * Writes what a glance ignored into the conversation, as a turn that read it and had nothing to
  * say would have left it. Only between turns. Returns how many pieces it wrote.
  */
-export function settleIgnored(journal: string, gen: string, events: JournalEvent[] | Overheard[]): number {
-  // Handed the journal, or the talk itself where that was asked of the past.
-  const talk = events.length > 0 && 'type' in events[0]! ? unsettled(events as JournalEvent[]) : events as Overheard[];
+export function settleIgnored(journal: string, gen: string, talk: Overheard[]): number {
   if (talk.length === 0) return 0;
   // Marked first: written twice, the talk would stand in the conversation twice.
   appendEvent(journal, gen, { type: 'note', kind: SETTLED_KIND, data: { of: talk.map(t => t.id) } });
@@ -110,10 +108,9 @@ export function settleIgnored(journal: string, gen: string, events: JournalEvent
   return talk.length;
 }
 
-/** Sets talk down as overheard, unless the same talk already waits: an adapter gives a message again when it cannot tell that it was taken. */
-export function setDown(journal: string, gen: string, events: JournalEvent[] | Overheard[], s: Stimulus & { overheard: string }): boolean {
+/** Sets talk down as overheard, unless the same talk already waits (`waiting`, as the past has it): an adapter gives a message again when it cannot tell that it was taken. */
+export function setDown(journal: string, gen: string, waiting: Overheard[], s: Stimulus & { overheard: string }): boolean {
   const first = s.text.split('\n', 1)[0];
-  const waiting = events.length > 0 && 'type' in events[0]! ? overheard(events as JournalEvent[]) : events as Overheard[];
   if (waiting.some(o => o.source === s.source && o.text.split('\n', 1)[0] === first)) return false;
   appendEvent(journal, gen, { type: 'note', kind: OVERHEARD_KIND, data: { source: s.source, text: s.text, lines: s.overheard } });
   return true;

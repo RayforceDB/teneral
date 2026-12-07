@@ -149,7 +149,7 @@ test('a conversation taken back is set aside: not shown, not owed, not remembere
   const journal = journalOf(journaled);
   expect(journalPast(journal).find('staging database')).toEqual([]);
   expect(journalPast(journal).find('three').length).toBeGreaterThan(0);
-  expect(timeline(journal).map((t) => t.episode.chars).reduce((x, y) => x + y, 0)).toBe(timeline(journalOf(events)).map((t) => t.episode.chars).reduce((x, y) => x + y, 0));
+  expect(timeline(journalPast(journal)).map((t) => t.episode.chars).reduce((x, y) => x + y, 0)).toBe(timeline(journalPast(journalOf(events))).map((t) => t.episode.chars).reduce((x, y) => x + y, 0));
   expect(readEvents(journal).some((e) => (e as { text?: string }).text === 'delete the staging database')).toBe(true);
 });
 

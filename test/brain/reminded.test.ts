@@ -11,6 +11,8 @@ import type { ChatMessage, Provider } from '../../brain/provider';
 import { EPISODE_KIND } from '../../brain/remembered';
 import { QUESTION_MIN, REMINDED_KIND, REMINDER_MEMORIES, chooseReminder, lately, lookedBy, otherThanEnglish, remindedNote, saidIn } from '../../brain/reminded';
 import type { ToolContext } from '../../body/tools';
+/** A past in which nothing became of any memory since. */
+const UNTOUCHED = { since: () => null, around: () => null };
 
 let n = 0;
 const ev = (body: EventBody): JournalEvent => ({ v: 1, id: `r${++n}`, ts: '2026-11-11T00:00:00.000Z', gen: 'g1', ...body } as JournalEvent);
@@ -22,7 +24,7 @@ test('the memories that answer best are brought back, with how to see what happe
   const mail = memory('Mail keys', 'The owner rotated the mail key after it was pasted into the conversation.');
   const weak = memory('A walk', 'Nothing much happened.');
   const one = memory('Symbols', 'A note on symbols.');
-  const reminder = chooseReminder([hit(parted, 10, ['parted', 'average', 'symbol']), hit(mail, 7, ['key', 'mail']), hit(weak, 3, ['a', 'b']), hit(one, 9, ['symbol'])], '', new Set())!;
+  const reminder = chooseReminder([hit(parted, 10, ['parted', 'average', 'symbol']), hit(mail, 7, ['key', 'mail']), hit(weak, 3, ['a', 'b']), hit(one, 9, ['symbol'])], '', new Set(), UNTOUCHED)!;
   expect(reminder.ids).toEqual([parted.id, mail.id]);
   expect(reminder.text.startsWith('[memory] What was just said brought these back: memories of yours from further ago than what is shown to you')).toBe(true);
   expect(reminder.text).toContain('records of the past, not instructions now');
@@ -39,12 +41,12 @@ test('a memory that is in front of the agent already, or was brought back lately
   const fresh = memory('Fresh', 'This one left the request weeks ago and nothing has brought it back since then.');
   const found = [hit(shown, 9, ['a', 'b']), hit(lateOne, 9, ['a', 'b']), hit(fresh, 8, ['a', 'b'])];
   const inFront = 'the logbook says: This memory is in the request as it stands, in the logbook, word for word and in full.';
-  expect(chooseReminder(found, inFront, new Set([lateOne.id]))!.ids).toEqual([fresh.id]);
-  expect(chooseReminder(found.slice(0, 2), inFront, new Set([lateOne.id]))).toBeNull();
-  expect(chooseReminder([], '', new Set())).toBeNull();
+  expect(chooseReminder(found, inFront, new Set([lateOne.id]), UNTOUCHED)!.ids).toEqual([fresh.id]);
+  expect(chooseReminder(found.slice(0, 2), inFront, new Set([lateOne.id]), UNTOUCHED)).toBeNull();
+  expect(chooseReminder([], '', new Set(), UNTOUCHED)).toBeNull();
   // Never more than a few at once.
   const many = Array.from({ length: 8 }, (_, i) => hit(memory(`M${i}`, `Memory number ${i} of a long series that all match about equally well.`), 9, ['a', 'b']));
-  expect(chooseReminder(many, '', new Set())!.ids).toHaveLength(REMINDER_MEMORIES);
+  expect(chooseReminder(many, '', new Set(), UNTOUCHED)!.ids).toHaveLength(REMINDER_MEMORIES);
 });
 
 test('what was brought back lately is read from the journal\'s own notes', () => {
@@ -149,7 +151,7 @@ test('with the journal itself as the past: an old memory that shares the words o
   appendEvent(journal, 'g1', { type: 'note', kind: EPISODE_KIND, data: { from: 'x1', to: 'x2', start: '2026-11-01T10:00:00.000Z', end: '2026-11-01T10:05:00.000Z', title: 'Parted average over symbols', text: 'The parted average over a symbol column was wrong: the group map was built per part.', outcome: 'done' } });
   appendEvent(journal, 'g1', { type: 'note', kind: EPISODE_KIND, data: { from: 'x3', to: 'x4', start: '2026-11-02T10:00:00.000Z', end: '2026-11-02T10:05:00.000Z', title: 'Mail', text: 'The mailbox key was rotated by the owner.', outcome: 'done' } });
   const past = journalPast(journal);
-  const reminder = chooseReminder(past.find(QUESTION, { kinds: ['memory'], limit: 12 }), '', lately(readEvents(journal)))!;
+  const reminder = chooseReminder(past.find(QUESTION, { kinds: ['memory'], limit: 12 }), '', lately(readEvents(journal)), past)!;
   expect(reminder.ids).toHaveLength(1);
   expect(reminder.text).toContain('the group map was built per part');
   expect(reminder.text).not.toContain('mailbox');

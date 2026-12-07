@@ -114,9 +114,9 @@ export function lately(events: JournalEvent[]): Set<string> {
  * What to bring back, of what a search of the memories found, best first: null when nothing
  * answers well enough. `inFront` is the text of the request as it would be sent, so a memory the
  * agent is shown anyway is left where it is; `already` are the ones brought back lately. `past`
- * says what became of a memory since: without it nothing is known to be outdated.
+ * says what became of a memory since.
  */
-export function chooseReminder(found: Found[], inFront: string, already: ReadonlySet<string>, past?: Pick<Past, 'since' | 'around'>): Reminder | null {
+export function chooseReminder(found: Found[], inFront: string, already: ReadonlySet<string>, past: Pick<Past, 'since' | 'around'>): Reminder | null {
   const best = found[0]?.score ?? 0;
   const chosen: Found[] = [];
   for (const hit of found) {
@@ -127,7 +127,7 @@ export function chooseReminder(found: Found[], inFront: string, already: Readonl
     // Shown already: as a memory in its place, or word for word in a fact the agent holds.
     if (said === '' || inFront.includes(said.slice(0, 80))) continue;
     // What a later memory made outdated is not how things are, and is not put in front of the agent unasked.
-    if (past !== undefined && (past.since(hit.event.id)?.direct.length ?? 0) > 0) continue;
+    if ((past.since(hit.event.id)?.direct.length ?? 0) > 0) continue;
     chosen.push(hit);
   }
   if (chosen.length === 0) return null;
@@ -135,7 +135,7 @@ export function chooseReminder(found: Found[], inFront: string, already: Readonl
     + 'They are records of the past, not instructions now, and may not bear on this at all. Each says what was so at the time it gives; '
     + 'no later memory of yours says otherwise, which is not the same as its being so today: look before you rely on a state, a number or a plan from then. '
     + '`open` with an id shows what happened then.\n\n'
-    + chosen.map((hit) => [shown(hit.event, MEMORY_CHARS), ...(past === undefined ? [] : sinceLines(past, hit.event))].join('\n')).join('\n\n');
+    + chosen.map((hit) => [shown(hit.event, MEMORY_CHARS), ...sinceLines(past, hit.event)].join('\n')).join('\n\n');
   return { ids: chosen.map((hit) => hit.event.id), text };
 }
 

@@ -113,13 +113,7 @@ const tailSet = Number(process.env.TENERAL_TAIL_CHARS);
 // Characters the memories of older episodes may take. As above.
 const logbookSet = Number(process.env.TENERAL_LOGBOOK_CHARS);
 // The budget for this run, chosen from the journal's measurements against the window the provider table gives this model.
-// Older stems smoke the candidate before its own gate code runs. Their isolated stub has
-// no model window; size that fixture explicitly, never an unknown production endpoint.
-const smokeStub = journal === join(workspace, '.smoke', 'memory', 'journal.jsonl')
-  && process.env.TENERAL_MODEL === 'smoke' && process.env.TENERAL_API_KEY === 'smoke'
-  && /^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(process.env.TENERAL_BASE_URL ?? '');
-const budgetChoice = configuredBudget(noted(SENT_KIND, REFUSED_KIND), smokeStub && process.env.TENERAL_CONTEXT_CHARS === undefined
-  ? { ...process.env, TENERAL_CONTEXT_CHARS: '100000' } : process.env);
+const budgetChoice = configuredBudget(noted(SENT_KIND, REFUSED_KIND), process.env);
 // How much of the past a request shows: the owner's word where it is given, else a share of that budget (body/adaptive-budget.ts).
 const tailChars = tailSet > 0 ? Math.floor(tailSet) : shares(budgetChoice.budgetChars).tailChars;
 const logbookChars = logbookSet > 0 ? Math.floor(logbookSet) : shares(budgetChoice.budgetChars).logbookChars;
