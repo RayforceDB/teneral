@@ -824,9 +824,13 @@ export async function openServedPast(journal: string, organsDir: string | null, 
 /** A database that answers: the past asked of it, its process, and what build it is, as one line. */
 export interface Serving { served: Past; server: RayServer; build: string }
 
-/** How long after the database failed it is started again, the first time; each later time after twice as long. */
+/** How long after the database failed it is started again, the first time; after each failure in a row twice as long. */
 export const AGAIN_MS = 60_000;
-/** How many times. A database that fails this often in one body's life is left alone until the next body. */
+/**
+ * After this many failures in a row the wait stops growing. It is never given up: whether the database can be had
+ * again is learned only by starting it, and a body lives long enough to outlast a full disk or a bad hour. The count
+ * is of failures in a row, and is over once the database has answered a question.
+ */
 export const AGAIN_TIMES = 4;
 /** How many questions the database may answer with an error that is not its going away before it is taken to be in a state it cannot be asked in, and started afresh. */
 export const ODD_MAX = 20;
@@ -866,7 +870,7 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
       fell = true;
       failures += 1;
       odd = 0;
-      notBefore = Date.now() + againMs * 2 ** (failures - 1);
+      notBefore = Date.now() + againMs * 2 ** (Math.min(failures, AGAIN_TIMES) - 1);
       log(`[memory] the database ${server?.alive() === true ? 'failed' : 'is gone'}, the journal is read through from here on: ${err instanceof Error ? err.message : String(err)}`);
       // The process first: one that hangs would hold the closing of its connection as it held the question.
       server?.stop();
@@ -876,7 +880,7 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
     return now;
   };
   const again = (): void => {
-    if (!fell || starting || closed || failures > AGAIN_TIMES || Date.now() < notBefore) return;
+    if (!fell || starting || closed || Date.now() < notBefore) return;
     starting = true;
     void serve().then((next) => {
       if (closed) {
@@ -889,15 +893,17 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
       log(`[memory] the database runs again, and is asked from here on: ${next.build}`);
     }, (err) => {
       failures += 1;
-      notBefore = Date.now() + againMs * 2 ** (failures - 1);
-      log(`[memory] the database could not be started again${failures > AGAIN_TIMES ? '; it is left until the next start of the body' : ''}: ${err instanceof Error ? err.message : String(err)}`);
+      notBefore = Date.now() + againMs * 2 ** (Math.min(failures, AGAIN_TIMES) - 1);
+      log(`[memory] the database could not be started again, and is tried again later: ${err instanceof Error ? err.message : String(err)}`);
     }).finally(() => { starting = false; });
   };
   const through = <T>(asked: (past: Past) => T): T => {
     if (fell) return asked(now);
     try {
       const answer = asked(now);
+      // It answers: whatever failed before is over, and the next failure is the first again.
       odd = 0;
+      failures = 0;
       return answer;
     } catch (err) {
       if (gone(err)) return asked(fall(err));
