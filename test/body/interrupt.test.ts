@@ -425,35 +425,30 @@ test('an interrupt while nothing is owed is dropped, also one left from before t
   expect(l.asked.some((a) => a.aborted)).toBe(false);
 }, 30_000);
 
-test('an outsider arriving during a failed turn does not hurry the retry; the next owner line does', async () => {
-  let fail: (() => void) | undefined;
-  const first = new Promise<Response>((resolve) => {
-    fail = () => resolve(new Response('upstream is down', { status: 503 }));
-  });
-  const l = life((n) => n === 1 ? first : says(' answered after the owner wrote'));
+test('anything said to the agent while a failed turn waits gets its try at once, whoever said it: the agent has no other way to learn that a limit is over', async () => {
+  const l = life((n) => (n <= 2 ? new Response('upstream is down', { status: 503 }) : says(' answered once it was spoken to')));
   await l.until('ready', () => l.types().includes('generation.ready'));
   tell(l.owner, 'hello?');
-  await l.until('the first request', () => l.asked.length === 1);
-  deliver(join(l.dir, 'inbox'), {
-    v: ENVELOPE_VERSION, id: 'background-1', from: 'other', to: 'test', replyTo: null,
-    ts: new Date().toISOString(), hops: 0, text: 'background traffic',
-  });
-  await l.until('the outsider is journaled', () => l.events().some(e => e.type === 'stimulus' && e.source === 'agent:other'));
-  fail!();
-  await l.until('the failed turn is waiting', () => l.stderr().includes('[retry] 1 in a row'));
+  await l.until('the failed turn is waiting', () => l.stderr().includes('[retry] 1 in a row; trying again in'));
   const failure = l.events().findLast(e => e.type === 'note' && e.kind === 'turn.failed');
   expect(failure?.type).toBe('note');
   if (failure?.type === 'note') expect(typeof (failure.data as {retryAt?: unknown}).retryAt).toBe('string');
-  deliver(join(l.dir, 'inbox'), {
-    v: ENVELOPE_VERSION, id: 'background-2', from: 'other', to: 'test', replyTo: null,
-    ts: new Date().toISOString(), hops: 0, text: 'traffic during the retry wait',
-  });
-  await l.until('the wait is interrupted by an outsider', () => l.events().some(e => e.type === 'stimulus' && e.source === 'agent:other' && e.text.includes('background-2')));
-  await Bun.sleep(500);
   expect(l.asked).toHaveLength(1);
-  expect(l.stderr()).not.toContain('something arrived meanwhile');
-  tell(l.owner, 'try now');
-  await l.until('the owner shortens the wait', () => l.asked.length === 2);
+  // Somebody who is not the owner writes: the wait ends there, and the provider is asked once.
+  deliver(join(l.dir, 'inbox'), {
+    v: ENVELOPE_VERSION, id: 'said-1', from: 'other', to: 'test', replyTo: null,
+    ts: new Date().toISOString(), hops: 0, text: 'your provider answers again',
+  });
+  await l.until('the try the message gets', () => l.asked.length === 2);
+  // It failed too, and the wait is on again, longer: nothing asks the provider until the next thing is said.
+  await l.until('the second wait', () => l.stderr().includes('[retry] 2 in a row; trying again in'));
+  await Bun.sleep(500);
+  expect(l.asked).toHaveLength(2);
+  deliver(join(l.dir, 'inbox'), {
+    v: ENVELOPE_VERSION, id: 'said-2', from: 'other', to: 'test', replyTo: null,
+    ts: new Date().toISOString(), hops: 0, text: 'and now?',
+  });
+  await l.until('the next try', () => l.asked.length === 3);
   await l.until('the reply', () => l.types().at(-1) === 'assistant');
   expect(l.body.exitCode).toBeNull();
 }, 30_000);

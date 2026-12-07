@@ -15,7 +15,7 @@ test('a line that says something failed is a trouble; one that tells what the bo
   ]) expect(troubleOf(line)).not.toBeNull();
   for (const line of [
     '[memory] formed a memory', '[memory] the database runs in a process of its own (12), on port 4000', '[tool] bash', '[thinking]', '[interrupted]',
-    '[retry] 1 in a row; trying again in 10 s, or when the owner writes', '[chat] zulip was not sending the talk of general; asked it to',
+    '[retry] 1 in a row; trying again in 10 s, or when something is said to it', '[chat] zulip was not sending the talk of general; asked it to',
     '[glance] overheard talk: could not decide', 'no bracket at all failed', '',
   ]) expect(troubleOf(line)).toBeNull();
   expect(troubleOf('[memory] the store could not be written: disk full')).toEqual({ where: 'memory', text: 'the store could not be written: disk full' });

@@ -338,10 +338,19 @@ let ownerArrived = 0;
 let current: AbortController | null = null;
 /**
  * When the next try of a failed turn is due, or null when none is. After a provider-side failure
- * (a rate or usage limit) the turn is only retried at or after this time; a tick of the clock or
- * an inbox message does not hurry it. The owner's own line always does: that is in emit.
+ * (a rate or usage limit) the turn is only retried at or after this time, unless something is said
+ * to the agent first: that is in emit.
  */
 let retryAt: number | null = null;
+/**
+ * How many things were said to the agent: by its owner, by anyone who wrote to it, by a service that
+ * told it something. Each gets one try of a failed turn at once, whatever wait the failures had come
+ * to: only whoever says it knows that a limit is over, and the agent had no way to learn it but its
+ * own timer. What nobody said is not among them: a tick of the clock, the agent's own work coming due
+ * or ending, and talk that addressed nobody. So a provider at its limit is asked as often as the
+ * agent is spoken to, and no more.
+ */
+let saidArrived = 0;
 /** The already-requested mutation to hand to the stem once no foreground terminal line is unanswered. */
 let handoff: string | null = null;
 /** The one turn given, after a mutation was requested, to an owner's line that arrived beside it has been run. */
@@ -466,10 +475,9 @@ function emit(s: Stimulus): void {
   for (const heard of [...waitingTools]) heard();
   // A typed line may name one of the owner's chat accounts, or take the accounts of a service back (brain/owners.ts).
   if (s.source === 'terminal' && / (is|account is) me$/i.test(s.text.trim())) owners.heard(ownerTyped());
-  if (ownerStimulus(s)) {
-    ownerArrived += 1;
-    // Only the owner's own channels end a wait for a failed turn. A tick, a peer, or another
-    // Zulip sender is journaled but cannot hurry a provider already at its limit.
+  if (ownerStimulus(s)) ownerArrived += 1;
+  if (s.source !== 'clock' && s.source !== 'work' && s.overheard === undefined) {
+    saidArrived += 1;
     retryAt = null;
   }
   wake?.();
@@ -863,16 +871,16 @@ for (;;) {
     if (words.length > 0) { settleWords(); continue; }
     if (retryAt !== null && Date.now() < retryAt) {
       // A failed turn is still owed but its next try is not due. Sleep past it without waking on
-      // every stimulus: a clock tick or an inbox message must not hammer a provider already at
-      // its limit (see retryAt). The owner's own line clears it in emit.
+      // what nobody said: a clock tick or the agent's own work must not hammer a provider already
+      // at its limit (see retryAt). Something said to the agent clears it in emit.
       const wait = retryAt - Date.now();
-      say(`[retry] waiting ${describeDelay(wait)} for the provider's limit before the next try, or until the owner writes`);
+      say(`[retry] waiting ${describeDelay(wait)} for the provider's limit before the next try, or until something is said to it`);
       await idle(wait);
-      // Any stimulus can end the sleep. Recheck the deadline before calling the provider: only
-      // the owner's own message clears retryAt, and the scheduled time may not have arrived.
+      // Anything can end the sleep. Recheck the deadline before calling the provider: only what
+      // was said to the agent clears retryAt, and the scheduled time may not have arrived.
       continue;
     }
-    const before = ownerArrived;
+    const before = saidArrived;
     // The stimulus that woke this turn is already in the journal. Start after the last settled
     // reply/interruption, not at the current end, and include any late work answered by the turn.
     // As a place in the journal's file: what the turn did is read from there when it is over.
@@ -924,26 +932,25 @@ for (;;) {
       continue;
     }
     const delay = retryDelayMs(failures, error instanceof ProviderError ? error.retryAfterMs : null);
-    const ownerWrote = ownerArrived !== before;
+    const spokenTo = saidArrived !== before;
     const note = {
       type: 'note' as const,
       kind: 'turn.failed',
       data: {
         kind, failures, message: (error instanceof Error ? error.message : String(error)).slice(0, 600),
-        retryAt: ownerWrote ? null : new Date(Date.now() + delay).toISOString(),
+        retryAt: spokenTo ? null : new Date(Date.now() + delay).toISOString(),
       },
     };
     // For the owner and the record: the turn is still owed, and the journal shows why nothing is
     // coming and when the next try is. Written before any await, so it cannot loop with the retry.
     appendEvent(journal, gen, note);
-    if (ownerWrote) {
-      // The owner wrote while the turn ran; that message gets its try now, once. Other traffic
-      // remains journaled but leaves the provider's backoff in force.
-      say(`[retry] ${failures} in a row; the owner wrote meanwhile, trying again now`);
+    if (spokenTo) {
+      // Something was said to the agent while the turn ran; that gets its try now, once.
+      say(`[retry] ${failures} in a row; something was said to it meanwhile, trying again now`);
       continue;
     }
     retryAt = Date.now() + delay;
-    say(`[retry] ${failures} in a row; trying again in ${describeDelay(delay)}, or when the owner writes`);
+    say(`[retry] ${failures} in a row; trying again in ${describeDelay(delay)}, or when something is said to it`);
     await idle(delay);
   }
   if (quitting) break;
