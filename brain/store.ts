@@ -555,6 +555,8 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
   /** Lays out what the journal has gained, read a portion at a time: a journal laid out from its beginning is never held whole. */
   function sync(): number {
     let laid = 0;
+    // The five seconds are of this laying out, not since the last one: a store that takes in a few lines between turns says nothing.
+    toldAt = Date.now();
     for (let cursor = reached; ;) {
       const { lines, end } = scan(journal, cursor, READ_BYTES);
       if (lines.length > 0) laid += layOut(lines);
@@ -564,7 +566,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
     }
   }
 
-  let toldAt = Date.now();
+  let toldAt = 0;
   function layOut(lines: Line[]): number {
     let last = Number.isFinite(lastDay) ? lastDay : Number.NEGATIVE_INFINITY;
     for (let from = 0; from < lines.length;) {
