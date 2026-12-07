@@ -229,8 +229,6 @@ const look: Tool = {
   },
 };
 
-const BASH_LIMIT_MS = 120_000;
-
 /** How long the pipes may stay open after bash itself is gone. */
 const DRAIN_MS = 500;
 
@@ -266,12 +264,13 @@ process.on('exit', killLiveBash);
 
 /**
  * Runs without blocking the process, so sensors keep working while a command runs.
- * `detached` makes bash the leader of its own process group; at the limit the whole group is killed.
+ * `detached` makes bash the leader of its own process group, so that all of it can be killed at once.
+ * Nothing limits how long it runs: how long a command takes is the machine's, and no fault of the command.
  * The call ends when bash does. Something bash started may still hold the pipes open (a background
  * job, or one that left the group and so escaped the kill): the pipes get DRAIN_MS more, then reading stops.
- * When `signal` aborts (the owner interrupted the turn) the group is killed as at the limit, at once.
+ * When `signal` aborts (the owner interrupted the turn) the whole group is killed, at once.
  */
-export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIMIT_MS, signal?: AbortSignal, track?: { journal: string; gen: string; name: string }): Promise<string> {
+export async function runBash(command: string, cwd: string, signal?: AbortSignal, track?: { journal: string; gen: string; name: string }): Promise<string> {
   if (signal?.aborted) return 'not run: interrupted by your owner before it started\n';
   const p = Bun.spawn(['bash', '-c', command], {
     cwd, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true,
@@ -284,16 +283,10 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
     }
   };
   liveBash.add(p.pid);
-  // It must not outlive the body: its limit is a timer of the body's, and a body that is killed stops nothing
-  // itself. So something waits beside it on a pipe only the body holds, as beside a script (body/script.ts):
+  // It must not outlive the body, and a body that is killed stops nothing itself. So something waits beside it on a pipe only the body holds, as beside a script (body/script.ts):
   // when the body is gone, however it went, the pipe closes and the command's whole group is killed.
   // No `--` before the group: dash, which is `sh` in the image, takes it for a number and kills nothing.
   const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    killGroup();
-  }, timeoutMs);
   let interrupted = false;
   const onAbort = (): void => {
     interrupted = true;
@@ -306,7 +299,6 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
   try {
     await p.exited;
   } finally {
-    clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
     liveBash.delete(p.pid);
     // Killed, not let go: bash is gone, what it left running is left to run (it is a job from here on,
@@ -321,16 +313,14 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
   clearTimeout(patience);
   // What was killed and still holds the pipes escaped the kill, and is not waited for. What was left to run is
   // read on, with nothing kept: closing this end would kill it at the next thing it printed.
-  if (heldOpen) for (const pipe of pipes) if (timedOut || interrupted) pipe.stop(); else pipe.discard();
+  if (heldOpen) for (const pipe of pipes) if (interrupted) pipe.stop(); else pipe.discard();
   const status = interrupted
     ? 'interrupted by your owner and killed, with everything it started'
-    : timedOut
-    ? `timed out after ${timeoutMs / 1000}s and was killed`
     : p.exitCode === null ? `killed by ${p.signalCode}` : `exit ${p.exitCode}`;
-  const tracked = track !== undefined && !timedOut && !interrupted
+  const tracked = track !== undefined && !interrupted
     ? trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command)
     : null;
-  const note = heldOpen && !timedOut && !interrupted
+  const note = heldOpen && !interrupted
     ? '\n[something this command started is still running and holds its output open; it was left running, and what it prints from now on is not kept]'
     : '';
   const job = tracked !== null ? `\n[background job ${tracked.name}; you are woken when it ends, so there is no need to wait for it or to set a time to look; jobs action=stop name=${tracked.name} stops it]` : '';
@@ -366,7 +356,7 @@ const bash: Tool = {
   scripted: true,
   spec: {
     name: 'bash',
-    description: 'Run a bash command in your workspace. Two-minute limit, then everything it started is killed. Returns the exit code and the output; the middle of long output is dropped. It does not see your API key, nor any other variable named as a key, a token, a secret or a password.',
+    description: 'Run a bash command in your workspace, and wait for it to end: nothing limits how long it takes, so give what may never end a time of your own (`timeout 60 ...`), and start what takes long with background=true. Returns the exit code and the output; the middle of long output is dropped. It does not see your API key, nor any other variable named as a key, a token, a secret or a password.',
     parameters: { type: 'object', properties: { command: { type: 'string', description: 'The command' }, name: { type: 'string', description: 'Optional stable job name (a-z, 0-9, dot, underscore, dash); returned and recorded when a process survives bash.' }, background: { type: 'boolean', description: 'true: run it as a job. The call returns at once and no limit of time applies; what it prints is kept in a file, and when it ends you are woken with its exit status and the end of its output. Use this for anything long (a test suite, a build, a check of an offer) rather than `&` with a redirect, which leaves you nothing to know its result by.' } }, required: ['command'] },
   },
   async run(args, ctx, signal) {
@@ -374,7 +364,7 @@ const bash: Tool = {
     const previous = jobHistory(pastOf(ctx).notes([JOB_KIND])).get(name);
     if (previous !== undefined && jobStatus(previous) === 'running') throw new Error(`background job ${name} is already running`);
     if (typeof args === 'object' && args !== null && (args as Record<string, unknown>).background === true) return startJob(str(args, 'command'), ctx.workspace, { journal: ctx.journal, gen: ctx.gen, name });
-    return runBash(str(args, 'command'), ctx.workspace, BASH_LIMIT_MS, signal, {
+    return runBash(str(args, 'command'), ctx.workspace, signal, {
       journal: ctx.journal, gen: ctx.gen, name,
     });
   },

@@ -9,6 +9,7 @@ export function run(cmd: string[], o: { cwd?: string; stdin?: Buffer | string; e
   try {
     p = Bun.spawnSync(cmd, {
       cwd: o.cwd, stdin: o.stdin === undefined ? 'ignore' : Buffer.from(o.stdin), stdout: 'pipe', stderr: 'pipe',
+      // `timeoutMs: 0` is no limit.
       timeout: o.timeoutMs ?? 600_000, ...(o.env ? { env: o.env } : {}),
     });
   } catch (err) {

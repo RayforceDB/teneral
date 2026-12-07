@@ -579,7 +579,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
   const gates = opts.gates
     ?? ((dir: string, from: string, to: string, stop?: AbortSignal) => runGates(dir, from, to, DEFAULT_CHECKS, {
       signal: stop, killGraceMs, provider: process.env.TENERAL_PROVIDER,
-      checkTimeoutMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000), smokeTimeoutMs: allowance(process.env.TENERAL_SMOKE_SECONDS, 1000),
+      checkTimeoutMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000),
       // What lies outside the body is held to the species, whose head the stem fetches itself before it judges.
       outside: { upstream: process.env.TENERAL_UPSTREAM, launcher: Number(process.env.TENERAL_LAUNCHER) || null, log },
       // With the journal, a candidate that changes the memory is held against what the running generation last scored in its exam.

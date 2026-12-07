@@ -7,7 +7,7 @@ const prompt = readFileSync(join(import.meta.dir, '..', '..', 'brain', 'prompt.m
 test('the prompt says how to start something in the background, since a job that holds the output of bash loses what it prints', () => {
   expect(prompt).toContain('>/dev/null 2>&1 &');
   expect(prompt).toMatch(/background/);
-  expect(prompt).toMatch(/two-minute limit/);
+  expect(prompt).toMatch(/no time is set for it/);
 });
 
 test('the prompt says that the owner comes and goes, and reads replies, not tool output', () => {

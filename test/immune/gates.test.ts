@@ -346,7 +346,7 @@ test('a', () => { expect(a).toBe(2); });
 }, SLOW);
 
 test('default checks: a candidate that type-checks and passes its tests but never becomes ready fails last, at smoke', async () => {
-  const result = await candidate({ 'body/main.ts': 'for (;;) { /* alive and useless */ }\n' }, { smokeTimeoutMs: 1500, killGraceMs: 200 });
+  const result = await candidate({ 'body/main.ts': 'for (;;) { /* alive and useless */ }\n' }, { smokeSilenceMs: 1500, killGraceMs: 200 });
   expect(result.ok).toBe(false);
   expect(result.gate).toBe('smoke');
 }, SLOW);
@@ -433,7 +433,7 @@ async function smoke(main: string, opts: GateOptions = {}) {
   writeFiles(dir, { 'body/main.ts': main });
   const next = commitAll(dir, 'candidate');
   const t = Date.now();
-  const result = await runGates(dir, seed, next, [], { smoke: true, smokeTimeoutMs: 20_000, killGraceMs: 200, ...opts });
+  const result = await runGates(dir, seed, next, [], { smoke: true, smokeSilenceMs: 20_000, killGraceMs: 200, ...opts });
   return { result, dir, ms: Date.now() - t };
 }
 
@@ -453,7 +453,7 @@ test('smoke: a body that becomes ready and answers what is waiting passes, and i
 }, SLOW);
 
 test('smoke: a body that spins before it is ready is rejected for not becoming ready', async () => {
-  const r = await smoke('for (;;) { /* alive and useless */ }\n', { smokeTimeoutMs: 1500 });
+  const r = await smoke('for (;;) { /* alive and useless */ }\n', { smokeSilenceMs: 1500 });
   expect(r.result.ok).toBe(false);
   expect(r.result.gate).toBe('smoke');
   expect(r.result.output).toContain('did not journal generation.ready');
@@ -463,7 +463,7 @@ test('smoke: a body that spins before it is ready is rejected for not becoming r
 test('smoke: a body that becomes ready and then never replies is rejected for not replying', async () => {
   const ready = MINI_BODY.slice(0, MINI_BODY.indexOf('if (readFileSync'));
   for (const rest of ['for (;;) { /* spins */ }\n', 'await new Promise(() => {});\n']) {
-    const r = await smoke(ready + rest, { smokeTimeoutMs: 1500 });
+    const r = await smoke(ready + rest, { smokeSilenceMs: 1500 });
     expect(r.result.ok).toBe(false);
     expect(r.result.gate).toBe('smoke');
     expect(r.result.output).toContain('became ready but did not reply');

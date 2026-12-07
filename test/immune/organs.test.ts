@@ -421,7 +421,7 @@ test('the candidate\'s checks and its smoke run are handed the candidate\'s orga
   expect(readlinkSync(join(dir, 'whole'))).toBe(join('..', '..', 'trees', sha(bytes)));
   expect(realpathSync(join(dir, 'tool'))).toBe(realpathSync(join(treePath(r.dir, sha(bytes)), 'tool')));
 
-  const smoke = await runGates(r.dir, r.seed, r.next, [], { smoke: true, smokeTimeoutMs: 20_000, killGraceMs: 200 });
+  const smoke = await runGates(r.dir, r.seed, r.next, [], { smoke: true, smokeSilenceMs: 20_000, killGraceMs: 200 });
   expect(smoke.gate).toBe('smoke');
   const env = JSON.parse(smoke.output.split('\n').find((line) => line.startsWith('ENV='))!.slice(4)) as Record<string, string>;
   expect(env.TENERAL_ORGANS).toBe(dir);

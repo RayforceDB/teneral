@@ -282,7 +282,7 @@ function stoppedJobsTold(): ReturnType<typeof tellStopped> {
 }
 // Told to stop by whoever started this body: the stem, for a change of model, the owner's `back` or `down`, or a
 // terminal that closed. A signal that is not handled ends the process where it stands, and nothing registered for
-// its exit runs: a command in the middle of its two minutes went on with nobody to limit it, and what the store had
+// its exit runs: a command in the middle of its run went on with nobody to end it, and what the store had
 // gained was laid out again at the next start. So it is handled, and ends the process the ordinary way.
 /**
  * Ends this body with `code`, the store written first: what was laid out since it was last written

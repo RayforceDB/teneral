@@ -79,20 +79,22 @@ test('a script cannot call what speaks to anyone or cannot be taken back: nothin
   expect(tools.filter((t) => t.scripted).map((t) => t.spec.name)).toEqual(['read', 'write', 'edit', 'bash', 'recall', 'open', 'timeline', 'about', 'events']);
 });
 
-test('a script is stopped by the clock, by its owner and at its limit of calls, with what it started', { timeout: 60_000 }, async () => {
+test('a script is stopped by its owner and at its limit of calls, with what it started', { timeout: 60_000 }, async () => {
   const { dir, ctx } = setup();
-  // By the clock, while a tool it called runs: the tool is stopped too, and its result is journaled before the script's.
+  // By its owner, while a tool it called runs: the tool is stopped too, and its result is journaled before the script's.
   const began = Date.now();
-  const slow = await scriptTool(tools, { limitMs: 1_500 }).run({ code: 'await tools.bash({ command: "echo $$ > pid; sleep 60" }); return "never";' }, ctx, undefined, { id: 'slow' });
+  const first = new AbortController();
+  setTimeout(() => first.abort(), 1_500);
+  const slow = await scriptTool(tools).run({ code: 'await tools.bash({ command: "echo $$ > pid; sleep 60" }); return "never";' }, ctx, first.signal, { id: 'slow' });
   expect(Date.now() - began).toBeLessThan(15_000);
-  expect(slow).toStartWith('timed out after 1.5s and was killed; it made 1 call');
+  expect(slow).toStartWith('interrupted by your owner and killed, with everything it started; it made 1 call');
   const last = inner(ctx.journal).at(-1) as { type: string; callId: string; output: string };
   expect(`${last.type} ${last.callId}`).toBe('tool.result slow/1');
   expect(last.output).toContain('killed');
   const pid = Number(await Bun.file(join(dir, 'pid')).text());
   await Bun.sleep(200);
   expect(() => process.kill(pid, 0)).toThrow();
-  // By the owner.
+  // By the owner, with no call under way.
   const owner = new AbortController();
   setTimeout(() => owner.abort(), 500);
   expect(await scriptTool(tools).run({ code: 'await new Promise(() => {});' }, ctx, owner.signal)).toStartWith('interrupted by your owner and killed');

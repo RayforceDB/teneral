@@ -410,7 +410,7 @@ The plain client has `/help`, `/stop`, `/offers`, `/model`, `/owner`, `/heart`, 
 
 While the agent is in the middle of a turn, waiting for the model or running a tool, **Esc** stops that turn; `/stop` is the same as a command, and is what the plain client has.
 
-- The request to the model is cancelled and its answer, if one was on the way, is lost. A `bash` command that is running is killed at once with everything it started, as at its two-minute limit. A tool that does not stop when asked is left behind after two seconds.
+- The request to the model is cancelled and its answer, if one was on the way, is lost. A `bash` command that is running is killed at once with everything it started. A tool that does not stop when asked is left behind after two seconds.
 - The journal stays whole: the tool call that was cut gets a result that starts with `[interrupted]`, the calls of that reply that had not begun get one that starts with `[not started]`, and then one event, `turn.interrupted`, ends the turn. The client shows it as a quiet line, `interrupted by you`, here and in every other attached client.
 - The agent does not start again by itself. It waits for the next thing that wakes it, and is then shown, at that place in its conversation, that you interrupted it.
 - Pressed while the agent rests, Esc sends nothing and says so. An interrupt is for what the agent is doing when it arrives; it is never kept for a later turn. One that arrives a moment too late, after the reply that ends the turn, is dropped.
@@ -489,7 +489,6 @@ Settings, in `.env`:
 | `TENERAL_EMBED_MODEL` | `0`: the model the vectors are made with is not fetched (see [Memory](#memory), What a question means), and the past is found by its words alone unless you put a model in `memory/models/embed/` yourself. Unset: an agent that has none fetches the pinned one, about half a gigabyte, once. |
 | `TENERAL_REPORT_HOURS` | Hours between the agent's reports to you of what it did on its own: one short message, by the way it chooses, and only when there is something to tell. Default 24; 0 for none. |
 | `TENERAL_CHECK_MINUTES` | Minutes one check of a mutation (the type check, the tests of everything outside the body, the agent's own tests) may run before the stem stops it and refuses the mutation. Default 10; 0 for no limit. Raise it when the agent's own tests have grown past that. |
-| `TENERAL_SMOKE_SECONDS` | Seconds the smoke run has to become ready and reply. Default 30; 0 for no limit. Raise it for a body that takes long to start. |
 | `TENERAL_UPSTREAM` | Which ref is [the species](#the-species), which is also what a mutation must hold [outside the body](#outside-the-body): `<remote>/<branch>` or a local branch. Default `origin/main` when there is a remote `origin`, else the branch this checkout is on. |
 | `TENERAL_FORK` | Your fork of the species, as `owner/name`, where offers are pushed. Unset: your repository of the species' name, found by asking GitHub whose token it is. |
 | `TENERAL_PUBLISH` | Whether the agent may offer changes to the species and report on others'. Unset: it publishes an offer that passed its check, without asking. `off`: nothing goes out. See [Offering a change to the species](#offering-a-change-to-the-species). |
@@ -538,7 +537,7 @@ Without it every call of a tool is a round with the model, and all a tool return
 
 A call a script makes is run by the body, by the very tool the agent would have called, and is written to the journal under the tool's own name, marked with the call that ran the script. What it returned is in the journal and in memory, and in no request.
 
-A script can call only the tools that say so themselves (`scripted` in `body/tools.ts`): `read`, `write`, `edit`, `bash`, `recall`, `open`, `timeline`, `about`. A tool that speaks to anyone, mutates, or cannot be taken back is refused, and the agent calls it itself, one call at a time. A script has five minutes and two hundred calls, then it is killed with everything it started; the owner's interruption stops it at once.
+A script can call only the tools that say so themselves (`scripted` in `body/tools.ts`): `read`, `write`, `edit`, `bash`, `recall`, `open`, `timeline`, `about`. A tool that speaks to anyone, mutates, or cannot be taken back is refused, and the agent calls it itself, one call at a time. A script has two hundred calls and no limit of time, then it is killed with everything it started; the owner's interruption stops it at once.
 
 The process is no cage: a script can do what `bash` can do, in the same directory and with the same environment. What it is kept from is the tools it was not given.
 

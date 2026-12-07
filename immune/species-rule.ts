@@ -200,8 +200,9 @@ export function judgeOutside(root: string, from: string, to: string, changed: st
 /** The patches of the commits in a range that are no merges, each by the id git gives its change, with the commit that holds it. */
 function patches(root: string, range: string): Map<string, string> {
   const found = new Map<string, string>();
-  // `range` is made here of commit ids alone. Each line of the answer is `<patch id> <commit>`.
-  const r = ran(['sh', '-c', `git log -p --no-merges --no-ext-diff --no-textconv --format='commit %H' ${range} -- | git patch-id --stable`], { cwd: root, timeoutMs: 120_000 });
+  // `range` is made here of commit ids alone. Each line of the answer is `<patch id> <commit>`. No time is set for
+  // it: how long git takes over a long range is the disk's, and a rule that fails on a slow one refuses every mutation.
+  const r = ran(['sh', '-c', `git log -p --no-merges --no-ext-diff --no-textconv --format='commit %H' ${range} -- | git patch-id --stable`], { cwd: root, timeoutMs: 0 });
   if (r.code !== 0) throw new Error(`the patches of ${range} could not be read: ${saidBy(r).slice(0, 300)}`);
   for (const line of r.stdout.toString().split('\n')) {
     const [id, commit] = line.split(' ');
@@ -227,9 +228,12 @@ export function judgeCopies(root: string, from: string, to: string, o: OutsideOp
   if (head === null || !/^[0-9a-f]{40,64}$/.test(head) || !/^[0-9a-f]{40,64}$/.test(from) || !/^[0-9a-f]{40,64}$/.test(to)) return { ok: true };
   // Everything of the species is in the candidate already: there is nothing left that could have been copied.
   if (run(root, 'merge-base', '--is-ancestor', head, to).code === 0) return { ok: true };
+  // The candidate's own commits first: they are few, and where there are none nothing of the species need be read.
+  const own = patches(root, `${from}..${to}`);
+  if (own.size === 0) return { ok: true };
   const untaken = patches(root, `${to}..${head}`);
   if (untaken.size === 0) return { ok: true };
-  const copies = [...patches(root, `${from}..${to}`)].filter(([id]) => untaken.has(id)).map(([id, own]) => `${short(own)} copies ${short(untaken.get(id)!)}`);
+  const copies = [...own].filter(([id]) => untaken.has(id)).map(([id, mine]) => `${short(mine)} copies ${short(untaken.get(id)!)}`);
   if (copies.length === 0) return { ok: true };
   return {
     ok: false, gate: SPECIES_GATE,

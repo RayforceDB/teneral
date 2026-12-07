@@ -180,9 +180,12 @@ test('edit with no new text is refused before the file is touched', async () => 
   expect(readFileSync(join(ctx.workspace, 'f.txt'), 'utf8')).toBe('one');
 });
 
-test('a command that outlives the limit is killed and reported as timed out, with what it printed', async () => {
-  const out = await runBash('echo before; sleep 5; echo late', mkdtempSync(join(tmpdir(), 'teneral-ws-')), 300);
-  expect(out).toContain('timed out');
+/** A signal that aborts after `ms`: the owner interrupting, which is all that ends a command from outside it. */
+const interruptedIn = (ms: number): AbortSignal => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
+
+test('a command the owner interrupts is killed and reported so, with what it printed', async () => {
+  const out = await runBash('echo before; sleep 5; echo late', mkdtempSync(join(tmpdir(), 'teneral-ws-')), interruptedIn(300));
+  expect(out).toContain('interrupted by your owner');
   expect(out).toContain('before');
   expect(out).not.toContain('late');
   expect(out).not.toContain('null');
@@ -205,15 +208,15 @@ test('the process keeps running while a command runs', async () => {
   expect(ticks).toBeGreaterThan(5);
 });
 
-test('on timeout everything the command started is killed, not only bash', async () => {
+test('interrupted, everything the command started is killed, not only bash', async () => {
   // The marker makes this run's sleep findable among every process on the machine.
   const marker = `30.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   const survivors = () => Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim();
-  const running = runBash(`sleep ${marker} & wait`, mkdtempSync(join(tmpdir(), 'teneral-ws-')), 300);
+  const running = runBash(`sleep ${marker} & wait`, mkdtempSync(join(tmpdir(), 'teneral-ws-')), interruptedIn(300));
   await Bun.sleep(150);
   expect(survivors()).not.toBe('');
 
-  expect(await running).toContain('timed out');
+  expect(await running).toContain('interrupted by your owner');
 
   for (let i = 0; i < 50 && survivors() !== ''; i++) await Bun.sleep(20);
   expect(survivors()).toBe('');
@@ -304,9 +307,8 @@ test('a background job that keeps the output open does not hold the call: bash e
   try {
     expect(Date.now() - started).toBeLessThan(3000);
     expect(out.startsWith('exit 0\nhi\n')).toBe(true);
-    expect(out).not.toContain('timed out');
     expect(out).toContain('still running');
-    // It is left running: only a timeout kills.
+    // It is left running: only an interruption kills.
     expect(Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim()).not.toBe('');
   } finally {
     Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
@@ -322,18 +324,18 @@ test('a job that left the process group cannot hold the call either', async () =
   expect(out.startsWith('exit 0\nhi\n')).toBe(true);
 });
 
-test('a timeout does not wait for a job that escaped the kill and still holds the output', async () => {
+test('an interruption does not wait for a job that escaped the kill and still holds the output', async () => {
   const marker = `30.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   const started = Date.now();
-  const out = await runBash(`setsid sleep ${marker} & sleep 20`, ws(), 300);
+  const out = await runBash(`setsid sleep ${marker} & sleep 20`, ws(), interruptedIn(300));
   Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
   expect(Date.now() - started).toBeLessThan(3000);
-  expect(out).toContain('timed out');
+  expect(out).toContain('interrupted by your owner');
 });
 
-test('a command with no output, and one that exits before the limit, report the plain exit', async () => {
+test('a command with no output, and one that exits with a status of its own, report the plain exit', async () => {
   expect(await runBash('true', ws())).toBe('exit 0\n');
-  expect(await runBash('exit 4', ws(), 5000)).toBe('exit 4\n');
+  expect(await runBash('exit 4', ws())).toBe('exit 4\n');
 });
 
 test('bytes that are not UTF-8 come back as well-formed text', async () => {
@@ -484,7 +486,7 @@ test('bash stopped by its signal is killed at once with its children and theirs,
   // bash, a child of it, and a child of that child: three processes in one group.
   const command = 'echo started; (sleep 301 & echo $! > grandchild.pid; wait) & echo $! > child.pid; wait';
   const began = Date.now();
-  const running = runBash(command, dir, 60_000, controller.signal);
+  const running = runBash(command, dir, controller.signal);
   const pid = async (name: string): Promise<number> => {
     for (let i = 0; i < 200; i++) {
       try {
@@ -510,9 +512,9 @@ test('bash is not started at all under a signal that has already aborted, and a 
   const dir = mkdtempSync(join(tmpdir(), 'teneral-ws-'));
   const controller = new AbortController();
   controller.abort();
-  expect(await runBash('touch ran', dir, 5000, controller.signal)).toMatch(/^not run: interrupted by your owner/);
+  expect(await runBash('touch ran', dir, controller.signal)).toMatch(/^not run: interrupted by your owner/);
   expect(() => readFileSync(join(dir, 'ran'))).toThrow();
-  expect(await runBash('echo hi', dir, 5000, new AbortController().signal)).toBe('exit 0\nhi\n');
+  expect(await runBash('echo hi', dir, new AbortController().signal)).toBe('exit 0\nhi\n');
 });
 
 test('the bash tool hands its signal on; the tools that are over in a moment take none', async () => {
@@ -610,7 +612,7 @@ test('a command that is running when the body is killed does not outlive it', { 
   const dir = ws();
   const marker = `300.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   const script = join(dir, 'body.ts');
-  writeFileSync(script, `import { runBash } from ${JSON.stringify(join(import.meta.dir, '../../body/tools'))};\nconsole.log('started');\nawait runBash('sleep ${marker}', ${JSON.stringify(dir)}, 250_000);\n`);
+  writeFileSync(script, `import { runBash } from ${JSON.stringify(join(import.meta.dir, '../../body/tools'))};\nconsole.log('started');\nawait runBash('sleep ${marker}', ${JSON.stringify(dir)});\n`);
   for (const how of ['SIGKILL', 'SIGTERM'] as const) {
     const body = Bun.spawn([process.execPath, script], { stdout: 'pipe', stderr: 'ignore' });
     try {

@@ -26,8 +26,6 @@ import { bashEnv, drain, type Tool } from './tools';
 // The process is no cage. A script can do what `bash` can do, with the same environment and in
 // the same directory; what it is kept from is the tools it was not given.
 
-/** How long a script may run, with everything it calls. */
-export const SCRIPT_LIMIT_MS = 300_000;
 /** The calls one script may make: a loop that never ends is stopped here and not by the clock alone. */
 export const SCRIPT_CALLS = 200;
 const OUTPUT_CAP = 20_000;
@@ -64,7 +62,7 @@ export function journaled(args: unknown, depth = 0): unknown {
 type FromScript = { ready?: boolean; call?: number; name?: string; args?: unknown; done?: boolean; ok?: boolean; value?: string };
 
 /** The tool that runs a script over `tools`: those of them that may be scripted are what the script can call. */
-export function scriptTool(tools: Tool[], o: { limitMs?: number; calls?: number } = {}): Tool {
+export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
   const callable = tools.filter((t) => t.scripted === true);
   const names = callable.map((t) => t.spec.name);
   return {
@@ -75,7 +73,7 @@ export function scriptTool(tools: Tool[], o: { limitMs?: number; calls?: number 
         `It can call: ${names.join(', ')}. Each is \`await tools.NAME({...})\` with the arguments the tool takes, and gives the text the tool returns; a tool that fails throws. Await every call: one still under way when the script returns may not be made. Everything else you call yourself.`,
         'Use it when several calls only decide the next ones, or when you need little of much: read many files and keep what matters, search and open what was found, do the same to each of a list. `return` what you need, shortly; a script that is one expression comes to its value.',
         'Not for a single call, and not when you need to see a result whole to judge it.',
-        `It has ${Math.round((o.limitMs ?? SCRIPT_LIMIT_MS) / 60_000)} minutes and ${o.calls ?? SCRIPT_CALLS} calls, then it is killed with everything it started. Every call it made is in your journal under the tool's name.`,
+        `It has ${o.calls ?? SCRIPT_CALLS} calls, then it is killed with everything it started; nothing limits how long it takes. Every call it made is in your journal under the tool's name.`,
       ].join('\n'),
       parameters: {
         type: 'object',
@@ -87,7 +85,7 @@ export function scriptTool(tools: Tool[], o: { limitMs?: number; calls?: number 
       const code = typeof args === 'object' && args !== null ? (args as Record<string, unknown>).code : undefined;
       if (typeof code !== 'string' || code.trim() === '') throw new Error('code is required');
       if (signal?.aborted) return 'not run: interrupted by your owner before it started\n';
-      const limitMs = o.limitMs ?? SCRIPT_LIMIT_MS, most = o.calls ?? SCRIPT_CALLS;
+      const most = o.calls ?? SCRIPT_CALLS;
       const within = call?.id ?? 'script';
 
       let made = 0;
@@ -152,14 +150,12 @@ export function scriptTool(tools: Tool[], o: { limitMs?: number; calls?: number 
       const killGroup = (): void => {
         try { process.kill(-p.pid, 'SIGKILL'); } catch { try { p.kill('SIGKILL'); } catch { /* gone */ } }
       };
-      let why: 'time' | 'owner' | null = null;
-      const end = (reason: 'time' | 'owner'): void => {
-        why ??= reason;
+      let interrupted = false;
+      const onAbort = (): void => {
+        interrupted = true;
         stop.abort();
         killGroup();
       };
-      const timer = setTimeout(() => end('time'), limitMs);
-      const onAbort = (): void => end('owner');
       signal?.addEventListener('abort', onAbort, { once: true });
       const printed = new Clipped(OUTPUT_CAP);
       const pipes = [drain(p.stdout, printed), drain(p.stderr, printed)];
@@ -167,9 +163,8 @@ export function scriptTool(tools: Tool[], o: { limitMs?: number; calls?: number 
         // It ends by saying so, or by ending: a script that exits, or is killed, says nothing.
         await Promise.race([finished, p.exited]);
         // Having said it is done it ends by itself, once what it printed has gone out. It is not waited for long.
-        if (why === null) await Promise.race([p.exited, new Promise((resolve) => setTimeout(resolve, 2_000))]);
+        if (!interrupted) await Promise.race([p.exited, new Promise((resolve) => setTimeout(resolve, 2_000))]);
       } finally {
-        clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
         stop.abort();
         killGroup();
@@ -184,15 +179,14 @@ export function scriptTool(tools: Tool[], o: { limitMs?: number; calls?: number 
       for (const pipe of pipes) pipe.stop();
 
       const done = ended as { ok: boolean; value: string } | null;
-      const status = why === 'owner' ? 'interrupted by your owner and killed, with everything it started'
-        : why === 'time' ? `timed out after ${limitMs / 1000}s and was killed`
+      const status = interrupted ? 'interrupted by your owner and killed, with everything it started'
         : done === null ? `ended without returning (${p.exitCode === null ? `killed by ${p.signalCode}` : `exit ${p.exitCode}`})`
         : done.ok ? 'returned' : 'failed';
       const out = printed.text();
       const parts = [`${status}; it made ${Math.min(made, most)} ${Math.min(made, most) === 1 ? 'call' : 'calls'}`];
       if (done !== null && done.value !== '') parts.push(clip(done.value, OUTPUT_CAP));
       if (out.trim() !== '') parts.push(`[printed]\n${out}`);
-      if (done !== null && !done.ok && why === null) throw new Error(parts.join('\n'));
+      if (done !== null && !done.ok && !interrupted) throw new Error(parts.join('\n'));
       return parts.join('\n');
     },
   };

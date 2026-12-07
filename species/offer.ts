@@ -355,7 +355,7 @@ async function seedGates(root: string, commit: string, o: { provider?: string; s
     return await runGates(tree, commit, commit, o.checks ?? DEFAULT_CHECKS, {
       signal: o.signal, provider: o.provider, ...(o.smoke === undefined ? {} : { smoke: o.smoke }),
       // As long as the owner gave the gates of a mutation on this machine: an offer runs the same checks on the same disk.
-      checkTimeoutMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000), smokeTimeoutMs: allowance(process.env.TENERAL_SMOKE_SECONDS, 1000),
+      checkTimeoutMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000),
     });
   } catch (err) {
     return { ok: false, gate: 'immune', output: reasonOf(err) };
