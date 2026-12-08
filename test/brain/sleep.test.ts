@@ -150,12 +150,27 @@ test('a failed request writes nothing and the episode waits on', async () => {
   expect(waiting(readEvents(s.journal))).toHaveLength(1);
 });
 
-test('a request the provider finds too long is made once more with half the room', async () => {
-  const s = setup(twoEpisodes().events, [new ProviderError('context length exceeded', 400, 'context_length_exceeded'), answer(MEMORY)]);
-  expect(await sleep({ ...s.deps, budgetChars: 40_000 })).toBe('remembered');
+test('a request the provider finds too long is made smaller until it is taken, with the stretch whole in it', async () => {
+  const tooLong = () => new ProviderError('context length exceeded', 400, 'context_length_exceeded');
+  const steps = Array.from({ length: 6 }, (_, i) => [
+    ev({ type: 'assistant', text: `step ${i}`, toolCalls: [{ id: `c${i}`, name: 'bash', args: {} }] }),
+    ev({ type: 'tool.result', callId: `c${i}`, ok: true, output: 'z'.repeat(8_000) }),
+  ]).flat();
+  const rest = [replied('It is set up.'), said('thanks, now the calendar', LONG), replied('On it.')];
+  // The budget is many times what is sent: a share of it would leave out nothing.
+  const s = setup([said('please set up the mail'), ...steps, ...rest], [tooLong(), answer(MEMORY)]);
+  expect(await sleep({ ...s.deps, budgetChars: 600_000 })).toBe('remembered');
   expect(s.seen).toHaveLength(2);
-  // At half the room the stretch is still there, from its first word.
-  expect(s.seen[1]!.some((m) => m.content?.includes('please set up the mail'))).toBe(true);
+  expect(s.seen[1]!.some((m) => m.content === 'please set up the mail')).toBe(true);
+  const size = (messages: ChatMessage[]) => messages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
+  expect(size(s.seen[1]!)).toBeLessThan(size(s.seen[0]!));
+  // A long stretch that cannot be made smaller has no memory, and the ones after it are not held up by it.
+  const long = setup([said('please read the archive'), ...steps.map((e) => (e.type === 'assistant' ? { ...e, text: 'I went on reading. '.repeat(400) } : e)), ...rest], [tooLong(), tooLong(), tooLong()]);
+  expect(await sleep({ ...long.deps, budgetChars: 600_000 })).toBe('quarantined');
+  // With a short one it is not the stretch that is too long: nothing is written, and it waits.
+  const short = setup(twoEpisodes().events, [tooLong()]);
+  await expect(sleep({ ...short.deps, budgetChars: 600_000 })).rejects.toThrow(/context length/);
+  expect(waiting(readEvents(short.journal))).toHaveLength(1);
 });
 
 test('a stretch that does not fit a request from its beginning gets no memory, and no model is asked', async () => {

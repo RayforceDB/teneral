@@ -63,6 +63,10 @@ const MAX_CHARS = 4000;
 const TOO_LONG = 3;
 /** The shortest text that can be a memory of something. */
 const LEAST_CHARS = 40;
+/** What a request refused as too long is cut to, again and again: gently, for the stretch must stay whole in it. */
+const SMALLER = 0.7;
+/** From this many characters beside the prompt and the question, a refusal for length is laid to the stretch. */
+const LONG_STRETCH = 20_000;
 /** How many characters of the episode's first message the request quotes, to say where the episode begins. */
 const OPENING_CHARS = 160;
 const TITLE_CHARS = 120;
@@ -546,7 +550,6 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
   let messages: ChatMessage[] = request.messages;
   let usage: Usage | undefined;
   let problem = '';
-  let halved = false;
   for (let attempt = 1; attempt <= 2; attempt++) {
     let reply;
     try {
@@ -554,12 +557,15 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
     } catch (err) {
       if (d.signal?.aborted) return 'woken';
       if (d.writer && policyRefusal(err)) put(d, {type:"note", kind:REFUSAL_KIND, data:{...d.writer, from:episode.first, to:episode.last, level:1}});
-      if (halved || !saysTooLong(err)) throw err;
-      // Characters are only an estimate of tokens: once more with half, as a turn does.
-      halved = true;
-      budget = Math.floor(budget / 2);
+      if (!saysTooLong(err)) throw err;
+      // Characters are only an estimate of tokens: again with less of what was sent beside the prompt and the question, until it is taken.
+      const fixed = d.system().length + ask.length;
+      const beside = messages.reduce((sum, m) => sum + sizeOf(m), 0) - fixed;
+      budget = fixed + Math.floor(beside * SMALLER);
       request = made(budget);
-      if (request === null) return unfit();
+      // A long stretch that cannot be shown whole in what the provider takes has no memory, and must not hold up the ones after it.
+      // With a short one it is not the stretch that is too long: nothing is written, and it waits.
+      if (request === null) { if (beside >= LONG_STRETCH) return unfit(); throw err; }
       messages = request.messages;
       attempt -= 1;
       continue;

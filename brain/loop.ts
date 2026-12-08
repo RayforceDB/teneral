@@ -11,6 +11,7 @@ import { IMAGE_REFUSAL_KIND, imageChars, refusedImages, type ImageRoute } from '
 import type { Provider, Reply } from './provider';
 import type { Usage } from './journal';
 import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, ROUND_LIMIT_REPLY, SAME_REQUEST_REPLY, quietEnd, quietReply } from './quiet';
+import { sizeOf } from './logbook';
 import { saysNoImages, saysTooLong } from './retry';
 import { SHOWN_KIND } from './shown';
 import type { Tool, ToolContext } from '../body/tools';
@@ -212,6 +213,9 @@ export async function runTurn(d: TurnDeps): Promise<'done' | 'mutation' | 'inter
   }
 }
 
+/** A request refused as too long with no more than this beside its system prompt cannot be helped by leaving something out. */
+const LEAST_BESIDE = 500;
+
 async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interrupted'> {
   const interrupted = (): 'interrupted' => {
     appendEvent(d.journal, d.gen, { type: 'turn.interrupted' });
@@ -220,7 +224,12 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // Asked at each request, not once a turn: a kit taken in a turn brings its tools to the request after (body/kits.ts).
   const specsNow = () => d.tools.map((t) => t.spec);
   const specsSizeNow = (): number => JSON.stringify(specsNow()).length;
-  let budget = requestBudget(d.budget === undefined ? d.budgetChars : d.budget.budgetChars);
+  const budget = requestBudget(d.budget === undefined ? d.budgetChars : d.budget.budgetChars);
+  // Once the provider refused a request as too long: what may stand beside the system prompt, for the rest of the turn.
+  let tight = Infinity;
+  // The size of the first request refused so in this turn, until it is journaled for the chooser.
+  let refusedChars: number | null = null;
+  let measured = false;
   // How much of the journal the model has been shown. The journal only grows, so everything past this is new to it.
   let shown = 0;
   // Set when the provider refused a request because of its images; holds for the rest of the turn.
@@ -294,11 +303,16 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     // even if this process dies before the extra round. Older readers ignore this note.
     appendEvent(d.journal, d.gen, { type: 'note', kind: SHOWN_KIND, data: { through: events.at(-1)?.id ?? null, ...(continued ? { continued: true } : {}) } });
     const system = d.system();
-    let halved = false;
+    // Refusals for length in this round.
+    let shrunk = 0;
     let reply: Reply;
     let streamed = false;
     for (let attempt = 0; ; attempt++) {
-      const messages = request(events, system, budget - specsSizeNow(), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
+      const messages = request(events, system, Math.min(budget - specsSizeNow(), system.length + tight), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, {
+        tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }),
+        // Refused twice, the newest outputs of tools are shown by their beginning and end too: one of them may be what takes so many tokens.
+        ...(shrunk >= 2 ? { resultsChars: 0 } : {}),
+      });
       if (attempt === 0) {
         const request = JSON.stringify(messages);
         sameRequests = round > 0 && request === lastRequest ? sameRequests + 1 : 0;
@@ -318,9 +332,13 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
         // What the provider charged, for the request-size chooser (body/adaptive-budget.ts).
         // Only when a chooser is in play: tests that don't pass `budget` keep the historical event sequence.
         if (d.budget !== undefined) {
-          // A refusal is a measurement only once the half was taken: then the size was the matter. Refused again at half, it
-          // was something else the provider would not have, and the chooser must not shrink later requests for it.
-          if (halved) appendEvent(d.journal, d.gen, { type: 'note', kind: REFUSED_KIND, data: { restartKey: d.budget.restartKey, chars: budget + specsSizeNow() } });
+          // A refusal is a measurement only once a smaller request was taken: then the size was the matter. Refused at every size, it
+          // was something else the provider would not have, and the chooser must not shrink later requests for it. What is noted is
+          // the size first refused, not the smallest: one dense output must not leave the next start with room for nothing.
+          if (refusedChars !== null && !measured) {
+            appendEvent(d.journal, d.gen, { type: 'note', kind: REFUSED_KIND, data: { restartKey: d.budget.restartKey, chars: refusedChars } });
+            measured = true;
+          }
           const chars = messages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
           const images = messages.flatMap(m => m.images ?? []);
           const estimatedImageTokens = images.reduce((sum, image) => sum + imageChars(image) / 4, 0);
@@ -341,10 +359,15 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
             }
           }
           blind = true;
-        } else if (!halved && saysTooLong(err)) {
-          // Characters are only an estimate of tokens. Half is tried once and kept for the rest of the turn.
-          budget = Math.floor(budget / 2);
-          halved = true;
+        } else if (saysTooLong(err)) {
+          // Characters are only an estimate of tokens. What was sent beside the prompt is halved, and not the budget, which may be
+          // twice what was sent; again and again, until the provider takes it or there is nothing left to leave out.
+          const sent = messages.reduce((sum, m) => sum + sizeOf(m), 0);
+          const beside = sent - system.length;
+          if (beside <= LEAST_BESIDE) throw err;
+          refusedChars ??= sent + specsSizeNow();
+          tight = Math.floor(beside / 2);
+          shrunk += 1;
         } else throw err;
       }
     }

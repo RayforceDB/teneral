@@ -105,7 +105,7 @@ test('it says that an interrupted gate run decided nothing and is asked for agai
 test('it says what a reply marked as not from the model is', () => {
   expect(flat).toContain('`[not from the model]`');
   expect(flat).toMatch(/in place of a reply the provider refused three times/);
-  expect(flat).toMatch(/stayed too long even at half the budget/);
+  expect(flat).toMatch(/stayed too long even with the conversation cut down to almost nothing/);
   expect(PATIENCE).toBe(3);
   expect(refusalNote(new ProviderError('x', 400, 'x'), 'long').startsWith('[not from the model]')).toBe(true);
 });

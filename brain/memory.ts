@@ -120,6 +120,13 @@ function fillSlots(slots: Slot[], sight: Sight, before = 0): void {
 
 const TOO_LARGE =
   '[context] The last exchange was too large to show and was dropped. Look at the current state before going on.';
+/** The least room in which a part of the conversation that is left out is told of, and what is kept for telling it. */
+const GAP_ROOM = 8_000;
+const GAP_CHARS = 400;
+/** Stands where a part of the conversation that has no memory yet was left out to make the request fit. */
+const GAP = (from: string, to: string): string =>
+  `[context] A part of your conversation is not shown here: it did not fit, and it is not told by the memories above either. It runs from event ${from} up to event ${to}. `
+  + '`open` with an id shows what happened there, and `recall` finds it. What follows is shown as it happened.';
 const NOTHING = '[context] There is nothing in your journal to show yet.';
 /** Stands between the newest stimulus and the latest steps taken for it, when the first ones did not fit. See `latestSteps`. */
 const EARLIER_STEPS = (steps: number): string =>
@@ -199,11 +206,12 @@ function fit(messages: ChatMessage[], budgetChars: number, asked = false): { mes
  * from the first in whole steps of the room, as the front of a request does in `fit`.
  */
 function latestSteps(asked: ChatMessage, after: ChatMessage[], budgetChars: number): { messages: ChatMessage[]; from: number | null } {
-  const tooLarge = { messages: [{ role: 'user', content: TOO_LARGE }] as ChatMessage[], from: null };
   // The stimulus may be large too: it gets half the room at most, and the steps the rest.
   const half = Math.floor(budgetChars / 2);
   const images = (asked.images ?? []).reduce((sum, image) => sum + imageChars(image), 0);
   const said = size(asked) > half && half - images >= CLIP_MIN ? { ...asked, content: clip(asked.content ?? '', half - images - CLIP_NOTE) } : asked;
+  // Not even the last step fits: what was asked is still said, where there is room for it.
+  const tooLarge = { messages: [...(size(said) + TOO_LARGE.length <= budgetChars ? [said] : []), { role: 'user', content: TOO_LARGE }] as ChatMessage[], from: null };
   const room = budgetChars - size(said) - EARLIER_STEPS(0).length - 8;
   const whole = after.reduce((sum, m) => sum + size(m), 0);
   if (room <= 0 || after.length === 0) return tooLarge;
@@ -511,15 +519,23 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   // The logbook reads places in the whole conversation; here they were counted from the first event at hand.
   const { head, seam, start } = logbook(frame.head, out, origin.map((at) => at + frame.first), room, view);
   const taken = head.reduce((sum, m) => sum + size(m), 0);
-  const fitted = fit(seam === null ? out : [seam, ...out.slice(start)], room - taken, ask !== undefined);
+  const fitInto = (chars: number): ReturnType<typeof fit> => fit(seam === null ? [...out] : [seam, ...out.slice(start)], chars, ask !== undefined);
+  let fitted = fitInto(room - taken);
+  // Where something is left out it is told, in room kept for that: the cut is then measured from the smaller room every time, and stays
+  // where it is as long. Not at the cost of the conversation itself: where the smaller room can show none of it, nothing is told.
+  const smaller = fitted.cut && room - taken >= GAP_ROOM ? fitInto(room - taken - GAP_CHARS) : null;
+  const telling = smaller !== null && smaller.from !== null;
+  if (telling) fitted = smaller;
+  // Among `out`: the seam stands for no event, and what follows it is the first that is shown.
+  const first = fitted.from === null ? null : seam === null ? fitted.from : start + Math.max(0, fitted.from - 1);
+  const at = first === null ? undefined : origin[first];
+  const [left, next] = [events[origin[start] ?? -1], events[at ?? -1]];
+  const gap: ChatMessage[] = telling && left !== undefined && next !== undefined && left !== next ? [{ role: 'user', content: GAP(left.id, next.id) }] : [];
   if (view.shownFrom !== undefined) {
-    // Among `out`: the seam stands for no event, and what follows it is the first that is shown.
-    const first = fitted.from === null ? null : seam === null ? fitted.from : start + Math.max(0, fitted.from - 1);
-    const at = first === null ? undefined : origin[first];
     // The question itself is made from no event: a request that shows nothing else shows nothing of the conversation.
     view.shownFrom(at === undefined || at >= events.length ? null : at + frame.first, fitted.cut);
   }
-  return [{ role: 'system', content: prompt }, ...head, ...fitted.messages];
+  return [{ role: 'system', content: prompt }, ...head, ...gap, ...fitted.messages];
 }
 
 /**

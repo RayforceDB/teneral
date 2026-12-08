@@ -100,8 +100,8 @@ export function refusalNote(err: ProviderError, kind: FailureKind): string {
   const said = err.body.trim().slice(0, 500).toWellFormed();
   if (kind === 'long') {
     return `[not from the model] The provider refused the request as too long in ${PATIENCE} turns in a row, with status ${err.status}: ${said}\n` +
-      'The conversation no longer fits the model, even at half the budget for a request. The messages before this one could not be answered. ' +
-      'Owner, please lower TENERAL_TAIL_CHARS or TENERAL_CONTEXT_CHARS and start the agent again.';
+      'It was refused even with the conversation cut down to almost nothing: the prompt and the tools alone are too long for this model. The messages before this one could not be answered. ' +
+      'Owner, please choose a model with a larger window, or have kits dropped.';
   }
   return `[not from the model] The provider refused the request ${PATIENCE} times in a row with status ${err.status}: ${said}\n` +
     'The messages before this one could not be answered. Owner, please look: something in the journal or in how the request is built is not accepted.';

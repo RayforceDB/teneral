@@ -48,7 +48,7 @@ test('a failure is the body\'s own, a refusal of this request, or something that
   for (const status of [400, 404, 405, 409, 415, 422, 499]) expect(failureKind(refused(status))).toBe('refused');
   // A bad key, a timeout, a rate limit, a server fault, no answer at all: the same request may be accepted later.
   for (const status of [401, 403, 408, 429, 500, 502, 503, 529, 200, null]) expect(failureKind(refused(status))).toBe('passing');
-  // Too long is a kind of its own: the loop has already tried it at half the budget before the turn failed.
+  // Too long is a kind of its own: the loop has already tried it ever smaller before the turn failed.
   expect(failureKind(refused(400, 'maximum context length exceeded'))).toBe('long');
   expect(failureKind(refused(413, 'too many tokens'))).toBe('long');
 });
@@ -63,21 +63,20 @@ test('a request that stays too long is put on the record after three turns as we
   expect([1, 2, 3, 4].map((n) => verdict('long', n))).toEqual(['retry', 'retry', 'record', 'record']);
 });
 
-test('the note for a request that stays too long says it does not fit even at half the budget, and which setting to lower', () => {
+test('the note for a request that stays too long says that leaving out the conversation did not help, and what would', () => {
   const err = refused(400, `maximum context length is 8192 tokens ${'x'.repeat(2000)}`);
   const note = refusalNote(err, failureKind(err));
   expect(note.startsWith('[not from the model]')).toBe(true);
   expect(note).toContain('400');
   expect(note).toContain('maximum context length is 8192 tokens');
-  expect(note).toMatch(/no longer fits the model, even at half the budget/);
-  expect(note).toContain('TENERAL_CONTEXT_CHARS');
-  expect(note).toMatch(/lower/);
+  expect(note).toMatch(/even with the conversation cut down to almost nothing/);
+  expect(note).toContain('a model with a larger window');
   expect(note).toMatch(/could not be answered/);
   expect(note).toMatch(/owner/i);
   expect(note.length).toBeLessThan(1000);
   expect(note.isWellFormed()).toBe(true);
   // The other refusals keep their own words.
-  expect(refusalNote(refused(422, 'bad'), 'refused')).not.toContain('TENERAL_CONTEXT_CHARS');
+  expect(refusalNote(refused(422, 'bad'), 'refused')).not.toContain('larger window');
 });
 
 test('the note for a refusal names the status, the start of what the provider said, and the owner', () => {
