@@ -75,7 +75,9 @@ test('a key provider from welcome to the last page: choose with the arrows, type
 
   r.press(DOWN);
   expect(flat(await r.see('  ▸ 2  OpenAI API key'))).toContain('Pay as you go, with a key from your OpenAI account. The key is stored in .env.');
-  r.press(DOWN + DOWN + DOWN + UP + UP);
+  r.press(DOWN + DOWN + DOWN);
+  await r.see('  ▸ 5  Anthropic Console API key');
+  r.press(UP + UP + UP);
   await r.see('  ▸ 2  OpenAI API key');
   r.press('\r');
 

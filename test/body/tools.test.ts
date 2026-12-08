@@ -596,7 +596,7 @@ test('what is kept of a text that came in pieces is in the order it came, also w
 
 test('a command sees nothing named as a key, a token, a secret or a password, nor where the sign-ins lie, and everything else', () => {
   expect(bashEnv({
-    HOME: '/h', TENERAL_MODEL: 'm', TENERAL_API_KEY: 'a', AGENTMAIL_API_KEY: 'b', GH_TOKEN: 'c', github_token: 'd', DB_PASSWORD: 'e', CLIENT_SECRET: 'f', KEY: 'g',
+    HOME: '/h', TENERAL_MODEL: 'm', TENERAL_API_KEY: 'a', AGENTMAIL_API_KEY: 'b', ANTHROPIC_API_KEY: 'unused', GH_TOKEN: 'c', github_token: 'd', DB_PASSWORD: 'e', CLIENT_SECRET: 'f', KEY: 'g',
     // Paths, counts and settings that only sound like one.
     TENERAL_RAYBOARD_TOKEN_FILE: '/t', TENERAL_SUBAGENT_TOKENS: '5', TENERAL_OWN_TOKENS_DAY: '9', KEYBOARD: 'us', SSH_AUTH_SOCK: '/s', TENERAL_KIT_GITHUB_SETTINGS: '/auth/kits/github/settings.json',
     // Where every sign-in lies is no command's to know.
