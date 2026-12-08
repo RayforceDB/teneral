@@ -1,5 +1,5 @@
 import { ToolRefusal } from '../brain/tool-refusal';
-import { appendEvent } from '../brain/journal';
+import { appendEvent, DAY_MS } from '../brain/journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, byMark, known, type Intention, type Known, type WorkState } from '../brain/known';
 import type { Tool } from './tools';
 import type { Stimulus } from './sensors';
@@ -144,7 +144,7 @@ export function dueWorkOf(journal: string, gen: string, now: number, held: Known
     return { source: 'work', text: `The time you set to look again at ${due.mark} has come. It waits for: ${due.work.next} Look once, at the thing itself. If it has come, go on with the work and record its state with work; if not, record with work when to look again, or leave it and you are woken later by itself. Do not look twice in one turn. Task: ${due.text}` };
   }
   if (item.work.attempts >= 3) {
-    progress(journal, gen, item, { ...item.work, status: 'waiting' });
+    progress(journal, gen, item, { ...item.work, status: 'waiting', checkAt: now + DAY_MS });
     return { source: 'work', text: `Task ${item.mark} paused after three resumptions without a recorded next-step change. It was taken up three times and its next step stayed the same, so taking it up again as it stands would spend a fourth turn the same way. Say what blocks it, or record a different next step. Task: ${item.text}` };
   }
   // Journal first: a crash may spend an attempt, but cannot create an unbounded wake loop.

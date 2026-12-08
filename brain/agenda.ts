@@ -574,24 +574,12 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
   ].join('\n');
 }
 
-/** Work that waits for something to arrive, with no time set to look again, is looked over once it has stood so this long: nothing waits for ever in silence. */
-const MISSED_MS = DAY_MS;
 /** The first look at something that waits comes this long after it was offered, and each later one twice as long after, up to a day. */
 const LOOK_FIRST_MS = 30 * 60_000;
 
-/**
- * What waits and is worth looking at now. A commitment that names a time to look again is offered
- * when that time has come, and at no other moment: something that waits is not a reason to go and
- * look at it on every wake. One that waits for something to arrive, with no time set, is offered
- * to be looked over once it has stood untouched for a day; having been offered it has a time
- * (`lookedAt`), and comes round again after a wait that doubles.
- */
+/** An untimed wait relies on its arrival, not on how long it has stood. */
 export function followUps(held: Known, now: number): Intention[] {
-  return held.intentions.filter((i) => {
-    if (i.waits || i.work?.status !== 'waiting' || i.work.ownerDecision) return false;
-    if (i.work.checkAt !== undefined) return i.work.checkAt <= now;
-    return now - Date.parse(i.work.at ?? i.at) >= MISSED_MS;
-  });
+  return held.intentions.filter(i => !i.waits && i.work?.status === 'waiting' && !i.work.ownerDecision && i.work.checkAt !== undefined && i.work.checkAt <= now);
 }
 
 /** The state of a waiting commitment once it has been offered: looked at one more time, and not again before a wait that doubles. */
@@ -600,23 +588,15 @@ export function lookedAt(work: WorkState, now: number): WorkState {
   return { ...kept, attempts: work.attempts + 1, checkAt: now + Math.min(DAY_MS, LOOK_FIRST_MS * 2 ** Math.min(work.attempts, 6)) };
 }
 
-/**
- * Of what waits and is worth a look (`followUps`), what one tick shows: so many of those with no time set, and so many
- * of those whose time has come. Whoever marks them as looked at marks these, and the rest are shown at the next.
- */
-export function shownToLook(all: Intention[]): { untimed: Intention[]; waiting: Intention[] } {
-  // What has no time set was never promised a look: it is looked over, not checked.
-  return { untimed: all.filter((i) => i.work?.checkAt === undefined).slice(0, OFFERED), waiting: all.filter((i) => i.work?.checkAt !== undefined).slice(0, OFFERED) };
+/** The due waits rendered on this tick and checkpointed together. */
+export function shownToLook(due: Intention[]): Intention[] {
+  return due.slice(0, OFFERED);
 }
 
 function look(all: Intention[], line: (text: string) => string): string {
   const rows = (of: Intention[]): string => of.map((i) => `${i.mark} ${line(i.text)}\nIt waits for: ${i.work?.next ?? ''}`).join('\n');
-  const { untimed, waiting } = shownToLook(all);
-  const over = untimed.length === 0 ? '' : `These wait for something to arrive and have no time set to look again, and have stood so for a day or more:\n${rows(untimed)}\n`
-    + 'Look each over once. Does what it waits for still exist, and can it still come? If it waits on a question you put to your owner, it is the question that waits: say so as its next step, and the question is put to them again by itself. '
-    + 'If it is settled or no longer worth doing, close it with `done`. Otherwise record with `work` when to look again; left as it is, it comes round later by itself.\n';
-  if (waiting.length === 0) return `${over}If nothing has changed and nothing is to be recorded, answer exactly ${QUIET_REPLY}.`;
-  return `${over}The time you set to look again at what waits has come:\n${rows(waiting)}\n`
+  const waiting = shownToLook(all);
+  return `The time you set to look again at what waits has come:\n${rows(waiting)}\n`
     + 'Look once, at the thing itself. If it has come, go on with the work. If not, record with `work` when to look again, or leave it and it is offered later by itself; '
     + `do not look twice in one turn, and do not repeat an external action without checking its receipt. If nothing has changed, answer exactly ${QUIET_REPLY}.`;
 }

@@ -754,7 +754,7 @@ function mayTick(now: number): boolean {
 function tickAgenda(now: number): string {
   const text = agendaNow(now);
   const shown = shownToLook(followUps(past.known(), now));
-  for (const item of [...shown.untimed, ...shown.waiting]) {
+  for (const item of shown) {
     if (item.work !== undefined) appendEvent(journal, gen, { type: 'note', kind: WORK_KIND, data: { intention: item.id, work: lookedAt(item.work, now) } });
   }
   return text;

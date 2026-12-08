@@ -9,7 +9,7 @@ import { library, ray } from '../brain/rayforce';
 import { openStore } from '../../brain/store';
 import { knownProjection, knownFrom } from '../../brain/known-table';
 import { mended } from '../../brain/loop';
-import { toAsk } from '../../brain/agenda';
+import { worthATick, toAsk } from '../../brain/agenda';
 import { dueWorkOf, heldByInterrupt, work, workDueAtOf } from '../../body/work';
 
 const workDueAt = (events: JournalEvent[], now = Date.now()) => workDueAtOf(known(standing(events)), now);
@@ -304,4 +304,20 @@ test('provider-shaped notification waits need no check, dependency or owner deci
       for (const key of ['checkAt', 'after', 'ownerDecision']) expect(state).not.toHaveProperty(key);
     }
   } finally { rmSync(s.dir, { recursive: true }); }
+});
+
+test('an explicit notification wait supersedes the automatic pause deadline even with the same attempt count', async () => {
+  const s = setup(), day = 86_400_000;
+  try {
+    await work.run({status: 'queued', task: 'Review', next: 'Await review'}, s.ctx);
+    let now = Date.now() + 60_000;
+    for (let i=0; i<3; i++, now+=61_000) expect(dueWork(s.journal, 'g', now)?.text).toContain('Resume');
+    expect(dueWork(s.journal, 'g', now)?.text).toContain('paused');
+    expect(workDueAt(readEvents(s.journal), now)).toBe(now + day);
+    await work.run({status: 'waiting', task: 'Review', next: 'Await review'}, s.ctx);
+    const replay = journalPast(s.journal).known();
+    expect(replay.intentions[0]?.work?.attempts).toBe(3);
+    expect(workDueAt(readEvents(s.journal), now+2*day)).toBeUndefined();
+    expect(worthATick(replay, now+2*day)).toBe(false);
+  } finally { rmSync(s.dir, {recursive:true}); }
 });

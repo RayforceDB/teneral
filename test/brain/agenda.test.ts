@@ -487,19 +487,14 @@ test('what waits is offered when its time has come and at no other moment; what 
   expect(lookedAt({ ...once, attempts: 3 }, at).checkAt).toBe(at + 4 * 3_600_000);
   expect(lookedAt({ ...once, attempts: 40 }, at).checkAt).toBe(at + DAY);
 
-  // What waits for an arrival, with no time set, is looked over once it has stood untouched for a day: nothing waits for ever in silence.
-  const old = Date.parse(arrival.ts);
-  expect(followUps(held, old + 20 * 3_600_000).map((i) => i.text)).not.toContain('Publish the offer once approved');
-  expect(followUps(known([arrival]), old + DAY).map((i) => i.text)).toEqual(['Publish the offer once approved']);
-  // It is offered to be looked over, not checked: does what it waits for still exist, is it a question that waits, can it be closed.
-  const over = offered(known([arrival]), old + DAY);
-  expect(over).toContain('have no time set to look again, and have stood so for a day or more');
-  expect(over).toContain('Publish the offer once approved');
-  expect(over).toContain('it is the question that waits');
-  expect(over).not.toContain('The time you set to look again');
-  // Offered once, it has a time, and comes round again only after it.
-  const looked = lookedAt(known([arrival]).intentions[0]!.work!, old + DAY);
-  expect(looked.checkAt).toBeGreaterThan(old + DAY);
+  // Rebuild from the recorded wait, as after a restart. Its age is not a request to poll.
+  for (const days of [1, 3, 10]) {
+    const replay = known([arrival]);
+    const later = Date.parse(arrival.ts) + days * DAY;
+    expect(followUps(replay, later)).toEqual([]);
+    expect(worthATick(replay, later)).toBe(false);
+    expect(worthATick(replay, later, 'Daily report due')).toBe(true);
+  }
   expect(knownText(held, '2026-11-20', '[memory]')).toContain('[waiting, until what it waits for arrives; for: The owner\'s approval.]');
   expect(knownText(held, '2026-11-20', '[memory]')).toContain(`[waiting, to look again ${new Date(at + 30 * 60_000).toISOString().slice(0, 16).replace('T', ' ')} UTC; for: Look at the build page.]`);
 });
