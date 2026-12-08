@@ -40,7 +40,9 @@ export type BrainEvent =
   | { type: 'stimulus'; source: string; text: string; conversation?: { service: string; place: string } }
   // `usage` and `reasoning` (a summary of the model's reasoning, for the owner to read) came later
   // and are optional: every journal written before them, and any reply without them, reads as before.
-  | { type: 'assistant'; text: string; toolCalls: ToolCall[]; usage?: Usage; reasoning?: string }
+  // loopCloseFor names the brain.shown note for a local close after the provider reply.
+  // It is emitted by the loop, never copied from a provider response.
+  | { type: 'assistant'; text: string; toolCalls: ToolCall[]; loopCloseFor?: string; usage?: Usage; reasoning?: string }
   // `within` came later and is optional: the call was made by a script the agent wrote (body/script.ts), and is the id of the
   // call that ran the script. Such a call is no call of a reply: its result is the script's to read, and the agent is not shown it.
   | { type: 'tool.intent'; callId: string; name: string; args: unknown; within?: string }
