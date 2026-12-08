@@ -188,9 +188,14 @@ export async function web(o: WebOptions): Promise<Web> {
   // The journal and the body's pulse are looked at when they are written.
   const reread = (): void => { if (session.poll()) for (const s of streams) s.send(); };
   const where = paths(o.root);
-  const watched = [...new Set([dirname(where.journal), dirname(where.pulse)])].map((dir) => onChange(dir, reread, (why) => console.error(`[web] ${dir} cannot be watched (${why}): the page shows what was there when it was opened`)));
+  const watched = [...new Set([dirname(where.journal), dirname(where.pulse)])].map((dir) => onChange(dir, reread, (why) => console.error(`[web] ${dir} cannot be watched (${why}): the open page will refresh on its timer`)));
   // Where the agent stands can change with nothing written: its supervisor went away, or a pulse grew old. That is told by the clock.
-  const slow = setInterval(() => { session.version += 1; for (const s of streams) s.send(); }, 2000);
+  const slow = setInterval(() => {
+    if (!streams.size) return;
+    session.poll(); // Catch up if the last write had no watch callback.
+    session.version += 1;
+    for (const s of streams) s.send();
+  }, 2000);
 
   const cookieOf = (request: Request): string => (new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`).exec(request.headers.get('cookie') ?? '')?.[1] ?? '');
 
