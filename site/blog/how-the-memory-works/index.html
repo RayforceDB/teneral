@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How a teneral remembers, and what we measured</title>
+<meta name="description" content="What is in front of the model at each step, how memories are formed and found again, what it costs, and where it falls short, with numbers from three running agents.">
+<meta name="author" content="Rayforce Technologies Inc.">
+<link rel="canonical" href="https://teneral.ai/blog/how-the-memory-works/">
+<meta property="og:title" content="How a teneral remembers, and what we measured">
+<meta property="og:description" content="What is in front of the model at each step, how memories are formed and found again, what it costs, and where it falls short, with numbers from three running agents.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://teneral.ai/blog/how-the-memory-works/">
+<meta property="og:image" content="https://teneral.ai/card-memory.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#000000">
+<link rel="preload" href="../../fonts/orbitron.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../../fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" type="image/svg+xml" href="../../favicon.svg">
+<link rel="icon" type="image/png" href="../../favicon.png">
+<link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+<link rel="stylesheet" href="../blog.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a href="../../" aria-label="teneral"><svg class="wordmark" role="img" aria-label="teneral" xmlns="http://www.w3.org/2000/svg" viewBox="263 362 1144 182" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M275 428H330Q366 428 366 464V532"/><path d="M366 470C366 447 373 433 387 428"/><path d="M387 428C384 396 410 376 446 374C447 408 422 431 387 428Z"/><path d="M522 430H595M558.500 430V513"/><path d="M722 430H664V513H722M664 471.500H712"/><path d="M791 513V430L865 513V430"/><path d="M996 430H938V513H996M938 471.500H986"/><path d="M1080 430H1108A21 21 0 0 1 1108 472H1080M1104 472L1130 513"/><path d="M1195 513L1236.500 430L1278 513M1209 486H1264"/><path d="M1345 430V513H1395"/></svg></a>
+    <nav>
+      <a class="mid" href="../../#memory">Memory</a>
+      <a href="../">Blog</a>
+      <a class="wide" href="https://kits.teneral.ai/">Kits</a>
+      <a class="mid" href="https://github.com/RayforceDB/teneral">GitHub</a>
+      <a class="btn solid" href="../../#start">Raise one</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page">
+  <p class="label"><time datetime="2026-12-08">8 December 2026</time></p>
+  <h1>How a teneral remembers, and what we measured</h1>
+  <p class="lede">A language model keeps nothing between two requests. Whatever an agent seems to remember was put in front of the model again, by code, a moment earlier. This is how our code decides what to put there, and how well that works in three agents running today.</p>
+
+  <p>The short version:</p>
+  <ul>
+    <li>A request holds about 300,000 characters. Nearly half is the recent conversation, word for word. A fifth is the agent's own memories of everything before it.</li>
+    <li>An episode becomes a memory about 27 times shorter, usually 10 to 12 minutes after it ends. Forming memories takes 3% of all input tokens.</li>
+    <li>Finding the right memory works far better than finding the exact message. On the few questions we can fairly ask these young agents, search found the message for 1 of 16, and a memory of the right episode for 13 of 16.</li>
+    <li>Only 54% of input comes from the provider's cache. One request in four changes something it had already sent, and almost all of those are read again nearly from the start.</li>
+  </ul>
+
+  <h2>One journal, and tables made from it</h2>
+  <p>Everything that happens to an agent is a line in one file, the journal: what it was told, what it answered, each tool call and its result, and each note it wrote about its own life. The agent only ever adds to the end.</p>
+  <p>A file like that is a good record and a slow thing to search. So the journal is also laid out in <a href="https://rayforcedb.com/">RayforceDB</a>: events by day, an index of words, episodes and their memories, facts, and graphs of what replaced what. All of it can be built again from the journal. If the database process dies, the agent reads the journal directly until the database is back.</p>
+
+  <h2>What the model sees at each step</h2>
+  <p>An agent works in steps: the model asks for a tool, the tool runs, the model is called again with the result. Each call carries the whole request. It is put together in this order:</p>
+  <ol>
+    <li><strong>Prompt and soul.</strong> How the body works, and the pages the agent wrote about who it is.</li>
+    <li><strong>Memories.</strong> One for each older episode, or one for several, oldest first. Each names the event its stretch begins at, so the agent can open the original. When memories outgrow their room, the oldest shrink to a line each in a table of contents.</li>
+    <li><strong>What it knows.</strong> Facts with their sources, open intentions, questions waiting for an answer.</li>
+    <li><strong>The recent conversation,</strong> as it happened.</li>
+  </ol>
+
+  <figure>
+    <div class="bar" role="img" aria-label="Average request: prompt and soul 27%, memories 22%, what it knows 5%, recent conversation 47%.">
+      <span class="a" style="flex:79.6" title="Prompt and soul: 79,600 characters"></span><span class="b" style="flex:65" title="Memories: 65,000 characters"></span><span class="c" style="flex:14.7" title="What it knows: 14,700 characters"></span><span class="d" style="flex:140.6" title="Recent conversation: 140,600 characters"></span>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Part of the request</th><th>Characters</th><th>Share</th></tr></thead>
+      <tbody>
+        <tr><td><i class="key a"></i>Prompt and soul</td><td>79,600</td><td>27%</td></tr>
+        <tr><td><i class="key b"></i>Memories</td><td>65,000</td><td>22%</td></tr>
+        <tr><td><i class="key c"></i>What it knows</td><td>14,700</td><td>5%</td></tr>
+        <tr><td><i class="key d"></i>Recent conversation</td><td>140,600</td><td>47%</td></tr>
+      </tbody>
+    </table></div>
+    <figcaption>Average of the three agents, with each request built from its journal as it stood on 8 December. Tool definitions and images are not counted. Shares are rounded.</figcaption>
+  </figure>
+
+  <p>The prompt is larger than all the memories together. It is the same for every agent.</p>
+
+  <h3>Why not fill the window</h3>
+  <p>The model these agents use has a window of 272,000 tokens. The median request is 77,000 to 89,000. That is a choice: everything in a request is paid for again at every step, and a turn can have dozens of steps. So the word-for-word part aims at a quarter of what a request may hold, between 100,000 and 250,000 characters, and memories at about an eighth, between 50,000 and 100,000.</p>
+
+  <h3>Old tool output is shortened</h3>
+  <p>Tool output is about three fifths of all the text in these journals, and most of it matters only while the agent is acting on it. Within the newest 40,000 characters it is shown whole. Further back, an output over 2,000 characters keeps its first 600 and last 400, with the id under which the journal holds the rest. What people said to the agent, and what it said, is not shortened this way.</p>
+
+  <h2>How a memory is formed</h2>
+  <p><strong>The journal is cut into episodes by rules.</strong> An episode ends at a silence of more than half an hour, at a new generation of the agent's code, or at the first quiet moment after 60,000 characters. At 120,000 it is cut between two steps even if work is going on. No model decides this, so the same journal always gives the same episodes.</p>
+  <p><strong>The agent writes the memory itself, at rest.</strong> Rest begins after ten minutes without a word from its owner. Its own model is shown the episode, with earlier memories before it and nothing that came later, and is asked what it will remember. The target is a twenty-fifth of the episode, between 600 and 4,000 characters.</p>
+  <p><strong>The answer has to be in the right form.</strong> A refusal, half an answer or a tool call is not kept. After a second failure the episode is marked as having no memory, and stays in the journal as it was. An episode in which nothing happened is recorded as quiet without asking a model, which might otherwise invent something.</p>
+  <p>Along with the memory the agent may write down:</p>
+  <ul>
+    <li><strong>Facts,</strong> each marked with where it came from: the owner, the agent's own eyes, something it read, or its own conclusion. A fact is never edited. A newer one names the one it replaces.</li>
+    <li><strong>What is now outdated.</strong> It is shown up to four earlier memories that look related, and says which no longer hold and what holds instead. The old memory stays, and carries that correction wherever it is shown.</li>
+    <li><strong>One or two questions</strong> that the episode answers, for the exam described below.</li>
+  </ul>
+
+  <h3>Memories of memories</h3>
+  <p>When memories outgrow their room, the oldest six become one, and later six of those become one again. The first such merge reads the episodes themselves, with tool output cut short, and falls back on their memories only if the episodes do not fit. This keeps the first day of a life in view, but detail is lost at every level. A wide memory is good for knowing that something happened and where to look. For an exact number or wording, the agent has to open the journal.</p>
+
+  <h2>How it finds things again</h2>
+  <p><strong>By words.</strong> <code>recall</code> ranks events by the words they share with the question, with rare words counting for more. Longer words are also indexed by their first four letters, so that forms of a word find each other in languages with many endings. What the owner said and what the agent chose to remember count for more than the agent's own chatter. The best matching memories also lift the events inside their episodes.</p>
+  <p><strong>By meaning.</strong> Each document also gets a vector, made inside the database by a small multilingual model. Of five results, the first three are the best by words, and the other two come from both rankings combined. When we added vectors, we tested them on an older agent's journal with 139 questions: the right event was in the first five for 35% of them, up from 29%, and in the first 200 for 77%, up from 63%.</p>
+  <p><strong>Without asking.</strong> An agent cannot search for what it has forgotten it knew. So when its owner says something longer than a short remark, the past is searched with those words, and up to three memories that are not already in view are added to the conversation. Memories marked outdated are left out. If the message is in a non-Latin script, a short model request first puts it into English, the language memories are written in.</p>
+
+  <h2>How we test it</h2>
+  <p>The agent writes its own exam. Each question is tied to the one message that answers it, and passes if search returns that message among the first five results. No model grades anything.</p>
+  <p>There is a catch. The questions are useful for search too, so three in four go into the index and point to their answers. Finding those proves only that the index works. <strong>One in four is held out of the index, and only those say how well the memory finds things.</strong> A score over all the questions looks much better and means much less.</p>
+  <p>The exam is also a gate. An agent may rewrite its own memory code, but the new version must answer about as many questions as the running one, on the same journal, give or take one question, or 2% once there are more than fifty. The running version does the counting. This check searches by words alone, so it does not catch a change that only makes the vectors worse.</p>
+
+  <h2>What we measured</h2>
+  <p>We took the journals of three agents that work for their owners every day, all on the same model. They are young, the oldest four days old.</p>
+
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Agent A</th><th>Agent B</th><th>Agent C</th></tr></thead>
+    <tbody>
+      <tr><td>Age</td><td>3.3 days</td><td>22 hours</td><td>4 days</td></tr>
+      <tr><td>Journal events</td><td>15,309</td><td>10,898</td><td>17,507</td></tr>
+      <tr><td>Requests to the model</td><td>2,046</td><td>1,497</td><td>2,404</td></tr>
+      <tr><td>Median request, tokens</td><td>77,293</td><td>88,590</td><td>80,843</td></tr>
+      <tr><td>Input read from cache</td><td>52%</td><td>54%</td><td>55%</td></tr>
+      <tr><td>Episodes remembered</td><td>64</td><td>66</td><td>64</td></tr>
+      <tr><td>Episodes with no memory formed</td><td>0</td><td>0</td><td>0</td></tr>
+      <tr><td>Episode length to memory length</td><td>26x</td><td>28x</td><td>26x</td></tr>
+      <tr><td>Median wait for a memory</td><td>10 min</td><td>12 min</td><td>11 min</td></tr>
+      <tr><td>Slowest tenth waited at least</td><td>30 min</td><td>20 min</td><td>42 min</td></tr>
+      <tr><td>Building a request, median</td><td>11 ms</td><td>17 ms</td><td>16 ms</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Quiet episodes, six in all, are not counted as remembered. Build times were measured on a copy of each journal, on the server the agents run on.</p>
+
+  <h3>Finding things</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Found among the first five</th><th>Held-out questions</th><th>All questions</th></tr></thead>
+    <tbody>
+      <tr><td>The exact message</td><td>1 of 16</td><td>27 of 42</td></tr>
+      <tr><td>A memory of the right episode</td><td>13 of 16</td><td>33 of 42</td></tr>
+    </tbody>
+  </table></div>
+  <p>Sixteen questions are too few for a percentage, and twelve of them come from one agent. The gap between the two rows is still hard to miss: the agent usually finds the right episode, and then has to open it to get the exact words. The 27 of 42 shows the catch at work, since 26 of those 27 are questions the index had been given.</p>
+  <p>We also have fewer questions than we should. Only 33 of the 194 remembered episodes produced one that could be used, and we do not yet know why. A search by words and meaning takes 35 to 48 milliseconds at the median.</p>
+
+  <h3>What remembering costs</h3>
+  <p>Forming and merging memories took 14.6 million input tokens, 3% of everything the three agents read. With looking ahead and tracking what each turn left to do, it comes to 6%.</p>
+
+  <h3>The cache, where most of the waste is</h3>
+  <p>Providers charge less for the part of a request they have just read, as long as it starts exactly like an earlier one. We record whether each request continues the one before it, so we can compare:</p>
+
+  <figure>
+    <div class="rows">
+      <div><p><strong>Continues the previous request exactly:</strong> 3,261 of 3,448 read mostly from cache</p><div class="track" title="95%"><i style="width:94.6%"></i></div></div>
+      <div><p><strong>Changes something already sent:</strong> 36 of 1,559 read mostly from cache</p><div class="track" title="2%"><i style="width:2.3%"></i></div></div>
+    </div>
+    <figcaption>"Mostly" means over 60% of input tokens. Left out: 877 requests where the prompt, the tools or another setting changed, and 63 that were the first after a restart.</figcaption>
+  </figure>
+
+  <p>With this provider it is close to all or nothing. Of the 1,559 requests that changed something, 1,500 got less than a fifth of their input from cache.</p>
+  <p>We had already learned this once. On 30 November we moved "what it knows" to the end of the request, so that a new fact would not disturb anything before it. But then the end changed every time, and no request continued the last one. In the agent we measured, cached input fell from about 62,000 tokens a step to 6,784. We put it back the next day.</p>
+  <p>Our main suspect now is the shortening of old tool output. It moves forward every 8,000 characters of conversation, and each move can change text that was already sent. The three journals hold enough conversation for about 1,600 such moves, close to the 1,559 requests that lost their cache. That is a coincidence worth testing, not yet a proven cause.</p>
+
+  <h2>What we do not know yet</h2>
+  <ul>
+    <li><strong>How this holds up over months.</strong> None of the three has lived long enough to need the table of contents.</li>
+    <li><strong>Whether the memories are true.</strong> The exam checks that something can be found, not that the agent described it correctly.</li>
+    <li><strong>Whether it makes the agent better at its work.</strong> We measure finding, size and cost. We do not measure how much better a task goes because of a memory.</li>
+  </ul>
+
+  <h2>What comes next</h2>
+  <ol>
+    <li>Find what breaks the cache, starting with the shortening of tool output.</li>
+    <li>Find out why so few episodes leave a usable question, so that the exam can tell us more.</li>
+    <li>Measure the same three agents again when they are a month old.</li>
+  </ol>
+  <p>The code is open: <a href="https://github.com/RayforceDB/teneral/blob/main/brain/memory.ts"><code>brain/memory.ts</code></a> builds the request, <a href="https://github.com/RayforceDB/teneral/blob/main/brain/sleep.ts"><code>brain/sleep.ts</code></a> forms memories, <a href="https://github.com/RayforceDB/teneral/blob/main/brain/recall.ts"><code>brain/recall.ts</code></a> finds them, and <a href="https://github.com/RayforceDB/teneral/blob/main/brain/exam.ts"><code>brain/exam.ts</code></a> is the exam.</p>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="263 362 196 182" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"><path d="M275 428H330Q366 428 366 464V532"/><path d="M366 470C366 447 373 433 387 428"/><path d="M387 428C384 396 410 376 446 374C447 408 422 431 387 428Z"/></svg>teneral · © 2026 Rayforce Technologies Inc. · MIT</span>
+    <span><a href="https://github.com/RayforceDB/teneral">GitHub</a> · <a href="https://kits.teneral.ai/">Kits</a> · <a href="https://rayforcedb.com/">RayforceDB</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
