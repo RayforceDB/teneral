@@ -97,16 +97,36 @@
     <li>If the provider still says the request is too long, half of what was sent beside the prompt is left out, and half again, until it is accepted.</li>
   </ul>
   <p>The last step is new. Until today we retried once, with half the <em>allowed</em> size, which is about what a normal request holds. With text that takes many tokens per character, the second try could be the same as the first, and the owner would have had to step in. It is now tested against a simulated provider, and has not yet happened to a live agent.</p>
-  <div class="scroll"><table class="words">
-        <thead><tr><th>Agent</th><th>History that no longer fits</th><th>If that is not enough</th></tr></thead>
+  <table class="versus">
+        <thead><tr><th>Agent</th><th>History that no longer fits</th><th>Still too long: what you do</th></tr></thead>
         <tbody>
-          <tr><td>teneral</td><td>Shown as the memories the agent formed after each episode</td><td>Leaves out more and asks again, until the provider takes it</td></tr>
-          <tr><td>Hermes Agent</td><td>The middle of the session is summarized near the limit</td><td>Stops: “Start a new session with /new”</td></tr>
-          <tr><td>OpenClaw</td><td>Replaced by one checkpoint; your messages are cited word for word</td><td>Compacts and retries once, then suggests a new session or a larger model</td></tr>
-          <tr><td>Codex CLI</td><td>Replaced by a summary</td><td>Drops the oldest items while summarizing; if still full, “Start a new thread or clear earlier history”</td></tr>
-          <tr><td>Claude Code</td><td>Older exchanges are summarized, the newest kept</td><td>Stops: “/compact or /clear to continue”</td></tr>
+        <tr>
+          <th scope="row">teneral</th>
+          <td class="how" data-l="History that no longer fits">Shown as the memories the agent formed after each episode.</td>
+          <td class="then" data-l="Still too long: what you do"><b>Nothing</b>It shows less and asks again, until the model takes it.</td>
+        </tr>
+        <tr>
+          <th scope="row">Hermes Agent</th>
+          <td class="how" data-l="History that no longer fits">The middle of the session is summarized near the limit.</td>
+          <td class="then" data-l="Still too long: what you do"><b>/new</b>The session is too large to compress further.</td>
+        </tr>
+        <tr>
+          <th scope="row">OpenClaw</th>
+          <td class="how" data-l="History that no longer fits">Replaced by one checkpoint, with your messages cited word for word.</td>
+          <td class="then" data-l="Still too long: what you do"><b>/new</b>Or a larger model, after one more try.</td>
+        </tr>
+        <tr>
+          <th scope="row">Codex CLI</th>
+          <td class="how" data-l="History that no longer fits">Replaced by a summary. The oldest goes first if that does not fit either.</td>
+          <td class="then" data-l="Still too long: what you do"><b>New thread</b>Or clear earlier history.</td>
+        </tr>
+        <tr>
+          <th scope="row">Claude Code</th>
+          <td class="how" data-l="History that no longer fits">Older exchanges are summarized, the newest are kept.</td>
+          <td class="then" data-l="Still too long: what you do"><b>/clear</b>Or /compact, to summarize by hand.</td>
+        </tr>
         </tbody>
-      </table></div>
+      </table>
   <p class="note">Default behavior, read on 8 December 2026 in the source of <a href="https://github.com/NousResearch/hermes-agent/blob/75d0a09b/agent/turn_context.py">Hermes Agent</a> and <a href="https://github.com/openai/codex/blob/342ed2d/codex-rs/core/src/compact.rs">Codex CLI</a>, and in the documentation of <a href="https://docs.openclaw.ai/concepts/compaction">OpenClaw</a> and <a href="https://code.claude.com/docs/en/errors#prompt-is-too-long">Claude Code</a>. We did not run them against each other. All five keep the full conversation on disk, Claude Code for 30 days unless set otherwise.</p>
   <p>This is not free. An agent shown less may have to look things up, and it can miss something it did not think to open. OpenClaw keeps more of your exact words in view after compacting than we do. And no design helps when the prompt and the tools alone are larger than the window: then a teneral stops too, and says so.</p>
 

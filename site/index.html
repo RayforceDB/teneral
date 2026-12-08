@@ -187,14 +187,24 @@
   .life svg .node[stroke-dasharray] { stroke: var(--accent); stroke-dasharray: 3 4; }
   .life svg .solid { fill: var(--ink); stroke: none; }
 
-  .scroll { overflow-x: auto; margin: 32px 0 14px; }
-  table { border-collapse: collapse; width: 100%; }
-  table.words { min-width: 620px; font-size: 14.5px; line-height: 1.55; }
-  table.words th, table.words td { text-align: left; padding: 14px 24px 14px 0; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--soft); }
-  table.words th, table.words td:first-child { color: var(--ink); font-weight: 500; white-space: nowrap; }
-  table.words tbody tr:first-child td { color: var(--ink); background: #14110a; }
-  table.words tbody tr:first-child td:first-child { box-shadow: inset 2px 0 var(--accent); }
-  table.words td:first-child, table.words th:first-child { padding-left: 14px; }
+  /* The comparison: the cards' hairline grid, a row an agent. Narrow, each row is a card. */
+  table.versus { width: 100%; margin: 40px 0 16px; border-collapse: collapse; border: 1px solid var(--line); table-layout: fixed; }
+  table.versus th, table.versus td { padding: 22px 24px; border: 1px solid var(--line); text-align: left; vertical-align: top; color: var(--soft); font-size: 14.5px; line-height: 1.6; font-weight: 400; transition: background .15s; }
+  table.versus thead th, table.versus td::before { font-family: var(--mono); text-transform: uppercase; letter-spacing: .08em; font-size: 11.5px; color: var(--soft); }
+  table.versus thead th { padding-top: 14px; padding-bottom: 14px; }
+  table.versus thead th:first-child { width: 24%; }
+  table.versus tbody th { font-size: 18px; font-weight: 500; letter-spacing: -.01em; line-height: 1.3; color: var(--ink); }
+  table.versus b { display: block; font-family: var(--mono); font-size: 15px; font-weight: 500; line-height: 1.6; color: var(--ink); margin-bottom: 4px; }
+  table.versus tbody tr:first-child b { color: var(--accent); }
+  table.versus tbody tr:hover > * { background: #0e0e0e; }
+  @media (max-width: 700px) {
+    table.versus, table.versus tbody, table.versus tr, table.versus tbody th, table.versus td { display: block; }
+    table.versus thead { display: none; }
+    table.versus tr + tr { border-top: 1px solid var(--line); }
+    table.versus tbody th, table.versus td { border: 0; padding: 0 22px 18px; }
+    table.versus tbody th { padding-top: 22px; }
+    table.versus td::before { content: attr(data-l); display: block; margin-bottom: 6px; }
+  }
 
   ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 56px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 0; border-top: 1px solid var(--line); }
   ol.steps li { counter-increment: s; position: relative; padding: 22px 24px 24px 64px; color: var(--soft); border-bottom: 1px solid var(--line); font-size: 15px; }
@@ -481,16 +491,36 @@
 
       <h3 class="built">No session to run out of</h3>
       <p class="wide" style="margin-top:0">Most agents keep a session that grows, and summarize it near the model's limit. When that is not enough, you usually have to clear it or start over. A teneral builds each request from its journal, to a size the model takes. Too much history means that less of it is shown, and the rest can still be opened.</p>
-      <div class="scroll"><table class="words">
-        <thead><tr><th>Agent</th><th>History that no longer fits</th><th>If that is not enough</th></tr></thead>
+      <table class="versus">
+        <thead><tr><th>Agent</th><th>History that no longer fits</th><th>Still too long: what you do</th></tr></thead>
         <tbody>
-          <tr><td>teneral</td><td>Shown as the memories the agent formed after each episode</td><td>Leaves out more and asks again, until the provider takes it</td></tr>
-          <tr><td>Hermes Agent</td><td>The middle of the session is summarized near the limit</td><td>Stops: “Start a new session with /new”</td></tr>
-          <tr><td>OpenClaw</td><td>Replaced by one checkpoint; your messages are cited word for word</td><td>Compacts and retries once, then suggests a new session or a larger model</td></tr>
-          <tr><td>Codex CLI</td><td>Replaced by a summary</td><td>Drops the oldest items while summarizing; if still full, “Start a new thread or clear earlier history”</td></tr>
-          <tr><td>Claude Code</td><td>Older exchanges are summarized, the newest kept</td><td>Stops: “/compact or /clear to continue”</td></tr>
+        <tr>
+          <th scope="row">teneral</th>
+          <td class="how" data-l="History that no longer fits">Shown as the memories the agent formed after each episode.</td>
+          <td class="then" data-l="Still too long: what you do"><b>Nothing</b>It shows less and asks again, until the model takes it.</td>
+        </tr>
+        <tr>
+          <th scope="row">Hermes Agent</th>
+          <td class="how" data-l="History that no longer fits">The middle of the session is summarized near the limit.</td>
+          <td class="then" data-l="Still too long: what you do"><b>/new</b>The session is too large to compress further.</td>
+        </tr>
+        <tr>
+          <th scope="row">OpenClaw</th>
+          <td class="how" data-l="History that no longer fits">Replaced by one checkpoint, with your messages cited word for word.</td>
+          <td class="then" data-l="Still too long: what you do"><b>/new</b>Or a larger model, after one more try.</td>
+        </tr>
+        <tr>
+          <th scope="row">Codex CLI</th>
+          <td class="how" data-l="History that no longer fits">Replaced by a summary. The oldest goes first if that does not fit either.</td>
+          <td class="then" data-l="Still too long: what you do"><b>New thread</b>Or clear earlier history.</td>
+        </tr>
+        <tr>
+          <th scope="row">Claude Code</th>
+          <td class="how" data-l="History that no longer fits">Older exchanges are summarized, the newest are kept.</td>
+          <td class="then" data-l="Still too long: what you do"><b>/clear</b>Or /compact, to summarize by hand.</td>
+        </tr>
         </tbody>
-      </table></div>
+      </table>
       <p class="meta" style="margin-top:0">Default behavior on 8 December 2026, from each project's source or documentation. <a href="blog/how-the-memory-works/#too-long">Sources, and where this falls short</a></p>
 
       <p class="wide"><strong>A memory that has to earn its changes.</strong> The agent may rewrite how it remembers, like everything else in its brain. But a mutation that touches its memory must find, of what the exam asks, no less than the generation running does, asked now of the same journal, and the answers are counted by the generation running, not by the candidate. The questions held out of the index are counted apart, so that a change cannot pass by finding only what it was told. A cleverer memory that remembers worse does not take.</p>
