@@ -35,6 +35,9 @@ function progress(journal: string, gen: string, intention: Intention, work: Work
   appendEvent(journal, gen, { type: 'note', kind: WORK_KIND, data: { intention: intention.id, work } });
 }
 
+export const closureCheck = ' If it was one step of something larger, or whoever asked named something to go on to after it, that is not closed with it: unless it already stands on your agenda, set it down now with `work`, or nothing will take it up. (What you had set down as coming after this one is ready now, and you are woken for it.)'
+  + ' If a local fix leaves the same cause in the species, track one offer or say why it should stay local. For repeated manual steps, use an existing tool or consider making one.';
+
 export const work: Tool = {
   spec: {
     name: 'work',
@@ -98,7 +101,7 @@ export const work: Tool = {
     }
     if (a.status === 'done') {
       appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: DONE_KIND, data: { intention: item.id, how: a.next, ...(a.evidence === undefined ? {} : { evidence: a.evidence }) } });
-      return `Work done: ${item.mark} ${item.text}. ${a.next}`;
+      return `Work done: ${item.mark} ${item.text}. ${a.next}${closureCheck}`;
     }
     const previous = old?.work;
     // An identical update is not fresh progress and cannot reset the no-progress limit.

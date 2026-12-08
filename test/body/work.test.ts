@@ -305,3 +305,20 @@ test('provider-shaped notification waits need no check, dependency or owner deci
     }
   } finally { rmSync(s.dir, { recursive: true }); }
 });
+
+test('both completion paths prompt a scope check without creating another task; dropping does not', async () => {
+  const s = setup();
+  try {
+    const done = TOOLS.find(t => t.spec.name === 'done')!;
+    for (const mode of ['work', 'done', 'dropped']) {
+      await work.run({ status: 'queued', task: mode, next: 'Inspect the result' }, s.ctx);
+      const mark = item(s.journal, mode)!.mark;
+      const result = mode === 'work' ? await work.run({ status: 'done', task: mark, next: 'Verified' }, s.ctx)
+        : await done.run({ intention: mark, how: 'Settled', ended: mode }, s.ctx);
+      expect(String(result).includes('one step of something larger')).toBe(mode !== 'dropped');
+      expect(String(result).includes('same cause in the species')).toBe(mode !== 'dropped');
+      expect(String(result).includes('existing tool')).toBe(mode !== 'dropped');
+      expect(known(readEvents(s.journal)).intentions).toHaveLength(0);
+    }
+  } finally { rmSync(s.dir, { recursive: true, force: true }); }
+});

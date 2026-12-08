@@ -1,7 +1,7 @@
 import { OUTDATED_KIND, WHY_CHARS, type OutdatedData } from '../brain/links';
 import { measureTool } from './measure-tool';
 import { eventsTool } from './events-tool';
-import { work } from './work';
+import { closureCheck, work } from './work';
 import { bashEnv, withCommands } from './path';
 export { bashEnv };
 import { CHAT_TOOLS } from './chat-tools';
@@ -756,8 +756,7 @@ const done: Tool = {
     const kept = ruleFact(ctx, optional(args, 'rule'), said);
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: DONE_KIND, data: { intention: found.id, how: str(args, 'how'), ...(decision && said ? { answer: words, answerEvent: said.id } : {}), ...(ended === 'dropped' ? { ended } : {}) } });
     // A step that is done is where the larger thing it belonged to is most easily lost: nothing else asks what follows.
-    const after = ended === 'dropped' ? '' : ' If it was one step of something larger, or whoever asked named something to go on to after it, that is not closed with it: unless it already stands on your agenda, set it down now with `work`, or nothing will take it up. (What you had set down as coming after this one is ready now, and you are woken for it.)';
-    return `Closed ${found.mark}: ${found.text}${kept}${after}`;
+    return `Closed ${found.mark}: ${found.text}${kept}${ended === 'dropped' ? '' : closureCheck}`;
   },
 };
 
