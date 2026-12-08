@@ -87,6 +87,15 @@ section.lit .life { background-color: #000; }
 .life svg .node[stroke-dasharray] { stroke: var(--accent); stroke-dasharray: 3 4; }
 .life svg .solid { fill: var(--ink); stroke: none; }
 
+.scroll { overflow-x: auto; margin: 32px 0 14px; }
+table { border-collapse: collapse; width: 100%; }
+table.words { min-width: 620px; font-size: 14.5px; line-height: 1.55; }
+table.words th, table.words td { text-align: left; padding: 14px 24px 14px 0; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--soft); }
+table.words th, table.words td:first-child { color: var(--ink); font-weight: 500; white-space: nowrap; }
+table.words tbody tr:first-child td { color: var(--ink); background: #14110a; }
+table.words tbody tr:first-child td:first-child { box-shadow: inset 2px 0 var(--accent); }
+table.words td:first-child, table.words th:first-child { padding-left: 14px; }
+
 footer { border-top: 1px solid var(--line); padding: 30px 0 56px; color: var(--dim); font-size: 11.5px; }
 footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 28px; justify-content: space-between; align-items: center; }
 footer a { color: var(--soft); text-decoration: none; }
@@ -108,12 +117,19 @@ footer .mark { width: 18px; height: 18px; vertical-align: -4px; margin-right: 10
 .page .life { margin: 32px 0 12px; padding: 24px 22px; }
 .page figure { margin: 32px 0; }
 .page figcaption, .page p.note { color: #9a9a9a; font-size: 14px; line-height: 1.6; margin: 12px 0 0; }
+.page p.note { margin-bottom: 22px; }
 .scroll { overflow-x: auto; margin: 24px 0 12px; }
 table { border-collapse: collapse; width: 100%; font-size: 14.5px; font-variant-numeric: tabular-nums; }
 th, td { text-align: right; padding: 10px 0 10px 18px; border-bottom: 1px solid var(--line); color: #c8c8c8; vertical-align: top; }
 th { font-weight: 500; color: var(--ink); }
 th:first-child, td:first-child { text-align: left; padding-left: 0; }
 thead th { border-bottom-color: #4d4d4d; }
+table.words { min-width: 620px; font-size: 14.5px; line-height: 1.55; }
+table.words th, table.words td { text-align: left; padding: 14px 24px 14px 0; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--soft); }
+table.words th, table.words td:first-child { color: var(--ink); font-weight: 500; white-space: nowrap; }
+table.words tbody tr:first-child td { color: var(--ink); background: #14110a; }
+table.words tbody tr:first-child td:first-child { box-shadow: inset 2px 0 var(--accent); }
+table.words td:first-child, table.words th:first-child { padding-left: 14px; }
 .bar { display: flex; gap: 2px; height: 44px; }
 .bar span { display: block; min-width: 3px; }
 .bar .a { background: #4a4a4a; } .bar .b { background: #858585; } .bar .c { background: #d8d8d8; } .bar .d { background: var(--accent); }

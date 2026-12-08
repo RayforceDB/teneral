@@ -46,6 +46,7 @@
     <li>A request holds about 300,000 characters. Nearly half is the recent conversation, word for word. A fifth is the agent's own memories of everything before it.</li>
     <li>An episode becomes a memory about 27 times shorter, usually 10 to 12 minutes after it ends. Forming memories takes 3% of all input tokens.</li>
     <li>Finding the right memory works far better than finding the exact message. On the few questions we can fairly ask these young agents, search found the message for 1 of 16, and a memory of the right episode for 13 of 16.</li>
+    <li>There is no session to run out of. When a request is too long, less is shown, and the agent goes on.</li>
     <li>Only 54% of input comes from the provider's cache. One request in four changes something it had already sent, and almost all of those are read again nearly from the start.</li>
   </ul>
 
@@ -85,6 +86,29 @@
 
   <h3>Old tool output is shortened</h3>
   <p>Tool output is about three fifths of all the text in these journals, and most of it matters only while the agent is acting on it. Within the newest 40,000 characters it is shown whole. Further back, an output over 2,000 characters keeps its first 600 and last 400, with the id under which the journal holds the rest. What people said to the agent, and what it said, is not shortened this way.</p>
+
+  <h2 id="too-long">When it still does not fit</h2>
+  <p>Every agent has to answer this one: what happens when the conversation is larger than the model can take? Many keep a session that grows, and summarize it near the limit. If the summary does not shrink it enough, you usually have to clear it or start over.</p>
+  <p>A teneral has no session to shrink. Each request is built from the journal to a size, so too much history means that less of it is shown:</p>
+  <ul>
+    <li>Conversation that has no memory yet is left out from its oldest end. A line in its place names the events it runs from and to, so the agent can open them.</li>
+    <li>If a single turn is too long, the question stays, with the latest steps taken on it.</li>
+    <li>If one message is too long, its middle goes.</li>
+    <li>If the provider still says the request is too long, half of what was sent beside the prompt is left out, and half again, until it is accepted.</li>
+  </ul>
+  <p>The last step is new. Until today we retried once, with half the <em>allowed</em> size, which is about what a normal request holds. With text that takes many tokens per character, the second try could be the same as the first, and the owner would have had to step in. It is now tested against a simulated provider, and has not yet happened to a live agent.</p>
+  <div class="scroll"><table class="words">
+        <thead><tr><th>Agent</th><th>History that no longer fits</th><th>If that is not enough</th></tr></thead>
+        <tbody>
+          <tr><td>teneral</td><td>Shown as the memories the agent formed after each episode</td><td>Leaves out more and asks again, until the provider takes it</td></tr>
+          <tr><td>Hermes Agent</td><td>The middle of the session is summarized near the limit</td><td>Stops: “Start a new session with /new”</td></tr>
+          <tr><td>OpenClaw</td><td>Replaced by one checkpoint; your messages are cited word for word</td><td>Compacts and retries once, then suggests a new session or a larger model</td></tr>
+          <tr><td>Codex CLI</td><td>Replaced by a summary</td><td>Drops the oldest items while summarizing; if still full, “Start a new thread or clear earlier history”</td></tr>
+          <tr><td>Claude Code</td><td>Older exchanges are summarized, the newest kept</td><td>Stops: “/compact or /clear to continue”</td></tr>
+        </tbody>
+      </table></div>
+  <p class="note">Default behavior, read on 8 December 2026 in the source of <a href="https://github.com/NousResearch/hermes-agent/blob/75d0a09b/agent/turn_context.py">Hermes Agent</a> and <a href="https://github.com/openai/codex/blob/342ed2d/codex-rs/core/src/compact.rs">Codex CLI</a>, and in the documentation of <a href="https://docs.openclaw.ai/concepts/compaction">OpenClaw</a> and <a href="https://code.claude.com/docs/en/errors#prompt-is-too-long">Claude Code</a>. We did not run them against each other. All five keep the full conversation on disk, Claude Code for 30 days unless set otherwise.</p>
+  <p>This is not free. An agent shown less may have to look things up, and it can miss something it did not think to open. OpenClaw keeps more of your exact words in view after compacting than we do. And no design helps when the prompt and the tools alone are larger than the window: then a teneral stops too, and says so.</p>
 
   <h2>How a memory is formed</h2>
   <p><strong>The journal is cut into episodes by rules.</strong> An episode ends at a silence of more than half an hour, at a new generation of the agent's code, or at the first quiet moment after 60,000 characters. At 120,000 it is cut between two steps even if work is going on. No model decides this, so the same journal always gives the same episodes.</p>

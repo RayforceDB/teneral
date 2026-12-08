@@ -187,6 +187,15 @@
   .life svg .node[stroke-dasharray] { stroke: var(--accent); stroke-dasharray: 3 4; }
   .life svg .solid { fill: var(--ink); stroke: none; }
 
+  .scroll { overflow-x: auto; margin: 32px 0 14px; }
+  table { border-collapse: collapse; width: 100%; }
+  table.words { min-width: 620px; font-size: 14.5px; line-height: 1.55; }
+  table.words th, table.words td { text-align: left; padding: 14px 24px 14px 0; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--soft); }
+  table.words th, table.words td:first-child { color: var(--ink); font-weight: 500; white-space: nowrap; }
+  table.words tbody tr:first-child td { color: var(--ink); background: #14110a; }
+  table.words tbody tr:first-child td:first-child { box-shadow: inset 2px 0 var(--accent); }
+  table.words td:first-child, table.words th:first-child { padding-left: 14px; }
+
   ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 56px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 0; border-top: 1px solid var(--line); }
   ol.steps li { counter-increment: s; position: relative; padding: 22px 24px 24px 64px; color: var(--soft); border-bottom: 1px solid var(--line); font-size: 15px; }
   ol.steps li::before { content: counter(s, decimal-leading-zero); position: absolute; left: 0; top: 24px; font-family: var(--mono); font-size: 12px; color: var(--accent); letter-spacing: .04em; }
@@ -469,6 +478,20 @@
           <text x="440" y="514" text-anchor="middle" style="fill:var(--accent)">all of it is written to the journal, like everything else</text>
         </svg>
       </div>
+
+      <h3 class="built">No session to run out of</h3>
+      <p class="wide" style="margin-top:0">Most agents keep a session that grows, and summarize it near the model's limit. When that is not enough, you usually have to clear it or start over. A teneral builds each request from its journal, to a size the model takes. Too much history means that less of it is shown, and the rest can still be opened.</p>
+      <div class="scroll"><table class="words">
+        <thead><tr><th>Agent</th><th>History that no longer fits</th><th>If that is not enough</th></tr></thead>
+        <tbody>
+          <tr><td>teneral</td><td>Shown as the memories the agent formed after each episode</td><td>Leaves out more and asks again, until the provider takes it</td></tr>
+          <tr><td>Hermes Agent</td><td>The middle of the session is summarized near the limit</td><td>Stops: “Start a new session with /new”</td></tr>
+          <tr><td>OpenClaw</td><td>Replaced by one checkpoint; your messages are cited word for word</td><td>Compacts and retries once, then suggests a new session or a larger model</td></tr>
+          <tr><td>Codex CLI</td><td>Replaced by a summary</td><td>Drops the oldest items while summarizing; if still full, “Start a new thread or clear earlier history”</td></tr>
+          <tr><td>Claude Code</td><td>Older exchanges are summarized, the newest kept</td><td>Stops: “/compact or /clear to continue”</td></tr>
+        </tbody>
+      </table></div>
+      <p class="meta" style="margin-top:0">Default behavior on 8 December 2026, from each project's source or documentation. <a href="blog/how-the-memory-works/#too-long">Sources, and where this falls short</a></p>
 
       <p class="wide"><strong>A memory that has to earn its changes.</strong> The agent may rewrite how it remembers, like everything else in its brain. But a mutation that touches its memory must find, of what the exam asks, no less than the generation running does, asked now of the same journal, and the answers are counted by the generation running, not by the candidate. The questions held out of the index are counted apart, so that a change cannot pass by finding only what it was told. A cleverer memory that remembers worse does not take.</p>
       <div class="actions" style="margin-top:24px"><a class="btn" href="blog/how-the-memory-works/">How it works, measured</a></div>
