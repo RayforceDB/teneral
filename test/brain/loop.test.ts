@@ -1,10 +1,11 @@
+import { checkWaits } from "./check-waits";
 import { expect, test } from 'bun:test';
 import { openCommunity } from '../../body/community';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runTurn, noOpCall, NO_OP_RESULT } from '../../brain/loop';
-import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, SAME_REQUEST_REPLY } from '../../brain/quiet';
+import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, ROUND_LIMIT_REPLY, QUIET_REPLY, SAME_REQUEST_REPLY } from '../../brain/quiet';
 import { HANDED_OVER } from '../../brain/loop';
 import { ProviderError, type ChatMessage, type Provider, type Reply } from '../../brain/provider';
 import type { Tool, ToolContext } from '../../body/tools';
@@ -1031,3 +1032,27 @@ test('two invalid work wait retries stop without creating a commitment', async (
     expect(events.some(e => e.type === 'note' && e.kind === INTENTION_KIND)).toBe(false);
   }
 });
+for (const [rounds, close] of [[1, ROUND_LIMIT_REPLY], [2, NO_OP_REPLY]] as const) {
+  test(`loop-generated close carries its request proof: ${close}`, async () => {
+    const s = setup(Array.from({ length: rounds }, (_, i) => ({ text: '', toolCalls: [bash(String(i))] })));
+    expect(await runTurn({ ...s.deps, maxRounds: rounds })).toBe('done');
+    const events = readEvents(s.journal);
+    const last = events.at(-1)!;
+    expect(last).toMatchObject({ type: 'assistant', text: close, toolCalls: [] });
+    const delay = rounds === 1 ? -1 : Date.parse(last.ts) - Date.parse(events[0]!.ts);
+    checkWaits(events, [delay], events.length - 2);
+    if (last.type !== "assistant") throw new Error("expected terminal close");
+    const marker = events.findLast(e => e.type === "note" && e.kind === "brain.shown.v1");
+    expect(marker).toBeDefined();
+    expect(last.loopCloseFor).toBe(marker!.id);
+    expect(events.slice(events.indexOf(marker!) + 1, -1).some(e => e.type === "assistant" && e.toolCalls.length > 0)).toBe(true);
+    // Replay an arrival in the refresh/append gap. It was never in this request.
+    const prefix = [...events.slice(0, -1), { ...events[0]!, id: 'late' }];
+    checkWaits([...prefix, last], [delay, -2], prefix.length - 1);
+    checkWaits([...prefix, { ...last, loopCloseFor: "unrelated" }], [-3, -3], prefix.length - 1);
+    // Same words without loop provenance (including legacy journals) prove nothing.
+    for (const text of [close, 'Done.']) {
+      checkWaits([...prefix, { type: 'assistant', text, toolCalls: [], gen: last.gen, id: last.id, ts: last.ts, v: last.v }], [-3, -3], prefix.length - 1);
+    }
+  });
+}

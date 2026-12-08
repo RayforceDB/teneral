@@ -232,6 +232,8 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   let measured = false;
   // How much of the journal the model has been shown. The journal only grows, so everything past this is new to it.
   let shown = 0;
+  // A local close is a second assistant event for an already journaled request.
+  let requestMarker: string | undefined;
   // Set when the provider refused a request because of its images; holds for the rest of the turn.
   let blind = false;
   // A length-limited answer gets one continuation per turn. A second cut-off stays visibly marked.
@@ -301,7 +303,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     shown = events.length;
     // Durable request boundary: a late stimulus before a finished reply must remain owed
     // even if this process dies before the extra round. Older readers ignore this note.
-    appendEvent(d.journal, d.gen, { type: 'note', kind: SHOWN_KIND, data: { through: events.at(-1)?.id ?? null, ...(continued ? { continued: true } : {}) } });
+    requestMarker = appendEvent(d.journal, d.gen, { type: 'note', kind: SHOWN_KIND, data: { through: events.at(-1)?.id ?? null, ...(continued ? { continued: true } : {}) } }).id;
     const system = d.system();
     // Refusals for length in this round.
     let shrunk = 0;
@@ -412,7 +414,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       // each making two full requests. Over something the model never saw nothing is written, as at the round limit.
       journal.refresh();
       if (arrivedSince(journal.read(), shown)) return 'done';
-      appendEvent(d.journal, d.gen, { type: 'assistant', text: CUT_CALL_REPLY, toolCalls: [] });
+      appendEvent(d.journal, d.gen, { type: 'assistant', text: CUT_CALL_REPLY, toolCalls: [], loopCloseFor: requestMarker });
       d.onText?.(CUT_CALL_REPLY);
       return 'done';
     }
@@ -430,7 +432,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       // As at the round limit: over something the model never saw, no finished reply is written, so that stays owed.
       journal.refresh();
       if (arrivedSince(journal.read(), shown)) return 'done';
-      appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : NO_OP_REPLY, toolCalls: [] });
+      appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : NO_OP_REPLY, toolCalls: [], loopCloseFor: requestMarker });
       return 'done';
     }
 
@@ -508,7 +510,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     if (stopped) {
       journal.refresh();
       if (arrivedSince(journal.read(), shown)) return 'done';
-      appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : stopped, toolCalls: [] });
+      appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : stopped, toolCalls: [], loopCloseFor: requestMarker });
       if (!quietTick) d.onText?.(stopped);
       return 'done';
     }
@@ -517,6 +519,6 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // mark that as answered; without it the turn stays owed and the caller starts another.
   journal.refresh();
   if (arrivedSince(journal.read(), shown)) return 'done';
-  appendEvent(d.journal, d.gen, { type: 'assistant', text: ROUND_LIMIT_REPLY, toolCalls: [] });
+  appendEvent(d.journal, d.gen, { type: 'assistant', text: ROUND_LIMIT_REPLY, toolCalls: [], loopCloseFor: requestMarker });
   return 'done';
 }

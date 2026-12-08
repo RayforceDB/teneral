@@ -1,8 +1,10 @@
+import { waitKey } from './wait-key';
 import type { JournalEvent } from './journal';
 import {
-  ASK_DONE, ASK_NOTE, REPLIES, SENT_NOTE, againOf, failureOf, median, p90,
+  ASK_DONE, ASK_NOTE, SENT_NOTE, againOf, failureOf, median, p90,
   type Again, type Asked, type Changes, type Failures, type Requests, type Waits, type Worked,
 } from './measures';
+import { stepWait, waiting, type Waiting } from './wait-receipts';
 import { QUIET_REPLY } from './quiet';
 import { nums, strs, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
@@ -19,7 +21,7 @@ import { tokenCount } from './idle';
 //   turns     seq ms woke owner other input quiet   a thing said to the agent and the replies it began
 //   failed    seq ms tool said                      a call that failed, with what its failure said
 //   sent      seq ms input cached window            a request to the model, as the body counted it
-//   waits     seq ms delay                          a line of the owner's: ms to the first word back, -1 for none, -2 while it waits
+//   waits     seq ms delay                          a line of the owner's: ms to the first word back, -1 for none, -2 while it waits, -3 while visibility is unknown
 //   refused   seq ms gate                           a mutation a gate refused
 //   asks      seq ms other answered                 a question the agent set down: for someone else, and answered
 //   state     data                                  what is still open: the turn, the calls not yet answered, the lines not yet answered
@@ -29,7 +31,7 @@ import { tokenCount } from './idle';
 
 export const WORKED = 'worked';
 /** Changed with what is made of an event or with the columns below. */
-export const WORKED_VERSION = 1;
+export const WORKED_VERSION = 6;
 /** How far back the rows are kept: a day more than the longest stretch a measure looks back over. */
 const KEPT_MS = 8 * 86_400_000;
 /** The calls whose results have not come that are remembered at once: a result with no call remembered is "a tool"'s. */
@@ -42,9 +44,9 @@ interface State {
   /** Calls made and not yet answered: the tool of each, by the call's id. */
   named: [string, string][];
   /** The places in `waits` of the owner's lines no word has answered yet. */
-  open: number[];
+  open: Waiting;
 }
-const start = (): State => ({ turn: null, named: [], open: [] });
+const start = (): State => ({ turn: null, named: [], open: waiting() });
 const syms = (data: string[]): Column => ({ type: 'sym', data: data.map((s) => (s === '' ? '-' : s.slice(0, 64))) });
 
 /** How the agent worked, kept in tables. The store drives it (brain/store.ts). */
@@ -67,9 +69,8 @@ export function workedProjection(): Projection {
     if (refused.length > 0 && refused[0]!.ms < from) refused = refused.filter((r) => r.ms >= from);
     if (asks.length > 0 && asks[0]!.ms < from) asks = asks.filter((r) => r.ms >= from);
     if (waits.length > 0 && waits[0]!.ms < from) {
-      const waiting = new Set(state.open.map((i) => waits[i]!));
-      waits = waits.filter((r) => r.ms >= from || waiting.has(r));
-      state.open = [...waiting].map((r) => waits.indexOf(r)).filter((i) => i >= 0);
+      const pending = new Set(state.open.lines.map(l => l.key));
+      waits = waits.filter(r => r.ms >= from || pending.has(r.seq));
     }
   };
 
@@ -81,7 +82,10 @@ export function workedProjection(): Projection {
     step(e: JournalEvent, seq: number): boolean {
       const ms = Date.parse(e.ts);
       if (!Number.isFinite(ms)) return false;
-      let changed = false;
+      let changed = stepWait(state.open, e, seq, () => { waits.push({ seq, ms, delay: -2 }); }, (key, outcome) => {
+        const row = waits.findLast(r => r.seq === key)!;
+        row.delay = outcome === 'answered' ? Math.max(0, ms - row.ms) : outcome === 'unknown' ? -3 : -1;
+      });
       switch (e.type) {
         case 'stimulus': {
           prune(ms);
@@ -89,8 +93,6 @@ export function workedProjection(): Projection {
           const turn: Turn = { seq, ms, woke: wakeOf(e.source, e.text), owner: owner ? 1 : 0, other: e.source.startsWith('agent:') ? 1 : 0, input: 0, did: false, said: false };
           turns.push(turn);
           state.turn = turn;
-          // A line of the owner's that begins with a slash is a command to the keeper, not something said to the agent.
-          if (owner && !e.text.startsWith('/')) { state.open.push(waits.length); waits.push({ seq, ms, delay: -2 }); }
           changed = true;
           break;
         }
@@ -103,31 +105,21 @@ export function workedProjection(): Projection {
             state.turn.said = words !== '' && words !== QUIET_REPLY;
             changed = true;
           }
-          if (state.open.length > 0) {
-            // Words answer everything said until then, and so does a call of a tool that replies where the owner spoke.
-            const replied = calls.some((c) => REPLIES.test(c.name));
-            const answered = (words !== '' && !words.startsWith('[')) || replied;
-            const wordless = !answered && (words === QUIET_REPLY || words.startsWith('[round limit'));
-            if (answered || wordless) {
-              for (const i of state.open) { const w = waits[i]; if (w !== undefined) w.delay = answered ? Math.max(0, ms - w.ms) : -1; }
-              state.open = [];
-              changed = true;
-            }
-          }
           break;
         }
         case 'tool.intent':
-          state.named.push([e.callId, e.name]);
+          state.named.push([waitKey(e.callId), e.name]);
           if (state.named.length > NAMED_MOST) state.named.splice(0, state.named.length - NAMED_MOST);
           changed = true;
           break;
         case 'tool.result': {
-          const at = state.named.findLastIndex(([id]) => id === e.callId);
+          const callId = waitKey(e.callId);
+          const at = state.named.findLastIndex(([id]) => id === callId);
           const tool = at < 0 ? 'a tool' : state.named[at]![1];
           if (at >= 0) state.named.splice(at, 1);
           const said = failureOf(tool, e.ok, e.output);
           if (said !== null) failed.push({ seq, ms, tool, said });
-          changed = at >= 0 || said !== null;
+          changed ||= at >= 0 || said !== null;
           break;
         }
         case 'note': {
@@ -187,9 +179,9 @@ export function workedProjection(): Projection {
       state = start();
       const held = (tables.state?.columns.data as string[] | undefined)?.[0];
       if (held !== undefined) {
-        const d = JSON.parse(held) as { named?: [string, string][]; open?: number[]; turn?: number };
+        const d = JSON.parse(held) as { named?: [string, string][]; open?: Waiting; turn?: number };
         state.named = Array.isArray(d.named) ? d.named : [];
-        state.open = Array.isArray(d.open) ? d.open.filter((i) => i >= 0 && i < waits.length) : [];
+        state.open = d.open ?? waiting();
         state.turn = typeof d.turn === 'number' && d.turn >= 0 ? turns[d.turn] ?? null : null;
       }
     },
@@ -236,7 +228,8 @@ export function workedFrom(ray: Ray, tallied: (type: string, since: number) => n
       if (lines === 0) return null;
       const delays = col(ray.table(`(select {from: ${T('waits')} where: (and (>= ms ${from(since)}) (>= delay 0)) asc: delay delay: delay})`), 'delay');
       const wordless = one(ray, `(select {from: ${T('waits')} where: (and (>= ms ${from(since)}) (== delay -1)) n: (count seq)})`, 'n');
-      return { lines, median: median(delays), p90: p90(delays), longest: delays.at(-1) ?? 0, wordless };
+      const unknown = one(ray, `(select {from: ${T('waits')} where: (and (>= ms ${from(since)}) (== delay -3)) n: (count seq)})`, 'n');
+      return { lines, answered: delays.length, unknown, median: median(delays), p90: p90(delays), longest: delays.at(-1) ?? 0, wordless };
     },
     asked(since): Asked {
       const s = from(since);

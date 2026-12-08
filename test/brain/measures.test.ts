@@ -20,7 +20,7 @@ test('every measure says how it is counted, what the agent is told and asked, an
     ...Array.from({ length: 4 }, () => [ev({ type: 'mutation.requested', commit: 'a' }), ev({ type: 'mutation.rejected', commit: 'a', gate: 'tests-body', output: 'x' })]).flat(),
     ...Array.from({ length: 60 }, () => ev({ type: 'note', kind: 'budget.sent.v1', data: { input: 80_000, cached: 30_000, windowTokens: 272_000 } })),
     ...Array.from({ length: 4 }, (_, i) => ev({ type: 'tool.intent', callId: `j${i}`, name: 'bash', args: { command: 'jq -c . "$TENERAL_JOURNAL" | tail -3' } })),
-    ...Array.from({ length: 6 }, (_, i) => [ev({ type: 'stimulus', source: 'terminal', text: 'Where is it?' }), ev({ type: 'assistant', text: i < 3 ? '[teneral: no reply]' : 'Here.', toolCalls: [] })]).flat(),
+    ...Array.from({ length: 6 }, (_, i) => [ev({ type: 'stimulus', source: 'terminal', text: 'Where is it?' }), ev({ type: 'note', kind: 'brain.shown.v1', data: { through: `e${n - 1}` } }), ev({ type: 'assistant', text: i < 3 ? '[teneral: no reply]' : 'Here.', toolCalls: [] })]).flat(),
   ];
   const src = source(recent, { spend: { tokens: 200, cap: 250 } });
   for (const m of MEASURES as unknown as Measure[]) {
@@ -96,7 +96,7 @@ test('mutations, requests and what the owner waited for are counted from the eve
     // Something else arriving does not answer the owner and does not end their wait: the words that come do.
     timed({ type: 'stimulus', source: 'terminal', text: 'Three?' }, 100_000), timed({ type: 'stimulus', source: 'agent:github', text: 'x' }, 101_000), timed({ type: 'assistant', text: 'Three.', toolCalls: [] }, 130_000),
   ], 0)!;
-  expect(w).toEqual({ lines: 3, median: 30_000, p90: 60_000, longest: 60_000, wordless: 1 });
+  expect(w).toEqual({ lines: 3, answered: 0, median: 0, p90: 0, longest: 0, wordless: 0, unknown: 3 });
 });
 
 test('the questions it puts are counted by whom they are for, and an agent that asks nobody but its owner is told so', () => {
