@@ -117,3 +117,18 @@ test.skipIf(library === null)('what lies before a client\'s window is told alike
   expect(whole.spoke).toBe(true);
   expect((answer(read, 'before', { until: all[1]!.ts }, living) as { spoke: boolean }).spoke).toBe(false);
 });
+
+for (const backend of ['journal', 'store'] as const) test.skipIf(backend === 'store' && !library)(`${backend}: source usage distinguishes arrivals, measured requests and missing usage`, () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-source-usage-')), 'journal.jsonl');
+  const events = [said(5, 'work'), reply(4, { input: 100, cached: 40, output: 1 }), reply(3, undefined), reply(2, { input: 80, cached: 60, output: 2 }), said(1, 'clock')];
+  writeFileSync(journal, events.map(e => JSON.stringify(e) + '\n').join(''));
+  const past = backend === 'journal' ? journalPast(journal) : storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
+  try {
+    expect(past.by).toBe(backend);
+    const { sources } = past.costs(NOW, 'g2');
+    const work = sources.find(s => s.name === 'work');
+    expect(work?.spent).toEqual({ requests: 2, input: 180, cached: 100, output: 3 });
+    expect(work).toMatchObject({ stimuli: 1, missingUsage: 1 });
+    expect(sources.find(s => s.name === 'clock')).toMatchObject({ stimuli: 1, missingUsage: 0, spent: { requests: 0, input: 0, cached: 0, output: 0 } });
+  } finally { past.close(); }
+});
