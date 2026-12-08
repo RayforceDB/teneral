@@ -162,6 +162,8 @@ function outputLimit(options?: ProviderCallOptions): number | undefined {
 export type Provider = (messages: ChatMessage[], tools: ToolSpec[], options?: ProviderCallOptions) => Promise<Reply>;
 
 export interface ProviderConfig {
+  /** Anthropic's compatibility API documents the older Chat Completions output bound. */
+  limitField?: 'max_tokens' | 'max_completion_tokens';
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -260,7 +262,7 @@ export function openAiProvider(cfg: ProviderConfig): Provider {
     if (options?.signal?.aborted) throw cancelled();
     const limit = outputLimit(options);
     const body: Record<string, unknown> = { model: cfg.model, messages: toChatMessages(messages) };
-    if (limit !== undefined) body.max_completion_tokens = limit;
+    if (limit !== undefined) body[cfg.limitField ?? 'max_completion_tokens'] = limit;
     if (tools.length > 0) body.tools = tools.map((t) => ({ type: 'function', function: t }));
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = options?.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
@@ -574,7 +576,10 @@ export function connect(env: Record<string, string | undefined>, send?: typeof f
   };
   const entry = providerFor(env.TENERAL_PROVIDER);
   const model = need('TENERAL_MODEL');
-  if (entry.wire === 'chat') return timedProvider(openAiProvider({ baseUrl: need('TENERAL_BASE_URL'), apiKey: need('TENERAL_API_KEY'), model, fetch: send }));
+  if (entry.wire === 'chat') return timedProvider(openAiProvider({
+    baseUrl: need('TENERAL_BASE_URL'), apiKey: need('TENERAL_API_KEY'), model, fetch: send,
+    limitField: entry.id === 'anthropic' ? 'max_tokens' : 'max_completion_tokens',
+  }));
   const cacheKey = env.TENERAL_ID;
   const namespace = entry.tools === 'namespace' ? 'teneral' : undefined;
   if (entry.auth === 'key' || env.TENERAL_API_KEY) {

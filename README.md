@@ -337,6 +337,7 @@ The setup offers what `brain/providers.ts` lists:
 2. **OpenAI API key.** Pay as you go, at `https://api.openai.com/v1`, over the Responses API.
 3. **Another OpenAI-compatible endpoint.** Any chat-completions endpoint: you type its base URL, a key and a model that supports tool calls. This is what the project did before there was a choice, and what a `.env` without `TENERAL_PROVIDER` still means.
 4. **Kimi Code plan.** A Kimi membership with Kimi Code benefits, with an API key you create in the Kimi Code Console, at `https://api.kimi.ai/coding/v1` over the Responses API, which Kimi Code documents for third-party tools. In mainland China the address is `https://api.kimi.com/coding/v1`: put it in `TENERAL_BASE_URL` after the setup. Which models the key may use depends on the plan.
+5. **Anthropic Console API key.** Choose this for the agent itself, not `./one setup claude` (the Claude Code worker). Enter a Console key with API billing, not a Claude plan sign-in. Setup lists models for that key; if listing fails, it offers Claude Haiku 4.5 or you can type a tool-capable model ID. Requests use Anthropic's [OpenAI-compatible chat endpoint](https://platform.claude.com/docs/en/api/openai-sdk) at `https://api.anthropic.com/v1/chat/completions`, not the native Messages API. For a model with an unknown window, setup asks for a positive character budget (`TENERAL_CONTEXT_CHARS`) unless one is already set. `/model` keeps the current model if that budget is needed but missing or invalid.
 
 What the ChatGPT sign-in does:
 
@@ -469,7 +470,7 @@ Settings, in `.env`:
 
 | Variable | Meaning |
 |---|---|
-| `TENERAL_PROVIDER` | Which provider: `chatgpt`, `openai`, `compatible` or `kimi`. Written by `./one setup`. Unset, or anything else: `compatible`. |
+| `TENERAL_PROVIDER` | Which provider: `chatgpt`, `openai`, `compatible`, `kimi` or `anthropic`. Written by `./one setup`. Unset, or anything else: `compatible`. |
 | `TENERAL_BASE_URL` | The endpoint, such as `https://host/v1`. Required, except for `chatgpt`, whose address is stored with the sign-in. |
 | `TENERAL_API_KEY` | The key for it. Required, except for `chatgpt`, which must not have one. |
 | `TENERAL_MODEL` | The model's name. Required. It must support tool calls. |

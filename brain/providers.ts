@@ -85,6 +85,16 @@ export const PROVIDERS: readonly ProviderEntry[] = [
       'Requests go to https://api.kimi.ai/coding/v1. In mainland China the address is https://api.kimi.com/coding/v1: set TENERAL_BASE_URL in .env to it after the setup.',
     ],
   },
+  {
+    id: 'anthropic',
+    name: 'Anthropic Console API key',
+    wire: 'chat',
+    auth: 'key',
+    baseUrl: 'https://api.anthropic.com/v1',
+    models: ['claude-haiku-4-5-20251001'],
+    tools: 'flat',
+    notes: ['Uses your Claude Console API balance, including any linked plan credits. No Claude Code sign-in required.'],
+  },
 ];
 
 /** What a configuration without `TENERAL_PROVIDER`, or with one this table does not know, is taken as. */
@@ -113,6 +123,9 @@ export function missingConfig(
 ): string[] {
   const entry = providerFor(env.TENERAL_PROVIDER);
   const missing = (names: string[]) => names.filter((name) => !env[name]);
+  if (entry.id === 'anthropic' && env.TENERAL_MODEL && !anthropicBudgetReady(env.TENERAL_MODEL, env.TENERAL_CONTEXT_CHARS)) {
+    return [...missing(['TENERAL_BASE_URL', 'TENERAL_API_KEY']), 'TENERAL_CONTEXT_CHARS (positive character budget)'];
+  }
   if (entry.auth === 'key') return missing(['TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL']);
   const file = credentialFile(authDir(root), entry.id);
   return [...missing(['TENERAL_MODEL']), ...(exists(file) ? [] : [`the sign-in stored in ${file}`])];
@@ -132,6 +145,11 @@ export function planNotice(env: Record<string, string | undefined>): string | nu
  * Only what a page says is here. The pages warn that a window can differ between snapshots of a
  * model, so a name is matched whole and a snapshot not listed is not guessed at.
  */
+const ANTHROPIC_WINDOWS: Readonly<Record<string, number>> = {
+  // Claude Haiku 4.5: https://platform.claude.com/docs/en/about-claude/models/overview
+  'claude-haiku-4-5-20251001': 200_000,
+};
+
 const WINDOWS: Readonly<Record<string, number>> = {
   // GPT-6.2, from https://developers.openai.com/api/docs/models/gpt-6.2-astra and .../gpt-6.2-sol ("1,050,000 context window"), read 2026-11-20.
   'gpt-6.2-astra': 1_050_000, 'gpt-6.2-sol': 1_050_000,
@@ -140,6 +158,7 @@ const WINDOWS: Readonly<Record<string, number>> = {
   'gpt-5.6-sol': 1_050_000, 'gpt-5.6-terra': 1_050_000, 'gpt-5.6-luna': 1_050_000, 'gpt-5.6-cyber': 400_000,
   'gpt-5.5': 1_050_000, 'gpt-5.5-pro': 1_050_000, 'gpt-5.4': 1_050_000, 'gpt-5.4-pro': 1_050_000, 'gpt-5.4-mini': 400_000,
   'gpt-5.2': 400_000, 'gpt-5.2-pro': 400_000,
+  ...ANTHROPIC_WINDOWS,
   // Kimi Code, from the table of plans on https://www.kimi.com/code/docs/en/third-party-tools/codex.html, read 2026-11-13.
   // Where a model's window depends on the plan, the smaller is taken, as the one that does not promise room that may not be there.
   'k3.1-pro': 262_144, 'k3.1-pro-highspeed': 1_048_576, 'k3': 262_144, 'k3-256k': 262_144, 'kimi-for-coding': 1_048_576, 'kimi-for-coding-highspeed': 262_144,
@@ -166,7 +185,15 @@ export function contextWindow(provider: string, model: string): number | null {
   const entry = findProvider(provider);
   if (entry === null || entry.baseUrl === null) return null;
   const known = (table: Readonly<Record<string, number>>): number | null => (Object.hasOwn(table, model) ? table[model]! : null);
+  if (entry.id === 'anthropic') return known(ANTHROPIC_WINDOWS);
   return (entry.auth === 'chatgpt-signin' ? known(PLAN_WINDOWS) : null) ?? known(WINDOWS);
+}
+
+/** A ceiling, if present, must be usable even for a known model. */
+export function anthropicBudgetReady(model: string, chars: string | undefined): boolean {
+  if (chars === undefined) return contextWindow('anthropic', model) !== null;
+  const n = Number(chars);
+  return Number.isSafeInteger(n) && n > 0;
 }
 
 let agent: string | null = null;

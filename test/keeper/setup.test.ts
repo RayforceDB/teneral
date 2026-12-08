@@ -1,3 +1,5 @@
+import { configuredBudget } from '../../body/adaptive-budget';
+import { envAt } from '../../stem/configuration';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -266,4 +268,59 @@ test('a sign-in provider chosen before the way back is open ends with a status o
 
 test('a key provider needs no way back and is set up in one run', async () => {
   expect(await run(owner(['2', 'sk-fake-key', '']), { callback: false })).toBe(0);
+});
+
+test('Anthropic: discover with native headers, then test reply and tool with chat bearer auth', async () => {
+  const io = owner(['5', 'sk-fake-key', '', '0', '120000']);
+  const paths: string[] = [];
+  const send = (async (input, init) => {
+    const url = new URL(String(input));
+    paths.push(url.pathname);
+    if (url.origin !== 'https://api.anthropic.com') throw new Error('unexpected origin');
+    const headers = new Headers(init?.headers);
+    if (url.pathname === '/v1/models') {
+      expect(headers.get('x-api-key')).toBe('sk-fake-key');
+      expect(headers.get('anthropic-version')).toBe('2023-06-01');
+      return Response.json({ data: [{ id: 'claude-listed' }] });
+    }
+    expect(headers.get('authorization')).toBe('Bearer sk-fake-key');
+    return fetch(fake.url + url.pathname, init);
+  }) as typeof fetch;
+  expect(await run(io, { fetch: send })).toBe(0);
+  expect(configuredBudget([], envAt(root)!)).toMatchObject({ windowTokens: null, budgetChars: 120000 });
+  expect(paths).toEqual(['/v1/models', '/v1/chat/completions', '/v1/chat/completions']);
+  expect(dotEnv()).toContain('TENERAL_PROVIDER=anthropic\nTENERAL_BASE_URL=https://api.anthropic.com/v1\nTENERAL_API_KEY=sk-fake-key\nTENERAL_MODEL=claude-listed\n');
+  expect(io.hidden).toHaveLength(1);
+  expect(io.out.join('\n')).not.toContain('sk-fake-key');
+  expect(mode(join(root, '.env'))).toBe(0o600);
+});
+
+const noAnthropicCatalog = (async (input, init) => {
+  const { pathname } = new URL(String(input));
+  return pathname === '/v1/models' ? new Response('', { status: 503 }) : fetch(fake.url + pathname, init);
+}) as typeof fetch;
+
+test('Anthropic fallback default starts without a ceiling or a catalog', async () => {
+  expect(await run(owner(['5', 'sk-fake-key', '']), { fetch: noAnthropicCatalog })).toBe(0);
+  expect(envAt(root)?.TENERAL_CONTEXT_CHARS).toBeUndefined();
+  expect(configuredBudget([], envAt(root)!)).toMatchObject({ windowTokens: 200000 });
+});
+
+test('typed Anthropic model: cancelling the ceiling or failing the tool test leaves the old file untouched', async () => {
+  const old = 'TENERAL_MODEL=before\n# retain me\nTENERAL_CONTEXT_CHARS=invalid\n';
+  writeFileSync(join(root, '.env'), old);
+  expect(await run(owner(['y', '5', 'sk-fake-key', 'typed-new', '-1', null]), { fetch: noAnthropicCatalog })).toBe(1);
+  expect(dotEnv()).toBe(old);
+  fake.replies.push({ text: 'ready' }, { text: 'not a tool call' });
+  expect(await run(owner(['y', '5', 'sk-fake-key', 'typed-new', '80000', 'q']), { fetch: noAnthropicCatalog })).toBe(1);
+  expect(dotEnv()).toBe(old);
+});
+
+test('Anthropic prefers the known-window default when the catalog also offers unfamiliar models', async () => {
+  const send = (async (input, init) => new URL(String(input)).pathname === '/v1/models'
+    ? Response.json({ data: [{ id: 'new-first' }, { id: 'claude-haiku-4-5-20251001' }] })
+    : noAnthropicCatalog(input, init)) as typeof fetch;
+  expect(await run(owner(['5', 'sk-fake-key', '']), { fetch: send })).toBe(0);
+  expect(envAt(root)?.TENERAL_MODEL).toBe('claude-haiku-4-5-20251001');
+  expect(configuredBudget([], envAt(root)!)).toMatchObject({ windowTokens: 200000 });
 });
