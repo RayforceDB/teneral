@@ -3,7 +3,7 @@ import { onChange } from '../brain/changes';
 import { dirname, join } from 'node:path';
 import { archive, collect, type Arrival } from './envelope';
 import { peerName, readPeers } from './peers';
-import type { JournalEvent } from '../brain/journal';
+import { appendEvent, type JournalEvent } from '../brain/journal';
 import { fromOwner } from '../brain/owned';
 import { INTERRUPT_SUFFIX, MEMORY_SUFFIX } from '../keeper/owner';
 
@@ -24,6 +24,12 @@ export interface Stimulus {
    * Such a stimulus may be glanced at before it becomes a turn (heart/glance.ts).
    */
   overheard?: string;
+  /** Adapter identity of an unmixed chat turn. Never confers authority. */
+  conversation?: { service: string; place: string };
+}
+
+export function recordStimulus(path: string, gen: string, s: Stimulus): void {
+  appendEvent(path, gen, { type: 'stimulus', source: s.source, text: s.text, ...(s.conversation ? { conversation: s.conversation } : {}) });
 }
 
 /** Only a source the body itself established as the owner's may hurry a failed-turn retry. */
