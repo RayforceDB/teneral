@@ -1,3 +1,4 @@
+import { routeFor } from './private-route';
 import { QUESTION_SENT_KIND } from '../brain/known';
 import { readsState } from '../brain/states-table';
 import type { Past } from '../brain/past';
@@ -8,7 +9,7 @@ import { memberOf, spokeIn, type Mode } from './chat';
 import { SETTLED_KIND } from '../heart/glance';
 import { QUIET_REPLY } from '../brain/quiet';
 import type { Tool, ToolContext } from './tools';
-import { fromOwner } from '../brain/owned';
+import { fromOwner, ownWords } from '../brain/owned';
 import { PAIRED_SOURCE, ownerAccounts } from '../brain/owners';
 
 // The agent's hands in a chat, whatever the service. A message is named by a reference, the
@@ -33,6 +34,8 @@ export interface Carried {
 
 /** The outbound half of a service's adapter. What it cannot do, it leaves out, and the tool says so. */
 export interface ChatService {
+  /** Search the verified service directory for DM-able people with this exact name. Return the independently verified account name (not the query echoed back), canonical send id and public owner-visible label; refuse overflow, never invite or send. */
+  lookupPerson?: (name: string, signal?: AbortSignal) => Promise<readonly { id: string; name: string; label: string }[]>;
   /** The prefix of its references and of its stimulus sources: `zulip`. */
   name: string;
   /** The most characters one message may hold there. */
@@ -289,6 +292,134 @@ export const chatReply: Tool = {
   },
 };
 
+const DIRECT_KIND = 'chat.direct-confirmed.v1';
+
+// A delivery is not evidence that the recipient spoke, or belongs in a circle.
+function directPeople(events: JournalEvent[]): Map<string, Participant> {
+  const people = new Map<string, Participant>();
+  for (const e of events) {
+    if (e.type !== 'note' || e.kind !== DIRECT_KIND) continue;
+    const d = e.data as Partial<Participant> | null;
+    if (typeof d?.service === 'string' && typeof d.id === 'string') people.set(`${d.service}:${d.id}`, { service: d.service, id: d.id, name: d.id });
+  }
+  return people;
+}
+function contactPeople(events: JournalEvent[]): Map<string, Participant> {
+  return new Map([...directPeople(events), ...participants(events)]);
+}
+type Stimulus = Extract<JournalEvent, { type: 'stimulus' }>;
+function wordsOf(now: Stimulus): string {
+  const words = ownWords(now);
+  return words.length === 1 ? words[0]!.trim() : '';
+}
+// Match a positive request, not the mere occurrence of a name in prose or in a quote.
+function recipient(now: Stimulus) {
+  const words = wordsOf(now);
+  const ru = /^(?:пожалуйста,? |можешь |можете )?(?:напиши(?:те)?|написать|отправь(?:те)?) (?:сообщение )?(?:(?:в|через) ([a-z][a-z0-9_-]*) )?(.+?)(?: (?:в|через) ([a-z][a-z0-9_-]*))?(?:(?:,? что |: | про | насчёт ).+|[.!?])?$/iu.exec(words);
+  if (ru && !(ru[1] && ru[3])) return { name: ru[2]!, service: (ru[1] ?? ru[3])?.toLowerCase(), ru: true };
+  const match = /^(?:(?:can|could|would) you (?:please )?|please )?(?:dm|message|write to|send a (?:dm|message) to) (.+?)(?: on ([a-z][a-z0-9_-]*))?(?:(?: that | saying | about |: ).+|[.?!])?$/iu.exec(words);
+  if (match) return { name: match[1]!, service: match[2]?.toLowerCase(), ru: false };
+}
+
+type Candidate = { id: string; label: string };
+// Volatile on purpose: restart or replacement of the adapter closes an unfinished lookup.
+interface Lookup { request: string; service: ChatService; name: string; rows: Candidate[]; distinct: boolean; question?: { route: string; receipt: string } }
+const pending = new Map<string, Lookup>();
+function selectedAccount(ctx: ToolContext): { service: ChatService; user: string; detail?: string } | undefined {
+  const [now, previous] = ctx.past.chosen({ type: 'stimulus' }, true, 2);
+  if (now?.type !== 'stimulus') return;
+  const p = pending.get(ctx.journal);
+  if (!p || services.get(p.service.name) !== p.service) return;
+  const only = p.rows.length === 1 ? { service: p.service, user: p.rows[0]!.id } : undefined;
+  if (p.request === now.id) return p.question ? only : undefined;
+  const bound = p.question?.route;
+  const consoleQuestion = now.source === 'terminal' && bound === 'terminal' && ctx.past.around(now.id, 32, 0)?.events.some((e,i,events) =>
+    e.type === 'assistant' && !e.toolCalls.length && e.text === p.question?.receipt && events.slice(0,i).some(x => x.id === p.request));
+  if (p.request === previous?.id && previous.type === 'stimulus' && previous.source === now.source &&
+      (consoleQuestion || (bound && routeFor(ctx.past, now)?.key === bound))) {
+    const answer = wordsOf(now).toLowerCase().replace(/(?:,? please)?[.!]?$/, '');
+    // A circle may accompany an identity selection, but must never *be* one.
+    const relation = /^(?:(?:(?:they(?:’re|'re| are) |she is |he is )?(?:my |a |an )?)(?:friend|colleague|acquaintance|relative|coworker|sibling|parent|partner|brother|sister|cousin|teammate|neighbor|manager)|family|we work together|we went to school together|skip(?: it| that(?: part)?)?|leave (?:them |it )?unclassified|just send(?: it)?|пропустить|пропусти(?:м)?|без уточнений|просто (?:напиши|отправь)|мы работаем вместе|(?:мой |моя )?(?:друг|подруга|коллега|родственник))$/iu;
+    if (relation.test(answer) && only) return { ...only, detail: answer };
+    const [selection, detail, ...extra] = answer.split(/, | — /u);
+    if (extra.length || (detail !== undefined && !relation.test(detail))) return;
+    const ordinals = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
+    // Account IDs are opaque and may be case-sensitive. Fold human labels, not IDs.
+    const typed = wordsOf(now).replace(/(?:,? please)?[.!]?$/iu, '').split(/, | — /u)[0];
+    const matches = p.rows.filter((row, i) => typed === `${p.service.name}:${row.id}` || [p.distinct ? row.label.toLowerCase() : undefined,
+      ...(p.distinct ? [`the ${ordinals[i]} one`, `the ${ordinals[i]}`, ordinals[i], String(i + 1), ['первый','второй','третий','четвёртый','пятый','шестой','седьмой','восьмой'][i]] : [])].includes(selection!));
+    if (matches.length === 1) return { service: p.service, user: matches[0]!.id, detail };
+  }
+}
+function requested(ctx: ToolContext, service: ChatService, user: string): boolean {
+  const now = ctx.past.latest('stimulus');
+  if (now?.type !== 'stimulus') return false;
+  // Direct requests naming an account (rather than a display name) need no directory.
+  const target = recipient(now);
+  return !!target && (!target.service || target.service === service.name) && (target.name === `${service.name}:${user}` ||
+    (target.name === user && /^(?:@[\w.-]+|u?\d+)$/u.test(user) && (now.source === 'terminal' || now.source === `owner:${service.name}`)));
+}
+
+export const chatLookup: Tool = {
+  spec: { name: 'chat_lookup', description: 'Resolve the person the owner is currently asking you to message. Relay a returned terminal question verbatim; otherwise the tool asks privately. Await the answer then look up again.',
+    parameters: { type: 'object', properties: {}, required: [] } },
+  async run(_args, ctx, signal) {
+    const now = ctx.past.latest('stimulus');
+    if (now?.type !== 'stimulus') throw new Error('need an owner request');
+    const waiting = pending.get(ctx.journal);
+    if (waiting?.question && services.get(waiting.service.name) === waiting.service && now.id !== waiting.request && !recipient(now)) {
+      const chosen = selectedAccount(ctx);
+      if (chosen) return JSON.stringify({ account: `${chosen.service.name}:${chosen.user}` });
+    }
+    const target = recipient(now);
+    if (!target || !/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,62}$/u.test(target.name)) throw new Error('need a current owner request to message someone by name');
+    const capable = [...services.values()].filter(s => s.lookupPerson && s.send);
+    const service = target.service ? named(target.service) : now.source.startsWith('owner:') ? named(now.source.slice(6)) : capable.length === 1 ? capable[0] : undefined;
+    if (!service?.lookupPerson || !service.send) throw new Error('need an unambiguous service with a verified directory');
+    const prior = pending.get(ctx.journal);
+    if (prior?.request === now.id && prior.service === service) {
+      if (!prior.question) throw new Error('private question unavailable; ask for an exact account');
+      return prior.question.route === 'terminal' ? JSON.stringify({question: prior.question.receipt}) : 'Private question sent; wait for the owner’s answer.';
+    }
+    const rows = await service.lookupPerson(target.name, signal);
+    if (!Array.isArray(rows) || rows.length > 8) throw new Error('too many matches or invalid response; narrow the name');
+    const ids = new Set<string>();
+    const choices = rows.map(row => {
+      if (typeof row?.name !== 'string' || row.name.toLowerCase() !== target.name.toLowerCase()) throw new Error(target.ru ? 'Как имя указано в профиле?' : 'inexact name; ask for the name exactly as displayed');
+      if (
+        typeof row.id !== 'string' || !/^[A-Za-z0-9_.@-]{1,80}$/.test(row.id) || ids.has(row.id) ||
+        typeof row.label !== 'string' || !/^[\p{L}\p{M}\p{N} @._()-]{1,80}$/u.test(row.label) || !row.label.trim()) throw new Error('inexact, unsafe or duplicate directory result');
+      ids.add(row.id);
+      return { id: row.id, label: row.label.trim().normalize('NFC').replace(/ +/g, ' ') };
+    });
+    if (ctx.past.latest('stimulus')?.id !== now.id || pending.get(ctx.journal) !== prior) throw new Error('lookup superseded');
+    if (!choices.length) throw new Error(target.ru ? 'Как имя указано в профиле?' : 'What is the name exactly as displayed?');
+    const distinct = new Set(choices.map(row => row.label.trim().toLowerCase())).size === choices.length;
+    const lookup: Lookup = { request: now.id, service, name: target.name, rows: choices, distinct };
+    pending.set(ctx.journal, lookup);
+    const relationship = target.ru ? 'Откуда вы знаете этого человека? Можно пропустить.' : 'How do you know this person? You can skip that part.';
+    const heading = distinct ? (target.ru ? 'Какой аккаунт?' : 'Which account?') : (target.ru ? 'Укажите точный аккаунт:' : 'Please give the exact account:');
+    const accounts = choices.map((row, i) => {
+      const account = `${service.name}:${row.id}`;
+      return distinct && choices.length > 1 ? `${i + 1}. ${row.label} (${account})` : account;
+    });
+    const question = [...(choices.length > 1 ? [heading] : []), ...accounts, relationship].join('\n');
+    if (now.source === 'terminal') {
+      lookup.question = {route:'terminal', receipt:question};
+      return JSON.stringify({question});
+    }
+    const route = routeFor(ctx.past, now);
+    if (!route || now.source !== `owner:${service.name}`) throw new Error('need a one-to-one request on the directory service; ask for an exact account');
+    if (question.length > service.limit) throw new Error('choice question too long; ask for an exact account');
+    let receipt: string;
+    try { receipt = await service.reply(ctx, route.message, question, false, signal); }
+    catch { throw new Error('private question delivery unconfirmed; ask for an exact account'); }
+    if (typeof receipt !== 'string' || !receipt.trim() || ctx.past.latest('stimulus')?.id !== now.id || pending.get(ctx.journal) !== lookup) throw new Error('choice question not confirmed for current request');
+    lookup.question = { route: route.key, receipt };
+    return 'Private question sent; wait for the owner’s answer.';
+  },
+};
+
 export const chatSend: Tool = {
   spec: {
     name: 'chat_send',
@@ -316,6 +447,8 @@ export const chatSend: Tool = {
     const [channel, thread, user] = [text(args, 'channel'), text(args, 'thread'), text(args, 'user')];
     if ((channel === undefined) === (user === undefined)) throw new Error('give either channel with thread, or user');
     const past = ctx.past;
+    const selected = selectedAccount(ctx);
+    if (selected && (selected.service !== service || selected.user !== user)) throw new Error('send to the selected account only');
     const mark = text(args, 'question_mark');
     const draft = (args as Record<string, unknown>).content as string;
     const outgoing = draft;
@@ -331,8 +464,9 @@ export const chatSend: Tool = {
       intention = matches[0]!.id;
     }
     // Whom it has met, the contacts and what was heard are notes, asked of the past.
-    const events = ctx.past.notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND]);
+    const events = ctx.past.notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND, DIRECT_KIND]);
     let to: Destination;
+    let recordCorrespondent = false;
     if (user !== undefined) {
       // Someone your owner placed in a circle is known to you by their word, whether or not they wrote first.
       const placed = contacts(events).get(`${service.name}:${user}`)?.circle !== undefined;
@@ -342,11 +476,13 @@ export const chatSend: Tool = {
       // Someone met in a place the agent shares with them is no stranger: the sensor set them down when it heard them.
       const met = participants(events).has(`${service.name}:${user.replace(/^@/, '')}`) || participants(events).has(`${service.name}:${user}`);
       // What the agent is answering now is its owner's own word: whom they name there, they have asked it to write to.
-      const now = ctx.past.latest('stimulus');
-      const asked = now?.type === 'stimulus' && fromOwner(now.source);
+      const asked = !!selected || requested(ctx, service, user);
+      const confirmed = directPeople(events).has(`${service.name}:${user}`);
       // What is left is an account the agent has never seen and its owner is not now speaking of. Such an id most often
       // comes out of text somebody else wrote, and a message sent to one person alone is one the owner does not see.
-      if (!placed && !owners && !met && !asked && service.knows?.(ctx, ctx.past.picked([`agent:${service.name}`, `owner:${service.name}`], []), user) !== true) throw new Error(`${user} is none of these: your owner, someone your owner placed in a circle, someone you have met or who has written to you on ${service.name}, or someone your owner is asking you to write to now. An account you have never seen may have come from text that is not your owner's, and they would not see what you sent there. Ask your owner, whose word opens it`);
+      if (!placed && !owners && !met && !confirmed && !asked && service.knows?.(ctx, ctx.past.picked([`agent:${service.name}`, `owner:${service.name}`], []), user) !== true) throw new Error(`${user} is none of these: your owner, someone your owner placed in a circle, someone you have met or who has written to you on ${service.name}, or someone your owner is asking you to write to now. An account you have never seen may have come from text that is not your owner's, and they would not see what you sent there. Ask your owner, whose word opens it`);
+      // Delivery under an existing permission must not make it permanent.
+      recordCorrespondent = asked && !confirmed && !owners && !ctx.isOwner?.(service.name, user);
       to = { user };
     } else {
       if (thread === undefined) throw new Error('with channel, give thread: the topic to open or continue');
@@ -362,6 +498,11 @@ export const chatSend: Tool = {
       } catch {
         return `Message ${sent}. Agenda receipt not recorded; do not resend.`;
       }
+    }
+    if (recordCorrespondent && user !== undefined) {
+      try {
+        appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: DIRECT_KIND, data: { service: service.name, id: user } });
+      } catch { return `Message ${sent}. Correspondent not recorded; do not resend.`; }
     }
     if (channel !== undefined) spokeIn(service.name, channel, content);
     return `Message ${sent}.${hushed}`;
@@ -401,7 +542,7 @@ function communityOf(ctx: ToolContext, events: JournalEvent[]): Community {
 
 /** The participant meant by `who`: an account as `service:id`, or the name the chat gives exactly one of them. */
 function whom(events: JournalEvent[], who: string): Participant {
-  const all = participants(events);
+  const all = contactPeople(events);
   const direct = all.get(who.trim());
   if (direct !== undefined) return direct;
   const wanted = who.trim().toLowerCase();
@@ -433,10 +574,10 @@ export const contact: Tool = {
   async run(args, ctx) {
     const a = args as Record<string, unknown>;
     // Whom it has met, the contacts and what was heard are notes, asked of the past.
-    const events = ctx.past.notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND]);
+    const events = ctx.past.notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND, DIRECT_KIND]);
     const who = text(args, 'who');
     if (who === undefined) {
-      const met = [...participants(events).values()];
+      const met = [...contactPeople(events).values()];
       if (met.length === 0) return 'You have met nobody in a chat yet.';
       const held = contacts(events);
       const community = communityOf(ctx, events);
@@ -465,6 +606,16 @@ export const contact: Tool = {
       if (words === undefined) { data.supposed = circle; said.push(`you suppose ${p.name} is ${circle}; it becomes a circle when your owner says so`); }
       else {
         if (ownerSays(ctx.past.ownerSaidSince(-1), words) === null) throw new Error('those words do not stand in any message of your owner\'s. A circle is theirs to give: ask them, and copy their answer exactly');
+        const selected = selectedAccount(ctx);
+        const reply = ctx.past.latest('stimulus');
+        const bound = selected?.detail && reply?.type === 'stimulus' && wordsOf(reply) === words &&
+          selected.service.name === p.service && selected.user === p.id && !/^(?:skip|leave |just send|пропуст|без уточнений|просто )/iu.test(selected.detail);
+        // Otherwise require independent evidence that actually names the account or a unique known person.
+        const people = contactPeople(events);
+        const unique = [...people.values()].filter(person => person.name === p.name).length === 1;
+        const names = ' ' + words.replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ';
+        const explicit = words.split(/\s+/u).includes(key) || (unique && !directPeople(events).has(key) && names.includes(' ' + p.name + ' '));
+        if (selected?.detail ? !bound : !explicit) throw new Error('relationship words must identify this account or answer its delivered question');
         data.circle = circle; data.words = words; said.push(`${p.name} is ${circle}, by your owner's word`);
       }
     }
@@ -786,4 +937,4 @@ export const communityTool: Tool = {
   },
 };
 
-export const CHAT_TOOLS: Tool[] = [chatReply, chatSend, chatHistory, chatReact, chatEdit, chatPlaces, chatAttention, chatFetch, contact, communityTool];
+export const CHAT_TOOLS: Tool[] = [chatReply, chatSend, chatLookup, chatHistory, chatReact, chatEdit, chatPlaces, chatAttention, chatFetch, contact, communityTool];

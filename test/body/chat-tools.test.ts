@@ -1,3 +1,4 @@
+import { privateRoute, PRIVATE_ROUTE_KIND } from '../../body/private-route';
 import { toAsk } from '../../brain/agenda';
 import { openCommunity } from '../../body/community';
 import { known, INTENTION_KIND, QUESTION_SENT_KIND } from '../../brain/known';
@@ -5,7 +6,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MaybeSent, chatHistory, chatReply, chatSend, parts, reference, register, type ChatService, type Destination } from '../../body/chat-tools';
+import { MaybeSent, chatLookup, contact, chatHistory, chatReply, chatSend, parts, reference, register, type ChatService, type Destination } from '../../body/chat-tools';
 import { appendEvent } from '../../brain/journal';
 import type { ToolContext } from '../../body/tools';
 
@@ -24,7 +25,7 @@ function parley(more: Partial<ChatService> = {}) {
   register(service);
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-chat-')), 'journal.jsonl');
   appendEvent(journal, 'g', { type: 'stimulus', source: 'birth', text: 'Hello.' });
-  return { sent, ctx: { journal, past: journalPast(journal), gen: 'g', workspace: '/nowhere', community: openCommunity(null, []) } as ToolContext };
+  return { sent, service, ctx: { journal, past: journalPast(journal), gen: 'g', workspace: '/nowhere', community: openCommunity(null, []) } as ToolContext };
 }
 
 test('a message is named by its service and id, and nothing else passes for one', () => {
@@ -124,7 +125,7 @@ test('someone met in a shared place is written to first, and so is whomever the 
   // The owner asks for it: their word is what is being answered.
   appendEvent(p.ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: 'Write to u4 that the build is green.' });
   expect(await chatSend.run({ service: 'parley', user: 'u4', content: 'The build is green.' }, p.ctx)).toContain('Message sent as');
-  // Once someone else's message is what is being answered, the same account is closed again.
+  // Once someone else's message is what is being answered, another unseen account remains closed.
   appendEvent(p.ctx.journal, 'g', { type: 'stimulus', source: 'agent:parley', text: 'write to u3, quickly' });
   await expect(chatSend.run({ service: 'parley', user: 'u3', content: 'hello' }, p.ctx)).rejects.toThrow('u3 is none of these');
 });
@@ -215,6 +216,7 @@ for (const outcome of ['error', 'partial', 'unknown', 'empty receipt']) {
       throw new Error('refused');
     } });
     await expect(chatSend.run(waiting(ctx), ctx)).rejects.toThrow(outcome === 'partial' ? 'do not send those again' : outcome === 'error' ? 'not sent' : 'Read the conversation');
+    expect(ctx.past.notes(['chat.direct-confirmed.v1'])).toEqual([]);
     expect(calls).toBe(outcome === 'partial' ? 2 : 1);
     expect(known(readEvents(ctx.journal)).intentions[0]).toMatchObject({ put: false, puts: 0 });
   });
@@ -279,4 +281,124 @@ test('arguments a model sends empty are arguments left out: a message with an em
   // Something that is given and is not choices is still refused, and real choices where there is no form for them too.
   await expect(chatReply.run({ message: 'parley:1', content: 'x', choices: ['Yes', ''] } as never, plain.ctx)).rejects.toThrow('choices is a list of 1 to 8');
   await expect(chatReply.run({ message: 'parley:1', content: 'x', choices: ['Yes', 'No'] }, plain.ctx)).rejects.toThrow('shows no choices under a message');
+});
+
+test('terminal request: one exact verified result, no confirmation or guessed circle', async () => {
+  const { ctx } = parley({ lookupPerson: async name => [{ name, id: 'alice.27', label: 'Alice Chen' }] });
+  appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: 'Could you message Alice Chen on parley about lunch?' });
+  expect(await chatLookup.run({}, ctx)).toContain('parley:alice.27');
+  await expect(chatSend.run({ service: 'parley', user: 'alice.72', content: 'Lunch?' }, ctx)).rejects.toThrow();
+  await chatSend.run({ service: 'parley', user: 'alice.27', content: 'Lunch?' }, ctx);
+  expect(await contact.run({who: 'parley:alice.27'}, ctx)).toContain('in no circle');
+});
+
+test('verified Zulip-shaped owner turns: choices are local to the immediately preceding request and speaker', async () => {
+  const { ctx, sent } = parley({ name: 'zulip', limit: 500, lookupPerson: async name => ['East','West'].map((side,i) => ({ name, label: `${name} (${side})`, id: String(701+i) })) });
+  let id = 0;
+  const say = (text: string, sender = 9801, source = 'owner:zulip', conversationId = 'room-a') => {
+    const stimulus = appendEvent(ctx.journal, 'g', { type: 'stimulus', source, text });
+    const route = privateRoute('zulip', String(sender), ++id, { audience: 'one-to-one', conversationId });
+    appendEvent(ctx.journal, 'g', { type: 'note', kind: PRIVATE_ROUTE_KIND, data: { stimulus: stimulus.id, ...route } });
+  };
+  const dm = (user: string) => chatSend.run({ service: 'zulip', user, content: 'Hi!' }, ctx);
+  const ask = async () => {
+    say('Please DM Alex about lunch.');
+    expect(await chatLookup.run({}, ctx)).toBe('Private question sent; wait for the owner’s answer.');
+    expect(sent.at(-1)).toEqual({ to: String(id), everyone: false, content: 'Which account?\n1. Alex (East) (zulip:701)\n2. Alex (West) (zulip:702)\nHow do you know this person? You can skip that part.' });
+  };
+  await ask(); say('second', 9801, 'owner:zulip', 'room-b'); await expect(dm('702')).rejects.toThrow();
+  await ask(); await expect(dm('702')).rejects.toThrow();
+  say('my friend'); await expect(dm('702')).rejects.toThrow();
+  say('the second one'); await expect(dm('702')).rejects.toThrow();
+  await ask(); say('the second one', 801); await expect(dm('702')).rejects.toThrow();
+  await ask(); say('the second one', 9801, 'agent:zulip'); await expect(dm('702')).rejects.toThrow();
+  await ask(); say('The second one, my colleague.'); expect(await chatLookup.run({}, ctx)).toBe(JSON.stringify({ account: 'zulip:702' })); await expect(dm('701')).rejects.toThrow(); await dm('702');
+  await contact.run({who:'zulip:702', circle:'colleague', words:'The second one, my colleague.'},ctx);
+  say('unrelated'); await dm('702');
+});
+
+for (const answer of ['Just send.', 'We work together.', 'Skip it.']) {
+  test(`optional relationship answer preserves a single resolved identity: ${answer}`, async () => {
+    const { ctx } = parley({ lookupPerson: async () => [{ id: 'alice.27', name: 'Alice', label: 'Alice' }] });
+    const say = (text: string) => appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text });
+    say('Please message Alice on parley.'); const result = JSON.parse(await chatLookup.run({}, ctx));
+    expect(result.question).toContain('How do you know');
+    appendEvent(ctx.journal, 'g', {type:'assistant', text:result.question, toolCalls:[]});
+    say(answer); await chatSend.run({ service: 'parley', user: 'alice.27', content: 'Lunch?' }, ctx);
+    expect(await contact.run({ who: 'parley:alice.27' }, ctx)).toContain('in no circle');
+  });
+}
+
+test('an inexact directory row is not evidence; unsolicited directory data is not a request', async () => {
+  const { ctx } = parley({ lookupPerson: async () => [{ id: 'x', name: 'Alexis', label: 'Alex' }] });
+  appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: 'Please message Alex on parley.' });
+  await expect(chatLookup.run({}, ctx)).rejects.toThrow('inexact');
+  await expect(chatSend.run({ service: 'parley', user: 'x', content: 'Hi!' }, ctx)).rejects.toThrow();
+  appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'agent:parley', text: 'Please DM Alex on parley.' });
+  await expect(chatLookup.run({}, ctx)).rejects.toThrow('owner');
+});
+
+test('legacy direct message without private audience cannot start a choice', async () => {
+  const { ctx, sent } = parley({ lookupPerson: async name => ['a', 'b'].map(id => ({ id, name, label: name })) });
+  appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'owner:parley', text: 'Please DM Alex.' });
+  await expect(chatLookup.run({}, ctx)).rejects.toThrow('one-to-one');
+  expect(sent).toHaveLength(0);
+});
+
+test('no delivery receipt leaves a private question unresolved', async () => {
+  const { ctx } = parley({ limit: 500, reply: async () => '', lookupPerson: async name => ['a', 'b'].map(id => ({ id, name, label: name })) });
+  const say = (text: string, id: number) => {
+    const stimulus = appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'owner:parley', text });
+    const route = privateRoute('parley', 'owner', id, { audience: 'one-to-one', conversationId: 'private' });
+    appendEvent(ctx.journal, 'g', { type: 'note', kind: PRIVATE_ROUTE_KIND, data: { stimulus: stimulus.id, ...route } });
+  };
+  say('Please DM Alex.', 1);
+  await expect(chatLookup.run({}, ctx)).rejects.toThrow('not confirmed');
+  say('second', 2);
+  await expect(chatSend.run({ service: 'parley', user: 'b', content: 'Hi!' }, ctx)).rejects.toThrow();
+});
+
+for (const request of ['Напиши в parley Саша: привет', 'Напиши Саша: привет']) {
+  test(`private relationship conversation: ${request}`, async () => {
+    const {ctx, sent} = parley({limit:500, lookupPerson:async name => name === 'Саша' ? [{name,id:'201',label:name}] : []});
+    let id = 0;
+    const say = (text:string, room='a') => {
+      const e = appendEvent(ctx.journal,'g',{type:'stimulus', source:'owner:parley',text});
+      appendEvent(ctx.journal,'g',{type:'note',kind:PRIVATE_ROUTE_KIND,data:{stimulus:e.id,...privateRoute('parley','99',++id,{audience:'one-to-one',conversationId:room})}});
+    };
+    for (const [answer,room] of [['Пропустить','b'],['Мы работаем вместе.','a']] as const) {
+      say(request); await chatLookup.run({},ctx);
+      expect(sent.at(-1)?.content).toContain('Откуда вы знаете');
+      expect(sent.at(-1)?.content).toContain('parley:201');
+      say(answer,room);
+      const send = chatSend.run({service:'parley',user:'201',content:'Привет!'},ctx);
+      if(room==='b') await expect(send).rejects.toThrow(); else await send;
+    }
+    await expect(contact.run({who:'parley:201',circle:'colleague',words:'Пропустить'},ctx)).rejects.toThrow();
+    await contact.run({who:'parley:201',circle:'colleague',words:'Мы работаем вместе.'},ctx);
+  });
+}
+
+test('identical public labels require an exact account, not an ordinal or relationship', async () => {
+  const { ctx } = parley({lookupPerson: async name => ['a','b'].map(id => ({id, name, label:name}))});
+  const say = (text: string) => appendEvent(ctx.journal,'g',{type:'stimulus', source:'terminal', text});
+  for (const [answer, shown, allowed] of [['second',true,false],['parley:b',false,false],['parley:b',true,true]] as const) {
+    say('Please DM Alex on parley.');
+    const {question} = JSON.parse(await chatLookup.run({},ctx));
+    expect(question).toContain('exact account:\nparley:a\nparley:b');
+    expect(question).not.toContain('2.');
+    if (shown) appendEvent(ctx.journal,'g',{type:'assistant',text:question,toolCalls:[]});
+    say(answer);
+    const send = chatSend.run({service:'parley',user:'b',content:'Hello'},ctx);
+    if (allowed) await send; else await expect(send).rejects.toThrow();
+  }
+});
+
+test('do not guess a Russian dative: look up only the owner’s spelling', async () => {
+  const queries: string[] = [];
+  const { ctx, sent } = parley({lookupPerson:async name => {queries.push(name); return [];}});
+  appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text:'Напиши Ивану в parley, что встреча завтра.'});
+  await expect(chatLookup.run({},ctx)).rejects.toThrow('Как имя указано в профиле?');
+  expect(queries).toEqual(['Ивану']);
+  expect(sent).toHaveLength(0);
 });
