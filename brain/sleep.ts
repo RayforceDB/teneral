@@ -13,7 +13,7 @@ import { suspectIn } from './suspect';
 import { IDENTITY_KIND, judge, nearest as nearestHeld, type Held } from './identity';
 import { EXAM_KIND } from './exam';
 import { documentOf } from './recall';
-import { EPISODE_KIND, MERGE_KIND, OUTCOMES, QUARANTINE_KIND, remembered, voicesOf, type MemoryData, type MergeData, type Outcome, type QuarantineData, type Remembered } from './remembered';
+import { EPISODE_KIND, MERGE_KIND, OUTCOMES, QUARANTINE_KIND, remembered, conversationOf, voicesOf, type MemoryData, type MergeData, type Outcome, type QuarantineData, type Remembered } from './remembered';
 import type { ChatMessage, Provider, ToolSpec } from './provider';
 import { saysTooLong } from './retry';
 import { unfinished } from './quiet';
@@ -249,10 +249,12 @@ export function nearest(past: Pick<Past, 'find'>, asOf: JournalEvent[], episode:
   const told = remembered(asOf);
   const standing = new Map([...told.memories.values()].map((memory) => [memory.id, memory]));
   const already = outdatedStretches(asOf, told);
+  const { conversation } = conversationOf(lived);
   const out: Earlier[] = [];
   for (const hit of found) {
     const memory = standing.get(hit.event.id);
     if (memory === undefined || memory.outcome === 'quiet' || !(memory.start < episode.start) || already.has(memory.from)) continue;
+    if (conversation && memory.conversation && (conversation.service !== memory.conversation.service || conversation.place !== memory.conversation.place)) continue;
     const mark = `M${memory.id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`;
     if (out.some((one) => one.mark === mark)) continue;
     out.push({ mark, from: memory.from, start: memory.start, title: memory.title, text: memory.text });
@@ -604,7 +606,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       const formed: EventBody[] = [];
       formed.push({
         type: 'note', kind: EPISODE_KIND,
-        data: { ...span(episode), ...kept, voices: voicesOf(lived), ...(usage ? { usage } : {}) } satisfies MemoryData & { usage?: Usage },
+        data: { ...span(episode), ...kept, ...conversationOf(lived), voices: voicesOf(lived), ...(usage ? { usage } : {}) } satisfies MemoryData & { usage?: Usage },
       });
       // A fact may name the one it replaces only by a mark it was shown: a mark that names nothing, or an intention, replaces nothing.
       // The owner's word is theirs to give; anything else that reads as an instruction is kept but held back (brain/suspect.ts).

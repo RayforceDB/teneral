@@ -22,7 +22,7 @@ import { DEFAULT_IMAGES, IMAGE_MAX_BYTES, imageRoute, imageStore, keepImage, roo
 import { runTurn, mayStayQuiet } from '../brain/loop';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { PATIENCE, describeDelay, failureKind, refusalNote, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
-import { TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, tickAt, watchJournal, type Sensor, type Stimulus } from './sensors';
+import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, tickAt, watchJournal, type Sensor, type Stimulus } from './sensors';
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
@@ -471,7 +471,7 @@ function emit(s: Stimulus): void {
     }
     return;
   }
-  appendEvent(journal, gen, { type: 'stimulus', source: s.source, text: s.text });
+  recordStimulus(journal, gen, s);
   for (const heard of [...waitingTools]) heard();
   // A typed line may name one of the owner's chat accounts, or take the accounts of a service back (brain/owners.ts).
   if (s.source === 'terminal' && / (is|account is) me$/i.test(s.text.trim())) owners.heard(ownerTyped());
