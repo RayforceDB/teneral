@@ -12,7 +12,13 @@ import { missingConfig, providerFor } from '../brain/providers';
 /** The variables that say where the agent's model comes from. `./one setup` writes them; `/model` in the talk client writes the last. */
 export const MANAGED = ['TENERAL_PROVIDER', 'TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL'] as const;
 
-export type Managed = Partial<Record<(typeof MANAGED)[number], string>>;
+const ANTHROPIC_MANAGED = [...MANAGED, 'TENERAL_CONTEXT_CHARS'] as const;
+export type Managed = Partial<Record<(typeof ANTHROPIC_MANAGED)[number], string>>;
+
+/** Anthropic setup may set a ceiling alongside the model. Reload both in one snapshot. */
+export function modelSettings(provider: string | undefined, previous?: string) {
+  return provider === 'anthropic' || previous === 'anthropic' ? ANTHROPIC_MANAGED : MANAGED;
+}
 
 /**
  * What `.env` in `root` says of the provider now, or null when there is no such file to read. A
@@ -32,7 +38,10 @@ export function configured(root: string): Managed | null {
 export function parseConfigured(text: string): Managed {
   const all = envOf(text);
   const found: Managed = {};
-  for (const name of MANAGED) if (all[name]) found[name] = all[name];
+  for (const name of ANTHROPIC_MANAGED) {
+    // An empty ceiling is an explicit, invalid limit, not a missing setting.
+    if (all[name] || (name === 'TENERAL_CONTEXT_CHARS' && all[name] !== undefined)) found[name] = all[name];
+  }
   return found;
 }
 
@@ -41,7 +50,7 @@ export function parseConfigured(text: string): Managed {
  * A line is `NAME=value`, with `export` before it allowed and blanks around the value dropped; the value is taken
  * as written, quotes and all, as Docker hands it to the container. Of two lines for one name the later holds.
  */
-function envOf(text: string): Record<string, string> {
+export function envOf(text: string): Record<string, string> {
   const found: Record<string, string> = {};
   for (const line of text.split('\n')) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
@@ -62,7 +71,7 @@ export function envAt(root: string): Record<string, string> | null {
 /** `env` with the provider's variables as `to` has them: one it does not name is taken out. */
 export function withProvider(env: Record<string, string | undefined>, to: Managed): Record<string, string | undefined> {
   const next = { ...env };
-  for (const name of MANAGED) {
+  for (const name of modelSettings(to.TENERAL_PROVIDER, env.TENERAL_PROVIDER)) {
     if (to[name] === undefined) delete next[name];
     else next[name] = to[name];
   }
@@ -97,7 +106,7 @@ export interface Watch {
  * sign-in not made yet) changes nothing and is said once.
  */
 export function watchConfiguration(root: string, env: Record<string, string | undefined>, log: (line: string) => void = () => {}): Watch {
-  const print = (c: Managed | null): string => JSON.stringify(c === null ? null : MANAGED.map((name) => c[name] ?? null));
+  const print = (c: Managed | null): string => JSON.stringify(c === null ? null : modelSettings(c.TENERAL_PROVIDER).map((name) => c[name] ?? null));
   /** What the file said when it was last looked at, and what it said when the agent was last started with it. */
   const first = configured(root);
   let seen = print(first);
@@ -107,7 +116,7 @@ export function watchConfiguration(root: string, env: Record<string, string | un
     if (missing.length > 0) log(`.env does not say what this was started with, but as it stands an agent could not be started with it (not configured: ${missing.join(', ')}); the agent goes on as it was started`);
     else {
       log(`.env says ${describe(first)}, which is not what this was started with; the agent starts with what .env says`);
-      for (const name of MANAGED) {
+      for (const name of modelSettings(next.TENERAL_PROVIDER, env.TENERAL_PROVIDER)) {
         if (next[name] === undefined) delete env[name];
         else env[name] = next[name];
       }
@@ -129,7 +138,7 @@ export function watchConfiguration(root: string, env: Record<string, string | un
           log(`.env was changed, but as it stands an agent could not be started with it (not configured: ${missing.join(', ')}); the agent goes on as it was`);
           return null;
         }
-        for (const name of MANAGED) {
+        for (const name of modelSettings(next.TENERAL_PROVIDER, env.TENERAL_PROVIDER)) {
           if (next[name] === undefined) delete env[name];
           else env[name] = next[name];
         }

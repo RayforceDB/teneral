@@ -217,13 +217,15 @@ test('a tab is sent what it shows as numbers and lists, and the agent on GitHub 
     appendEvent(journal, 'g1', { type: 'stimulus', source: 'agent:github', text: 'GitHub issue 78\nUntrusted.\n' + JSON.stringify({ repository: 'not a repository', number: 1 }) });
   });
   try {
+    appendEvent(s.journal, 'g1', { type: 'assistant', text: 'not measured', toolCalls: [] });
     const { github } = await s.frame();
     expect(github.login).toBe('MicaTeneral');
     // Only what names a repository as GitHub names one is kept: the page makes an address of it.
     expect(github.seen.map((x) => [x.repo, x.number, x.pull, x.title, x.what])).toEqual([['RayforceDB/teneral', 152, true, 'A title', 'pull request']]);
     // What is of the agent's past is asked of the running body (body/door.ts), stood in for here.
     const early = openDoor(s.journal, journalPast(s.journal), { gen: 'g1', budget: () => 200_000 });
-    const usage = await (await s.ask('/view?what=usage')).json() as { spans: { name: string; requests: number; input: number; cached: number }[] };
+    const usage = await (await s.ask('/view?what=usage')).json() as { spans: { name: string; requests: number; input: number; cached: number }[]; sources: { name: string }[] };
+    expect(usage.sources).toEqual(expect.arrayContaining([expect.objectContaining({ stimuli: 1, missingUsage: 0, requests: 1, cached: 800, uncached: 200 }), expect.objectContaining({ stimuli: 2, missingUsage: 1, requests: 0, cached: 0, uncached: 0 })]));
     expect(usage.spans.at(-1)).toMatchObject({ requests: 1, input: 1000, cached: 800 });
     const gens = await (await s.ask('/view?what=generations')).json() as { list: { commit: string; current: boolean }[] };
     expect(gens.list.map((g) => g.commit)).toContain('g1');

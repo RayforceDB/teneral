@@ -13,7 +13,7 @@ import { suspectIn } from './suspect';
 import { IDENTITY_KIND, judge, nearest as nearestHeld, type Held } from './identity';
 import { EXAM_KIND } from './exam';
 import { documentOf } from './recall';
-import { EPISODE_KIND, MERGE_KIND, OUTCOMES, QUARANTINE_KIND, remembered, voicesOf, type MemoryData, type MergeData, type Outcome, type QuarantineData, type Remembered } from './remembered';
+import { EPISODE_KIND, MERGE_KIND, OUTCOMES, QUARANTINE_KIND, remembered, conversationOf, voicesOf, type MemoryData, type MergeData, type Outcome, type QuarantineData, type Remembered } from './remembered';
 import type { ChatMessage, Provider, ToolSpec } from './provider';
 import { saysTooLong } from './retry';
 import { unfinished } from './quiet';
@@ -63,6 +63,10 @@ const MAX_CHARS = 4000;
 const TOO_LONG = 3;
 /** The shortest text that can be a memory of something. */
 const LEAST_CHARS = 40;
+/** What a request refused as too long is cut to, again and again: gently, for the stretch must stay whole in it. */
+const SMALLER = 0.7;
+/** From this many characters beside the prompt and the question, a refusal for length is laid to the stretch. */
+const LONG_STRETCH = 20_000;
 /** How many characters of the episode's first message the request quotes, to say where the episode begins. */
 const OPENING_CHARS = 160;
 const TITLE_CHARS = 120;
@@ -245,10 +249,12 @@ export function nearest(past: Pick<Past, 'find'>, asOf: JournalEvent[], episode:
   const told = remembered(asOf);
   const standing = new Map([...told.memories.values()].map((memory) => [memory.id, memory]));
   const already = outdatedStretches(asOf, told);
+  const { conversation } = conversationOf(lived);
   const out: Earlier[] = [];
   for (const hit of found) {
     const memory = standing.get(hit.event.id);
     if (memory === undefined || memory.outcome === 'quiet' || !(memory.start < episode.start) || already.has(memory.from)) continue;
+    if (conversation && memory.conversation && (conversation.service !== memory.conversation.service || conversation.place !== memory.conversation.place)) continue;
     const mark = `M${memory.id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`;
     if (out.some((one) => one.mark === mark)) continue;
     out.push({ mark, from: memory.from, start: memory.start, title: memory.title, text: memory.text });
@@ -546,7 +552,6 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
   let messages: ChatMessage[] = request.messages;
   let usage: Usage | undefined;
   let problem = '';
-  let halved = false;
   for (let attempt = 1; attempt <= 2; attempt++) {
     let reply;
     try {
@@ -554,12 +559,15 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
     } catch (err) {
       if (d.signal?.aborted) return 'woken';
       if (d.writer && policyRefusal(err)) put(d, {type:"note", kind:REFUSAL_KIND, data:{...d.writer, from:episode.first, to:episode.last, level:1}});
-      if (halved || !saysTooLong(err)) throw err;
-      // Characters are only an estimate of tokens: once more with half, as a turn does.
-      halved = true;
-      budget = Math.floor(budget / 2);
+      if (!saysTooLong(err)) throw err;
+      // Characters are only an estimate of tokens: again with less of what was sent beside the prompt and the question, until it is taken.
+      const fixed = d.system().length + ask.length;
+      const beside = messages.reduce((sum, m) => sum + sizeOf(m), 0) - fixed;
+      budget = fixed + Math.floor(beside * SMALLER);
       request = made(budget);
-      if (request === null) return unfit();
+      // A long stretch that cannot be shown whole in what the provider takes has no memory, and must not hold up the ones after it.
+      // With a short one it is not the stretch that is too long: nothing is written, and it waits.
+      if (request === null) { if (beside >= LONG_STRETCH) return unfit(); throw err; }
       messages = request.messages;
       attempt -= 1;
       continue;
@@ -598,7 +606,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       const formed: EventBody[] = [];
       formed.push({
         type: 'note', kind: EPISODE_KIND,
-        data: { ...span(episode), ...kept, voices: voicesOf(lived), ...(usage ? { usage } : {}) } satisfies MemoryData & { usage?: Usage },
+        data: { ...span(episode), ...kept, ...conversationOf(lived), voices: voicesOf(lived), ...(usage ? { usage } : {}) } satisfies MemoryData & { usage?: Usage },
       });
       // A fact may name the one it replaces only by a mark it was shown: a mark that names nothing, or an intention, replaces nothing.
       // The owner's word is theirs to give; anything else that reads as an instruction is kept but held back (brain/suspect.ts).

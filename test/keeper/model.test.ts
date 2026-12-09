@@ -1,3 +1,4 @@
+import { configuredBudget } from '../../body/adaptive-budget';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -104,4 +105,34 @@ test('changing the provider configuration during testing leaves the newer file i
   expect(result.changed).toBe(false);
   expect(result.lines.join(' ')).toContain('changed while the model was being tested');
   expect(dotEnv()).toBe(rotated);
+});
+
+test('Anthropic /model requires a usable ceiling for an unknown model and reloads it with the model', async () => {
+  const before = configure('claude-haiku-4-5-20251001').replace('PROVIDER=openai', 'PROVIDER=anthropic');
+  const file = join(root, '.env');
+  writeFileSync(file, before);
+  const env: Record<string, string | undefined> = {};
+  const watch = watchConfiguration(root, env);
+  for (const suffix of ['', 'TENERAL_CONTEXT_CHARS=0\n', 'TENERAL_CONTEXT_CHARS=1.5\n']) {
+    writeFileSync(file, before + suffix);
+    expect((await switchModel(root, 'typed-new')).changed).toBe(false);
+    expect(dotEnv()).toBe(before + suffix);
+  }
+  expect(fake.seen).toHaveLength(0);
+  writeFileSync(file, before + 'TENERAL_CONTEXT_CHARS=90000\n');
+  expect((await switchModel(root, 'typed-new')).changed).toBe(true);
+  expect(watch.take()).toMatchObject({ TENERAL_MODEL: 'typed-new', TENERAL_CONTEXT_CHARS: '90000' });
+  expect(configuredBudget([], env)).toMatchObject({ windowTokens: null, budgetChars: 90000 });
+});
+
+test('Anthropic /model does not overwrite a ceiling removed during the provider test', async () => {
+  const before = configure('claude-haiku-4-5-20251001').replace('PROVIDER=openai', 'PROVIDER=anthropic');
+  const file = join(root, '.env');
+  writeFileSync(file, before + 'TENERAL_CONTEXT_CHARS=90000\n');
+  const send = (async (...args) => {
+    writeFileSync(file, before);
+    return fetch(...args);
+  }) as typeof fetch;
+  expect((await switchModel(root, 'typed-new', { fetch: send })).changed).toBe(false);
+  expect(dotEnv()).toBe(before);
 });

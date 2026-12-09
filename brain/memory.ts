@@ -120,6 +120,13 @@ function fillSlots(slots: Slot[], sight: Sight, before = 0): void {
 
 const TOO_LARGE =
   '[context] The last exchange was too large to show and was dropped. Look at the current state before going on.';
+/** The least room in which a part of the conversation that is left out is told of, and what is kept for telling it. */
+const GAP_ROOM = 8_000;
+const GAP_CHARS = 400;
+/** Stands where a part of the conversation that has no memory yet was left out to make the request fit. */
+const GAP = (from: string, to: string): string =>
+  `[context] A part of your conversation is not shown here: it did not fit, and it is not told by the memories above either. It runs from event ${from} up to event ${to}. `
+  + '`open` with an id shows what happened there, and `recall` finds it. What follows is shown as it happened.';
 const NOTHING = '[context] There is nothing in your journal to show yet.';
 /** Stands between the newest stimulus and the latest steps taken for it, when the first ones did not fit. See `latestSteps`. */
 const EARLIER_STEPS = (steps: number): string =>
@@ -199,11 +206,12 @@ function fit(messages: ChatMessage[], budgetChars: number, asked = false): { mes
  * from the first in whole steps of the room, as the front of a request does in `fit`.
  */
 function latestSteps(asked: ChatMessage, after: ChatMessage[], budgetChars: number): { messages: ChatMessage[]; from: number | null } {
-  const tooLarge = { messages: [{ role: 'user', content: TOO_LARGE }] as ChatMessage[], from: null };
   // The stimulus may be large too: it gets half the room at most, and the steps the rest.
   const half = Math.floor(budgetChars / 2);
   const images = (asked.images ?? []).reduce((sum, image) => sum + imageChars(image), 0);
   const said = size(asked) > half && half - images >= CLIP_MIN ? { ...asked, content: clip(asked.content ?? '', half - images - CLIP_NOTE) } : asked;
+  // Not even the last step fits: what was asked is still said, where there is room for it.
+  const tooLarge = { messages: [...(size(said) + TOO_LARGE.length <= budgetChars ? [said] : []), { role: 'user', content: TOO_LARGE }] as ChatMessage[], from: null };
   const room = budgetChars - size(said) - EARLIER_STEPS(0).length - 8;
   const whole = after.reduce((sum, m) => sum + size(m), 0);
   if (room <= 0 || after.length === 0) return tooLarge;
@@ -272,6 +280,18 @@ export interface View extends Sizes {
 export const DEFAULT_RESULTS_CHARS = 40_000;
 
 /**
+ * How far the line between whole and shortened outputs moves at once, in shares of `fullChars`.
+ * Every move rewrites what was already sent from that output on, and a provider then reads it all
+ * anew; whole outputs left a little longer are read from its cache for a twentieth of the price.
+ * The line is rounded down, so the newest `fullChars` stay whole and what lies behind them is
+ * shortened a step at a time. Rebuilding an individual's requests of 2026-12-08 17:00-18:00 from
+ * its journal (125 requests, memories swapped in steps of 0.5): steps of 0.2 (with 0.2 for the
+ * memories) let 75.9% of what was sent be cached, steps of 1 80.1%, of 2 83.1% at 7% fewer
+ * characters a request, of 4 84.9% at the same cost as 2 with larger requests.
+ */
+const RESULTS_STEP = 2;
+
+/**
  * Shows the older outputs of tools by their beginning and their end.
  *
  * What tools print is close to half of everything in a journal, and most of it matters only while
@@ -292,8 +312,9 @@ export const DEFAULT_RESULTS_CHARS = 40_000;
  */
 function shortenResults(messages: ChatMessage[], ids: Map<ChatMessage, string>, fullChars: number, places: number[], total: number): void {
   if (total <= fullChars) return;
-  const step = Math.max(1, Math.floor(fullChars * STEP));
-  const old = Math.ceil((total - fullChars) / step) * step;
+  const step = Math.max(1, Math.floor(fullChars * RESULTS_STEP));
+  // Rounded down: the newest `fullChars` are always whole, and the line follows behind them a step at a time.
+  const old = Math.floor((total - fullChars) / step) * step;
   for (const [i, m] of messages.entries()) {
     if (places[i]! > old) return;
     const text = m.content ?? '';
@@ -509,17 +530,31 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   const room = budgetChars - prompt.length;
   // What was remembered and no longer fits as it happened is shown as memories; the rest is cut to fit as before.
   // The logbook reads places in the whole conversation; here they were counted from the first event at hand.
-  const { head, seam, start } = logbook(frame.head, out, origin.map((at) => at + frame.first), room, view);
-  const taken = head.reduce((sum, m) => sum + size(m), 0);
-  const fitted = fit(seam === null ? out : [seam, ...out.slice(start)], room - taken, ask !== undefined);
+  const { head, knowing, seam, start } = logbook(frame.head, out, origin.map((at) => at + frame.first), room, view);
+  const taken = [...head, ...knowing].reduce((sum, m) => sum + size(m), 0);
+  const fitInto = (chars: number): ReturnType<typeof fit> => fit(seam === null ? [...out] : [seam, ...out.slice(start)], chars, ask !== undefined);
+  let fitted = fitInto(room - taken);
+  // Where something is left out it is told, in room kept for that: the cut is then measured from the smaller room every time, and stays
+  // where it is as long. Not at the cost of the conversation itself: where the smaller room can show none of it, nothing is told.
+  const smaller = fitted.cut && room - taken >= GAP_ROOM ? fitInto(room - taken - GAP_CHARS) : null;
+  const telling = smaller !== null && smaller.from !== null;
+  if (telling) fitted = smaller;
+  // Among `out`: the seam stands for no event, and what follows it is the first that is shown.
+  const first = fitted.from === null ? null : seam === null ? fitted.from : start + Math.max(0, fitted.from - 1);
+  const at = first === null ? undefined : origin[first];
+  const [left, next] = [events[origin[start] ?? -1], events[at ?? -1]];
+  const gap: ChatMessage[] = telling && left !== undefined && next !== undefined && left !== next ? [{ role: 'user', content: GAP(left.id, next.id) }] : [];
   if (view.shownFrom !== undefined) {
-    // Among `out`: the seam stands for no event, and what follows it is the first that is shown.
-    const first = fitted.from === null ? null : seam === null ? fitted.from : start + Math.max(0, fitted.from - 1);
-    const at = first === null ? undefined : origin[first];
     // The question itself is made from no event: a request that shows nothing else shows nothing of the conversation.
     view.shownFrom(at === undefined || at >= events.length ? null : at + frame.first, fitted.cut);
   }
-  return [{ role: 'system', content: prompt }, ...head, ...fitted.messages];
+  // What the agent knows goes last, before a question put to it if there is one: everything before it stays as the provider saw it the time before.
+  const shown = fitted.messages;
+  // Each is marked for what it is, so that a wire whose provider caches otherwise can put it back where that provider keeps it (brain/provider.ts).
+  const known = knowing.map((m): ChatMessage => ({ ...m, place: 'known' }));
+  const memories = head.map((m): ChatMessage => ({ ...m, place: 'memory' }));
+  const tail = ask !== undefined && shown.length > 0 ? [...shown.slice(0, -1), ...known, shown.at(-1)!] : [...shown, ...known];
+  return [{ role: 'system', content: prompt }, ...memories, ...gap, ...tail];
 }
 
 /**

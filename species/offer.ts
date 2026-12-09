@@ -102,10 +102,10 @@ export interface Outlet { url: string; slug: string; owner: string; fork: boolea
  * `TENERAL_FORK` (`owner/name`) names the fork outright. Unset, GitHub is asked who the token
  * belongs to, and the fork is that account's repository of the species' name, when it is a fork of
  * the species. An account that may push to the species itself and has no fork, one the maintainer
- * added to it, pushes there. Anyone else is told to make the fork. `TENERAL_FORK_URL` gives the address git pushes
+ * added to it, pushes there. Anyone else has the fork made with their own token; where GitHub refuses that, the owner is to be asked. `TENERAL_FORK_URL` gives the address git pushes
  * to where it cannot be told from the species' own: a GitHub server of one's own, or a test.
  */
-export async function outletOf(i: Install, hub: Hub, send?: typeof fetch): Promise<Outlet> {
+export async function outletOf(i: Install, hub: Hub, send?: typeof fetch, wait: (ms: number) => Promise<unknown> = (ms) => Bun.sleep(ms)): Promise<Outlet> {
   const onGitHub = githubRemote(hub.url) !== null;
   const urlOf = (slug: string): string => {
     if (i.s.TENERAL_FORK_URL) return i.s.TENERAL_FORK_URL;
@@ -135,7 +135,21 @@ export async function outletOf(i: Install, hub: Hub, send?: typeof fetch): Promi
   if (repo !== null && repo.full_name !== hub.slug) throw new Error(`${slug} exists and is not a fork of ${hub.slug}. If the fork has another name, TENERAL_FORK in .env names it, as owner/name`);
   const species = await api(hub, i.auth, 'GET', `/repos/${hub.slug}`, undefined, send) as { permissions?: { push?: unknown } } | null;
   if (species?.permissions?.push === true) return own;
-  throw new Error(`${login} has no fork of ${hub.slug} yet. Your owner makes one, with one click, at https://github.com/${hub.slug}/fork; then run this again`);
+  // No fork yet: make it, with the account's own token, rather than leave the offer waiting on a click nobody was asked for.
+  if (repo === null) {
+    try {
+      await api(hub, i.auth, 'POST', `/repos/${hub.slug}/forks`, { default_branch_only: true }, send);
+      // GitHub makes a fork a little after it says yes.
+      for (let n = 0; n < 15; n++) {
+        const made = await api(hub, i.auth, 'GET', `/repos/${slug}`, undefined, send).catch(() => null) as { fork?: unknown; parent?: { full_name?: unknown } } | null;
+        if (made?.fork === true && made.parent?.full_name === hub.slug) return { url: urlOf(slug), slug, owner: login, fork: true };
+        await wait(2000);
+      }
+    } catch (err) {
+      if (!(err instanceof GitHubError)) throw err;
+    }
+  }
+  throw new Error(`${login} has no fork of ${hub.slug} yet, and could not make one. Ask your owner now, in a message, to make it with one click at https://github.com/${hub.slug}/fork, and record the offer as waiting with ownerAsk: nothing tells you when a fork appears. Then run this again`);
 }
 
 // --- the leak scan ---

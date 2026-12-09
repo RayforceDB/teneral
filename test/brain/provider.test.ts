@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { cutReason, openAiProvider, ProviderError, toChatMessages, type ChatMessage } from '../../brain/provider';
+import { connect, cutReason, openAiProvider, ProviderError, toChatMessages, type ChatMessage } from '../../brain/provider';
 
 function fakeFetch(status: number, body: unknown, seen: { url?: string; init?: RequestInit } = {}) {
   return (async (url: string, init?: RequestInit) => {
@@ -449,4 +449,15 @@ test('plan affinity uses our session identity and retains cache key and byte-sta
  const api=connect({TENERAL_PROVIDER:'chatgpt',TENERAL_MODEL:'m',TENERAL_API_KEY:'test-only',TENERAL_BASE_URL:cfg.baseUrl,TENERAL_ID:'our-id'},send);
  await expect(api([],[])).rejects.toThrow();
  expect(headers.at(-1)!.has('session-id')).toBe(false);
+});
+
+test('Anthropic honors bounded replies using max_tokens, and bounds an unbounded one itself', async () => {
+  const seen: { url?: string; init?: RequestInit } = {};
+  const provider = connect({ TENERAL_PROVIDER: 'anthropic', TENERAL_BASE_URL: 'https://api.anthropic.com/v1', TENERAL_API_KEY: 'test-only', TENERAL_MODEL: 'claude-test' },
+    fakeFetch(200, { content: [{ type: 'text', text: 'hello' }], stop_reason: 'end_turn', usage: { input_tokens: 3, output_tokens: 1 } }, seen));
+  await provider([{ role: 'user', content: 'hi' }], [], { maxOutputTokens: 512 });
+  expect(seen.url).toBe('https://api.anthropic.com/v1/messages');
+  expect(JSON.parse(seen.init!.body as string).max_tokens).toBe(512);
+  await provider([{ role: 'user', content: 'hi' }], []);
+  expect(JSON.parse(seen.init!.body as string).max_tokens).toBe(16_000);
 });

@@ -433,8 +433,8 @@ test('a stem note carries at most 4000 characters of gate output, both ends kept
 
 test('an explicit budget cuts the oldest exchange', () => {
   const messages = buildMessages([said('a'.repeat(200_000)), replied('ok'), said('b'.repeat(100_000))], 'S', 200_000);
-  expect(messages.map((m) => m.role)).toEqual(['system', 'user']);
-  expect(messages[1]!.content).toBe('b'.repeat(100_000));
+  expect(messages.map((m) => m.role)).toEqual(['system', 'user', 'user']);
+  expect(messages[2]!.content).toBe('b'.repeat(100_000));
 });
 
 test('a stimulus with no text is shown as an empty message, since a provider takes no empty content', () => {
@@ -548,6 +548,22 @@ test('at most four markers of one message are honoured; a fifth is said to be on
   expect(sight.asked).toHaveLength(4);
 });
 
+test('where a part of the conversation is left out, a line says from which event to which, and stays the same while the cut does', () => {
+  const events = Array.from({ length: 40 }, (_, i) => [said(`thing ${i}`), replied('y'.repeat(1000))]).flat();
+  const at = (n: number) => buildMessages(events.slice(0, n), 'S', 20_000);
+  const gap = at(60)[1]!.content!;
+  const [, from, to] = /from event (\S+) up to event (\S+)\./.exec(gap)!;
+  expect(from).toBe(events[0]!.id);
+  // The event named last is the first one shown.
+  expect(at(60)[2]!.content).toBe((events.find((e) => e.id === to) as { text?: string }).text!);
+  expect(at(60).reduce((sum, m) => sum + (m.content?.length ?? 0), 0)).toBeLessThanOrEqual(20_000);
+  // The next request goes on from this one, letter for letter, for as long as the cut stays.
+  const going = Array.from({ length: 10 }, (_, i) => at(50 + 2 * i)).filter((m, i, all) => i > 0 && m[1]!.content === all[i - 1]![1]!.content).length;
+  expect(going).toBeGreaterThanOrEqual(6);
+  // Nothing left out, nothing said.
+  expect(buildMessages(events, 'S', 200_000).some((m) => m.content?.startsWith('[context] A part'))).toBe(false);
+});
+
 test('an image counts a fixed amount against the budget, not the length of its data', () => {
   const huge: Sight = { load: () => ({ name: 'n.png', mime: 'image/png', data: 'A'.repeat(5_000_000) }) };
   const events = [said('old words'), replied('old reply'), said(`this one\n${marker(1)}`)];
@@ -620,7 +636,8 @@ test('the choice of images does not depend on how much of the front was cut, and
   const whole = buildMessages(events, 'S', 200_000, fakeSight());
   const cut = buildMessages(events, 'S', 2 * IMAGE_CHARS + 1000, fakeSight());
   expect(cut.length).toBeLessThan(whole.length);
-  // What is left is the end of the whole request, image for image.
+  // A line for what was left out; then what is left is the end of the whole request, image for image.
+  expect(cut.splice(1, 1)[0]!.content).toContain('is not shown here');
   expect(cut.slice(1).map((m) => [m.content, m.images?.map((i) => i.name)])).toEqual(whole.slice(whole.length - cut.length + 1).map((m) => [m.content, m.images?.map((i) => i.name)]));
 });
 
@@ -826,9 +843,10 @@ const outputs = (events: JournalEvent[], view: Parameters<typeof buildMessages>[
 test('an older output of a tool is shown by its beginning and its end, with how to see the rest; a recent one is whole', () => {
   const events = [said('go'), ...step('a', 30_000), ...step('b', 30_000), ...step('c', 30_000), replied('done'), said('next')];
   const [a, b, c] = outputs(events, { resultsChars: 30_000 });
-  // The newest 30,000 characters hold the last output whole.
+  // The newest 30,000 characters hold the last output whole; the line behind them moves in steps of twice that, so b is still whole.
   expect(c).toHaveLength(30_000);
-  for (const [id, text] of [['a', a!], ['b', b!]] as const) {
+  expect(b).toHaveLength(30_000);
+  for (const [id, text] of [['a', a!]] as const) {
     expect(text.length).toBeLessThan(1_400);
     expect(text.startsWith(`BEGIN-${id} xxx`)).toBe(true);
     expect(text.endsWith(`xxx END-${id}`)).toBe(true);
@@ -857,16 +875,18 @@ test('which outputs are old moves in steps: while the journal grows by less than
   const before = sent(base);
   let grown = [...base];
   let same = 0;
-  // A step is a fifth of 40,000: 8,000 characters. Small replies add up to less than that.
+  // A step is twice 40,000: 80,000 characters. Replies that add up to far less change nothing already sent.
   for (let i = 0; i < 6; i++) {
-    grown = [...grown, said(`q${i} ${'.'.repeat(500)}`), replied(`r${i} ${'.'.repeat(500)}`)];
+    grown = [...grown, said(`q${i} ${'.'.repeat(2_000)}`), replied(`r${i} ${'.'.repeat(2_000)}`)];
     if (sent([...grown, said('now')]) === before) same += 1;
   }
   expect(same).toBe(6);
-  // Past a step, the next output goes, and stays gone.
-  grown = [...grown, said('big'), replied('.'.repeat(17_000)), said('now')];
+  // Past a step, every output behind the line goes at once, and stays gone; the newest 40,000 characters stay whole.
+  grown = [...grown, said('big'), replied('.'.repeat(40_000)), said('now')];
   expect(sent(grown)).not.toBe(before);
-  expect(outputs(grown, { resultsChars: 40_000 }).map((text) => text.length < 2_000)).toEqual([true, true, false]);
+  expect(outputs(grown, { resultsChars: 40_000 }).map((text) => text.length < 2_000)).toEqual([true, true, true]);
+  grown = [...grown, said('small'), replied('.'.repeat(1_000)), said('now')];
+  expect(outputs(grown, { resultsChars: 40_000 }).map((text) => text.length < 2_000)).toEqual([true, true, true]);
 });
 
 test('with room for everything, or when asked for all of it, no output is shortened; a cut never splits a character', () => {
@@ -890,8 +910,9 @@ test('a question put after the conversation never stands alone: what it asks abo
   const asked = buildMessages(events, 'SYS', 30_000, undefined, { ask: '[memory] What does this leave behind?', shownFrom: (place) => places.push(place) });
   // The question is last and whole, the thing said is there, and so are the latest steps: not the question over nothing.
   expect(asked.at(-1)).toEqual({ role: 'user', content: '[memory] What does this leave behind?' });
-  expect(asked[1]).toEqual({ role: 'user', content: 'go through the archive' });
-  expect(asked[2]!.content).toContain('You have taken more steps on this than fit here');
+  expect(asked[1]!.content).toContain('A part of your conversation is not shown here');
+  expect(asked[2]).toEqual({ role: 'user', content: 'go through the archive' });
+  expect(asked[3]!.content).toContain('You have taken more steps on this than fit here');
   expect(asked.at(-2)).toEqual({ role: 'assistant', content: 'All done.' });
   expect(asked.reduce((sum, m) => sum + (m.content?.length ?? 0), 0)).toBeLessThanOrEqual(30_000);
   // Where it begins without a gap is said: a step in the middle, not the first event.
@@ -903,7 +924,7 @@ test('a question put after the conversation never stands alone: what it asks abo
   // Several things said: the cut still leaves the newest of them, with what followed it.
   const two = [said('first thing'), replied('a'.repeat(20_000)), said('second thing'), replied('b'.repeat(4000))];
   const cut = buildMessages(two, 'SYS', 10_000, undefined, { ask: 'q' });
-  expect(cut.map((m) => m.content?.slice(0, 12))).toEqual(['SYS', 'second thing', 'bbbbbbbbbbbb', 'q']);
+  expect(cut.map((m) => m.content?.slice(0, 12))).toEqual(['SYS', '[context] A ', 'second thing', 'bbbbbbbbbbbb', 'q']);
 });
 
 test('nothing that arrives can end itself and begin a line of the owner\'s', () => {

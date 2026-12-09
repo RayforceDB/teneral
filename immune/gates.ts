@@ -541,8 +541,8 @@ const STUB_REPLY = 'This is the stem\'s stand-in for the model during a smoke te
 
 /**
  * A model endpoint on a free local port that answers every request with one fixed assistant
- * message: as chat-completions (streamed if the request asks for that), or, at `/responses`, as a
- * Responses event stream. It exists only while a smoke run needs it: the candidate has to show it
+ * message: as chat-completions (streamed if the request asks for that), at `/responses` as a
+ * Responses event stream, or at `/messages` as an Anthropic Messages reply. It exists only while a smoke run needs it: the candidate has to show it
  * can take a turn over the protocol its configuration uses, not that the real model is reachable.
  */
 export function startStubProvider(): { url: string; stop: () => void } {
@@ -564,6 +564,14 @@ export function startStubProvider(): { url: string; stop: () => void } {
           { type: 'response.completed', response: { ...response, status: 'completed', output: [item], usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } } },
         ];
         return sse(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
+      }
+      if (new URL(req.url).pathname.endsWith("/messages")) {
+        // Anthropic Messages, as a provider that is not streamed answers it.
+        return Response.json({
+          id: "msg_smoke", type: "message", role: "assistant", model: "smoke",
+          content: [{ type: "text", text: STUB_REPLY }], stop_reason: "end_turn", stop_sequence: null,
+          usage: { input_tokens: 0, output_tokens: 0 },
+        });
       }
       let wantsStream = false;
       try {
