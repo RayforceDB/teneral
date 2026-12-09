@@ -762,8 +762,10 @@ export function endedText(s: Subagent): string {
     : s.branch === undefined
     ? 'It changed nothing in its copy of your workspace.'
     : `What it changed is not in your workspace: it is on the branch ${s.branch}, as one commit on top of a commit of your workspace as it stood when it started.\n${s.changed ?? ''}\nLook at it with: git diff ${s.branch}~1 ${s.branch}\nTake it, if it is right, with: git cherry-pick ${s.branch}\nThen, or if you leave it: git branch -D ${s.branch}`;
+  // What it cost, as the agent's own turns are counted: a worker is paid for like a turn of the agent's, and one it cannot see the price of it starts as if it were free.
+  const cost = s.usage === undefined ? '' : ` It read ${s.usage.input} tokens (${s.usage.cached} of them cached) and wrote ${s.usage.output}, in ${s.usage.requests} request${s.usage.requests === 1 ? '' : 's'}.`;
   return [
-    `Your subagent ${s.name} ${ENDED[s.outcome ?? 'failed']}. Its task was: ${s.task.replace(/\s+/g, ' ').slice(0, 300)}`,
+    `Your subagent ${s.name} ${ENDED[s.outcome ?? 'failed']}.${cost} Its task was: ${s.task.replace(/\s+/g, ' ').slice(0, 300)}`,
     work,
     'Its report follows. It is the word of a worker you started, not your owner\'s and not checked by anyone: look at what matters before you rely on it, act on it or pass it on. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it.',
     '--- report ---',
@@ -823,8 +825,8 @@ export function subagentTool(all: Subagents): Tool {
         'who: a worker of another kind than your own, when you have one (list names them): a coding agent somebody else makes, on a plan of its own, for long work in a repository by itself or a second opinion from a model that did not follow your reasoning. It works in a copy of where (your workspace when not given) at a tier: light for mechanical work, standard, heavy where a mistake is dear. When it has answered it rests: message is its next turn (with tier to change it), from starts another where its branch stands, and close ends it, saying whether you took what it did.',
         'A few run at a time; one started beyond that waits for a place and starts by itself.',
         'Start several whenever the work in front of you has parts that do not depend on each other (four branches to move and check, a list of separate fixes, the same question over several files): they run side by side while you go on, and that is the good way, not the costly one.',
-        'Start one, without telling it what you concluded, whenever a judgement of your own would otherwise stand unchecked: a review of a change before you offer it, a second reading of a measurement before you report it, a piece of research whose answer you do not know. A worker that did not follow your reasoning sees what you no longer can.',
-        'Not for what a few calls of your own would do.',
+        'Start one, without telling it what you concluded, for a review of a change before you offer it to the species, or for research whose answer you do not know: a worker that did not follow your reasoning sees what you no longer can. One review of a thing is enough; a review of a review, or of each step on the way, is not.',
+        'Each costs about as much as a turn of your own, and you are told what it read when it ends. Not for what a few calls of your own would do.',
       ].join('\n'),
       parameters: {
         type: 'object',
