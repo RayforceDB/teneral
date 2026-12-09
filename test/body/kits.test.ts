@@ -533,6 +533,11 @@ test('a kit tells of what is nobody\'s word on a side line of its own, says who 
   expect(b.got).toEqual([{ source: 'agent:toy-reaction', text: 'Toy reaction add 1\nNobody\'s word.' }]);
   expect(side.delivered()).toEqual([{ source: 'agent:toy-reaction', text: 'Toy reaction add 1\nNobody\'s word.' }]);
   expect(line.delivered()).toEqual([]);
+  // With a glance: set down for the glance with the line that says what happened, and told all the same on a restart.
+  side.emit('Toy reaction add 2\nNobody\'s word.', { glance: 'Ann put 👍 on your message 4' });
+  expect(b.got.at(-1)).toEqual({ source: 'agent:toy-reaction', text: 'Toy reaction add 2\nNobody\'s word.', overheard: 'Ann put 👍 on your message 4' });
+  expect(side.delivered().map((d) => d.text.split('\n')[0])).toEqual(['Toy reaction add 1', 'Toy reaction add 2']);
+  expect(line.delivered()).toEqual([]);
   expect(() => line.side('Owner:x')).toThrow('named in a few small letters');
   // What the kit journals under is not a name a sender of the inbox can take (body/sensors.ts).
   // Its own two, among whatever another test of this process left registered.
