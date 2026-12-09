@@ -7,7 +7,7 @@ import { install as speciesInstall, retireStale, retiredText } from '../species/
 import { repoRoot } from '../immune/gates';
 import { git } from '../immune/run';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, tiersFrom } from './subagents';
-import { GLANCE_SAID, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
+import { GLANCE_SAID, OVERHEARD_KIND, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
 import { dueWorkOf, heldByInterrupt, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
@@ -193,7 +193,8 @@ const coreOf = (kit: string) => {
     emit: () => (startKitSensors === null ? null : emit),
     owners: (service) => ownersOn(service),
     who: whoSpeaks, peer: (service) => peerOn(service), mode: listening, heard: heardOn,
-    delivered: (sources) => past.picked(sources, []),
+    // What was told on these sources, and what of them was set down for a glance (heart/glance.ts).
+    delivered: (sources) => past.picked(sources, [OVERHEARD_KIND]),
     // The agent's own work, as it wrote it down itself: what it holds open and does not wait for its owner's word on, and what it published.
     concerns: (address) => past.known().intentions.some((i) => !i.waits && [i.text, i.work?.next, i.work?.outcome, i.work?.evidence, i.work?.recovery].some((said) => said !== undefined && names(said, address)))
       || past.ofType('offer.published').some((e) => e.type === 'offer.published' && names(e.url, address)),
