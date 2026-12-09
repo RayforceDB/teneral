@@ -517,8 +517,8 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   const room = budgetChars - prompt.length;
   // What was remembered and no longer fits as it happened is shown as memories; the rest is cut to fit as before.
   // The logbook reads places in the whole conversation; here they were counted from the first event at hand.
-  const { head, seam, start } = logbook(frame.head, out, origin.map((at) => at + frame.first), room, view);
-  const taken = head.reduce((sum, m) => sum + size(m), 0);
+  const { head, knowing, seam, start } = logbook(frame.head, out, origin.map((at) => at + frame.first), room, view);
+  const taken = [...head, ...knowing].reduce((sum, m) => sum + size(m), 0);
   const fitInto = (chars: number): ReturnType<typeof fit> => fit(seam === null ? [...out] : [seam, ...out.slice(start)], chars, ask !== undefined);
   let fitted = fitInto(room - taken);
   // Where something is left out it is told, in room kept for that: the cut is then measured from the smaller room every time, and stays
@@ -535,7 +535,10 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
     // The question itself is made from no event: a request that shows nothing else shows nothing of the conversation.
     view.shownFrom(at === undefined || at >= events.length ? null : at + frame.first, fitted.cut);
   }
-  return [{ role: 'system', content: prompt }, ...head, ...gap, ...fitted.messages];
+  // What the agent knows goes last, before a question put to it if there is one: everything before it stays as the provider saw it the time before.
+  const shown = fitted.messages;
+  const tail = ask !== undefined && shown.length > 0 ? [...shown.slice(0, -1), ...knowing, shown.at(-1)!] : [...shown, ...knowing];
+  return [{ role: 'system', content: prompt }, ...head, ...gap, ...tail];
 }
 
 /**

@@ -363,8 +363,9 @@ function selectedAccount(ctx: ToolContext): { service: ChatService; user: string
   // Several match: the owner's answer to the question, given after it on the same private route. A second answer
   // that corrects the first counts as well; a new request to write to someone is not an answer.
   const bound = p.question?.route;
-  if (!bound || now.source !== p.source || !(now.ts > p.ts)) return;
-  // Only lines since the question: a new request to write to someone ends it, and an old question is not answered days on.
+  if (!bound || now.source !== p.source) return;
+  // Only lines since the question, by their place in the journal and not by their time, which two lines may share to the
+  // millisecond: a new request to write to someone ends it, and an old question is not answered days on.
   const since = ctx.past.chosen({ type: 'stimulus' }, true, 32);
   const at = since.findIndex(e => e.id === p.request);
   if (at < 0 || since.slice(0, at).some(e => e.type === 'stimulus' && e.source === p.source && recipient(e))) return;
