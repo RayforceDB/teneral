@@ -94,6 +94,11 @@ test('lesson tool validates evidence, separate acceptance, stale writes and effe
     f.add({ type: 'assistant', text: '', toolCalls: [{ id: 'good', name: 'edit', args: {} }] });
     f.add({ type: 'tool.result', callId: 'good', ok: true, output: 'passed' });
     await expect(f.tool.run({ action: 'propose', basedOn: 0, topic: 'foreground mutation', text: 'Abort before generation hand-off.', conversation: source.id, evidence: ['missing'] }, f.ctx)).rejects.toThrow('must exist');
+    expect(f.tool.spec.strict).toBe(false);
+    expect(f.tool.spec.parameters).toMatchObject({ required: ['action'], properties: { evidence: { minItems: 1, maxItems: 16 } } });
+    for (const evidence of [[], Array(17).fill(source.id)]) {
+      await expect(f.tool.run({ action: 'propose', topic: 'reports', text: 'Check the source.', evidence }, f.ctx)).rejects.toThrow('1–16');
+    }
     const proposed = await f.tool.run({ action: 'propose', basedOn: 0, topic: 'foreground mutation', text: 'Abort before generation hand-off.', conversation: source.id, evidence: [source.id], expected: 'A late terminal line is answered.' }, f.ctx);
     const mark = proposed.match(/L\w+/)![0];
     await expect(f.tool.run({ action: 'accept', lesson: mark, basedOn: 1, evidence: [source.id] }, f.ctx)).rejects.toThrow(); // same generation/conversation
@@ -106,6 +111,7 @@ test('lesson tool validates evidence, separate acceptance, stale writes and effe
     f.add({ type: 'generation.promoted', commit: 'b', previous: 'a' }, 'g2');
     f.add({ type: 'stimulus', source: 'terminal', text: 'review foreground mutation lesson' }, 'g2');
     f.ctx.gen = 'g2';
+    await expect(f.tool.run({ action: 'propose', topic: 'reports', text: 'Check the source.', evidence: [source.id] }, f.ctx)).rejects.toThrow('current conversation');
     expect(await f.tool.run({ action: 'accept', lesson: mark, basedOn: 1, evidence: [source.id] }, f.ctx)).toContain('Accepted');
     const observed = f.add({ type: 'stimulus', source: 'terminal', text: 'late terminal line answered' }, 'g2');
     expect(await f.tool.run({ action: 'check', lesson: mark, basedOn: 1, evidence: [observed.id], outcome: 'observed' }, f.ctx)).toContain('version is now 2');

@@ -887,6 +887,7 @@ const forget: Tool = {
 const lesson: Tool = {
   spec: {
     name: 'lesson',
+    strict: false, // Keep evidence and other action-specific fields optional in Responses.
     description: 'Keep what an experience taught you about how to act: a mistake and what avoids it, a correction of your judgement, something you would do differently next time. '
       + 'Not what is so (`know`) nor the steps of a task (a skill). Propose one when it happens, in a sentence that makes sense months later: action propose with topic and text. '
       + 'A proposal lasts a week. A later conversation, after your code has changed, is shown it and keeps it with action accept and its mark; kept, it is shown whenever what you are at touches its topic, for ninety days. '
@@ -898,7 +899,7 @@ const lesson: Tool = {
         topic: { type: 'string', description: 'For propose: a few words naming what it is about; the lesson is shown again when these words come up' },
         text: { type: 'string', description: 'For propose: the lesson itself' },
         expected: { type: 'string', description: 'For propose, optional: what should be seen later if the lesson is right' },
-        evidence: { type: 'array', items: { type: 'string' }, description: 'Ids of the journal events that show it, as `timeline` and `open` give them. Optional for propose and accept: left out, the conversation you are in stands for it. A check must name events after the acceptance' },
+        evidence: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'string' }, description: 'If supplied, give 1–16 journal event IDs that support the lesson. Do not send an empty list. Proposal evidence must come from this conversation. Optional for propose and accept: left out, the conversation you are in stands for it. A check must name events after the acceptance' },
         lesson: { type: 'string', description: 'For accept and check: the mark of the lesson, such as L1a2b3c4d' },
         basedOn: { type: 'number', description: 'For check: the version of the lesson as you were last shown it' },
         outcome: { type: 'string', enum: ['observed', 'not_observed'], description: 'For check: whether what was expected was seen' },
@@ -923,8 +924,10 @@ const lesson: Tool = {
       // The conversation being lived, as the rules alone cut the journal, is always open: it is the last. The body knows which it is.
       if (living === undefined) throw new Error('there is no conversation to propose a lesson in');
       const conversation = living;
-      const there = ctx.past.places(evidence);
+      const there = ctx.past.places([living, ...evidence]);
       if (evidence.some(id => !there.has(id))) throw new Error('every evidence id must exist in the journal');
+      const start = there.get(living);
+      if (start === undefined || evidence.some(id => there.get(id)! < start)) throw new Error('proposal evidence must come from the current conversation');
       const text = str(args, 'text').trim(); const topic = str(args, 'topic').trim();
       if (text.length > 2000 || topic.length > 120) throw new Error('lesson text/topic is too long');
       const expected = optional(args, 'expected')?.trim();
