@@ -1,13 +1,16 @@
+import { checkWaits } from "./check-waits";
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runTurn, journalSuffixReads, noOpCall, NO_OP_RESULT } from '../../brain/loop';
-import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, SAME_REQUEST_REPLY } from '../../brain/quiet';
+import { runTurn, noOpCall, NO_OP_RESULT } from '../../brain/loop';
+import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, ROUND_LIMIT_REPLY, QUIET_REPLY, SAME_REQUEST_REPLY } from '../../brain/quiet';
 import { HANDED_OVER } from '../../brain/loop';
 import { ProviderError, type ChatMessage, type Provider, type Reply } from '../../brain/provider';
 import type { Tool, ToolContext } from '../../body/tools';
-import { ARRIVED, needsTurn } from '../../brain/memory';
+import { ARRIVED, owes } from '../../brain/memory';
+import { standing } from '../../brain/owned';
 import { decideBudget } from '../../body/adaptive-budget';
 
 import { appendEvent, readEvents } from '../../brain/journal';
@@ -16,7 +19,7 @@ import { buildMessages } from '../../brain/memory';
 
 function setup(replies: Reply[], tools: Tool[] = []) {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-loop-')), 'journal.jsonl');
-  const ctx: ToolContext = { workspace: '/tmp', journal, past: journalPast(journal), gen: 'g1', mutationCommit: null, id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp' };
+  const ctx: ToolContext = { workspace: '/tmp', journal, past: journalPast(journal), gen: 'g1', mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'], id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp' };
   const seen: ChatMessage[][] = [];
   const provider: Provider = async (messages) => {
     seen.push(messages);
@@ -160,9 +163,8 @@ test('later rounds parse only the journal suffix, with requests identical to a f
   for (let i = 0; i < 1000; i++) {
     appendEvent(s.journal, 'g1', { type: 'note', kind: 'fixture.large.v1', data: { i, text: 'unchanged-prefix'.repeat(100) } });
   }
-  journalSuffixReads.length = 0;
-  expect(await runTurn(s.deps)).toBe('done');
-  const reads = journalSuffixReads.filter(read => read.path === s.journal);
+  const reads: { bytes: number }[] = [];
+  expect(await runTurn({ ...s.deps, onJournalRead: (bytes) => { reads.push({ bytes }); } })).toBe('done');
   // Three requests and one final late-stimulus check. None reparses the unchanged prefix.
   expect(reads).toHaveLength(4);
   expect(reads.every(read => read.bytes < 2000)).toBe(true);
@@ -254,12 +256,12 @@ test('a late stimulus before a finished reply remains owed if the process dies b
   expect(events.map(e => e.type)).toEqual(['stimulus', 'note', 'stimulus', 'assistant', 'note']);
   // Discard the just-started extra round to model the actual crash window.
   const crashed = events.slice(0, -1);
-  expect(needsTurn(crashed)).toBe(true);
+  expect(owes(standing(crashed))).toBe(true);
   // The restart answers the late event rather than treating the older answer as complete.
   let seen: ChatMessage[] = [];
   await runTurn({ ...s.deps, provider: async messages => { seen = messages; return { text: 'late answer', toolCalls: [] }; } });
   expect(seen.some(m => m.role === 'user' && m.content === `${ARRIVED}\narrived during the answer`)).toBe(true);
-  expect(needsTurn(readEvents(s.journal))).toBe(false);
+  expect(owes(standing(readEvents(s.journal)))).toBe(false);
 });
 
 test('a stem note that arrives while the last reply is on its way gets another round; other events do not', async () => {
@@ -367,7 +369,7 @@ test('a successful adaptive-budget request journals provider timing without chan
   expect(readEvents(s.journal).filter((e) => e.type === 'assistant').at(-1)).toMatchObject({ text: 'timed' });
 });
 
-test('a request the provider refuses as too long is tried once more at half the budget, which then holds for the turn', async () => {
+test('a request the provider refuses as too long is tried again with half of what was sent, which then holds for the turn', async () => {
   const s = setup([]);
   for (let i = 0; i < 6; i++) {
     appendEvent(s.journal, 'g1', { type: 'assistant', text: 'a'.repeat(200), toolCalls: [] });
@@ -387,7 +389,33 @@ test('a request the provider refuses as too long is tried once more at half the 
   expect(seen[1]!.at(-1)!.content).toBe('more 5');
 });
 
-test('a second refusal, or a failure that is not about length, is not retried', async () => {
+test('a request of few characters and many tokens is cut until the provider takes it, with what was asked still in it', async () => {
+  // Every character a token, and a window far below the budget: half the budget would cut nothing.
+  const s = setup([]);
+  const dense = (n: number) => Array.from({ length: n }, (_, i) => String.fromCharCode(0x4e00 + (i * 7919) % 20_000)).join('');
+  for (let i = 0; i < 8; i++) {
+    appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: `older ${i} ${dense(8_000)}` });
+    appendEvent(s.journal, 'g1', { type: 'assistant', text: `answer ${i}`, toolCalls: [] });
+  }
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'what does the archive hold?' });
+  appendEvent(s.journal, 'g1', { type: 'assistant', text: '', toolCalls: [{ id: 'big', name: 'echo', args: {} }] });
+  appendEvent(s.journal, 'g1', { type: 'tool.intent', callId: 'big', name: 'echo', args: {} });
+  appendEvent(s.journal, 'g1', { type: 'tool.result', callId: 'big', ok: true, output: dense(20_000) });
+  const sizes: number[] = [];
+  let taken: ChatMessage[] = [];
+  const provider: Provider = async (messages) => {
+    sizes.push(sizeOf(messages));
+    if (sizes.at(-1)! > 6_000) throw new ProviderError('refused', 400, '{"error":{"code":"context_length_exceeded","message":"too long"}}');
+    taken = messages;
+    return { text: 'done', toolCalls: [] };
+  };
+  expect(await runTurn({ ...s.deps, provider, budgetChars: 600_000 })).toBe('done');
+  expect(sizes.length).toBeGreaterThan(2);
+  for (let i = 1; i < sizes.length; i++) expect(sizes[i]!).toBeLessThan(sizes[i - 1]!);
+  expect(taken.some((m) => m.content === 'what does the archive hold?')).toBe(true);
+});
+
+test('a refusal nothing can be left out for, or a failure that is not about length, is not retried', async () => {
   const failing = (err: Error) => {
     const s = setup([]);
     let calls = 0;
@@ -396,7 +424,7 @@ test('a second refusal, or a failure that is not about length, is not retried', 
   };
   const tooLong = failing(new ProviderError('refused 413', 413, 'Request too large: reduce the length'));
   await expect(tooLong.run).rejects.toThrow(/413/);
-  expect(tooLong.calls()).toBe(2);
+  expect(tooLong.calls()).toBe(1);
   expect(readEvents(tooLong.journal).map((e) => e.type)).toEqual(['stimulus', 'note']);
   const others = [
     new ProviderError('unknown model', 400, 'unknown model'),
@@ -422,7 +450,7 @@ test('at the round limit, something the model was never shown keeps the turn owe
   expect(await runTurn({ ...s.deps, maxRounds: 1 })).toBe('done');
   const events = readEvents(s.journal);
   expect(events.map((e) => e.type)).toEqual(['stimulus', 'note', 'assistant', 'tool.intent', 'stimulus', 'tool.result']);
-  expect(needsTurn(events)).toBe(true);
+  expect(owes(standing(events))).toBe(true);
   expect(s.seen).toHaveLength(1);
 });
 
@@ -462,7 +490,7 @@ function withImage(provider: Provider) {
   mkdirSync(dirname(join(root, path)), { recursive: true });
   writeFileSync(join(root, path), PNG_BYTES);
   appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: `what is this?\n[image: ${path}]` });
-  const ctx: ToolContext = { workspace: '/tmp', journal, past: journalPast(journal), gen: 'g1', mutationCommit: null, id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp' };
+  const ctx: ToolContext = { workspace: '/tmp', journal, past: journalPast(journal), gen: 'g1', mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'], id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp' };
   return { journal, path, deps: { budgetChars: 200_000, journal, gen: 'g1', provider, tools: [echo], system: () => 'SYS', ctx, sight: { load: imageStore(root) } } };
 }
 
@@ -490,7 +518,7 @@ test('a request refused because of its image is asked once more with a note in i
   expect(seen[2]![1]).toEqual(seen[1]![1]!);
   // Journaled as any turn is: the refusal left no trace, and nothing is owed.
   expect(readEvents(s.journal).map((e) => e.type)).toEqual(['stimulus', 'note', 'assistant', 'tool.intent', 'tool.result', 'note', 'assistant']);
-  expect(needsTurn(readEvents(s.journal))).toBe(false);
+  expect(owes(standing(readEvents(s.journal)))).toBe(false);
 });
 
 test('an image refusal survives later turns and a new loader, and is scoped to its model and route', async () => {
@@ -573,10 +601,10 @@ test('interrupted while the model is asked: the request is cancelled, not tried 
   expect(await runTurn({ ...s.deps, provider, signal: controller.signal })).toBe('interrupted');
   expect(state.calls).toBe(1);
   expect(readEvents(s.journal).map((e) => e.type)).toEqual(['stimulus', 'note', 'turn.interrupted']);
-  expect(needsTurn(readEvents(s.journal))).toBe(false);
+  expect(owes(standing(readEvents(s.journal)))).toBe(false);
 });
 
-test('whatever the provider throws once the owner interrupted, nothing is asked again: not at half the budget, not without the images', async () => {
+test('whatever the provider throws once the owner interrupted, nothing is asked again: not with less, not without the images', async () => {
   for (const error of [new ProviderError('provider answered 400: maximum context length', 400, 'maximum context length'), new ProviderError('provider answered 400: image input is not supported', 400, 'image input is not supported'), new Error('socket closed')]) {
     const s = setup([]);
     appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: `see\n[image: memory/images/${'a'.repeat(64)}.png]` });
@@ -621,7 +649,7 @@ test('interrupted while a tool runs: the tool is told, its result says so, the c
   expect(results[1]!.output).toMatch(/^\[interrupted\] Your owner interrupted this turn while this tool was running\..*\nstopped half-way$/s);
   for (const [i, id] of [[2, 'c3'], [3, 'c4']] as const) expect(results[i]).toMatchObject({ callId: id, ok: false, output: '[not started] Your owner interrupted this turn before this tool ran.' });
   expect(paired(s.journal)).toBe(true);
-  expect(needsTurn(events)).toBe(false);
+  expect(owes(standing(events))).toBe(false);
 });
 
 test('an interrupted idempotent read is retried once without the aborted signal', async () => {
@@ -754,7 +782,7 @@ test('a turn that is not interrupted is as it was: the signal changes nothing, a
 test('after an interruption the next thing said starts a turn that sees it', async () => {
   const s = setup([{ text: 'I had not begun; what now?', toolCalls: [] }]);
   appendEvent(s.journal, 'g1', { type: 'turn.interrupted' });
-  expect(needsTurn(readEvents(s.journal))).toBe(false);
+  expect(owes(standing(readEvents(s.journal)))).toBe(false);
   appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'something else' });
   expect(await runTurn(s.deps)).toBe('done');
   expect(s.seen[0]!.map((m) => m.content?.slice(0, 13))).toEqual(['SYS', 'go', '[interrupted]', 'something els']);
@@ -770,6 +798,7 @@ test('an image refused and then a request too long: each is answered once, in tu
     if (seen.length === 2) throw new ProviderError('refused', 400, 'maximum context length is 10 tokens');
     return { text: 'ok', toolCalls: [] };
   });
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'words '.repeat(500) });
   expect(await runTurn(s.deps)).toBe('done');
   expect(seen).toHaveLength(3);
 });
@@ -908,7 +937,7 @@ test('a reply cut off twice inside a tool call is closed with a word, and no tur
   expect(events.at(-1)).toMatchObject({ type: 'assistant', text: CUT_CALL_REPLY, toolCalls: [] });
   expect(shown.at(-1)).toBe(CUT_CALL_REPLY);
   expect(events.some((e) => e.type === 'tool.intent')).toBe(false);
-  expect(needsTurn(events)).toBe(false);
+  expect(owes(standing(events))).toBe(false);
   // What is shown of it afterwards: the words, and no call that never ran, made up or otherwise.
   appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'and then?' });
   const later = buildMessages(readEvents(s.journal), 'SYS', 200_000);
@@ -935,7 +964,7 @@ test('a second empty reply is said in the model\'s place, so the owner\'s line i
   expect(s.seen).toHaveLength(2);
   expect(shown).toEqual([EMPTY_REPLY]);
   expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: EMPTY_REPLY, toolCalls: [] });
-  expect(needsTurn(readEvents(s.journal))).toBe(false);
+  expect(owes(standing(readEvents(s.journal)))).toBe(false);
 });
 
 test('an empty reply to a clock tick is no fault: nobody is owed words there', async () => {
@@ -945,17 +974,20 @@ test('an empty reply to a clock tick is no fault: nobody is owed words there', a
   expect(s.seen).toHaveLength(1);
 });
 
-test('a refusal for length is a measurement only once the half was taken', async () => {
+test('a refusal for length is a measurement only once a smaller request was taken', async () => {
   const refusals = (journal: string) => readEvents(journal).filter((e) => e.type === 'note' && e.kind === 'budget.refused.v1');
   const tooLong = new ProviderError('refused', 400, '{"error":{"code":"context_length_exceeded","message":"too long"}}');
-  // Refused, then taken at half: the size was the matter.
+  // Refused, then taken smaller: the size was the matter.
+  const long = (journal: string) => appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'words '.repeat(500) });
   const taken = setup([]);
+  long(taken.journal);
   let asked = 0;
   const once: Provider = async () => { if (++asked === 1) throw tooLong; return { text: 'done', toolCalls: [] }; };
   expect(await runTurn({ ...taken.deps, provider: once, budget: decideBudget([], null, 10_000) })).toBe('done');
   expect(refusals(taken.journal)).toHaveLength(1);
-  // Refused at both sizes: it was not the size, and the next start's budget is not made smaller for it.
+  // Refused at every size: it was not the size, and the next start's budget is not made smaller for it.
   const both = setup([]);
+  long(both.journal);
   await expect(runTurn({ ...both.deps, provider: async () => { throw tooLong; }, budget: decideBudget([], null, 10_000) })).rejects.toBe(tooLong);
   expect(refusals(both.journal)).toHaveLength(0);
   // A 400 about something else that happens to say "tokens" or "length" is not tried again at half at all.
@@ -1000,3 +1032,27 @@ test('two invalid work wait retries stop without creating a commitment', async (
     expect(events.some(e => e.type === 'note' && e.kind === INTENTION_KIND)).toBe(false);
   }
 });
+for (const [rounds, close] of [[1, ROUND_LIMIT_REPLY], [2, NO_OP_REPLY]] as const) {
+  test(`loop-generated close carries its request proof: ${close}`, async () => {
+    const s = setup(Array.from({ length: rounds }, (_, i) => ({ text: '', toolCalls: [bash(String(i))] })));
+    expect(await runTurn({ ...s.deps, maxRounds: rounds })).toBe('done');
+    const events = readEvents(s.journal);
+    const last = events.at(-1)!;
+    expect(last).toMatchObject({ type: 'assistant', text: close, toolCalls: [] });
+    const delay = rounds === 1 ? -1 : Date.parse(last.ts) - Date.parse(events[0]!.ts);
+    checkWaits(events, [delay], events.length - 2);
+    if (last.type !== "assistant") throw new Error("expected terminal close");
+    const marker = events.findLast(e => e.type === "note" && e.kind === "brain.shown.v1");
+    expect(marker).toBeDefined();
+    expect(last.loopCloseFor).toBe(marker!.id);
+    expect(events.slice(events.indexOf(marker!) + 1, -1).some(e => e.type === "assistant" && e.toolCalls.length > 0)).toBe(true);
+    // Replay an arrival in the refresh/append gap. It was never in this request.
+    const prefix = [...events.slice(0, -1), { ...events[0]!, id: 'late' }];
+    checkWaits([...prefix, last], [delay, -2], prefix.length - 1);
+    checkWaits([...prefix, { ...last, loopCloseFor: "unrelated" }], [-3, -3], prefix.length - 1);
+    // Same words without loop provenance (including legacy journals) prove nothing.
+    for (const text of [close, 'Done.']) {
+      checkWaits([...prefix, { type: 'assistant', text, toolCalls: [], gen: last.gen, id: last.id, ts: last.ts, v: last.v }], [-3, -3], prefix.length - 1);
+    }
+  });
+}

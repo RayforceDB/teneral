@@ -1,12 +1,11 @@
 import { LINEAGE_BRANCH as LINEAGE, gitOut, gitRun } from '../immune/run';
+import { FREE } from '../immune/protected';
 
 // The species: one git ref the owner trusts, the project's published line. A lineage is a branch
 // of its own; it merges the species when it wants what the species brings, and offers its own
 // changes back (species/offer.ts). Nothing here judges a mutation: the gate holds what a commit
 // has outside the body to what this ref holds (immune/species-rule.ts). This file only says which
 // ref the species is.
-
-/** The branch a lineage's own commits are on (LINEAGE_BRANCH in stem/supervisor.ts, which builds on this file). */
 
 export interface SpeciesRef {
   /** As the owner would write it: `origin/main`, or `main`. */
@@ -51,8 +50,6 @@ export interface Standing {
   own: string[];
 }
 
-/** The agent's own paths: what a lineage may change on its own word (FREE in immune/protected.ts). */
-const OWN = ['body', 'brain', 'heart', 'test/body', 'test/brain', 'test/heart'];
 
 /** That standing, counted by git in the checkout at `root`; null where there is no species to compare with. */
 export function standing(root: string, upstream?: string): Standing | null {
@@ -60,7 +57,7 @@ export function standing(root: string, upstream?: string): Standing | null {
   if ('problem' in species) return null;
   const behind = gitOut(root, 'rev-list', '--count', `HEAD..${species.ref}`);
   // Three dots: what the lineage changed since the commit both share, and not what the species changed meanwhile.
-  const own = gitOut(root, 'diff', '--name-only', `${species.ref}...HEAD`, '--', ...OWN);
+  const own = gitOut(root, 'diff', '--name-only', `${species.ref}...HEAD`, '--', ...FREE);
   if (behind === null || own === null || !/^[0-9]+$/.test(behind)) return null;
   return { name: species.name, behind: Number(behind), own: own.split('\n').filter(Boolean) };
 }

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { needsTurn } from '../../brain/memory';
+import { owes } from '../../brain/memory';
 import { QUIET_REPLY } from '../../brain/quiet';
 import { clockMayTick, clockText } from '../../body/sensors';
 import { known } from '../../brain/known';
@@ -84,7 +84,6 @@ function life(answer: Answer, seedOrLook?: ((journal: string, owner: string) => 
       TENERAL_GEN: commit, TENERAL_JOURNAL: journal, TENERAL_WORKSPACE: workspace, TENERAL_SOUL: join(dir, 'soul'), TENERAL_PEERS: join(dir, 'soul', 'peers.json'),
       TENERAL_INBOX: join(dir, 'inbox'), TENERAL_OWNER: owner, TENERAL_ID: 'test', TENERAL_HEARTBEAT_MINUTES: '0',
       ...(lookAfterEveryTurn ? { TENERAL_REFLECT_AFTER_TURN: '1' } : { TENERAL_REFLECT_AFTER_TURN: '0' }),
-      ...(process.env.TEST_TENERAL_BACKGROUND ? { TENERAL_BACKGROUND: process.env.TEST_TENERAL_BACKGROUND } : {}),
       TENERAL_BASE_URL: `http://127.0.0.1:${server.port}/v1`, TENERAL_API_KEY: 'none', TENERAL_MODEL: 'none',
       // This test is about interruption, not trimming. Keep enough room after the real composed
       // prompt and tool specifications to show the interrupted exchange on the next request.
@@ -158,18 +157,6 @@ test('a memory being formed goes on beside the turn that answers what arrived, a
   expect(l.asked.filter(memoryAsked)).toHaveLength(1);
 }, 15_000);
 
-test('with TENERAL_BACKGROUND=serial whatever arrives cancels the memory request, as it used to', async () => {
-  process.env.TEST_TENERAL_BACKGROUND = 'serial';
-  try {
-    const l = life(async (_n, entry) => memoryAsked(entry) ? never() : says('Here.'), anOldStretch);
-    await l.until('ready', () => l.types().includes('generation.ready'));
-    await l.until('the memory is asked for at rest', () => l.asked.some(memoryAsked));
-    tell(l.owner, 'are you there?');
-    await l.until('the owner is answered', () => l.events().some(e => e.type === 'assistant' && e.text === 'Here.'));
-    expect(l.asked.find(memoryAsked)!.aborted).toBe(true);
-  } finally { delete process.env.TEST_TENERAL_BACKGROUND; }
-}, 15_000);
-
 const alive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
@@ -186,7 +173,7 @@ test('a clock tick with nothing to say stores only the internal no-reply marker'
   await l.until('the quiet marker', () => l.events().some(e => e.type === 'assistant' && e.text === QUIET_REPLY));
   const idle = l.events().findLast(e => e.type === 'assistant')!;
   expect(idle.toolCalls).toEqual([]);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
   expect(clockMayTick(l.events(), join(l.dir, 'soul'))).toBe(true);
   expect(l.asked).toHaveLength(1);
 }, 10_000);
@@ -212,7 +199,7 @@ test('a terminal line read during a mutation turn is answered before generation 
   const exit = await Promise.race([l.body.exited, Bun.sleep(1000).then(() => 'still running' as const)]);
   expect(exit).toBe(75);
   expect(l.events().filter(e => e.type === 'mutation.requested')).toHaveLength(1);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
 }, 10_000);
 
 test('a turn that stops half-way is settled at once, and the step it names wakes the agent with no tick and no reflection', async () => {
@@ -330,7 +317,7 @@ test('foreground /quit aborts the running turn and exits with its interruption j
   expect(Date.now() - pressed).toBeLessThan(2000);
   expect(l.types()).toContain('turn.interrupted');
   expect(l.asked[0]!.aborted).toBe(true);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
 }, 10_000);
 
 test('foreground /quit while bash runs reports every tool call, kills its tree and exits', async () => {
@@ -367,7 +354,7 @@ test('interrupted while it waits for the model: the request is dropped at the pr
   await Bun.sleep(700);
   expect(l.asked).toHaveLength(1);
   expect(l.types()).toEqual([...READY, 'stimulus', 'note', 'turn.interrupted']);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
   expect(l.body.exitCode).toBeNull();
   expect(existsSync(l.owner) ? readdirSync(l.owner) : []).toEqual([]);
   // The next thing said starts a turn, and the model is shown where it was stopped.
@@ -438,35 +425,30 @@ test('an interrupt while nothing is owed is dropped, also one left from before t
   expect(l.asked.some((a) => a.aborted)).toBe(false);
 }, 30_000);
 
-test('an outsider arriving during a failed turn does not hurry the retry; the next owner line does', async () => {
-  let fail: (() => void) | undefined;
-  const first = new Promise<Response>((resolve) => {
-    fail = () => resolve(new Response('upstream is down', { status: 503 }));
-  });
-  const l = life((n) => n === 1 ? first : says(' answered after the owner wrote'));
+test('anything said to the agent while a failed turn waits gets its try at once, whoever said it: the agent has no other way to learn that a limit is over', async () => {
+  const l = life((n) => (n <= 2 ? new Response('upstream is down', { status: 503 }) : says(' answered once it was spoken to')));
   await l.until('ready', () => l.types().includes('generation.ready'));
   tell(l.owner, 'hello?');
-  await l.until('the first request', () => l.asked.length === 1);
-  deliver(join(l.dir, 'inbox'), {
-    v: ENVELOPE_VERSION, id: 'background-1', from: 'other', to: 'test', replyTo: null,
-    ts: new Date().toISOString(), hops: 0, text: 'background traffic',
-  });
-  await l.until('the outsider is journaled', () => l.events().some(e => e.type === 'stimulus' && e.source === 'agent:other'));
-  fail!();
-  await l.until('the failed turn is waiting', () => l.stderr().includes('[retry] 1 in a row'));
+  await l.until('the failed turn is waiting', () => l.stderr().includes('[retry] 1 in a row; trying again in'));
   const failure = l.events().findLast(e => e.type === 'note' && e.kind === 'turn.failed');
   expect(failure?.type).toBe('note');
   if (failure?.type === 'note') expect(typeof (failure.data as {retryAt?: unknown}).retryAt).toBe('string');
-  deliver(join(l.dir, 'inbox'), {
-    v: ENVELOPE_VERSION, id: 'background-2', from: 'other', to: 'test', replyTo: null,
-    ts: new Date().toISOString(), hops: 0, text: 'traffic during the retry wait',
-  });
-  await l.until('the wait is interrupted by an outsider', () => l.events().some(e => e.type === 'stimulus' && e.source === 'agent:other' && e.text.includes('background-2')));
-  await Bun.sleep(500);
   expect(l.asked).toHaveLength(1);
-  expect(l.stderr()).not.toContain('something arrived meanwhile');
-  tell(l.owner, 'try now');
-  await l.until('the owner shortens the wait', () => l.asked.length === 2);
+  // Somebody who is not the owner writes: the wait ends there, and the provider is asked once.
+  deliver(join(l.dir, 'inbox'), {
+    v: ENVELOPE_VERSION, id: 'said-1', from: 'other', to: 'test', replyTo: null,
+    ts: new Date().toISOString(), hops: 0, text: 'your provider answers again',
+  });
+  await l.until('the try the message gets', () => l.asked.length === 2);
+  // It failed too, and the wait is on again, longer: nothing asks the provider until the next thing is said.
+  await l.until('the second wait', () => l.stderr().includes('[retry] 2 in a row; trying again in'));
+  await Bun.sleep(500);
+  expect(l.asked).toHaveLength(2);
+  deliver(join(l.dir, 'inbox'), {
+    v: ENVELOPE_VERSION, id: 'said-2', from: 'other', to: 'test', replyTo: null,
+    ts: new Date().toISOString(), hops: 0, text: 'and now?',
+  });
+  await l.until('the next try', () => l.asked.length === 3);
   await l.until('the reply', () => l.types().at(-1) === 'assistant');
   expect(l.body.exitCode).toBeNull();
 }, 30_000);
@@ -476,12 +458,12 @@ test('interrupted while it waits to try a failed turn again: the turn is given u
   await l.until('ready', () => l.types().includes('generation.ready'));
   tell(l.owner, 'hello?');
   await l.until('the failed turn waiting', () => l.stderr().includes('[retry] 1 in a row'));
-  expect(needsTurn(l.events())).toBe(true);
+  expect(owes(standing(l.events()))).toBe(true);
   interrupt(l.owner);
   await l.until('the interruption', () => l.types().includes('turn.interrupted'));
   // The failed turn is also set down as a trouble of the body's own working (brain/trouble.ts).
   expect(l.types()).toEqual([...READY, 'stimulus', 'note', 'note', 'note', 'turn.interrupted']);
-  expect(needsTurn(l.events())).toBe(false);
+  expect(owes(standing(l.events()))).toBe(false);
   await Bun.sleep(500);
   expect(l.asked).toHaveLength(1);
   expect(l.body.exitCode).toBeNull();
@@ -496,7 +478,7 @@ test('the owner takes back the line a failed turn is owed for while it waits to 
   leaveWord(l.owner, { do: 'back', to: line.id });
   // Not when the wait is over, which is ten seconds at the least: now.
   await l.until('the word is journaled', () => l.events().some(e => e.type === 'note' && e.kind === 'memory.back.v1'), 3_000);
-  expect(needsTurn(standing(l.events()))).toBe(false);
+  expect(owes(standing(standing(l.events())))).toBe(false);
   await Bun.sleep(300);
   expect(l.asked).toHaveLength(1);
   expect(l.body.exitCode).toBeNull();
@@ -516,8 +498,31 @@ test('told to stop in the middle of a command, the body ends as one that was sto
     expect(running()).toBe(false);
     // The call is left as it was, for the next body to find unfinished: nothing here says the owner interrupted it.
     expect(l.types()).not.toContain('turn.interrupted');
-    expect(needsTurn(l.events())).toBe(true);
+    expect(owes(standing(l.events()))).toBe(true);
   } finally {
     Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
   }
 }, 30_000);
+
+test('a command that never ends does not hold the turn once something arrives: it is let go as a job, the turn goes on, and nothing is killed', async () => {
+  const marker = `300.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+  const l = life(async (_n, entry) => {
+    const results = entry.messages.filter(m => m.role === 'tool');
+    if (results.length === 0) return reply({ content: '', tool_calls: [tool('hang', 'bash', { command: `echo begun; sleep ${marker}`, name: 'hung' })] });
+    return says('It runs on; I am here.');
+  });
+  try {
+    await l.until('ready', () => l.types().includes('generation.ready'));
+    tell(l.owner, 'run it');
+    await l.until('the command runs', () => Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim() !== '');
+    tell(l.owner, 'are you there?');
+    await l.until('the turn goes on', () => l.events().some(e => e.type === 'assistant' && e.text === 'It runs on; I am here.'));
+    const result = l.events().find(e => e.type === 'tool.result' && e.callId === 'hang') as { output: string };
+    expect(result.output).toStartWith('still running\nbegun\n');
+    expect(result.output).toContain('it goes on as the job hung');
+    expect(Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim()).not.toBe('');
+    expect(l.types()).not.toContain('turn.interrupted');
+  } finally {
+    Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
+  }
+}, 20_000);

@@ -1,8 +1,9 @@
 import type { JournalEvent } from './journal';
+import { DAY_MS } from './journal';
 import type { Lesson } from './lessons';
 import type { Chosen, TalliedBy } from './store';
-import { QUIET_REPLY } from './quiet';
-import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, countedOf, wokeOf, wokeText, workersOf, workingText, type Woke, type Workers, type Working } from './working';
+import { stepWait, waiting } from './wait-receipts';
+import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, neverCalled, wokeOf, wokeText, workersOf, type Woke, type Workers } from './working';
 
 // The measures of how the agent works, in one list. Each says three things: how it is counted from
 // the journal, what the agent is told of it with the decision that is asked, and what its owner is
@@ -15,7 +16,6 @@ import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, countedOf, wokeOf, 
 // sees mends nothing. And a count shown without a decision asked was passed over for weeks. So a
 // measure is not whole until it has all three, and the test of this file holds every one to that.
 
-const DAY_MS = 86_400_000;
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 export interface Spend { tokens: number; cap: number | null }
@@ -86,7 +86,7 @@ const mins = (ms: number): string => (ms < 90_000 ? `${Math.max(1, Math.round(ms
 interface Tools { total: number; never: string[] }
 const tools: Measure<Tools> = {
   id: 'tools', what: 'tools it has and never calls',
-  count: (src) => { const c = countedOf({ calls: src.called(src.at - WORKING_DAYS * DAY_MS), tools: src.tools, lessons: [] }); return c.never === undefined ? null : { total: c.total, never: c.never }; },
+  count: (src) => neverCalled(src.called(src.at - WORKING_DAYS * DAY_MS), src.tools),
   agent: (v) => (v.never.length === 0 ? '' : `in the last ${WORKING_DAYS} days you called your tools ${v.total} times and never called ${v.never.slice(0, 12).map((name) => `\`${name}\``).join(', ')}${v.never.length > 12 ? ` and ${v.never.length - 12} more` : ''}. For each, decide whether you do not need it or were not told of it well enough to reach for it, and record the decision`),
   owner: (v) => (v.never.length === 0 ? '' : `${v.never.length} never called in ${WORKING_DAYS} days: ${v.never.slice(0, 8).join(', ')}`),
 };
@@ -105,7 +105,7 @@ const lessonsHeld: Measure<Lessons> = {
 const alone: Measure<Workers> = {
   id: 'workers', what: 'work done alone and given to workers',
   count: (src) => workersOf(src.notes([WORKER_NOTE]), src.at - WORKERS_DAYS * DAY_MS, src.called(src.at - WORKERS_DAYS * DAY_MS).reduce((sum, c) => sum + c.n, 0)),
-  agent: (v, src) => aloneText({ calls: [], tools: src.tools, lessons: [], workers: v }),
+  agent: (v, src) => aloneText(v, src.tools),
   owner: (v) => `${v.calls} calls of its own, ${v.started} workers started in ${WORKERS_DAYS} days`,
 };
 
@@ -124,12 +124,6 @@ export interface Failures { calls: number; failed: number; again: Again[] }
 /** A failure is remarked on when it came at least this often in the day. */
 export const AGAIN_MIN = 4;
 
-/**
- * The calls of the last day that failed, and of those the ones that failed the same way more than
- * once: a call the tool refused, and a command the shell did not find or could not run (exit 127,
- * 126). A command that ran and ended otherwise is not counted: a failing test is the answer that
- * was asked for.
- */
 /** What a call's failure said, with what differs from one time to the next taken out of it; null for a call that did not fail. */
 export function failureOf(tool: string, ok: boolean, output: string): string | null {
   const lines = output.split('\n').map((l) => l.trim()).filter((l) => l !== '');
@@ -141,6 +135,12 @@ export function failureOf(tool: string, ok: boolean, output: string): string | n
 /** Of the failures counted by tool and by what was said, the ones that came often enough to remark on, the commonest first. */
 export const againOf = (all: Again[]): Again[] => all.filter((a) => a.times >= AGAIN_MIN).sort((a, b) => b.times - a.times || a.tool.localeCompare(b.tool) || a.said.localeCompare(b.said)).slice(0, 6);
 
+/**
+ * The calls of the last day that failed, and of those the ones that failed the same way more than
+ * once: a call the tool refused, and a command the shell did not find or could not run (exit 127,
+ * 126). A command that ran and ended otherwise is not counted: a failing test is the answer that
+ * was asked for.
+ */
 export function failuresOf(events: JournalEvent[], since: number): Failures {
   const named = new Map<string, string>();
   const by = new Map<string, Again>();
@@ -238,9 +238,7 @@ const requests: Measure<Requests> = {
 
 // --- how long its owner waits for a word, and how often no word comes ---
 
-/** The tools that say something to somebody in a chat (as `REPLIES` in brain/wakes-table.ts). */
-export const REPLIES = /^chat_(reply|send)$|_reply$/;
-export interface Waits { lines: number; median: number; p90: number; longest: number; wordless: number }
+export interface Waits { unknown: number; answered: number; lines: number; median: number; p90: number; longest: number; wordless: number }
 const WAITS_DAYS = 7;
 
 /**
@@ -251,37 +249,32 @@ const WAITS_DAYS = 7;
  */
 export function waitsOf(events: JournalEvent[], since: number): Waits | null {
   const delays: number[] = [];
-  /** The owner's lines that no word has answered yet, by when each was said. */
-  let open: number[] = [];
+  const open = waiting();
   let lines = 0, wordless = 0;
-  for (const e of events) {
+  let unknown = 0;
+  for (const [key, e] of events.entries()) {
     const at = Date.parse(e.ts);
-    if (at < since) continue;
-    if (e.type === 'stimulus') {
-      // A line of the owner's that begins with a slash is a command to the keeper, not something said to the agent.
-      // Whatever else arrives meanwhile does not answer the owner and does not end their wait.
-      if ((e.source === 'terminal' || e.source.startsWith('owner')) && !e.text.startsWith('/')) { open.push(at); lines += 1; }
-    } else if (e.type === 'assistant' && open.length > 0) {
-      const words = e.text.trim();
-      // Words answer everything said until then, and so does a call of a tool that replies where the owner spoke (a chat).
-      // A turn that ends in silence, or because its rounds ran out, leaves what was said without a word.
-      const replied = (e.toolCalls ?? []).some((c) => REPLIES.test(c.name));
-      if ((words !== '' && !words.startsWith('[')) || replied) { for (const said of open) delays.push(at - said); open = []; }
-      else if (words === QUIET_REPLY || words.startsWith('[round limit')) { wordless += open.length; open = []; }
-    }
+    stepWait(open, e, key, () => { if (at >= since) lines++; }, (start, outcome, wasUnknown) => {
+      if (Date.parse(events[start]!.ts) < since) return;
+      if (outcome === 'unknown') { unknown++; return; }
+      if (wasUnknown) unknown--;
+      if (outcome === 'answered') delays.push(Math.max(0, at - Date.parse(events[start]!.ts))); else wordless++;
+    });
   }
-  return lines === 0 ? null : { lines, median: median(delays), p90: p90(delays), longest: delays.length === 0 ? 0 : Math.max(...delays), wordless };
+  return lines === 0 ? null : { lines, answered: delays.length, unknown, median: median(delays), p90: p90(delays), longest: delays.length === 0 ? 0 : Math.max(...delays), wordless };
 }
 
+const missingVisibility = (v: Waits) => v.unknown ? `, ${v.unknown} had insufficient matching or visibility evidence` : '';
 const waits: Measure<Waits> = {
   id: 'waits', what: 'how long its owner waits for a word',
   count: (src) => src.worked.waits(src.at - WAITS_DAYS * DAY_MS),
   agent: (v) => {
     if (v.lines < 5 || (v.wordless < 2 && v.p90 < 10 * 60_000)) return '';
-    return `of the ${v.lines} things your owner said to you in the days your journal's end covers, the first word back came after ${mins(v.median)} at the median and ${mins(v.p90)} for the slowest tenth${v.wordless === 0 ? '' : `, and ${v.wordless} got no word at all: the turn went on in calls until it ended, or ended in silence`}. `
+    return `of the ${v.lines} things your owner said to you in the days your journal's end covers, ${v.answered ? `the first word back came after ${mins(v.median)} at the median and ${mins(v.p90)} for the slowest tenth` : 'none had a confirmed first word'}${missingVisibility(v)}${v.wordless === 0 ? '' : `, and ${v.wordless} got no word at all: the turn went on in calls until it ended, or ended in silence`}. `
       + 'Your owner cannot tell work from a hang. Decide what you say first, before the work, when something is asked of you that will take long, and whether a turn of yours may end without a word to the one who began it';
   },
-  owner: (v) => `${v.lines} lines from you: first word after ${mins(v.median)} (median), ${mins(v.p90)} (slowest tenth)${v.wordless === 0 ? '' : `, ${v.wordless} got no word`}`,
+  // Stored notes from the old measure cannot distinguish inference from evidence.
+  owner: (v) => typeof v.unknown !== 'number' ? '' : `${v.lines} lines from you: ${v.answered ? `first word after ${mins(v.median)} (median), ${mins(v.p90)} (slowest tenth)` : 'no confirmed first word'}${missingVisibility(v)}${v.wordless === 0 ? '' : `, ${v.wordless} got no word`}`,
 };
 
 // --- whom it asks, besides its owner ---
@@ -363,7 +356,7 @@ export function workedOf(events: JournalEvent[]): Worked {
 /** Every measure the species gives each individual. A new one is added here; the ones an agent sets itself are notes of its own (brain/own-measures.ts). */
 export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, spend] as unknown as readonly Measure<never>[];
 
-/** What was counted, by the measure's key: what the look ahead leaves in its note, beside what the status line reads there. */
+/** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;
 
 /**
@@ -398,9 +391,3 @@ export function ownerLines(counted: unknown, list: readonly Measure<never>[] = M
   }
   return lines;
 }
-
-/** What `brain/working.ts` counts, for the note's older fields: the status line of the owner's terminal reads them (`workingBadge`). */
-export function workingOf(src: Source): Working {
-  return { calls: src.called(src.at - WORKING_DAYS * DAY_MS), tools: src.tools, lessons: src.lessons };
-}
-export { workingText };

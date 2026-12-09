@@ -6,7 +6,6 @@ import { frameAsOf, knownAsOf, notesAsOf } from './frame';
 import { assemble, buildMessages } from './memory';
 import { DEFAULT_LOGBOOK_CHARS, MEMORY_MARK, entries, sizeOf, type Entry, pinnedOf } from './logbook';
 import { episodes, thin, type Episode } from './episodes';
-import { standing } from './owned';
 import { LESSON_KIND, LESSON_LIMIT, type Lesson } from './lessons';
 import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
 import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, keyOf, named, type EntityKind } from './entities-table';
@@ -14,7 +13,7 @@ import { suspectIn } from './suspect';
 import { IDENTITY_KIND, judge, nearest as nearestHeld, type Held } from './identity';
 import { EXAM_KIND } from './exam';
 import { documentOf } from './recall';
-import { EPISODE_KIND, MERGE_KIND, OUTCOMES, QUARANTINE_KIND, remembered, voicesOf, type MemoryData, type MergeData, type Outcome, type QuarantineData, type Remembered } from './remembered';
+import { EPISODE_KIND, MERGE_KIND, OUTCOMES, QUARANTINE_KIND, remembered, conversationOf, voicesOf, type MemoryData, type MergeData, type Outcome, type QuarantineData, type Remembered } from './remembered';
 import type { ChatMessage, Provider, ToolSpec } from './provider';
 import { saysTooLong } from './retry';
 import { unfinished } from './quiet';
@@ -64,6 +63,10 @@ const MAX_CHARS = 4000;
 const TOO_LONG = 3;
 /** The shortest text that can be a memory of something. */
 const LEAST_CHARS = 40;
+/** What a request refused as too long is cut to, again and again: gently, for the stretch must stay whole in it. */
+const SMALLER = 0.7;
+/** From this many characters beside the prompt and the question, a refusal for length is laid to the stretch. */
+const LONG_STRETCH = 20_000;
 /** How many characters of the episode's first message the request quotes, to say where the episode begins. */
 const OPENING_CHARS = 160;
 const TITLE_CHARS = 120;
@@ -106,6 +109,8 @@ export interface SleepDeps {
   asked: Past;
   /** Where the agent stands with its species, as the look at itself is told it (`standingText` in brain/agenda.ts); '' when there is nothing to say. */
   species?: () => string;
+  /** Which of the agent's kits are behind what is published, as the look at itself is told it (`kitsText` in brain/agenda.ts); '' when none is. */
+  kits?: () => Promise<string>;
 }
 
 /** What one call did. `nothing`: nothing is waiting. `merged`: several memories were made into one. `reflected`: the agent looked over what it is doing (brain/agenda.ts). `woken`: something arrived first, and nothing was written. */
@@ -135,21 +140,6 @@ export function waitingOf<T extends Episode>(cut: T[], { memories, quarantined }
   // After an earlier skip, a formed span need not belong to the contiguous kept prefix.
   return cut.filter((e) => e.closed && (e.why === 'kept' ? !memories.has(e.first) && !quarantined.has(e.first)
     : memories.get(e.first)?.to !== e.last && quarantined.get(e.first)?.to !== e.last));
-}
-
-/** How the agent's memory stands, for its owner to see: what is still to be remembered and what could not be. */
-export interface MemoryHealth {
-  remembered: number;
-  waiting: number;
-  /** The end of the oldest episode still waiting, or null. */
-  oldest: string | null;
-  quarantined: number;
-}
-
-export function memoryHealth(events: JournalEvent[]): MemoryHealth {
-  const { memories, quarantined } = remembered(events);
-  const owed = waiting(events);
-  return { remembered: memories.size, waiting: owed.length, oldest: owed[0]?.end ?? null, quarantined: quarantined.size };
 }
 
 /** A journal time to the minute, in UTC. */
@@ -259,10 +249,12 @@ export function nearest(past: Pick<Past, 'find'>, asOf: JournalEvent[], episode:
   const told = remembered(asOf);
   const standing = new Map([...told.memories.values()].map((memory) => [memory.id, memory]));
   const already = outdatedStretches(asOf, told);
+  const { conversation } = conversationOf(lived);
   const out: Earlier[] = [];
   for (const hit of found) {
     const memory = standing.get(hit.event.id);
     if (memory === undefined || memory.outcome === 'quiet' || !(memory.start < episode.start) || already.has(memory.from)) continue;
+    if (conversation && memory.conversation && (conversation.service !== memory.conversation.service || conversation.place !== memory.conversation.place)) continue;
     const mark = `M${memory.id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`;
     if (out.some((one) => one.mark === mark)) continue;
     out.push({ mark, from: memory.from, start: memory.start, title: memory.title, text: memory.text });
@@ -274,7 +266,6 @@ export function nearest(past: Pick<Past, 'find'>, asOf: JournalEvent[], episode:
 /** A line of the answer without the marks a model may put around a label. */
 const plain = (line: string): string => line.replace(/^[\s#*_>-]+/, '').replace(/[*_]+/g, '').trim();
 
-/** A fact as the agent set it down: the fact it replaces is still only a mark. */
 /** A fact as a reply gives it. `begins` is how the message that shows it begins, when the reply says; `whole` is then the line as it was written, for when no message begins so. */
 export interface NotedFact { text: string; source: Source; replaces: string[]; about?: string; who?: string; begins?: string; whole?: string }
 export interface Formed {
@@ -447,7 +438,7 @@ interface Read {
   asOf(episode: Episode): JournalEvent[];
   /** What is remembered, the remembered episodes, and which of them hold a pinned event. */
   remembered(): { all: Remembered; kept: Episode[]; pinned: Set<number> };
-  /** What the look ahead is handed: the journal, or its last event alone where the rest is asked. */
+  /** What the look ahead is handed: the last event that stands. The rest is asked of the past. */
   last(): JournalEvent[];
   /** The procedures stretches have named so far, as `new release-it`: one is not set before the agent twice. */
   proposed(): Set<string>;
@@ -468,9 +459,9 @@ function fromPast(past: Past): Read {
       return [...then.map((n) => n.event), ...earlier];
     },
     // With the database gone the past is the journal read through, and what was known then is made of it.
-    knownAsOf: (episode) => (past.ray === undefined ? known(asOfEvents(standing(past.standingFrom(0)), episode)) : knownAsOf(past, episode as Seqs)),
+    knownAsOf: (episode) => (past.ray === undefined ? known(asOfEvents(past.standingFrom(0), episode)) : knownAsOf(past, episode as Seqs)),
     // Only when the database could not give the request: then the journal is read for it, once.
-    asOf: (episode) => asOfEvents(standing(past.standingFrom(0)), episode),
+    asOf: (episode) => asOfEvents(past.standingFrom(0), episode),
     remembered() {
       const all = past.remembered();
       const kept = past.kept();
@@ -485,8 +476,8 @@ function fromPast(past: Past): Read {
 /**
  * The request a memory of `episode` is formed with. Asked of the database where the body has a
  * past (`frameAsOf` in brain/frame.ts): the same request, with nothing of the journal read but the
- * end of it that is shown. Made from `asOf` when there is no past, when the database cuts the
- * conversation otherwise just now, or when asking it fails.
+ * end of it that is shown. Made from `asOf` when there is no database, when the database cuts the
+ * conversation otherwise just now, or when the database went away while it was asked.
  */
 function asOfRequest(d: SleepDeps, asOf: () => JournalEvent[], episode: Episode, budget: number, ask: string, resultsChars = Number.MAX_SAFE_INTEGER): { messages: ChatMessage[]; from: number | null; cut: boolean } {
   const system = d.system();
@@ -497,6 +488,9 @@ function asOfRequest(d: SleepDeps, asOf: () => JournalEvent[], episode: Episode,
       const placed = d.asked.episodes().find((e) => e.first === episode.first && e.last === episode.last && e.from === episode.from);
       if (placed !== undefined) return { messages: assemble(frameAsOf(d.asked, placed, budget - system.toWellFormed().length, view), system, budget, undefined, view), ...shown };
     } catch (err) {
+      // Only the database going away in the middle of it (brain/past.ts says so, and reads the journal through from then on) is
+      // answered from the journal, as a frame is (brain/frame.ts). Any other error is this request's own, and is not hidden.
+      if (d.asked.ray !== undefined) throw err;
       console.error(`[memory] the request for a memory was made from the journal, not the database: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
@@ -558,7 +552,6 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
   let messages: ChatMessage[] = request.messages;
   let usage: Usage | undefined;
   let problem = '';
-  let halved = false;
   for (let attempt = 1; attempt <= 2; attempt++) {
     let reply;
     try {
@@ -566,12 +559,15 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
     } catch (err) {
       if (d.signal?.aborted) return 'woken';
       if (d.writer && policyRefusal(err)) put(d, {type:"note", kind:REFUSAL_KIND, data:{...d.writer, from:episode.first, to:episode.last, level:1}});
-      if (halved || !saysTooLong(err)) throw err;
-      // Characters are only an estimate of tokens: once more with half, as a turn does.
-      halved = true;
-      budget = Math.floor(budget / 2);
+      if (!saysTooLong(err)) throw err;
+      // Characters are only an estimate of tokens: again with less of what was sent beside the prompt and the question, until it is taken.
+      const fixed = d.system().length + ask.length;
+      const beside = messages.reduce((sum, m) => sum + sizeOf(m), 0) - fixed;
+      budget = fixed + Math.floor(beside * SMALLER);
       request = made(budget);
-      if (request === null) return unfit();
+      // A long stretch that cannot be shown whole in what the provider takes has no memory, and must not hold up the ones after it.
+      // With a short one it is not the stretch that is too long: nothing is written, and it waits.
+      if (request === null) { if (beside >= LONG_STRETCH) return unfit(); throw err; }
       messages = request.messages;
       attempt -= 1;
       continue;
@@ -610,7 +606,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       const formed: EventBody[] = [];
       formed.push({
         type: 'note', kind: EPISODE_KIND,
-        data: { ...span(episode), ...kept, voices: voicesOf(lived), ...(usage ? { usage } : {}) } satisfies MemoryData & { usage?: Usage },
+        data: { ...span(episode), ...kept, ...conversationOf(lived), voices: voicesOf(lived), ...(usage ? { usage } : {}) } satisfies MemoryData & { usage?: Usage },
       });
       // A fact may name the one it replaces only by a mark it was shown: a mark that names nothing, or an intention, replaces nothing.
       // The owner's word is theirs to give; anything else that reads as an instruction is kept but held back (brain/suspect.ts).

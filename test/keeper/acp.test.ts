@@ -15,7 +15,7 @@ function setup(acts: (line: string, journal: string) => void = () => {}, o: { wa
   appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'an earlier word' });
   appendEvent(journal, 'g1', { type: 'assistant', text: 'an earlier answer', toolCalls: [] });
   const sent: any[] = [];
-  const server = acp({ journal, owner, send: (line) => { expect(line).not.toContain('\n'); sent.push(JSON.parse(line)); }, pollMs: 5, name: 'Mica', version: '1.2.3', ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }), ...(o.model === undefined ? {} : { model: o.model }), command: (line) => (line === '/update take' ? ['The agent was told to take the update.'] : null) });
+  const server = acp({ journal, owner, send: (line) => { expect(line).not.toContain('\n'); sent.push(JSON.parse(line)); }, name: 'Mica', version: '1.2.3', ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }), ...(o.model === undefined ? {} : { model: o.model }), command: (line) => (line === '/update take' ? ['The agent was told to take the update.'] : null) });
   // The body: takes what the owner left, journals it, and acts.
   const body = setInterval(() => {
     let names: string[] = [];

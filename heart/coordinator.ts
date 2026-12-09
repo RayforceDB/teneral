@@ -55,14 +55,10 @@ export function restInOf(owner: string, now: number, restMs: number): number {
  * with nothing to say (unless it worked for the owner, whom it answers in a chat by a tool), or one that only talked with someone who is not the owner. And not one in
  * which the agent kept its agenda itself, unless the limit of rounds stopped it mid-way.
  */
-export function afterTurn(state: HeartState, events: JournalEvent[], enabled = true, from?: number): void {
-  if (!enabled) return;
-  // A direct caller supplies the complete turn by default; body/main snapshots its start before
-  // running it so late scheduled stimuli cannot change whether that turn asked for a look.
-  from ??= events.findLastIndex(e => e.type === 'stimulus');
-  // One runTurn can answer a late scheduled stimulus too. Look at the whole turn, not just its
-  // last stimulus, and never cancel an already requested look merely because work followed it.
-  const recent = events.slice(from);
+export function afterTurn(state: HeartState, recent: JournalEvent[]): void {
+  // `recent` is the turn, whole: one turn can answer a late scheduled stimulus too, so it is looked at
+  // from where it began and not from its last stimulus, and a look already asked for is never
+  // cancelled merely because work followed it.
   const ordinary = recent.findLastIndex(e => e.type === 'stimulus' && e.source !== 'clock' && e.source !== 'work');
   if (ordinary < 0) return;
   if (recent.slice(ordinary + 1).some(e => e.type === 'turn.interrupted')) return;
@@ -83,7 +79,7 @@ export function pulseNeeded(held: Known, now: number): boolean {
 }
 /** What the heart knows of the agent's life. It reads no journal: each is asked of the past (body/main.ts). */
 export interface HeartAsks {
-  /** Whether a turn is owed (`needsTurn`). */
+  /** Whether a turn is owed (`owes` in brain/memory.ts). */
   owed: () => boolean;
   /** When the owner last spoke, '' when never: for `restIn`. */
   owner: () => string;
@@ -141,7 +137,8 @@ export class Heart {
   constructor(private d: HeartDeps) {}
   private now(): number { return this.d.now?.() ?? Date.now(); }
   requestPulse(): void { this.state.pulse = true; }
-  completed(events: JournalEvent[], enabled = true, from?: number): void { afterTurn(this.state, events, enabled, from); }
+  /** A turn has ended: `turn` is what was journaled from where it began. */
+  completed(turn: JournalEvent[]): void { afterTurn(this.state, turn); }
   /** Milliseconds until rest begins, 0 at rest: how long the body may sleep before asking again. */
   restIn(): number {
     const restMs = this.d.restMs ?? REST_MINUTES * 60_000;

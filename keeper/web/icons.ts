@@ -60,7 +60,6 @@ export type IconName =
   | 'asks' | 'ready' | 'waiting' | 'open' | 'terminal' | 'file' | 'pencil' | 'search' | 'eye' | 'wrench' | 'thought'
   | 'model' | 'folder' | 'clock' | 'link' | 'send' | 'stop' | 'up' | 'alert' | 'rest' | 'back' | 'down' | 'copy' | 'clip'
   | 'chevron' | 'check' | 'side' | 'image';
-export const ICONS = Object.keys(drawings) as IconName[];
 
 export const iconStyles = `.ic { flex: none; display: inline-block; width: 16px; height: 16px; background: currentColor; mask: center / contain no-repeat; }\n` + Object.entries(drawings).map(([name, paths]) => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="black">${paths.map(([d, faint]) => `<path d="${d}"${faint === undefined ? '' : ` opacity="${faint}"`}/>`).join('')}</svg>`;

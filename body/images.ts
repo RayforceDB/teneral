@@ -33,8 +33,6 @@ export const DEFAULT_IMAGES = 4;
  * so 3,000 tokens; at the four characters a token that the budget assumes of text, 12,000.
  */
 export const IMAGE_CHARS = 12_000;
-/** Static images are kept within this box. It bounds both the picture and its vision patches. */
-export const IMAGE_MAX_SIDE = 1568;
 
 /** OpenAI's high-detail tile estimate, bounded by the historical 3,000-token cap. */
 export function imageChars(image: Pick<Image, 'width' | 'height'>): number {

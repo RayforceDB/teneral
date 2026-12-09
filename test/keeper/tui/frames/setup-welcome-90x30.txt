@@ -22,9 +22,9 @@
     2  OpenAI API key
     3  Another OpenAI-compatible endpoint
     4  Kimi Code plan (API key from the Kimi Code Console)
-
+    5  Anthropic Console API key
 
 
 
  ────────────────────────────────────────────────────────────────────────────────────────
- Enter confirms · Up/Down choose · Ctrl-C stops · or press 1-4
+ Enter confirms · Up/Down choose · Ctrl-C stops · or press 1-5

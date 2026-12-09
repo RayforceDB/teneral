@@ -4,7 +4,6 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HANDS, SUBAGENT_KIND, Subagents, branchOf, copyWorkspace, endedSubagent, endedText, handBack, limitsFrom, subagentTool, subagents, type Limits, type Subagent } from '../../body/subagents';
-import { } from '../../brain/agenda';
 import { ProviderError } from '../../brain/provider';
 import { usageReport } from '../keeper/costs-of';
 import { TOOLS, type ToolContext } from '../../body/tools';
@@ -86,7 +85,7 @@ test('a subagent knows only its task, has hands and nothing else, works in a cop
 
   const told = endedSubagent(l.journal, 'g1', readEvents(l.journal));
   expect(told?.source).toBe('work');
-  expect(told?.text).toStartWith('Your subagent adder has finished. Its task was: Add made.txt.');
+  expect(told?.text).toStartWith('Your subagent adder has finished. It read 10 tokens (0 of them cached) and wrote 5, in 3 requests. Its task was: Add made.txt.');
   expect(told?.text).toContain(`git cherry-pick ${c.branch}`);
   expect(told?.text).toContain('not your owner\'s');
   expect(told?.text).toEndWith('I added made.txt. I did not run any tests.');

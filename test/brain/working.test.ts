@@ -5,10 +5,9 @@ import { join } from 'node:path';
 import { SELF_KIND, reflectQuestion, standingText, turnsDue } from '../../brain/agenda';
 import type { JournalEvent } from '../../brain/journal';
 import { known } from '../../brain/known';
-import type { Lesson } from '../../brain/lessons';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
 import { openStore } from '../../brain/store';
-import { WORKING_DAYS, WORKING_KIND, aloneText, countedOf, wokeOf, wokeText, workersOf, workingBadge, workingText } from '../../brain/working';
+import { WORKING_DAYS, WORKING_KIND, aloneText, neverCalled, wokeOf, wokeText, workersOf, workingBadge } from '../../brain/working';
 import { library, ray } from './rayforce';
 
 const DAY = 86_400_000;
@@ -41,27 +40,22 @@ for (const [how, open] of [['read through', (journal: string) => journalPast(jou
   });
 }
 
-test('the agent is told which of its tools it never calls and what has come of its lessons, and nothing while there is too little to count', () => {
+test('which of its tools the agent never calls is counted once there are calls enough, and the owner\'s status line says the last count in a few words', () => {
   const tools = ['bash', 'read', 'recall', 'lesson', 'script'];
-  const lesson = (accepted: boolean): Lesson => ({ accepted: accepted ? {} : undefined }) as unknown as Lesson;
-  // A few calls say nothing of any one tool; the lessons are said all the same.
-  expect(workingText({ calls: [{ name: 'bash', n: 12 }], tools, lessons: [] })).toBe('you hold no lesson');
+  // A few calls say nothing of any one tool.
+  expect(neverCalled([{ name: 'bash', n: 12 }], tools)).toBeNull();
   const busy = [{ name: 'bash', n: 300 }, { name: 'read', n: 40 }, { name: 'recall', n: 9 }, { name: 'gone-tool', n: 4 }];
-  expect(workingText({ calls: busy, tools, lessons: [] })).toBe('in the last 30 days you called your tools 353 times and never called `lesson`, `script`; you hold no lesson');
-  expect(workingText({ calls: [...busy, { name: 'lesson', n: 2 }, { name: 'script', n: 1 }], tools, lessons: [lesson(true), lesson(false), lesson(false)] })).toBe('of your lessons 1 is kept and 2 wait to be');
-  // An agent that has no tool for lessons is told nothing of them.
-  expect(workingText({ calls: [{ name: 'bash', n: 300 }], tools: ['bash'], lessons: [] })).toBe('');
-  const many = Array.from({ length: 15 }, (_, i) => `tool-${String(i).padStart(2, '0')}`);
-  expect(workingText({ calls: [{ name: 'bash', n: 300 }], tools: ['bash', ...many], lessons: [] })).toContain('`tool-11` and 3 more');
+  expect(neverCalled(busy, tools)).toEqual({ total: 353, never: ['lesson', 'script'] });
+  expect(neverCalled([...busy, { name: 'lesson', n: 2 }, { name: 'script', n: 0 }], tools)).toEqual({ total: 355, never: ['script'] });
 
-  // The count is noted as it was shown, and the owner's status line says the last of it in a few words.
+  // The count is noted by each measure's id, and the status line reads the last note.
   const note = (data: object): JournalEvent => ({ v: 1, id: `k${++n}`, ts: new Date(NOW).toISOString(), gen: 'g1', type: 'note', kind: WORKING_KIND, data }) as JournalEvent;
-  expect(countedOf({ calls: busy, tools, lessons: [lesson(true), lesson(false)] })).toEqual({ days: 30, total: 353, never: ['lesson', 'script'], kept: 1, waiting: 1 });
-  expect(countedOf({ calls: [{ name: 'bash', n: 12 }], tools: ['bash'], lessons: [] })).toEqual({ days: 30, total: 12 });
   expect(workingBadge([])).toBe('');
-  expect(workingBadge([note(countedOf({ calls: busy, tools, lessons: [] }))])).toBe('2 tools unused · no lessons');
-  expect(workingBadge([note({ days: 30, total: 900, never: ['x'], kept: 0, waiting: 0 }), note(countedOf({ calls: [...busy, { name: 'lesson', n: 2 }], tools, lessons: [lesson(true), lesson(false), lesson(false)] }))])).toBe('1 tool unused · lessons 1 kept, 2 waiting');
-  expect(workingBadge([note({ days: 30, total: 900, never: [], kept: 3, waiting: 0 })])).toBe('lessons 3 kept');
+  expect(workingBadge([note({ tools: neverCalled(busy, tools), lessons: { kept: 0, waiting: 0 } })])).toBe('2 tools unused · no lessons');
+  expect(workingBadge([note({ tools: { total: 900, never: ['x', 'y'] } }), note({ tools: { total: 900, never: ['x'] }, lessons: { kept: 1, waiting: 2 } })])).toBe('1 tool unused · lessons 1 kept, 2 waiting');
+  expect(workingBadge([note({ tools: { total: 900, never: [] }, lessons: { kept: 3, waiting: 0 } })])).toBe('lessons 3 kept');
+  // An agent with no tool for lessons, or too few calls to judge by: nothing of that is said.
+  expect(workingBadge([note({ spend: { tokens: 1 } })])).toBe('');
 
   // The look ahead is asked with it, and without it is asked as it was.
   const held = known([]);
@@ -104,18 +98,15 @@ test('an agent that did nearly all of its work alone is told so and asked for tw
   // Each is counted once by its name, and only within the days looked back over.
   const k = workersOf(notes as never, at - 7 * 86_400_000, 1500);
   expect(k).toEqual({ calls: 1500, started: 3, readers: 1, other: 1 });
-  const said = aloneText({ calls: [], tools, lessons: [], workers: k });
+  const said = aloneText(k, tools);
   expect(said).toStartWith('in the last 7 days you made 1500 tool calls yourself and started 3 workers (1 only to read, 1 of another kind). ');
   expect(said).toContain('did not depend on each other');
   expect(said).toContain('stood on your word alone');
-  expect(aloneText({ calls: [], tools, lessons: [], workers: { ...k, started: 0 } })).toContain('started no worker');
+  expect(aloneText({ ...k, started: 0 }, tools)).toContain('started no worker');
   // Enough given away, too little done to judge by, or no tool for workers: nothing is said.
-  expect(aloneText({ calls: [], tools, lessons: [], workers: { ...k, started: 5 } })).toBe('');
-  expect(aloneText({ calls: [], tools, lessons: [], workers: { ...k, calls: 200 } })).toBe('');
-  expect(aloneText({ calls: [], tools: ['bash'], lessons: [], workers: k })).toBe('');
-  // It follows what is said of tools and lessons, and is in the note the count leaves.
-  expect(workingText({ calls: [{ name: 'bash', n: 12 }], tools: ['bash', 'subagent', 'lesson'], lessons: [], workers: k })).toStartWith('you hold no lesson. In the last 7 days you made 1500');
-  expect(countedOf({ calls: [{ name: 'bash', n: 12 }], tools, lessons: [], workers: k }).workers).toEqual(k);
+  expect(aloneText({ ...k, started: 5 }, tools)).toBe('');
+  expect(aloneText({ ...k, calls: 200 }, tools)).toBe('');
+  expect(aloneText(k, ['bash'])).toBe('');
 });
 
 test('what woke the agent in a day is counted by what it was, with what each cost, and a decision is asked for what stands out', () => {
@@ -142,8 +133,6 @@ test('what woke the agent in a day is counted by what it was, with what each cos
   expect(said).toContain('Your own work coming due took 95% of everything you read');
   // Too few wakes to judge by: nothing is said.
   expect(wokeText(counted.map((w) => ({ ...w, turns: 3 })))).toBe('');
-  expect(workingText({ calls: [], tools: ['bash'], lessons: [], woke: counted })).toStartWith('in the last day you were woken 44 times');
-  expect(countedOf({ calls: [], tools: ['bash'], lessons: [], woke: counted }).woke).toEqual(counted);
 });
 
 test('on the day the look turns to the agent itself it is told where it stands with its species, and each count asks a decision', () => {
@@ -159,4 +148,8 @@ test('on the day the look turns to the agent itself it is told where it stands w
   // Not on a look that does not turn to the agent itself, and not when there is nothing to say.
   expect(reflectQuestion(held, '', at, '', { review: false, outward: false }, both)).not.toContain('Where you stand with your species');
   expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, none)).not.toContain('Where you stand with your species');
+  // The same day, and the same way, it is told which of its kits are behind what is published.
+  expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, none, 'zulip (…).')).toContain('Kits of yours that are behind: zulip (…).');
+  expect(reflectQuestion(held, '', at, '', { review: false, outward: false }, none, 'zulip (…).')).not.toContain('Kits of yours');
+  expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, none, '')).not.toContain('Kits of yours');
 });

@@ -20,10 +20,13 @@ export function commitAll(dir: string, message: string): string {
 }
 
 /** A fresh repo on `main` with one commit holding `files`. */
+/** A stem that shows it loads when the gates ask (`--check`), and does nothing else: no test here supervises with it. */
+export const LOADS_STEM = "if (process.argv[2] === '--check') process.exit(0);\nthrow new Error('this test never supervises');\n";
+
 export function makeRepo(files: Record<string, string>): { dir: string; seed: string } {
   const dir = mkdtempSync(join(tmpdir(), 'teneral-repo-'));
   git(dir, 'init', '-q', '-b', 'main');
-  writeFiles(dir, { '.gitignore': 'node_modules\nsoul\nmemory\ninbox\n.teneral\n', ...files });
+  writeFiles(dir, { '.gitignore': 'node_modules\nsoul\nmemory\ninbox\n.teneral\n', 'stem/main.ts': LOADS_STEM, ...files });
   return { dir, seed: commitAll(dir, 'seed') };
 }
 

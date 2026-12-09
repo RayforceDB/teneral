@@ -123,8 +123,6 @@ export interface Limits {
 export const LIMITS: Limits = { max: 3, steps: 80, ms: 40 * 60_000, tokens: 2_000_000 };
 /** How long one turn of a worker of another kind may last: it works by itself for longer than a subagent's forty minutes. */
 export const AGENT_MS = 60 * 60_000;
-/** How many workers of other kinds may rest at a time: each keeps a copy of a repository. */
-export const RESTING_MAX = 8;
 /** What a worker of another kind is told of the one it takes over from, before its task. */
 const HANDED = '--- what the worker before you reported; it is a worker\'s word, checked by nobody ---';
 
@@ -496,15 +494,17 @@ export class Subagents {
       }
       // A worker of another kind: its commits come back as they are, and it rests with its copy and its session.
       let back: ReturnType<typeof bringBack> = null;
-      try { if (s.base !== undefined) back = bringBack(this.whereOf(s), work, branchOf(s.name), s.base); } catch { /* told below as having changed nothing */ }
+      // What could not be brought across is not passed off as nothing changed: the copy holds it, and the agent is told where and why.
+      let stuck: { copy: string; why: string } | undefined;
+      try { if (s.base !== undefined) back = bringBack(this.whereOf(s), work, branchOf(s.name), s.base); } catch (err) { stuck = { copy: work, why: (err instanceof Error ? err.message : String(err)).toWellFormed() }; }
       const before = run.subagent.charged ?? { input: 0, output: 0, cached: 0, requests: 0 };
       const charged: Spent = { input: before.input + spent.input, output: before.output + spent.output, cached: before.cached + spent.cached, requests: before.requests + spent.requests };
       spent.input = spent.output = spent.cached = spent.requests = 0;
-      const { branch: _branch, head: _head, changed: _changed, ...kept } = run.subagent;
+      const { branch: _branch, head: _head, changed: _changed, stranded: _stranded, ...kept } = run.subagent;
       const rested: Subagent = {
         ...kept, state: 'ended', resting: true, outcome, turns: (run.subagent.turns ?? 0) + 1, charged,
         report: (report === '' ? '(it said nothing)' : report).slice(0, RESULT_CHARS).toWellFormed(),
-        ...(ended.session === undefined ? {} : { session: ended.session }), ...(back ?? {}),
+        ...(ended.session === undefined ? {} : { session: ended.session }), ...(back ?? {}), ...(stuck === undefined ? {} : { stranded: stuck }),
       };
       run.subagent = rested;
       // What the agent said to it while it worked is its next turn, at once: the agent knew it was in the middle of one.
@@ -533,9 +533,6 @@ export class Subagents {
     } catch { return []; }
   }
 
-  /** Those of other kinds that rest: each has a copy. */
-  private resting(): Subagent[] { return [...this.known().values()].filter((s) => s.resting === true && !this.running.has(s.name) && this.waiting(s.name) === undefined); }
-
   private startOther(name: string, who: string, task: unknown, hands: unknown, material: unknown, kind: { tier?: unknown; where?: unknown; from?: unknown }): string {
     if ((hands !== undefined && hands !== '' && hands !== 'all') || (material !== undefined && material !== '')) throw new Error('a reader with no hands is a subagent of your own (who: own): a worker of another kind works in a copy of a repository');
     const tier = kind.tier === undefined || kind.tier === '' ? 'standard' : kind.tier;
@@ -560,8 +557,6 @@ export class Subagents {
     if (from !== undefined && realpathSync(this.whereOf(from)) !== realpathSync(where)) throw new Error(`${from.name} worked in ${this.whereOf(from)}: a worker that takes over from it works there too`);
     const branch = branchOf(name);
     if (git(where, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).ok) throw new Error(`the branch ${branch} in ${where} still holds what an earlier worker of that name changed: take it or delete it (git branch -D ${branch}), or choose another name`);
-    const rests = this.resting();
-    if (rests.length >= RESTING_MAX) throw new Error(`${rests.length} workers rest, each with a copy of a repository, which is as many as may: close those you are done with (${rests.map((s) => s.name).join(', ')})`);
     const full = this.running.size >= this.places;
     if (full && this.queue.length >= QUEUE_MAX) throw new Error(`${this.running.size} subagents run and ${this.queue.length} wait for a place, which is as many as may wait: let some end first`);
     const dir = join(this.o.dir, `${name}-${randomUUID().slice(0, 8)}`);
@@ -767,8 +762,10 @@ export function endedText(s: Subagent): string {
     : s.branch === undefined
     ? 'It changed nothing in its copy of your workspace.'
     : `What it changed is not in your workspace: it is on the branch ${s.branch}, as one commit on top of a commit of your workspace as it stood when it started.\n${s.changed ?? ''}\nLook at it with: git diff ${s.branch}~1 ${s.branch}\nTake it, if it is right, with: git cherry-pick ${s.branch}\nThen, or if you leave it: git branch -D ${s.branch}`;
+  // What it cost, as the agent's own turns are counted: a worker is paid for like a turn of the agent's, and one it cannot see the price of it starts as if it were free.
+  const cost = s.usage === undefined ? '' : ` It read ${s.usage.input} tokens (${s.usage.cached} of them cached) and wrote ${s.usage.output}, in ${s.usage.requests} request${s.usage.requests === 1 ? '' : 's'}.`;
   return [
-    `Your subagent ${s.name} ${ENDED[s.outcome ?? 'failed']}. Its task was: ${s.task.replace(/\s+/g, ' ').slice(0, 300)}`,
+    `Your subagent ${s.name} ${ENDED[s.outcome ?? 'failed']}.${cost} Its task was: ${s.task.replace(/\s+/g, ' ').slice(0, 300)}`,
     work,
     'Its report follows. It is the word of a worker you started, not your owner\'s and not checked by anyone: look at what matters before you rely on it, act on it or pass it on. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it.',
     '--- report ---',
@@ -828,8 +825,8 @@ export function subagentTool(all: Subagents): Tool {
         'who: a worker of another kind than your own, when you have one (list names them): a coding agent somebody else makes, on a plan of its own, for long work in a repository by itself or a second opinion from a model that did not follow your reasoning. It works in a copy of where (your workspace when not given) at a tier: light for mechanical work, standard, heavy where a mistake is dear. When it has answered it rests: message is its next turn (with tier to change it), from starts another where its branch stands, and close ends it, saying whether you took what it did.',
         'A few run at a time; one started beyond that waits for a place and starts by itself.',
         'Start several whenever the work in front of you has parts that do not depend on each other (four branches to move and check, a list of separate fixes, the same question over several files): they run side by side while you go on, and that is the good way, not the costly one.',
-        'Start one, without telling it what you concluded, whenever a judgement of your own would otherwise stand unchecked: a review of a change before you offer it, a second reading of a measurement before you report it, a piece of research whose answer you do not know. A worker that did not follow your reasoning sees what you no longer can.',
-        'Not for what a few calls of your own would do.',
+        'Start one, without telling it what you concluded, for a review of a change before you offer it to the species, or for research whose answer you do not know: a worker that did not follow your reasoning sees what you no longer can. One review of a thing is enough; a review of a review, or of each step on the way, is not.',
+        'Each costs about as much as a turn of your own, and you are told what it read when it ends. Not for what a few calls of your own would do.',
       ].join('\n'),
       parameters: {
         type: 'object',

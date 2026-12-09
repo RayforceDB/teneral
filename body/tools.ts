@@ -1,5 +1,4 @@
 import { OUTDATED_KIND, WHY_CHARS, type OutdatedData } from '../brain/links';
-import { pastOf } from './asked';
 import { measureTool } from './measure-tool';
 import { eventsTool } from './events-tool';
 import { work } from './work';
@@ -9,7 +8,7 @@ import { CHAT_TOOLS } from './chat-tools';
 import type { Community } from './community';
 // Telegram has no tool of its own: importing its adapter makes it known to the chat tools.
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { readPeers } from './peers';
 import { dirname, join, resolve } from 'node:path';
 import { ENVELOPE_VERSION, MAX_HOPS, deliver, findSeen, parseEnvelope, type Envelope } from './envelope';
@@ -46,14 +45,19 @@ export interface ToolContext {
   soul: string;
   /** The directory `look` keeps images under, as `memory/images`, when it is not the one the journal's own path gives: a subagent's journal lies elsewhere. */
   images?: string;
-  /** The agent's past, for the tools that ask it. body/main.ts opens it over the database when there is one; a context without it reads the journal through. */
+  /** The agent's past, for the tools that ask it: a tool reads nothing of the journal for itself. */
   past: Past;
-  /** Who said what where, laid out for asking (body/community.ts). A context without it goes through the journal's notes. */
-  community?: Community;
+  /** Who said what where, laid out for asking (body/community.ts). */
+  community: Community;
   /** Immutable know-how packages in Rayforce, when the database is available. */
   skills?: SkillRegistry | null;
-  /** Actual exposed tool names, used to verify package dependencies without granting them. */
-  toolNames?: string[];
+  /** The names of the tools the agent has, by which a skill's dependencies are checked without granting any. */
+  toolNames: string[];
+  /**
+   * Tells a tool that waits when something arrives for the agent meanwhile: `heard` is called then, once or more.
+   * Returns what ends the listening. A command that is waited for is let go at that, and goes on as a job.
+   */
+  arrives?: (heard: () => void) => () => void;
 }
 
 export interface Tool {
@@ -229,11 +233,6 @@ const look: Tool = {
   },
 };
 
-const BASH_LIMIT_MS = 120_000;
-
-/** How long the pipes may stay open after bash itself is gone. */
-const DRAIN_MS = 500;
-
 /**
  * Reads a pipe whatever its size, so the writer never blocks; `into` decides what is kept. `stop` ends the
  * reading early, and closes this end: whatever writes to the pipe afterwards is killed by the write. `discard`
@@ -264,18 +263,44 @@ export function killLiveBash(): void {
 }
 process.on('exit', killLiveBash);
 
+/** What one command leaves: all it printed, and its exit status once it has ended by itself. */
+interface Kept { dir: string; log: string; exit: string }
+
 /**
- * Runs without blocking the process, so sensors keep working while a command runs.
- * `detached` makes bash the leader of its own process group; at the limit the whole group is killed.
- * The call ends when bash does. Something bash started may still hold the pipes open (a background
- * job, or one that left the group and so escaped the kill): the pipes get DRAIN_MS more, then reading stops.
- * When `signal` aborts (the owner interrupted the turn) the group is killed as at the limit, at once.
+ * Starts a command the one way there is: bash in a process group of its own, so that all of it can be killed at
+ * once, with everything it prints kept in a file and its exit status written beside that as it ends. The command
+ * runs in a shell of its own inside the one that records its status: whatever it is, the status is of the whole of it.
+ * The two files are named to the recording shell as arguments, not through the environment, which the command inherits.
  */
-export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIMIT_MS, signal?: AbortSignal, track?: { journal: string; gen: string; name: string }): Promise<string> {
-  if (signal?.aborted) return 'not run: interrupted by your owner before it started\n';
-  const p = Bun.spawn(['bash', '-c', command], {
-    cwd, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true,
+function startCommand(command: string, cwd: string, name: string): { p: ReturnType<typeof Bun.spawn>; kept: Kept } {
+  const dir = mkdtempSync(join(tmpdir(), `teneral-job-${name}-`));
+  const kept = { dir, log: join(dir, 'output.log'), exit: join(dir, 'exit') };
+  const p = Bun.spawn(['bash', '-c', 'bash -c "$1" >"$2" 2>&1; echo $? >"$3"', 'job', command, kept.log, kept.exit], {
+    cwd, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true,
   });
+  return { p, kept };
+}
+
+/** What a command printed, as the agent is shown it: whole when short, else its two ends. */
+function printed(kept: Kept): string {
+  try { return readClipped(kept.log); } catch { return ''; }
+}
+
+/**
+ * Runs a command and waits for it, without blocking the process: sensors keep working meanwhile.
+ * Nothing limits how long it runs: how long a command takes is the machine's, and no fault of the command.
+ * Three things end the waiting. The command ends: its status and what it printed are the answer. `signal`
+ * aborts (the owner interrupted the turn): its whole group is killed, at once. Or `arrives` says that something
+ * arrived for the agent while it waited: the command is not killed and not waited for any longer. It goes on as a
+ * job, the agent is told so with what it printed so far, and is woken when it ends, with its status. So a command
+ * that never ends holds a turn only for as long as nothing else wants the agent, and costs no work when it does.
+ */
+export async function runBash(
+  command: string, cwd: string, signal?: AbortSignal, track?: { journal: string; gen: string; name: string },
+  arrives?: (heard: () => void) => () => void,
+): Promise<string> {
+  if (signal?.aborted) return 'not run: interrupted by your owner before it started\n';
+  const { p, kept } = startCommand(command, cwd, track?.name ?? 'bash');
   const killGroup = (): void => {
     try {
       process.kill(-p.pid, 'SIGKILL');
@@ -284,75 +309,65 @@ export async function runBash(command: string, cwd: string, timeoutMs = BASH_LIM
     }
   };
   liveBash.add(p.pid);
-  // It must not outlive the body: its limit is a timer of the body's, and a body that is killed stops nothing
-  // itself. So something waits beside it on a pipe only the body holds, as beside a script (body/script.ts):
-  // when the body is gone, however it went, the pipe closes and the command's whole group is killed.
+  // It must not outlive the body, and a body that is killed stops nothing itself. So something waits beside it on a
+  // pipe only the body holds, as beside a script (body/script.ts): when the body is gone, however it went, the pipe
+  // closes and the command's whole group is killed.
   // No `--` before the group: dash, which is `sh` in the image, takes it for a number and kills nothing.
   const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    killGroup();
-  }, timeoutMs);
   let interrupted = false;
   const onAbort = (): void => {
     interrupted = true;
     killGroup();
   };
   signal?.addEventListener('abort', onAbort, { once: true });
-  // One buffer for both pipes, in the order the output arrived.
-  const output = new Clipped(OUTPUT_CAP);
-  const pipes = [drain(p.stdout, output), drain(p.stderr, output)];
+  let letGo = false;
+  let release = (): void => {};
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  // Only a command that can be told of later is let go: one with nowhere to be recorded is waited for.
+  const deaf = track === undefined ? undefined : arrives?.(() => { letGo = true; release(); });
   try {
-    await p.exited;
+    await Promise.race([p.exited, released]);
   } finally {
-    clearTimeout(timer);
+    deaf?.();
     signal?.removeEventListener('abort', onAbort);
     liveBash.delete(p.pid);
-    // Killed, not let go: bash is gone, what it left running is left to run (it is a job from here on,
-    // below), and the group's number may be another's by the time the body ends.
+    // Killed, not let go: the body's end stops what is recorded as a job itself (body/jobs.ts), and the group's
+    // number may be another's by the time the body ends.
     watch.kill('SIGKILL');
   }
-  let patience: ReturnType<typeof setTimeout> | undefined;
-  const heldOpen = await Promise.race([
-    Promise.all(pipes.map((pipe) => pipe.done)).then(() => false),
-    new Promise<boolean>((resolve) => { patience = setTimeout(() => resolve(true), DRAIN_MS); }),
-  ]);
-  clearTimeout(patience);
-  // What was killed and still holds the pipes escaped the kill, and is not waited for. What was left to run is
-  // read on, with nothing kept: closing this end would kill it at the next thing it printed.
-  if (heldOpen) for (const pipe of pipes) if (timedOut || interrupted) pipe.stop(); else pipe.discard();
+  if (letGo && !interrupted && p.exitCode === null && p.signalCode === null && track !== undefined) {
+    p.unref();
+    const tracked = trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command, kept);
+    if (tracked !== null) {
+      return `still running\n${printed(kept)}\n[something arrived for you while you waited for this command, so it was let go and not killed: it goes on as the job ${tracked.name}. `
+        + `You are woken when it ends, with its exit status and the end of what it printed, so there is no need to wait for it or to set a time to look. Everything it prints goes to ${kept.log}; jobs action=stop name=${tracked.name} stops it]`;
+    }
+    // It ended in that moment: answered as a command that was waited for.
+    await p.exited;
+  }
+  let code = '';
+  try { code = readFileSync(kept.exit, 'utf8').trim(); } catch { /* none was written: it did not end by itself */ }
   const status = interrupted
     ? 'interrupted by your owner and killed, with everything it started'
-    : timedOut
-    ? `timed out after ${timeoutMs / 1000}s and was killed`
-    : p.exitCode === null ? `killed by ${p.signalCode}` : `exit ${p.exitCode}`;
-  const tracked = track !== undefined && !timedOut && !interrupted
-    ? trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command)
-    : null;
-  const note = heldOpen && !timedOut && !interrupted
-    ? '\n[something this command started is still running and holds its output open; it was left running, and what it prints from now on is not kept]'
-    : '';
-  const job = tracked !== null ? `\n[background job ${tracked.name}; you are woken when it ends, so there is no need to wait for it or to set a time to look; jobs action=stop name=${tracked.name} stops it]` : '';
-  return `${status}\n${output.text()}${note}${job}`;
+    : /^\d+$/.test(code) ? `exit ${code}` : `killed${p.signalCode === null ? '' : ` by ${p.signalCode}`}`;
+  const output = printed(kept);
+  // What it started and left running in its group is a job from here on, and goes on printing where it printed.
+  const tracked = track !== undefined && !interrupted ? trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command) : null;
+  if (tracked === null) {
+    try { rmSync(kept.dir, { recursive: true, force: true }); } catch { /* stays in the temporary directory */ }
+    return `${status}\n${output}`;
+  }
+  return `${status}\n${output}\n[something this command started is still running: the background job ${tracked.name}. What it prints from now on goes to ${kept.log}. `
+    + `You are woken when it ends, so there is no need to wait for it or to set a time to look; jobs action=stop name=${tracked.name} stops it]`;
 }
 
 /**
- * Starts a command as a job: in a group of its own, with everything it prints kept in a file and
- * its exit status written beside that as it ends, so that the agent is told how it went when it is
- * told that it ended (`endedText` in body/jobs.ts). The command runs in a shell of its own inside
- * the one that records its status: whatever it is, the status is of the whole of it. One that
- * ended before it could be recorded is answered here, as a command that was waited for is.
+ * Starts a command and does not wait for it: it is a job at once, and the agent is told how it went when it is
+ * told that it ended (`endedText` in body/jobs.ts). One that ended before it could be recorded is answered
+ * here, as a command that was waited for is.
  */
 export function startJob(command: string, cwd: string, track: { journal: string; gen: string; name: string }): string {
-  const dir = mkdtempSync(join(tmpdir(), `teneral-job-${track.name}-`));
-  const kept = { log: join(dir, 'output.log'), exit: join(dir, 'exit') };
-  // The two files are named to the shell that records, as its arguments, and not through the environment: the command
-  // would inherit them there, and a command that looks at its environment (a test of what a process is given) saw two
-  // variables no other way of running it has.
-  const p = Bun.spawn(['bash', '-c', 'bash -c "$1" >"$2" 2>&1; echo $? >"$3"', 'job', command, kept.log, kept.exit], {
-    cwd, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true,
-  });
+  const { p, kept } = startCommand(command, cwd, track.name);
   p.unref();
   const tracked = trackBackground(track.journal, track.gen, track.name, p.pid, cwd, command, kept);
   if (tracked === null) {
@@ -366,17 +381,15 @@ const bash: Tool = {
   scripted: true,
   spec: {
     name: 'bash',
-    description: 'Run a bash command in your workspace. Two-minute limit, then everything it started is killed. Returns the exit code and the output; the middle of long output is dropped. It does not see your API key, nor any other variable named as a key, a token, a secret or a password.',
+    description: 'Run a bash command in your workspace, and wait for it to end. Nothing limits how long it takes and nothing kills it for taking long: if something arrives for you while you wait, the command is let go as a job, you are given what it printed so far, and you are woken when it ends. Start what you know takes long with background=true. Returns the exit code and the output; the middle of long output is dropped. It does not see your API key, nor any other variable named as a key, a token, a secret or a password.',
     parameters: { type: 'object', properties: { command: { type: 'string', description: 'The command' }, name: { type: 'string', description: 'Optional stable job name (a-z, 0-9, dot, underscore, dash); returned and recorded when a process survives bash.' }, background: { type: 'boolean', description: 'true: run it as a job. The call returns at once and no limit of time applies; what it prints is kept in a file, and when it ends you are woken with its exit status and the end of its output. Use this for anything long (a test suite, a build, a check of an offer) rather than `&` with a redirect, which leaves you nothing to know its result by.' } }, required: ['command'] },
   },
   async run(args, ctx, signal) {
     const name = jobName(typeof args === 'object' && args !== null ? (args as Record<string, unknown>).name as string | undefined : undefined);
-    const previous = jobHistory(pastOf(ctx).notes([JOB_KIND])).get(name);
+    const previous = jobHistory(ctx.past.notes([JOB_KIND])).get(name);
     if (previous !== undefined && jobStatus(previous) === 'running') throw new Error(`background job ${name} is already running`);
     if (typeof args === 'object' && args !== null && (args as Record<string, unknown>).background === true) return startJob(str(args, 'command'), ctx.workspace, { journal: ctx.journal, gen: ctx.gen, name });
-    return runBash(str(args, 'command'), ctx.workspace, BASH_LIMIT_MS, signal, {
-      journal: ctx.journal, gen: ctx.gen, name,
-    });
+    return runBash(str(args, 'command'), ctx.workspace, signal, { journal: ctx.journal, gen: ctx.gen, name }, ctx.arrives);
   },
 };
 
@@ -396,8 +409,8 @@ const jobs: Tool = {
   },
   async run(args, ctx) {
     const action = str(args, 'action');
-    if (action === 'list') return listJobs(pastOf(ctx).notes([JOB_KIND]));
-    if (action === 'stop') return `${str(args, 'name')}: ${stopJob(ctx.journal, ctx.gen, str(args, 'name'), pastOf(ctx).notes([JOB_KIND]))}`;
+    if (action === 'list') return listJobs(ctx.past.notes([JOB_KIND]));
+    if (action === 'stop') return `${str(args, 'name')}: ${stopJob(ctx.journal, ctx.gen, str(args, 'name'), ctx.past.notes([JOB_KIND]))}`;
     throw new Error('action must be list or stop');
   },
 };
@@ -486,11 +499,9 @@ const send: Tool = {
   },
 };
 
-/** The past this context asks: the one it was given, or the journal read through. */
-
 /** The owner's message, since an idea was set down, that holds `words` (`ownerSaid` in brain/known.ts): only what the owner said after it is asked of the past. */
 function ownerSaidOf(ctx: ToolContext, idea: Intention, words: string): ReturnType<typeof ownerSaid> {
-  const past = pastOf(ctx);
+  const past = ctx.past;
   const at = past.places([idea.id]).get(idea.id);
   if (at === undefined) return null;
   return ownerSaid([{ id: idea.id, type: 'note' } as JournalEvent, ...past.ownerSaidSince(at)], idea, words);
@@ -546,7 +557,7 @@ const recallTool: Tool = {
     const query = str(args, 'query');
     const where = optional(args, 'in') ?? 'everything';
     if (!Object.hasOwn(IN, where)) throw new Error(`in must be one of: ${Object.keys(IN).join(', ')}`);
-    const past = pastOf(ctx);
+    const past = ctx.past;
     const limit = count(args, 'limit', 8, 20);
     // What the agent is answering right now holds the words it looks for and is in front of it already: one more is asked for, and that one left out.
     const asking = past.asked();
@@ -576,7 +587,7 @@ const open: Tool = {
   },
   async run(args, ctx) {
     const id = str(args, 'event').trim();
-    const found = pastOf(ctx).around(id, count(args, 'before', 3, 30), count(args, 'after', 6, 30));
+    const found = ctx.past.around(id, count(args, 'before', 3, 30), count(args, 'after', 6, 30));
     if (found === null) throw new Error(`no event in your journal has the id ${id}`);
     return cap(found.events.map((event, i) => `${i === found.at ? '>> ' : ''}${shown(event, OPENED_CHARS)}`).join('\n\n'));
   },
@@ -599,7 +610,7 @@ const timeline: Tool = {
     },
   },
   async run(args, ctx) {
-    const entries = timelineOf(pastOf(ctx), optional(args, 'from'), optional(args, 'to'));
+    const entries = timelineOf(ctx.past, optional(args, 'from'), optional(args, 'to'));
     if (entries.length === 0) return 'No episode of yours falls in that time.';
     return cap(entries.map(({ episode, title, outcome }) => {
       const what = title !== null ? `${outcome}: ${title}` : outcome ?? (episode.closed ? `not remembered yet, ${episode.chars} characters` : 'going on now');
@@ -623,7 +634,7 @@ const about: Tool = {
     },
   },
   async run(args, ctx) {
-    const past = pastOf(ctx);
+    const past = ctx.past;
     const name = optional(args, 'name')?.trim() ?? '';
     if (name === '') {
       const all = past.entities();
@@ -690,7 +701,7 @@ const intend: Tool = {
     if (mine.waits) {
       // What is known of whom it is for, so that it is asked of the right person in the right place.
       const whom = (mine.to ?? '').toLowerCase();
-      const of = whom === '' ? [] : pastOf(ctx).known().facts.filter((f) => f.about !== undefined && f.about.length >= 3 && whom.includes(f.about.toLowerCase()));
+      const of = whom === '' ? [] : ctx.past.known().facts.filter((f) => f.about !== undefined && f.about.length >= 3 && whom.includes(f.about.toLowerCase()));
       const told = of.length === 0 ? '' : `\nWhat you know of people of that name, each with who it is about where that was said (a name alone may be several people):\n${of.slice(-8).map((f) => `${f.mark} [${f.source}] (about ${f.about}${f.who === undefined ? ', by name only' : `, ${f.who}`}) ${f.text}`).join('\n')}`;
       return `Kept as ${mine.mark}. It waits for an answer: put it, with its mark, to ${mine.unsure === true ? 'your owner' : mine.to ?? 'your owner'}, where you judge they will see it.${told}`;
     }
@@ -733,7 +744,7 @@ const done: Tool = {
   },
   async run(args, ctx) {
     const mark = str(args, 'intention');
-    const held = pastOf(ctx).known();
+    const held = ctx.past.known();
     const found = byMark({ facts: [], intentions: held.intentions }, mark);
     if (found === null) throw new Error(`no open intention has the mark ${mark}. Open: ${held.intentions.map((i) => i.mark).join(', ') || 'none'}`);
     const ended = optional(args, 'ended');
@@ -771,7 +782,7 @@ const allowed: Tool = {
   },
   async run(args, ctx) {
     const mark = str(args, 'intention');
-    const idea = pastOf(ctx).known().intentions.find((i) => i.mark === mark || i.id === mark);
+    const idea = ctx.past.known().intentions.find((i) => i.mark === mark || i.id === mark);
     if (idea === undefined) throw new Error(`no open intention has the mark ${mark}`);
     if (idea.unsure !== true || !idea.waits) throw new Error(`${idea.mark} does not wait for your owner's word`);
     const words = str(args, 'words').trim();
@@ -809,7 +820,7 @@ const know: Tool = {
     if (source !== 'seen' && source !== 'read' && source !== 'inferred') throw new Error('source must be one of seen, read, inferred: your owner\'s word is not set down with this tool');
     const whom = named(optional(args, 'about') ?? '');
     const about = whom.name.slice(0, 80);
-    const held = pastOf(ctx).known();
+    const held = ctx.past.known();
     if (held.facts.some((f) => f.text === text)) return 'You hold that already, word for word.';
     const replaced = optional(args, 'replaces');
     const old = replaced === undefined ? null : byMark({ facts: held.facts, intentions: [] }, replaced);
@@ -817,7 +828,7 @@ const know: Tool = {
     // This tool never sets down the owner's word, so whatever reads as an instruction here came from elsewhere: kept, and held back.
     const suspect = suspectIn(text);
     // Where it was learned: the message that began what the agent is answering now.
-    const from = pastOf(ctx).latest('stimulus');
+    const from = ctx.past.latest('stimulus');
     const note = appendEvent(ctx.journal, ctx.gen, {
       type: 'note', kind: FACT_KIND,
       data: { text, source, episode: from?.id ?? 'unknown', ...(about ? { about } : {}), ...(whom.who === '' ? {} : { who: whom.who }), ...(suspect === null ? {} : { suspect }), ...(old === null ? {} : { replaces: [old.id] }) } satisfies FactData,
@@ -847,7 +858,7 @@ const outdated: Tool = {
     // A memory found again must give what is so, not only that it was wrong: the correction is kept as a statement of its own.
     const now = str(args, 'now').trim();
     if (now.length < 8) throw new Error('say what holds instead, as a statement that can be understood on its own');
-    const found = [...pastOf(ctx).remembered().memories.values()].find((m) => m.from === named || m.id === named || `M${m.id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}` === named);
+    const found = [...ctx.past.remembered().memories.values()].find((m) => m.from === named || m.id === named || `M${m.id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}` === named);
     if (found === undefined) throw new Error(`no memory of yours begins at, or is, ${named}: name it by the event its stretch begins at, as \`recall\` shows it`);
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: OUTDATED_KIND, data: { memory: found.from, why: why.slice(0, WHY_CHARS), now: now.slice(0, WHY_CHARS) } satisfies OutdatedData });
     return `Marked as outdated: "${found.title}". It is kept, and shown as outdated from now on.`;
@@ -865,7 +876,7 @@ const forget: Tool = {
   },
   async run(args, ctx) {
     const mark = str(args, 'fact');
-    const held = pastOf(ctx).known();
+    const held = ctx.past.known();
     const found = byMark({ facts: held.facts, intentions: [] }, mark);
     if (found === null) throw new Error(`no fact you hold has the mark ${mark}`);
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: FORGET_KIND, data: { ids: [found.id], why: str(args, 'why') } });
@@ -898,7 +909,7 @@ const lesson: Tool = {
   async run(args, ctx) {
     if (process.env.TENERAL_LESSONS === '0') throw new Error('lessons are disabled by TENERAL_LESSONS=0');
     const action = str(args, 'action');
-    const { held, conversation: living } = pastOf(ctx).lessons();
+    const { held, conversation: living } = ctx.past.lessons();
     const record = (args as Record<string, unknown>);
     // Left out where it may be, the conversation being lived is the evidence: its first event.
     const rawEvidence = record.evidence === undefined && action !== 'check' && living !== undefined ? [living] : record.evidence;
@@ -912,7 +923,7 @@ const lesson: Tool = {
       // The conversation being lived, as the rules alone cut the journal, is always open: it is the last. The body knows which it is.
       if (living === undefined) throw new Error('there is no conversation to propose a lesson in');
       const conversation = living;
-      const there = pastOf(ctx).places(evidence);
+      const there = ctx.past.places(evidence);
       if (evidence.some(id => !there.has(id))) throw new Error('every evidence id must exist in the journal');
       const text = str(args, 'text').trim(); const topic = str(args, 'topic').trim();
       if (text.length > 2000 || topic.length > 120) throw new Error('lesson text/topic is too long');

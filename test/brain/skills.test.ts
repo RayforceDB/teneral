@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -290,7 +291,7 @@ test('the files a new skill starts from verify as they stand, and say so themsel
 function context(): { ctx: ToolContext; tool: (name: string, args: Record<string, unknown>) => Promise<string> } {
   const path = journal();
   const workspace = dirname(path);
-  const ctx: ToolContext = { workspace, journal: path, past: journalPast(path), gen: 'g1', mutationCommit: null, id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp', toolNames: ['bash'] };
+  const ctx: ToolContext = { workspace, journal: path, past: journalPast(path), gen: 'g1', mutationCommit: null, community: openCommunity(null, []), id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp', toolNames: ['bash'] };
   return { ctx, tool: async (name, args) => String(await SKILL_TOOLS.find((t) => t.spec.name === name)!.run(args, ctx)) };
 }
 
@@ -360,7 +361,7 @@ import type { ChatMessage, Provider } from '../../brain/provider';
 test('a turn offers a fitting skill once, before its first request, and the line stays in the conversation where it was journaled', async () => {
   const path = journal();
   appendEvent(path, 'g1', { type: 'stimulus', source: 'terminal', text: 'please tag the release once the new version is ready' });
-  const ctx: ToolContext = { workspace: dirname(path), journal: path, past: journalPast(path), gen: 'g1', mutationCommit: null, id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp' };
+  const ctx: ToolContext = { workspace: dirname(path), journal: path, past: journalPast(path), gen: 'g1', mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'], id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp' };
   const seen: ChatMessage[][] = [];
   const replies = [{ text: '', toolCalls: [{ id: 'c1', name: 'echo', args: {} }] }, { text: 'done', toolCalls: [] }];
   const provider: Provider = async (messages) => { seen.push(structuredClone(messages)); return replies.shift()!; };

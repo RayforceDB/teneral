@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { onChange } from '../brain/changes';
 import { commandOf, helpRows } from './commands';
 import { journalSize, readEventsFrom, type JournalEvent } from '../brain/journal';
 import { interrupt, tell } from './owner';
@@ -138,6 +139,9 @@ export interface Turn {
 
 export const AT_REST: Turn = { busy: false, late: 0, burst: null };
 
+/** How much of the journal's end a client reads when it attaches: the conversation it shows at once, and where the agent stands in its turn. */
+export const HISTORY_BYTES = 256_000;
+
 /** Stimuli journaled this close together were taken in by one pass of a sensor, before the model was asked. */
 const BURST_MS = 100;
 
@@ -221,8 +225,6 @@ export class Follower {
   }
 }
 
-/** How far back the history shown on attaching looks. The journal can be any size; this much of its end is read. */
-const HISTORY_BYTES = 256_000;
 /** The longest a typed line or a reply is shown in the history. */
 const HISTORY_TEXT = 2000;
 
@@ -277,7 +279,6 @@ export interface TalkOptions {
   banner?: string | null;
   /** Said after it, when the species has other cage files than this install (species/species.ts). */
   cage?: string | null;
-  pollMs?: number;
   /** Piped input only: how long the journal may stay silent while a line waits to be sent or answered. Default 5 minutes. */
   waitMs?: number;
   /** A person typing only: lines that are the owner's commands to the stem (`/offers`, `/publish`, `/update`), with what to say; null for any other line. */
@@ -312,7 +313,6 @@ export interface TalkOptions {
  *   no lines in it is the exception: then the history is all that is shown, and the exit is at once.
  */
 export async function talk(o: TalkOptions): Promise<number> {
-  const pollMs = o.pollMs ?? 250;
   const waitMs = o.waitMs ?? 300_000;
 
   if (o.interactive && o.banner) o.note(o.banner);
@@ -384,11 +384,18 @@ export async function talk(o: TalkOptions): Promise<number> {
     return lines !== null;
   };
 
-  /** Ends the wait between two looks at the journal, when a line was typed or the input ended. */
+  /**
+   * The wait between two looks at the journal: until it is written, a line is typed or the input ends, and,
+   * while something is owed, no longer than the silence that gives it up (`until`, a time).
+   */
   let nudge: () => void = () => {};
-  const nap = () => new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, pollMs);
-    nudge = () => { clearTimeout(timer); resolve(); };
+  /** Whether the journal was written since it was last waited for: nothing written between two waits is lost. */
+  let written = false;
+  const unwatch = onChange(dirname(o.journal), () => { written = true; nudge(); }, (why) => o.note(`(the journal cannot be watched: ${why}. Nothing the agent does is shown here)`));
+  const nap = (until: number | null) => new Promise<void>((resolve) => {
+    if (written) { written = false; resolve(); return; }
+    const timer = until === null ? undefined : setTimeout(resolve, Math.max(1, until - Date.now() + 1));
+    nudge = () => { clearTimeout(timer); written = false; resolve(); };
   });
 
   const queue: string[] = [];
@@ -442,6 +449,7 @@ export async function talk(o: TalkOptions): Promise<number> {
   let sent = 0;
   let activity = Date.now();
 
+  try {
   for (;;) {
     for (const e of follower.poll()) {
       if (shown.has(e.id)) continue;
@@ -500,8 +508,9 @@ export async function talk(o: TalkOptions): Promise<number> {
         return 1;
       }
     }
-    await nap();
+    await nap(!o.interactive && (current !== null || queue.length > 0) ? activity + waitMs : null);
   }
+  } finally { unwatch(); }
 }
 
 if (import.meta.main) {

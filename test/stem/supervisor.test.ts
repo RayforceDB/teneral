@@ -547,6 +547,12 @@ try { process.kill(Number(process.env.TEST_ORPHAN), 0); process.exit(9); } catch
   const orphan = Bun.spawn(cmd, { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
   const logs: string[] = [];
   try {
+    // Until it is the command it was started as: a supervisor knows a body it left by its command line, and a
+    // process read before it has become that command is taken for another's and left alone.
+    for (let i = 0; i < 200; i++) {
+      try { if (readFileSync(`/proc/${orphan.pid}/cmdline`, 'utf8').split('\0')[0] === 'sleep') break; } catch { /* not there yet */ }
+      await Bun.sleep(5);
+    }
     writeFileSync(p.child, JSON.stringify({ pid: orphan.pid, gen: state.current, cmd }));
     process.env.TEST_ORPHAN = String(orphan.pid);
     expect(await supervise({ root: dir, ...QUIET, killGraceMs: 200, log: (line) => { logs.push(line); } })).toBe('stopped');
@@ -824,9 +830,32 @@ test('a newly promoted generation that starts but never replies is killed and ro
     const rollbacks = readEvents(p.journal).flatMap((e) => (e.type === 'generation.rolledback' ? [e] : []));
     expect(rollbacks).toHaveLength(1);
     expect(rollbacks[0]).toMatchObject({ commit: next, to: seed });
-    expect(rollbacks[0]!.reason).toContain('started but did not reply');
+    expect(rollbacks[0]!.reason).toContain('it neither replied nor showed anything new of a request to its model');
     expect(JSON.parse(readFileSync(p.state, 'utf8'))).toEqual({ current: seed, previous: null });
   }
+});
+
+test('a newly promoted generation whose model is still being read is not silent, however long the reply takes', async () => {
+  const { dir } = makeRepo({ 'body/main.ts': V1 });
+  init(dir);
+  const p = paths(dir);
+  // Ready; then its brain says how far the reply is, for several times the probation, and only then replies.
+  writeFiles(p.candidate, { 'body/main.ts': READY_THEN(`
+let received = 0;
+const reading = setInterval(() => {
+  received += 100;
+  require('node:fs').writeFileSync(process.env.TENERAL_PULSE, JSON.stringify({ step: 'receiving', received }));
+  if (received < 1500) return;
+  clearInterval(reading);
+  appendEvent(journal, gen, { type: 'assistant', text: 'here at last', toolCalls: [] });
+  process.exit(0);
+}, 100);`) });
+  const next = commitAll(p.candidate, 'v2');
+  process.env.TEST_NEXT = next;
+
+  expect(await supervise({ root: dir, ...QUIET, probationMs: 400, killGraceMs: 200 })).toBe('stopped');
+  expect(readEvents(p.journal).map((e) => e.type)).not.toContain('generation.rolledback');
+  expect(JSON.parse(readFileSync(p.state, 'utf8')).current).toBe(next);
 });
 
 test('a generation with nothing before it is not on probation', async () => {
@@ -915,7 +944,7 @@ setInterval(() => {}, 1000);`) });
   const rollbacks = readEvents(p.journal).flatMap((e) => (e.type === 'generation.rolledback' ? [e] : []));
   expect(rollbacks).toHaveLength(1);
   expect(rollbacks[0]).toMatchObject({ commit: next, to: seed });
-  expect(rollbacks[0]!.reason).toContain('started but did not reply');
+  expect(rollbacks[0]!.reason).toContain('it neither replied nor showed anything new of a request to its model');
   // Not at the end of the measure in which it was spoken to again, a moment after that, but at the end of the next: it had its whole time.
   const spoken = readEvents(p.journal).find((e) => e.type === 'stimulus' && e.gen === next)!;
   expect(Date.parse(rollbacks[0]!.ts) - Date.parse(spoken.ts)).toBeGreaterThanOrEqual(400);
@@ -1096,7 +1125,7 @@ setInterval(() => appendEvent(journal, gen, { type: 'note', kind: 'memory.fact',
   expect(events.some((e) => e.type === 'note' && e.gen === next)).toBe(true);
   const rollbacks = events.flatMap((e) => (e.type === 'generation.rolledback' ? [e] : []));
   expect(rollbacks).toHaveLength(1);
-  expect(rollbacks[0]!.reason).toContain('started but did not reply');
+  expect(rollbacks[0]!.reason).toContain('it neither replied nor showed anything new of a request to its model');
   expect(JSON.parse(readFileSync(p.state, 'utf8'))).toEqual({ current: seed, previous: null });
 });
 
@@ -1239,7 +1268,7 @@ test('a stem entry point acts on the install the launcher names, or the one its 
 });
 
 test('the owner sets how long a gate may take: minutes or seconds, nothing usable leaves the default, and 0 is no limit', async () => {
-  const { allowance } = await import('../../stem/supervisor');
+  const { allowance } = await import('../../immune/gates');
   expect(allowance('30', 60_000)).toBe(1_800_000);
   expect(allowance(' 90 ', 1000)).toBe(90_000);
   expect(allowance('0.5', 60_000)).toBe(30_000);
@@ -1273,7 +1302,7 @@ setInterval(() => {}, 1000);
     writeFileSync(join(dir, '.env'), env('second'));
   }, 20);
   try {
-    expect(await supervise({ root: dir, ...QUIET, configPollMs: 20, log: (line) => said.push(line) })).toBe('stopped');
+    expect(await supervise({ root: dir, ...QUIET, log: (line) => said.push(line) })).toBe('stopped');
     expect(process.env.TENERAL_MODEL).toBe('second');
   } finally {
     clearInterval(owner);
@@ -1361,7 +1390,7 @@ test('a promoted generation whose turn failed in a way no waiting mends, or that
     const rollbacks = readEvents(p.journal).flatMap((e) => (e.type === 'generation.rolledback' ? [e] : []));
     expect(rollbacks).toHaveLength(1);
     expect(rollbacks[0]).toMatchObject({ commit: next, to: seed });
-    expect(rollbacks[0]!.reason).toContain('started but did not reply');
+    expect(rollbacks[0]!.reason).toContain('it neither replied nor showed anything new of a request to its model');
   }
 });
 
@@ -1437,7 +1466,7 @@ else setInterval(() => {}, 1000);
     writeFileSync(join(dir, '.env'), env('second'));
   }, 20);
   try {
-    expect(await supervise({ root: dir, ...QUIET, configPollMs: 20 })).toBe('stopped');
+    expect(await supervise({ root: dir, ...QUIET })).toBe('stopped');
   } finally {
     clearInterval(owner);
     names.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
@@ -1560,11 +1589,11 @@ test('the install is told of packages in its node_modules that its lock does not
 // --- what must be on the disk ---
 
 test('the state and the trial are written whole or not at all, and nothing is left beside them', async () => {
-  const { writeDurably } = await import('../../stem/supervisor');
+  const { writeWhole } = await import('../../immune/whole');
   const { dir } = makeRepo({ 'body/main.ts': 'x' });
   const file = join(dir, '.teneral', 'deep', 'state.json');
-  writeDurably(file, 'one\n');
-  writeDurably(file, 'two\n');
+  writeWhole(file, 'one\n', { durable: true });
+  writeWhole(file, 'two\n', { durable: true });
   expect(readFileSync(file, 'utf8')).toBe('two\n');
   expect(readdirSync(join(dir, '.teneral', 'deep'))).toEqual(['state.json']);
 });

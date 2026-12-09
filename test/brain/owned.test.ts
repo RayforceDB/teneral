@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { FACT_KIND, INTENTION_KIND, WORK_KIND, known } from '../../brain/known';
-import { buildMessages, needsTurn } from '../../brain/memory';
+import { buildMessages, owes } from '../../brain/memory';
 import { BACK_KIND, PIN_KIND, UNPIN_KIND, WITHDRAW_KIND, fromOwner, noteOf, parseWord, pinned, standing, withdrawn } from '../../brain/owned';
 import { journalPast, timeline } from '../../brain/past';
 import type { Provider } from '../../brain/provider';
@@ -143,13 +143,13 @@ test('a conversation taken back is set aside: not shown, not owed, not remembere
   expect(shown.join('\n')).not.toContain('staging database');
   expect(shown.at(-1)).toStartWith('[memory] Your owner took the conversation back to this point.');
   // Unanswered, it would have owed a turn; taken back, it owes none.
-  expect(needsTurn([...events, wrong[0]!])).toBe(true);
-  expect(needsTurn([...events, wrong[0]!, note(BACK_KIND, { to: wrong[0]!.id })])).toBe(false);
+  expect(owes(standing([...events, wrong[0]!]))).toBe(true);
+  expect(owes(standing([...events, wrong[0]!, note(BACK_KIND, { to: wrong[0]!.id })]))).toBe(false);
 
   const journal = journalOf(journaled);
   expect(journalPast(journal).find('staging database')).toEqual([]);
   expect(journalPast(journal).find('three').length).toBeGreaterThan(0);
-  expect(timeline(journal).map((t) => t.episode.chars).reduce((x, y) => x + y, 0)).toBe(timeline(journalOf(events)).map((t) => t.episode.chars).reduce((x, y) => x + y, 0));
+  expect(timeline(journalPast(journal)).map((t) => t.episode.chars).reduce((x, y) => x + y, 0)).toBe(timeline(journalPast(journalOf(events))).map((t) => t.episode.chars).reduce((x, y) => x + y, 0));
   expect(readEvents(journal).some((e) => (e as { text?: string }).text === 'delete the staging database')).toBe(true);
 });
 

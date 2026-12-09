@@ -250,7 +250,7 @@ function setup() {
   const notes: string[] = [];
   const journal = join(dir, 'memory', 'journal.jsonl');
   const owner = join(dir, '.teneral', 'owner');
-  const base = { journal, owner, write: (t: string) => { out.push(t); }, note: (t: string) => { notes.push(t); }, pollMs: 5 };
+  const base = { journal, owner, write: (t: string) => { out.push(t); }, note: (t: string) => { notes.push(t); } };
   return { journal, owner, out, notes, base };
 }
 

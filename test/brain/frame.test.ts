@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ import { remembered } from '../../brain/remembered';
 import { asOfEvents, sleep } from '../../brain/sleep';
 import type { Tool, ToolContext } from '../../body/tools';
 import { frameAsOf, frameFrom, requestFrom, turnOwed } from '../../brain/frame';
-import { journalSuffixReads, runTurn } from '../../brain/loop';
+import { runTurn } from '../../brain/loop';
 import type { ChatMessage, Provider, Reply } from '../../brain/provider';
 import { idleStart, idleStep, idleOf } from '../../brain/idle';
 import { journalPast, projections, storePast } from '../../brain/past';
@@ -23,7 +24,7 @@ import { library, ray } from './rayforce';
 import { GAP_MS, episodes } from '../../brain/episodes';
 import type { EventBody, JournalEvent } from '../../brain/journal';
 import { swapped } from '../../brain/logbook';
-import { assemble, buildMessages, counted, frameOf, narrow, needsTurn, wireNames, type Sight } from '../../brain/memory';
+import { assemble, buildMessages, counted, frameOf, narrow, owes, wireNames, type Sight } from '../../brain/memory';
 import { EPISODE_KIND } from '../../brain/remembered';
 import { SHOWN_KIND } from '../../brain/shown';
 import { ownSpend } from './of-events';
@@ -251,7 +252,6 @@ real('the request assembled from what the database holds is the request assemble
   appendFileSync(journal, line(ev({ type: 'note', kind: SHOWN_KIND, data: { through: tail[1]!.id } })));
   // The same asked for by the events a reader holds: up to the last of them, whatever the journal has gained since.
   expect(requestFrom(past, [...all, pin, ...tail], 'S', 30_000, undefined, { tailChars: 2_000, ask: 'What now?' })).toEqual(buildMessages([...all, pin, ...tail], 'S', 30_000, undefined, { tailChars: 2_000, ask: 'What now?' }));
-  expect(requestFrom(undefined, all, 'S', 30_000, undefined, {})).toEqual(buildMessages(all, 'S', 30_000));
   for (const from of [past, journalPast(journal)]) {
     expect(from.count()).toBe(end + 1);
     expect(assemble(frameFrom(from, 29_999, { tailChars: 2_000 }, false, end), 'S', 30_000, undefined, { tailChars: 2_000 })).toEqual(buildMessages([...all, pin, ...tail], 'S', 30_000, undefined, { tailChars: 2_000 }));
@@ -323,18 +323,18 @@ real('a turn with the database at hand sends, round for round, the requests a tu
   ];
   const echo: Tool = { spec: { name: 'echo', description: '', parameters: {} }, async run(args) { return `echo:${JSON.stringify(args)}`; } };
   let places = 0;
-  const before = journalSuffixReads.length;
+  let suffixReads = 0;
   const turn = async (withPast: boolean): Promise<{ seen: ChatMessage[][]; asked: number[] }> => {
     const journal = join(mkdtempSync(join(tmpdir(), 'teneral-turn-')), 'journal.jsonl');
     writeFileSync(journal, seeded.map(line).join(''));
     const asked: number[] = [];
     const past = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
     const watched = { ...past, standingFrom: (seq: number, end?: number) => { asked.push(end ?? -1); return past.standingFrom(seq, end); }, asked: () => { places += 1; return past.asked(); } };
-    const ctx: ToolContext = { workspace: '/tmp', journal, gen: 'g1', mutationCommit: null, id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp', past: withPast ? watched : journalPast(journal) };
+    const ctx: ToolContext = { workspace: '/tmp', journal, gen: 'g1', mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'], id: 'me', inbox: '/tmp/unused-inbox', peers: '/tmp/unused-peers.json', soul: '/tmp', past: withPast ? watched : journalPast(journal) };
     const seen: ChatMessage[][] = [];
     const replies = script();
     const provider: Provider = async (messages) => { seen.push(structuredClone(messages)); return replies.shift()!; };
-    expect(await runTurn({ journal, gen: 'g1', provider, tools: [echo], system: () => 'SYS', ctx, budgetChars: 30_000, tailChars: 4_000 })).toBe('done');
+    expect(await runTurn({ journal, gen: 'g1', provider, tools: [echo], system: () => 'SYS', ctx, budgetChars: 30_000, tailChars: 4_000, onJournalRead: () => { suffixReads += 1; } })).toBe('done');
     return { seen, asked };
   };
   const held = await turn(false);
@@ -347,7 +347,7 @@ real('a turn with the database at hand sends, round for round, the requests a tu
   expect(served.asked.every((end) => end > seeded.length - 1)).toBe(true);
   // The turn asked where the latest thing said lies, once, and held the journal from there on only.
   expect(places).toBe(1);
-  expect(journalSuffixReads.length).toBeGreaterThan(before);
+  expect(suffixReads).toBeGreaterThan(0);
   // The requests were made from the last part: they open with memories, not with the first thing ever said.
   expect(JSON.stringify(served.seen[0])).not.toContain('matter 0 ');
 }, 120_000);
@@ -447,7 +447,7 @@ real('whether a turn is owed is the same asked of the past as read from the whol
   const answers = new Set<boolean>();
   for (let upTo = from; upTo <= all.length; upTo++) {
     if (upTo > from) appendFileSync(journal, line(all[upTo - 1]!));
-    const want = needsTurn(all.slice(0, upTo));
+    const want = owes(standing(all.slice(0, upTo)));
     expect(turnOwed(past, journal)).toBe(want);
     expect(turnOwed(journalPast(journal), journal)).toBe(want);
     answers.add(want);

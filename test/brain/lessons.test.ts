@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { appendEvent, readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { episodes } from '../../brain/episodes';
 import { buildMessages } from '../../brain/memory';
@@ -79,7 +80,7 @@ test('one switch disables both loading and writing', () => {
 async function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'lesson-tool-'));
   const journal = join(dir, 'journal');
-  const ctx: ToolContext = { workspace: dir, soul: dir, journal, past: journalPast(journal), gen: 'g1', mutationCommit: null, id: 'test', inbox: dir, peers: join(dir, 'peers') };
+  const ctx: ToolContext = { workspace: dir, soul: dir, journal, past: journalPast(journal), gen: 'g1', mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'], id: 'test', inbox: dir, peers: join(dir, 'peers') };
   const tool = TOOLS.find(t => t.spec.name === 'lesson')!;
   const add = (body: EventBody, gen = 'g1') => appendEvent(journal, gen, body);
   return { dir, ctx, tool, add };

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
+import { onChange } from '../brain/changes';
 import { createInterface } from 'node:readline';
 import { journalSize, readEventsFrom, type JournalEvent } from '../brain/journal';
 import { quietReply } from '../brain/quiet';
@@ -8,7 +10,7 @@ import { interrupt, tell } from './owner';
 import { commandOf, helpRows } from './commands';
 import { modelCommand } from './model';
 import { pairingLine } from './pairing';
-import { AT_REST, Follower, track, type Turn } from './talk';
+import { AT_REST, Follower, HISTORY_BYTES, track, type Turn } from './talk';
 
 // The agent as an agent of the Agent Client Protocol: `./one acp` runs this inside the agent's
 // container, and an editor or a workbench that speaks the protocol (JSON-RPC 2.0, one message a
@@ -80,7 +82,6 @@ export interface AcpOptions {
   /** The agent's name for the client, and the version of what runs. */
   name?: string;
   version?: string;
-  pollMs?: number;
   /** `/model` and what followed it, carried out (keeper/model.ts). */
   model?: (arg: string) => Promise<string[]>;
   /** How long the journal may stay silent while a prompt's line has not been taken up, before the prompt is given up. Default 5 minutes. */
@@ -104,7 +105,7 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
   const asked: Asked[] = [];
   const size = journalSize(o.journal);
   let turn: Turn = AT_REST;
-  try { turn = readEventsFrom(o.journal, Math.max(0, size - 256_000)).reduce(track, AT_REST); } catch { /* a journal that cannot be read: taken to be at rest */ }
+  try { turn = readEventsFrom(o.journal, Math.max(0, size - HISTORY_BYTES)).reduce(track, AT_REST); } catch { /* a journal that cannot be read: taken to be at rest */ }
   const follower = new Follower(o.journal, size);
 
   const out = (message: Record<string, unknown>): void => o.send(JSON.stringify({ jsonrpc: '2.0', ...message }));
@@ -153,19 +154,30 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
   const waitMs = o.waitMs ?? 300_000;
   /** When the journal last gained anything. */
   let heard = Date.now();
-  const timer = setInterval(() => {
+  /** Gives up the prompts whose line nobody took up while the journal stayed silent, and waits for the next that may be. */
+  let silence: ReturnType<typeof setTimeout> | undefined;
+  const giveUp = (): void => {
+    clearTimeout(silence);
+    // A line nobody took up: no body is running, or it is one that cannot read. A client that waited for its
+    // answer would wait for ever, so the prompt is answered with why. The line is kept where it was left.
+    const now = Date.now();
+    const untaken = asked.filter((one) => one.line !== null);
+    for (const a of untaken.filter((one) => now - Math.max(one.at, heard) > waitMs)) {
+      asked.splice(asked.indexOf(a), 1);
+      error(a.id, -32603, `the agent did not take that up: nothing was journaled for ${Math.round(waitMs / 1000)} s. It may not be running (./one logs shows what it last printed). What you said is kept, and is read when it runs again`);
+    }
+    const left = asked.filter((one) => one.line !== null);
+    if (left.length > 0) silence = setTimeout(giveUp, Math.max(1, Math.min(...left.map((one) => Math.max(one.at, heard) + waitMs - Date.now())) + 1));
+  };
+  /** The journal is read when it is written. */
+  const look = (): void => {
     for (const e of follower.poll()) {
       heard = Date.now();
       try { pass(e); } catch { /* an event that cannot be read is passed over */ }
     }
-    // A line nobody took up: no body is running, or it is one that cannot read. A client that waited for its
-    // answer would wait for ever, so the prompt is answered with why. The line is kept where it was left.
-    const now = Date.now();
-    for (const a of asked.filter((one) => one.line !== null && now - Math.max(one.at, heard) > waitMs)) {
-      asked.splice(asked.indexOf(a), 1);
-      error(a.id, -32603, `the agent did not take that up: nothing was journaled for ${Math.round(waitMs / 1000)} s. It may not be running (./one logs shows what it last printed). What you said is kept, and is read when it runs again`);
-    }
-  }, o.pollMs ?? 200);
+    giveUp();
+  };
+  const unwatch = onChange(dirname(o.journal), look, (why) => console.error(`[acp] the journal cannot be watched (${why}): nothing the agent does is shown`));
 
   function prompt(id: string | number, params: Record<string, unknown>): void {
     const session = asText(params.sessionId);
@@ -199,6 +211,7 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
     }
     try { tell(o.owner, text); } catch (err) { return error(id, -32603, `the agent could not be told: ${err instanceof Error ? err.message : String(err)}`); }
     asked.push({ id, session, line: text, cancelled: false, at: Date.now() });
+    giveUp();
   }
 
   function receive(line: string): void {
@@ -246,7 +259,7 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
     return error(id, -32601, `no such method: ${method}`);
   }
 
-  return { receive, close: () => clearInterval(timer) };
+  return { receive, close: () => { unwatch(); clearTimeout(silence); } };
 }
 
 if (import.meta.main) {

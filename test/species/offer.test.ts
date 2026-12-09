@@ -24,7 +24,7 @@ import { FREE, HELD, isProtected } from '../../immune/protected';
 import { userAgent } from '../../brain/providers';
 import { talk } from '../../keeper/talk';
 import { startFakeHub, type FakeHub } from './fakehub';
-import { commitAll, writeFiles } from '../helpers';
+import { commitAll, writeFiles, LOADS_STEM } from '../helpers';
 import { stage } from '../keeper/tui/stage';
 
 // Offering a change to the species, against a stand-in for GitHub (./fakehub.ts): a bare repository
@@ -66,6 +66,7 @@ const SEED: Record<string, string> = {
   '.gitignore': 'node_modules\nsoul\nmemory\ninbox\n.teneral\n.env\n',
   'tsconfig.json': readFileSync(join(PROJECT, 'tsconfig.json'), 'utf8'),
   'stem/k.ts': 'export const k: number = 1;\n',
+  'stem/main.ts': LOADS_STEM,
   'test/stem/k.test.ts': passing('k', 'stem/k', 1),
   'body/a.ts': 'export const a: number = 1;\n',
   'body/main.ts': MINI_BODY,
@@ -688,7 +689,6 @@ t('/offers shows what was checked and what was sent; nothing of the agent\'s own
   // The command line: an approval is for a witness alone, so an offer of one's own has none to be given; and it stores no token.
   const said: string[] = [];
   expect(await main(['approve', commit.slice(0, 7)], w.root, (l) => said.push(l), (l) => said.push(l), false)).toBe(1);
-  expect(await main(['token'], w.root, (l) => said.push(l), (l) => said.push(l), false)).toBe(1);
   expect(said.join('\n')).toContain('not a terminal');
   expect(await main(['approve', commit.slice(0, 7)], w.root, (l) => said.push(l), (l) => said.push(l), true)).toBe(1);
   expect(said.at(-1)).toContain(`No witness that starts with ${commit.slice(0, 7)} is waiting for you`);
@@ -838,6 +838,7 @@ t('an owner with no right to write to the species publishes through their fork: 
   expect(before.text).toContain(`alice has no fork of ${SLUG} yet`);
   expect(before.text).toContain(`https://github.com/${SLUG}/fork`);
   expect(before.text).not.toMatch(/approv/i);
+  expect(before.text).toContain('ownerAsk');
   expect((await w.hub.state()).pushes).toEqual([]);
 
   const forked = fork(w, 'alice');
@@ -848,7 +849,7 @@ t('an owner with no right to write to the species publishes through their fork: 
   expect(gitRun(w.bare, 'rev-parse', '--verify', '--quiet', `refs/heads/${target}`).code).not.toBe(0);
   const state = await w.hub.state();
   expect(state.pushes).toEqual([{ user: 'x-access-token', path: '/git/alice/teneral.git/git-receive-pack' }]);
-  const post = state.seen.find((r) => r.method === 'POST')!;
+  const post = state.seen.find((r) => r.method === 'POST' && r.path.endsWith('/pulls'))!;
   expect(post.path).toBe(`/repos/${SLUG}/pulls`);
   expect(post.body).toMatchObject({ head: `alice:${target}`, base: 'main' });
   // The species holds the offered commit as the pull request's head, which is where a witness fetches it from.
@@ -866,6 +867,20 @@ t('an owner with no right to write to the species publishes through their fork: 
   expect(again.text).toContain('already open');
   expect(git(forked, 'rev-parse', `refs/heads/${target}`)).toBe(signed);
   expect(second).not.toBe(commit);
+});
+
+t('an owner\'s account with no fork has one made with its own token, and the offer goes out in the same run', async () => {
+  const w = await world();
+  const i = install(w.root);
+  await w.hub.mode({ login: 'alice', push: false, forks: true });
+  const commit = offer(w.root, 'greeting', GREETING);
+  await checkBranch(i, 'offer/greeting', { gates: passes });
+  const forkUrl = `${w.hub.git.replace(/teneral\.git$/, '')}alice/teneral.git`;
+  const out = await publish({ ...i, s: { ...i.s, TENERAL_FORK_URL: forkUrl } }, 'offer/greeting');
+  expect(out.text).toContain('in your fork alice/teneral');
+  expect(out.status).toBe(0);
+  expect((await w.hub.state()).seen.some((r) => r.method === 'POST' && r.path === `/repos/${SLUG}/forks`)).toBe(true);
+  expect(git(join(w.base, 'alice', 'teneral.git'), 'rev-parse', `refs/heads/contrib/${i.id}/greeting`)).toBe(commit);
 });
 
 t('a maintainer with a redirected repository that is not a fork publishes to the species', async () => {
@@ -1102,7 +1117,7 @@ t('a token GitHub does not accept, a missing permission, a limit and a dead netw
   expect(readEvents(join(w.root, 'memory', 'journal.jsonl')).map((e) => e.type)).toEqual(['offer.published']);
 }, SLOW);
 
-t('a stuck remote git operation says what publish is doing and fails promptly instead of blocking input for ten minutes', async () => {
+t('a remote git operation given up for its silence says what publish was doing, and that nothing was published', async () => {
   const w = await world();
   const i = install(w.root);
   offer(w.root, 'greeting', GREETING);
@@ -1113,7 +1128,7 @@ t('a stuck remote git operation says what publish is doing and fails promptly in
   try { out = await publish(i, 'offer/greeting', { progress: (line) => progress.push(line) }); }
   finally { stuck.mockRestore(); }
   expect(out.status).toBe(1);
-  expect(out.text).toContain('timed out');
+  expect(out.text).toContain('was given up: nothing came or went for a minute');
   expect(out.text).toContain('Nothing was published');
   expect(progress.some((line) => line.includes('Checking the species head'))).toBe(true);
   expect(git(w.bare, 'for-each-ref', 'refs/heads/contrib')).toBe('');
@@ -1122,8 +1137,8 @@ t('a stuck remote git operation says what publish is doing and fails promptly in
   const cliStuck = spyOn(github, 'gitRemote').mockImplementation(() => ({ code: 1, stdout: Buffer.alloc(0), stderr: '', timedOut: true }));
   try { expect(await main(['publish', 'offer/greeting'], w.root, (line) => printed.push(line), (line) => printed.push(line))).toBe(1); }
   finally { cliStuck.mockRestore(); }
-  expect(printed.some((line) => line.includes('Checking the species head (up to 15 seconds)'))).toBe(true);
-  expect(printed.some((line) => line.includes('timed out') && line.includes('Nothing was published'))).toBe(true);
+  expect(printed.some((line) => line.includes('Checking the species head'))).toBe(true);
+  expect(printed.some((line) => line.includes('was given up') && line.includes('Nothing was published'))).toBe(true);
 }, 50_000);
 
 t('a pull request that is already open for the branch (422) is found and named, and shows the new commit', async () => {

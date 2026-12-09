@@ -1,9 +1,9 @@
 import { DECISION, quotaView } from './quota-view';
 import { requestBudget } from './budget';
-import { WORKING_KIND, countedOf } from './working';
-import { MEASURES, measure, workedOf, workingOf, type Source } from './measures';
+import { WORKING_KIND } from './working';
+import { MEASURES, measure, workedOf, type Source } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
-import { type EventBody, type JournalEvent, type Usage, appendEvents } from './journal';
+import { type EventBody, type JournalEvent, type Usage, appendEvents, DAY_MS } from './journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
 import { DECISION_KIND, formationAnswer, formationQuestion, type Evidence } from './formation';
 import { MEMORY_MARK } from './logbook';
@@ -97,7 +97,6 @@ const OFFERED_CHARS = 240;
  * second, and so on. After the last it is asked no more: it stays where the owner sees it (`/memory`), and nobody is nagged.
  */
 export const REMIND_DAYS = [1, 3, 7];
-export const DAY_MS = 24 * 3_600_000;
 
 /** What waits for an answer and is to be put now: never asked, or asked long enough ago with no answer. */
 export function toAsk(held: Known, now: number): Intention[] {
@@ -218,7 +217,6 @@ export function reflectionDueOf(notes: JournalEvent[], held: Known, idleSince: (
   return idleSince(last) >= PASSED_TICKS;
 }
 
-/** What the agent is asked, after everything a turn would show it. */
 /**
  * Where the agent stands with its species, said so that each count asks a decision. Both were counted for the owner's
  * screen alone (`/update`, `/publish`), and the agent took the species and offered its own only when reminded.
@@ -232,7 +230,18 @@ export function standingText(s: { name: string; behind: number; own: number }): 
   ].filter(Boolean).join(' ');
 }
 
-export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false, outward: false }, species = ''): string {
+/**
+ * Which of the agent's kits are not what their repository publishes now, said so that it asks a decision. A kit is
+ * equipment the agent took once: nothing told it that the kit had been mended since, and it went on with the old one.
+ */
+export function kitsText(behind: { name: string; yours: string; published: string; source: string }[]): string {
+  if (behind.length === 0) return '';
+  const each = behind.map((k) => `${k.name} (yours is ${k.yours}, ${k.source} publishes ${k.published === k.yours ? 'another under the same version' : k.published})`);
+  return `${each.join('; ')}. Take each now with \`kit\` (\`take\`), or say what holds it up and put that on your agenda.`;
+}
+
+/** What the agent is asked, after everything a turn would show it. */
+export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false, outward: false }, species = '', kits = ''): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
   const stale = held.intentions.filter((i) => !i.waits && i.work?.status === 'waiting' && !i.work.ownerDecision && now - Date.parse(i.work.at ?? i.at) >= STALE_DAYS * DAY_MS);
   return [
@@ -258,6 +267,7 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
       + 'And name one judgement you made alone since you last looked, a design, a measurement, a reading of what someone wanted, that someone you know could check: a person or another agent, of whatever kind. Asking them is a thing for your agenda too. '
       + 'Here the proof is owed the other way round: a change to a thing that measures badly needs no more proof than the measure, and leaving it as it is needs a reason, which you set down.']),
     ...(!turned.review || species === '' ? [] : [`Where you stand with your species: ${species}`]),
+    ...(!turned.review || kits === '' ? [] : [`Kits of yours that are behind: ${kits}`]),
     ...(!turned.outward ? [] : ['And this week look outward. Others build what you are and write about it: papers, write-ups, the source of other systems. '
       + 'Take one thing you do badly and find how it is solved elsewhere; read it for the mechanism, and say what of it would mend you and what it would cost. '
       + 'Put that reading on your agenda if you have not done it. What you take, you describe by what is wrong in you and what the change does, on your own numbers: '
@@ -358,7 +368,6 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   const spend = { tokens: asked.ownSpent(when - DAY_MS), cap: d.ownTokensDay ?? null };
   let src: Source = { at, spend, events: () => [], tallied: (_q, by) => (by === null ? [{ key: '', n: 0 }] : []), worked: workedOf([]), tools: [], lessons: [], called: () => [], notes: () => [] };
   let list = MEASURES.filter(m => m.id === 'spend');
-  let legacy = {};
   try {
     src = {
       spend,
@@ -367,22 +376,19 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(),
       called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
     };
-    legacy = countedOf(workingOf(src));
     // The species' measures, and the ones the agent set itself: counted in one pass, told the same way.
     list = [...MEASURES, ...ownList(asked.notes(MEASURE_NOTES))];
   } catch (err) {
     console.error(`[memory] how the agent works was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
   }
   const all = measure(src, list);
-  const tally = { ...legacy, ...all.counted };
+  const tally = all.counted;
   // What it dropped while bad, and what it closed as done that its measure says is not: said beside the counts.
-  if (asked !== undefined) {
-    try {
-      const account = heldToAccount(asked.notes(MEASURE_NOTES), held.closed, src, asked.notes([WORKING_KIND]).at(-1)?.ts ?? '');
-      if (account !== '') all.text = [all.text, account].filter(Boolean).join(' ');
-    } catch (err) {
-      console.error(`[memory] the agent's own measures were not held to account: ${err instanceof Error ? err.message : String(err)}`);
-    }
+  try {
+    const account = heldToAccount(asked.notes(MEASURE_NOTES), held.closed, src, asked.notes([WORKING_KIND]).at(-1)?.ts ?? '');
+    if (account !== '') all.text = [all.text, account].filter(Boolean).join(' ');
+  } catch (err) {
+    console.error(`[memory] the agent's own measures were not held to account: ${err instanceof Error ? err.message : String(err)}`);
   }
   // Whether this look turns to the agent itself: timed by when it last did, which the journal says.
   let turned: Turned = { review: false, outward: false };
@@ -396,7 +402,10 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   // Counted by git in the body's checkout, and only on the day the look turns to the agent itself.
   let species = '';
   if (turned.review) try { species = d.species?.() ?? ''; } catch { /* asked another day */ }
-  const question = [reflectQuestion(held, initiativeText(counted), at, all.text, turned, species), quota.text].filter(Boolean).join('\n\n');
+  // Asked of the kits' repository, on the same day.
+  let kits = '';
+  if (turned.review) try { kits = await d.kits?.() ?? ''; } catch { /* asked another day */ }
+  const question = [reflectQuestion(held, initiativeText(counted), at, all.text, turned, species, kits), quota.text].filter(Boolean).join('\n\n');
   // The ordinary frame can contain the very dialogue (or component memories) the writer refused.
   // When anything is skipped, send the agenda and measured metadata, not that frame.
   const system = d.system();
@@ -464,8 +473,6 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   put(d, { type: 'note', kind: REFLECTION_KIND, data: { own: 0, unsure: 0, asks: 0, closed: 0, failed: true, ...(usage ? { usage } : {}) } });
   return 'reflected';
 }
-
-/** The mark a report to the owner carries, so that it is known to have been made: `R` and the day. */
 
 const LISTED = 8;
 
@@ -567,7 +574,6 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
   ].join('\n');
 }
 
-/** How long after it was recorded a commitment that waits for something to arrive is looked at all the same: it may have been missed. */
 /** Work that waits for something to arrive, with no time set to look again, is looked over once it has stood so this long: nothing waits for ever in silence. */
 const MISSED_MS = DAY_MS;
 /** The first look at something that waits comes this long after it was offered, and each later one twice as long after, up to a day. */
@@ -594,11 +600,18 @@ export function lookedAt(work: WorkState, now: number): WorkState {
   return { ...kept, attempts: work.attempts + 1, checkAt: now + Math.min(DAY_MS, LOOK_FIRST_MS * 2 ** Math.min(work.attempts, 6)) };
 }
 
-function look(all: Intention[], line: (text: string) => string): string {
-  const rows = (of: Intention[]): string => of.slice(0, OFFERED).map((i) => `${i.mark} ${line(i.text)}\nIt waits for: ${i.work?.next ?? ''}`).join('\n');
+/**
+ * Of what waits and is worth a look (`followUps`), what one tick shows: so many of those with no time set, and so many
+ * of those whose time has come. Whoever marks them as looked at marks these, and the rest are shown at the next.
+ */
+export function shownToLook(all: Intention[]): { untimed: Intention[]; waiting: Intention[] } {
   // What has no time set was never promised a look: it is looked over, not checked.
-  const untimed = all.filter((i) => i.work?.checkAt === undefined);
-  const waiting = all.filter((i) => i.work?.checkAt !== undefined);
+  return { untimed: all.filter((i) => i.work?.checkAt === undefined).slice(0, OFFERED), waiting: all.filter((i) => i.work?.checkAt !== undefined).slice(0, OFFERED) };
+}
+
+function look(all: Intention[], line: (text: string) => string): string {
+  const rows = (of: Intention[]): string => of.map((i) => `${i.mark} ${line(i.text)}\nIt waits for: ${i.work?.next ?? ''}`).join('\n');
+  const { untimed, waiting } = shownToLook(all);
   const over = untimed.length === 0 ? '' : `These wait for something to arrive and have no time set to look again, and have stood so for a day or more:\n${rows(untimed)}\n`
     + 'Look each over once. Does what it waits for still exist, and can it still come? If it waits on a question you put to your owner, it is the question that waits: say so as its next step, and the question is put to them again by itself. '
     + 'If it is settled or no longer worth doing, close it with `done`. Otherwise record with `work` when to look again; left as it is, it comes round later by itself.\n';
@@ -619,15 +632,11 @@ export function worthATick(held: Known, now: number, report = ''): boolean {
 }
 
 /**
- * Whether the next tick is due. Ticks that end with nothing done are a sign that what is offered
- * cannot be acted on, so each PASSED_TICKS of them in a row doubles the wait, up to sixteen
- * intervals. Anything done, or anything arriving, brings the usual interval back.
+ * Whether the next tick is due, from the idle ticks in a row and the time of the clock's last tick ('' when it
+ * never ticked). Ticks that end with nothing done are a sign that what is offered cannot be acted on, so each
+ * PASSED_TICKS of them in a row doubles the wait, up to sixteen intervals. Anything done, or anything arriving,
+ * brings the usual interval back.
  */
-export function tickDue(events: JournalEvent[], now: number, intervalMs: number): boolean {
-  return tickDueOf(idleTicks(events), events.findLast((e) => e.type === 'stimulus' && e.source === 'clock')?.ts ?? '', now, intervalMs);
-}
-
-/** The same from the idle ticks in a row and the time of the clock's last tick ('' when it never ticked). */
 export function tickDueOf(idle: number, clock: string, now: number, intervalMs: number): boolean {
   if (idle < PASSED_TICKS) return true;
   return clock === '' || now - Date.parse(clock) >= intervalMs * 2 ** Math.min(Math.floor(idle / PASSED_TICKS), 4) - 1000;
@@ -782,8 +791,8 @@ const cutShort = (events: JournalEvent[]): boolean => {
  */
 export async function settle(d: SleepDeps, events: JournalEvent[], now = Date.now()): Promise<Slept> {
   requestBudget(d.budgetChars);
-  // With a past to ask, `events` need be only the end of the journal, from the latest thing said on: what is known is asked, and the request is made by the database.
-  const held = d.asked !== undefined ? d.asked.known() : known(events);
+  // `events` need be only the end of the journal, from the latest thing said on: what is known is asked, and the request is made by the database.
+  const held = d.asked.known();
   const budget = d.budgetChars - JSON.stringify(d.specs).length;
   let shown: number | null | undefined;
   let messages: ChatMessage[] = requestFrom(d.asked, events, d.system(), budget, undefined, { ask: settleQuestion(cutShort(events)), ...(d.tailChars === undefined ? {} : { tailChars: d.tailChars }), shownFrom: (from) => { shown = from; } });

@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KIT_API, KIT_PROMPT_CAP, gitTreeOf, kitHash, kitsPrompt, loadKits, readInstalled, writeInstalled } from '../../body/kits';
-import { kitTool } from '../../body/kit-tools';
+import { kitTool, kitsBehind } from '../../body/kit-tools';
+import { kitsText } from '../../brain/agenda';
 import type { ToolContext } from '../../body/tools';
 import { commandDirs } from '../../body/path';
 import { journalPast } from '../../brain/past';
@@ -98,6 +99,20 @@ test('a kit that cannot be loaded is left out with its reason, and the others lo
   expect(kitsPrompt(kits)).toContain('- throws: its module failed: no such library');
 });
 
+test('a kit refused after its module ran brings nothing: what it registered through its core is taken away', async () => {
+  const dir = kitsDir();
+  // One that fails after it was handed its core, one whose tool has a name that is taken, and one that is sound.
+  put(dir, 'throws', {}, 'export default () => { throw new Error("no"); };');
+  put(dir, 'clashes', {}, `export default () => ({ tools: [${TOOL('read')}] });`);
+  put(dir, 'sound', {}, `export default () => ({ tools: [${TOOL('sound_tool')}] });`);
+  for (const name of ['throws', 'clashes', 'sound']) taken(dir, name);
+  const made: string[] = [], disposed: string[] = [];
+  const kits = await loadKits(dir, env, ['read'], undefined, (kit) => { made.push(kit); return { core: {} as never, dispose: () => { disposed.push(kit); } }; });
+  expect(kits.loaded.map((kit) => kit.name)).toEqual(['sound']);
+  expect(made.sort()).toEqual(['clashes', 'sound', 'throws']);
+  expect(disposed.sort()).toEqual(['clashes', 'throws']);
+});
+
 test('a kit the body died loading is not tried again until its version changes', async () => {
   const dir = kitsDir();
   put(dir, 'fatal', {}, `export default { tools: [${TOOL('fatal_tool')}] };`);
@@ -189,12 +204,17 @@ test('the kit tool lists what the repository holds, finds by words, shows one, t
   expect(loaded.loaded.map((k) => `${k.name}: ${k.prompt}`)).toEqual(['browser: opens pages']);
   expect(await kit.run({ action: 'list' }, ctx)).toContain('- browser 1.0.0 [yours]');
   expect(readdirSync(dir).filter((name) => name.startsWith('.take-'))).toEqual([]);
+  // What a take that was killed left laid out goes at the next take, once nothing was written in it for a minute.
+  const left = join(dir, '.take-killed');
+  mkdirSync(left);
+  utimesSync(left, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
 
   // A newer one in the repository is said, and taken in place of the old.
   put(repo, 'browser', { version: '1.1.0', description: 'Opens web pages.' }, 'export default { prompt: "opens pages better" };');
   commit(repo, 'newer');
   expect(await kit.run({ action: 'list' }, ctx)).toContain('- browser 1.1.0 [yours at 1.0.0; `take` brings 1.1.0]');
   expect(await kit.run({ action: 'take', name: 'browser' }, ctx)).toContain('took, in place of 1.0.0, browser 1.1.0');
+  expect(existsSync(left)).toBe(false);
   expect((await loadKits(dir, env)).loaded[0]?.prompt).toBe('opens pages better');
 
   expect(kit.run({ action: 'take', name: 'future' }, ctx)).rejects.toThrow('it would not load');
@@ -203,6 +223,34 @@ test('the kit tool lists what the repository holds, finds by words, shows one, t
   expect(existsSync(join(dir, 'browser'))).toBe(false);
   expect(await loadKits(dir, env)).toEqual({ loaded: [], problems: [] });
   expect(kit.run({ action: 'drop', name: 'browser' }, ctx)).rejects.toThrow('you have no kit named browser');
+});
+
+test('the kits that are behind what their repository publishes are told by what they hold, and a primal one is the species\' to say', async () => {
+  const repo = kitRepo({ browser: 'export default {};', clangd: 'export default {};', pinned: 'export default {};' });
+  const dir = kitsDir();
+  const kit = kitTool(dir, { repository: repo });
+  const ctx = ctxOf('terminal');
+  for (const name of ['browser', 'clangd', 'pinned']) await kit.run({ action: 'take', name }, ctx);
+  const primal = { commit: '0'.repeat(40), kits: ['pinned'], trees: {} };
+  expect(await kitsBehind(dir, { primal })).toEqual([]);
+  // One mended under a new version, one under the same version, and the primal one: the first two are behind.
+  put(repo, 'browser', { version: '1.1.0' }, 'export default { prompt: "better" };');
+  put(repo, 'clangd', {}, 'export default { prompt: "mended, and nobody raised the version" };');
+  put(repo, 'pinned', { version: '2.0.0' }, 'export default { prompt: "newer" };');
+  commit(repo, 'mended');
+  expect(await kitsBehind(dir, { primal })).toEqual([
+    { name: 'browser', yours: '1.0.0', published: '1.1.0', source: repo },
+    { name: 'clangd', yours: '1.0.0', published: '1.0.0', source: repo },
+  ]);
+  const said = kitsText(await kitsBehind(dir, { primal }));
+  expect(said).toContain(`browser (yours is 1.0.0, ${repo} publishes 1.1.0); clangd (yours is 1.0.0, ${repo} publishes another under the same version).`);
+  expect(said).toContain('Take each now with `kit` (`take`), or say what holds it up and put that on your agenda.');
+  // Taken, it is behind no more; and a repository that is gone is read as it last was, with nothing new to say.
+  await kit.run({ action: 'take', name: 'browser' }, ctx);
+  expect((await kitsBehind(dir, { primal })).map((k) => k.name)).toEqual(['clangd']);
+  rmSync(repo, { recursive: true, force: true });
+  expect((await kitsBehind(dir, { primal })).map((k) => k.name)).toEqual(['clangd']);
+  expect(kitsText([])).toBe('');
 });
 
 test('a kit from another place than the species\' repository is taken only while the owner is asking', async () => {
@@ -487,7 +535,9 @@ test('a kit tells of what is nobody\'s word on a side line of its own, says who 
   expect(line.delivered()).toEqual([]);
   expect(() => line.side('Owner:x')).toThrow('named in a few small letters');
   // What the kit journals under is not a name a sender of the inbox can take (body/sensors.ts).
-  expect([...KIT_SENSOR_NAMES].sort()).toEqual(['toy', 'toy-reaction']);
+  // Its own two, among whatever another test of this process left registered.
+  const own = (): string[] => [...KIT_SENSOR_NAMES].filter((name) => name.startsWith('toy')).sort();
+  expect(own()).toEqual(['toy', 'toy-reaction']);
   // How the agent listens in a place is asked of the body.
   expect([line.mode({ id: '9', name: '#quiet' }), line.mode({ id: '5', name: '#general' })]).toEqual(['muted', 'ambient']);
   // The agent was added to a place: it is told once, with who the service says is there.
@@ -496,7 +546,7 @@ test('a kit tells of what is nobody\'s word on a side line of its own, says who 
   expect(b.got.at(-1)?.text).toContain('Toy joined 5');
   expect(b.got.at(-1)?.text).toContain('You are in #general.');
   b.dispose();
-  expect([...KIT_SENSOR_NAMES]).toEqual([]);
+  expect(own()).toEqual([]);
 });
 
 test('a kit that brings no chat service tells on a plain line under its own name, and has that or a chat service, not both', async () => {
@@ -506,6 +556,10 @@ test('a kit that brings no chat service tells on a plain line under its own name
   line.emit('Toy notice 1\nNobody\'s word.');
   expect(b.got).toEqual([{ source: 'agent:toy', text: 'Toy notice 1\nNobody\'s word.' }]);
   expect(line.delivered()).toEqual([{ source: 'agent:toy', text: 'Toy notice 1\nNobody\'s word.' }]);
+  // What it tells is words: nothing, or something that is no text, is refused and not shown to the agent.
+  expect(() => line.emit('  \n')).toThrow('the kit toy told of nothing');
+  expect(() => line.emit(undefined as unknown as string)).toThrow('the kit toy told of nothing');
+  expect(b.got).toHaveLength(1);
   expect(() => b.core.chat({ title: 'Toy', kinds: { direct: 'd', mention: 'm', channel: 'c', edit: 'e' }, channels: 'x', service: { limit: 1, reply: async () => '1' } })).toThrow('has a plain line into the agent');
   b.dispose();
   const c = bench('toy', {});

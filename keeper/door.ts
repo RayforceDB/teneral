@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import { doorAt } from '../body/door';
 
 // The owner's tools ask the running body about its past (body/door.ts): one line of JSON to its
@@ -12,15 +13,18 @@ export async function askBody<T = unknown>(journal: string, ask: string, args: R
   if (!existsSync(path)) throw new NoBody('the agent is not running, or runs a generation from before it answered its owner\'s tools');
   return await new Promise<T>((resolve, reject) => {
     let text = '';
+    // Read as text across the pieces an answer arrives in: a letter of several bytes may lie in two of them.
+    const decoder = new StringDecoder('utf8');
+    let opened: { end(): void } | null = null;
     let done = false;
     const end = (act: () => void): void => { if (done) return; done = true; clearTimeout(timer); act(); };
-    const timer = setTimeout(() => end(() => reject(new Error(`the agent did not answer within ${Math.round(waitMs / 1000)} s`))), waitMs);
+    const timer = setTimeout(() => end(() => { try { opened?.end(); } catch { /* gone */ } reject(new Error(`the agent did not answer within ${Math.round(waitMs / 1000)} s`)); }), waitMs);
     Bun.connect({
       unix: path,
       socket: {
-        open(socket) { socket.write(`${JSON.stringify({ ask, args })}\n`); },
+        open(socket) { opened = socket; socket.write(`${JSON.stringify({ ask, args })}\n`); },
         data(socket, chunk) {
-          text += Buffer.from(chunk).toString('utf8');
+          text += decoder.write(Buffer.from(chunk));
           const at = text.indexOf('\n');
           if (at < 0) return;
           // Settled before the socket is ended: its closing is told at once, and would be taken for no answer.

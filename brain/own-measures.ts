@@ -1,4 +1,5 @@
 import type { JournalEvent } from './journal';
+import { DAY_MS } from './journal';
 import type { Intention } from './known';
 import type { Measure, Source } from './measures';
 import type { Chosen } from './store';
@@ -36,7 +37,6 @@ export const DAYS_MOST = 7;
 /** How long a task has been closed before its measure is held against it: a change takes a day to show in a count over days. */
 export const CLOSED_GRACE_MS = 2 * 86_400_000;
 
-const DAY_MS = 86_400_000;
 
 /** The types of event a measure may count. */
 export const COUNTABLE = ['tool.intent', 'stimulus', 'assistant', 'note', 'mutation.requested', 'mutation.rejected', 'generation.promoted', 'generation.rolledback', 'turn.interrupted', 'offer.published'] as const;

@@ -14,7 +14,7 @@ import { ProviderError, type ChatMessage, type Provider, type Reply } from '../.
 import { OUTDATED_KIND, outdatedStretches } from '../../brain/links';
 import { journalPast, projections, shown, storePast } from '../../brain/past';
 import { EPISODE_KIND, QUARANTINE_KIND, remembered } from '../../brain/remembered';
-import { DID_NOT_FIT, memoryHealth, parseMemory, question, sleep, targetChars, waiting } from '../../brain/sleep';
+import { DID_NOT_FIT, parseMemory, question, sleep, targetChars, waiting } from '../../brain/sleep';
 
 let n = 0;
 let clock = Date.parse('2026-11-11T00:00:00.000Z');
@@ -140,7 +140,7 @@ test('after two answers that cannot be kept, the stretch is recorded as one no m
   });
   // It is not asked about again.
   expect(await sleep(s.deps)).toBe('nothing');
-  expect(memoryHealth(readEvents(s.journal))).toMatchObject({ remembered: 0, waiting: 0, quarantined: 1 });
+  expect([remembered(readEvents(s.journal)).memories.size, waiting(readEvents(s.journal)).length, remembered(readEvents(s.journal)).quarantined.size]).toEqual([0, 0, 1]);
 });
 
 test('a failed request writes nothing and the episode waits on', async () => {
@@ -150,12 +150,27 @@ test('a failed request writes nothing and the episode waits on', async () => {
   expect(waiting(readEvents(s.journal))).toHaveLength(1);
 });
 
-test('a request the provider finds too long is made once more with half the room', async () => {
-  const s = setup(twoEpisodes().events, [new ProviderError('context length exceeded', 400, 'context_length_exceeded'), answer(MEMORY)]);
-  expect(await sleep({ ...s.deps, budgetChars: 40_000 })).toBe('remembered');
+test('a request the provider finds too long is made smaller until it is taken, with the stretch whole in it', async () => {
+  const tooLong = () => new ProviderError('context length exceeded', 400, 'context_length_exceeded');
+  const steps = Array.from({ length: 6 }, (_, i) => [
+    ev({ type: 'assistant', text: `step ${i}`, toolCalls: [{ id: `c${i}`, name: 'bash', args: {} }] }),
+    ev({ type: 'tool.result', callId: `c${i}`, ok: true, output: 'z'.repeat(8_000) }),
+  ]).flat();
+  const rest = [replied('It is set up.'), said('thanks, now the calendar', LONG), replied('On it.')];
+  // The budget is many times what is sent: a share of it would leave out nothing.
+  const s = setup([said('please set up the mail'), ...steps, ...rest], [tooLong(), answer(MEMORY)]);
+  expect(await sleep({ ...s.deps, budgetChars: 600_000 })).toBe('remembered');
   expect(s.seen).toHaveLength(2);
-  // At half the room the stretch is still there, from its first word.
-  expect(s.seen[1]!.some((m) => m.content?.includes('please set up the mail'))).toBe(true);
+  expect(s.seen[1]!.some((m) => m.content === 'please set up the mail')).toBe(true);
+  const size = (messages: ChatMessage[]) => messages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
+  expect(size(s.seen[1]!)).toBeLessThan(size(s.seen[0]!));
+  // A long stretch that cannot be made smaller has no memory, and the ones after it are not held up by it.
+  const long = setup([said('please read the archive'), ...steps.map((e) => (e.type === 'assistant' ? { ...e, text: 'I went on reading. '.repeat(400) } : e)), ...rest], [tooLong(), tooLong(), tooLong()]);
+  expect(await sleep({ ...long.deps, budgetChars: 600_000 })).toBe('quarantined');
+  // With a short one it is not the stretch that is too long: nothing is written, and it waits.
+  const short = setup(twoEpisodes().events, [tooLong()]);
+  await expect(sleep({ ...short.deps, budgetChars: 600_000 })).rejects.toThrow(/context length/);
+  expect(waiting(readEvents(short.journal))).toHaveLength(1);
 });
 
 test('a stretch that does not fit a request from its beginning gets no memory, and no model is asked', async () => {
@@ -222,7 +237,8 @@ test('episodes are remembered oldest first, one a call', async () => {
   const s = setup([...a, ...b, ...c], [answer(MEMORY), answer(MEMORY.replace('the mail', 'the second'))]);
 
   expect(await sleep(s.deps)).toBe('remembered');
-  expect(memoryHealth(readEvents(s.journal))).toMatchObject({ remembered: 1, waiting: 1, oldest: b[1]!.ts });
+  expect(remembered(readEvents(s.journal)).memories.size).toBe(1);
+  expect(waiting(readEvents(s.journal)).map((episode) => episode.end)).toEqual([b[1]!.ts]);
   expect(await sleep(s.deps)).toBe('remembered');
   expect(await sleep(s.deps)).toBe('nothing');
 

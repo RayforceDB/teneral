@@ -38,7 +38,6 @@ export interface Lesson {
 const validText = (v: unknown, max = 2000): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= max;
 const validIds = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= 16 && v.every(x => typeof x === 'string' && x.length > 0 && x.length <= 80);
 const future = (at: string, days: number): string => new Date(Date.parse(at) + days * 86_400_000).toISOString();
-export const lessonExpiry = future;
 
 /** The kinds of notes lessons are made from. */
 export const LESSON_NOTES: readonly string[] = [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND];
@@ -87,6 +86,8 @@ export function lessonsOf(records: LessonRecord[], placeOf: (id: string) => numb
   for (const { event: e, conversation, within } of records) {
     if (e.type !== 'note' || typeof e.data !== 'object' || e.data === null) continue;
     const d = e.data as Record<string, unknown>;
+    // A note whose time cannot be read says nothing of when anything runs out: it is passed over like any other malformed one.
+    if (!Number.isFinite(Date.parse(e.ts))) continue;
     if (e.kind === LESSON_KIND) {
       if (!validText(d.text) || !validText(d.topic, 120) || !validIds(d.evidence) || typeof d.conversation !== 'string' || d.version !== 1) continue;
       const atMs = Date.parse(e.ts);

@@ -1,6 +1,9 @@
 import type { JournalEvent } from './journal';
 import { WITHDRAW_KIND, ownWords, standsIn } from './owned';
 
+/** The latest moment a date can name: a time written beyond it is no time, and is not kept as one. */
+const MAX_DATE_MS = 8.64e15;
+
 // What the agent knows and what it means to do, as they lie in the journal. Beside the memory of
 // an episode (brain/remembered.ts) there are two smaller things that outlive it.
 //
@@ -176,7 +179,7 @@ function workState(d: Record<string, unknown>): WorkState | undefined {
   if ((w.status !== 'queued' && w.status !== 'waiting') || !short(w.next, 4000) || !Number.isSafeInteger(w.attempts) || (w.attempts as number) < 0) return undefined;
   const state: WorkState = { status: w.status, next: w.next as string, attempts: w.attempts as number, resumeAt: Number.isFinite(w.resumeAt) ? w.resumeAt as number : 0 };
   if (w.status === 'waiting' && short(w.ownerDecision, 80)) state.ownerDecision = w.ownerDecision;
-  if (w.status === 'waiting' && Number.isFinite(w.checkAt) && (w.checkAt as number) > 0) state.checkAt = w.checkAt as number;
+  if (w.status === 'waiting' && Number.isFinite(w.checkAt) && (w.checkAt as number) > 0 && (w.checkAt as number) <= MAX_DATE_MS) state.checkAt = w.checkAt as number;
   if (w.status === 'waiting' && typeof w.after === 'string' && w.after !== '' && w.after.length <= 80) state.after = w.after;
   for (const key of ['outcome', 'recovery', 'evidence'] as const) if (w[key] !== undefined) {
     if (!short(w[key])) return undefined;

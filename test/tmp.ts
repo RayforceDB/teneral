@@ -4,9 +4,6 @@ import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// Older gates pass this marker to the test preload. It is not part of a test body's environment.
-delete process.env.TENERAL_ADMITTED_TEST_TMP;
-
 // How long a test may run before it is called hung, where the test does not say.
 //
 // Bun's own default is five seconds, and that made a test of what the code does into a test of how

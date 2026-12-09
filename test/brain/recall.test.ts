@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -269,18 +270,18 @@ test('an event is shown with its time, who it was, its id, and its text cut to s
 
 test('the timeline lists episodes in order with what is remembered of each, and can be cut to a stretch of time', () => {
   const { mail, deploy, journal } = life();
-  const all = timeline(journal);
+  const all = timeline(journalPast(journal));
   expect(all.map((t) => [t.episode.first, t.title, t.outcome, t.episode.closed])).toEqual([
     [mail[0]!.id, 'Почта для отчётов', 'done', true],
     [deploy[0]!.id, null, null, true],
     [all[2]!.episode.first, null, null, false],
   ]);
-  expect(timeline(journal, deploy[0]!.ts, deploy[4]!.ts).map((t) => t.episode.first)).toEqual([deploy[0]!.id]);
-  expect(() => timeline(journal, 'last tuesday')).toThrow('must be times');
+  expect(timeline(journalPast(journal), deploy[0]!.ts, deploy[4]!.ts).map((t) => t.episode.first)).toEqual([deploy[0]!.id]);
+  expect(() => timeline(journalPast(journal), 'last tuesday')).toThrow('must be times');
 });
 
 const tool = (name: string) => TOOLS.find((t) => t.spec.name === name)!;
-const context = (journal: string): ToolContext => ({ workspace: '/tmp', journal, past: journalPast(journal), gen: 'g', mutationCommit: null, id: 'me', inbox: '/tmp/none', peers: '/tmp/none.json', soul: '/tmp' });
+const context = (journal: string): ToolContext => ({ workspace: '/tmp', journal, past: journalPast(journal), gen: 'g', mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'], id: 'me', inbox: '/tmp/none', peers: '/tmp/none.json', soul: '/tmp' });
 
 test('the recall tool gives what it found as events with their ids, and says so when it found nothing', async () => {
   const { mail, memory, journal } = life();

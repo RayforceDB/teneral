@@ -87,11 +87,11 @@ test('the last exam counts: a recall that finds less than the words as they stan
   expect(health([...base, result({ told: score(0, 0), written: false })], end).state).toBe('well');
 });
 
-test('while anything is wrong, the agent is told so in every request, after what it knows', () => {
+test('while anything is wrong, the agent is told so in every request, after what it knows, at the end of the request', () => {
   const { stretches, now, end } = life(4);
   const late = { ...now, ts: new Date(end + 7 * HOUR).toISOString() };
   const shown = buildMessages([...stretches.flat(), late], 'S', 200_000).map((m) => m.content);
-  expect(shown[1]).toBe('[memory] Your memory is behind: 4 episodes wait to be remembered, the oldest for 9 hours.');
+  expect(shown.at(-1)).toBe('[memory] Your memory is behind: 4 episodes wait to be remembered, the oldest for 9 hours.');
 });
 
 test('the exam is due once something is remembered, and again after enough more', () => {

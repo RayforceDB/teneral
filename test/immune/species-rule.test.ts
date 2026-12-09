@@ -382,10 +382,12 @@ test('a launch.json that says nothing usable, and a supervisor that no launcher 
   expect((await runGates(other.work, other.seed, next, NO_CHECKS)).gate).toBe('stem');
 });
 
-test('a generation from before the launcher, with no launch.json, can take a new stem: the install\'s stem runs it', async () => {
+test('a stem that does not say by which launcher it can be started is not taken: no launcher would start it', async () => {
   const { root, work, seed } = local({ 'stem/k.ts': 'export const k = 1;\n', 'body/a.ts': 'a\n' });
   species(root, { 'stem/k.ts': 'export const k = 2;\n' });
-  expect((await gate(work, seed, take(work))).ok).toBe(true);
+  const judged = await gate(work, seed, take(work));
+  expect(judged).toMatchObject({ ok: false, gate: 'stem' });
+  expect(judged.output).toContain('it has no stem/launch.json');
 });
 
 test('a list of paths for a line: the first few, and how many more', () => {

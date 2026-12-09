@@ -252,11 +252,6 @@ function quoted(path: string): string {
 const TOLD_MS = 5000;
 
 /**
- * Opens the store of `journal` in `dir`, building it when it is not there, and again from nothing
- * when it cannot be read or reaches past the journal. On return it holds every whole line the
- * journal has.
- */
-/**
  * A store that failed in the middle of taking a portion of the journal in: some of the portion is in its tables
  * or in what is made from them, and its count of rows is not. It answers nothing more: the next question of it
  * throws this again, and whoever holds it opens another from what was last written (brain/past.ts).
@@ -268,6 +263,11 @@ export class StoreTorn extends Error {
   }
 }
 
+/**
+ * Opens the store of `journal` in `dir`, building it when it is not there, and again from nothing
+ * when it cannot be read or reaches past the journal. On return it holds every whole line the
+ * journal has.
+ */
 export function openStore(ray: Ray, journal: string, dir = storeDir(journal), projections: Projection[] = [], now: () => number = Date.now, told: (line: string) => void = () => {}): Store {
   const root = quoted(dir);
   const symbols = quoted(join(dir, '.sym'));

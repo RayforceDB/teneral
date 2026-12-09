@@ -324,3 +324,13 @@ test.skipIf(bash === null)('the offers are the current generation\'s too', async
   expect(r.code).toBe(0);
   expect(r.calls.split('\n').find((c) => c.includes('species/offer.ts'))).toContain(' bun .teneral/live/species/offer.ts list');
 });
+
+test('the numbers `one` shares with the code are the code\'s: a shell script cannot import them, so they are held to it here', async () => {
+  const { NEEDS_CALLBACK } = await import('../../keeper/setup');
+  const { CALLBACK_PORT } = await import('../../brain/signin');
+  const { LINEAGE_BRANCH } = await import('../../immune/run');
+  const text = await Bun.file(one).text();
+  expect(text).toContain(`if [ "$status" -eq ${NEEDS_CALLBACK} ]; then`);
+  expect(text).toContain(`local port="\${TENERAL_CALLBACK_PORT:-${CALLBACK_PORT}}"`);
+  expect(text).toContain(`refs/heads/${LINEAGE_BRANCH};`);
+});

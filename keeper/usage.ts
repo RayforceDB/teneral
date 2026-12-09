@@ -6,7 +6,6 @@ import type { Health } from '../brain/health';
 import { rate } from '../brain/exam';
 import type { Costs, Spent } from '../brain/costs-table';
 
-export { GLANCING, LOOKING_AHEAD, REMEMBERING, SUBAGENTS, type Spent } from '../brain/costs-table';
 
 /** The share of the input that came from the provider's cache, as `87%`; empty when nothing was asked. */
 export const share = (s: Spent): string => (s.input > 0 ? `${Math.round((s.cached / s.input) * 100)}%` : '');
@@ -35,6 +34,10 @@ function table(head: string, rows: { name: string; spent: Spent }[]): string[] {
   const cells = rows.map(({ name, spent }) => [name, String(spent.requests), tokens(spent.input), spent.requests === 0 ? '' : share(spent), tokens(spent.output),
     spent.requests === 0 ? '' : tokens(spent.input / spent.requests)]);
   const all = [[head, 'requests', 'input', 'cached', 'output', 'input/request'], ...cells];
+  return aligned(all);
+}
+
+function aligned(all: string[][]): string[] {
   const wide = all[0]!.map((_, i) => Math.max(...all.map((row) => row[i]!.length)));
   return all.map((row) => row.map((cell, i) => (i === 0 ? cell.padEnd(wide[i]!) : cell.padStart(wide[i]!))).join('  ').trimEnd());
 }
@@ -42,12 +45,12 @@ function table(head: string, rows: { name: string; spent: Spent }[]): string[] {
 /** The report as lines of plain text, in two tables. */
 export function formatUsage(r: UsageAnswer, now: number): string[] {
   const memory = memoryLine(r.health, r.facts, r.intentions, now);
-  if (r.spans.at(-1)!.spent.requests === 0) return ['The journal holds no usage: this body does not journal what its requests cost.'];
+  if (r.spans.at(-1)!.spent.requests === 0 && !r.sources.length) return ['The journal holds no usage: this body does not journal what its requests cost.'];
   return [
     ...table('', r.spans),
     '',
-    ...(r.sources.length > 0 ? [...table('the last 24 hours, by what woke it', r.sources), ''] : []),
+    ...(r.sources.length > 0 ? [...aligned([['the last 24 hours, by source', 'stimuli', 'measured requests', 'missing usage', 'cached input', 'uncached input', 'output'], ...r.sources.map(s => [s.name, String(s.stimuli ?? '—'), String(s.spent.requests), String(s.missingUsage ?? '—'), String(s.spent.cached), String(s.spent.input - s.spent.cached), String(s.spent.output)])]), ''] : []),
     ...(memory === '' ? [] : [memory, '']),
-    'Tokens, as the provider counted them. "cached" is the share of the input it read from its cache: a request that only adds to the one before should be nearly all cached, and what is not is paid in full.',
+    'Stimuli count arrivals, not turns. Assistant receipts are grouped by the latest stimulus, not proven cause. Missing usage means token cost is unknown. Reported worker usage is separate under subagents.',
   ];
 }

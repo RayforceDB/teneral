@@ -2,7 +2,7 @@ import { REPORT_MARK, idleOf, idleStart, idleStep, type IdleState } from './idle
 import type { JournalEvent } from './journal';
 import { fromOwner } from './owned';
 import { reply, wireNames } from './wire';
-import type { Column, Ray, Table } from './ray';
+import { nums, strs, bools, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
 
 // What a request has to know of the conversation before the part it shows, beside what the
@@ -26,9 +26,6 @@ export const FRAME = 'frame';
 /** Changed with the naming of calls or with the columns below. */
 export const FRAME_VERSION = 4;
 
-const strs = (data: string[]): Column => ({ type: 'str', data });
-const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, BigInt) });
-const bools = (data: boolean[]): Column => ({ type: 'bool', data: Uint8Array.from(data, (b) => (b ? 1 : 0)) });
 
 /** A journaled id that looks like a name made from a place. */
 const MADE = /^call_\d+(_\d+)?$/;

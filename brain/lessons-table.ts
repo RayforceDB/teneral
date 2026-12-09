@@ -1,6 +1,6 @@
 import type { JournalEvent } from './journal';
 import { lessonStart, lessonStep, type LessonRecord, type LessonState } from './lessons';
-import type { Column, Ray, Table } from './ray';
+import { nums, strs, bools, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
 
 // The notes lessons are made from, as a table of the database, each with what could be said of
@@ -22,9 +22,6 @@ export const LESSONS = 'lessons';
 /** Changed with the step in brain/lessons.ts, with the rules of cutting (brain/episodes.ts), or with the columns below. */
 export const LESSONS_VERSION = 3;
 
-const strs = (data: string[]): Column => ({ type: 'str', data });
-const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, BigInt) });
-const bools = (data: boolean[]): Column => ({ type: 'bool', data: Uint8Array.from(data, (b) => (b ? 1 : 0)) });
 
 /** The notes about lessons, kept in tables. The store drives it (brain/store.ts). */
 export function lessonsProjection(): Projection {

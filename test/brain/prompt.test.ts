@@ -7,7 +7,7 @@ const prompt = readFileSync(join(import.meta.dir, '..', '..', 'brain', 'prompt.m
 test('the prompt says how to start something in the background, since a job that holds the output of bash loses what it prints', () => {
   expect(prompt).toContain('>/dev/null 2>&1 &');
   expect(prompt).toMatch(/background/);
-  expect(prompt).toMatch(/two-minute limit/);
+  expect(prompt).toMatch(/no time is set for it/);
 });
 
 test('the prompt says that the owner comes and goes, and reads replies, not tool output', () => {
@@ -105,7 +105,7 @@ test('it says that an interrupted gate run decided nothing and is asked for agai
 test('it says what a reply marked as not from the model is', () => {
   expect(flat).toContain('`[not from the model]`');
   expect(flat).toMatch(/in place of a reply the provider refused three times/);
-  expect(flat).toMatch(/stayed too long even at half the budget/);
+  expect(flat).toMatch(/stayed too long even with the conversation cut down to almost nothing/);
   expect(PATIENCE).toBe(3);
   expect(refusalNote(new ProviderError('x', 400, 'x'), 'long').startsWith('[not from the model]')).toBe(true);
 });
@@ -159,9 +159,9 @@ import * as providerCode from '../../brain/provider';
 import { PROVIDERS } from '../../brain/providers';
 import * as signinCode from '../../brain/signin';
 
-test('it names both wire protocols by the functions that speak them, and says which one is the default', () => {
-  expect(new Set(PROVIDERS.map((p) => p.wire))).toEqual(new Set(['chat', 'responses']));
-  for (const name of ['openAiProvider', 'responsesProvider', 'connect'] as const) {
+test('it names the wire protocols by the functions that speak them, and says which one is the default', () => {
+  expect(new Set(PROVIDERS.map((p) => p.wire))).toEqual(new Set(['chat', 'responses', 'messages']));
+  for (const name of ['openAiProvider', 'responsesProvider', 'messagesProvider', 'connect'] as const) {
     expect(typeof providerCode[name]).toBe('function');
     expect(flat).toContain(`\`${name}\``);
   }

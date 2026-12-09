@@ -1,6 +1,6 @@
 import type { JournalEvent } from './journal';
-import type { Lesson } from './lessons';
 import { QUIET_REPLY } from './quiet';
+import { tokenCount } from './idle';
 
 // How the agent works, in numbers it can act on: which of its tools it calls and which it never
 // does, and what has come of its lessons. The agent is shown this when it looks ahead
@@ -17,21 +17,6 @@ import { QUIET_REPLY } from './quiet';
 export const WORKING_DAYS = 30;
 /** Fewer calls than this in those days say nothing about any one tool. */
 const CALLS_MIN = 200;
-/** The most tools named as never called. */
-const NAMED = 12;
-
-export interface Working {
-  /** How often each tool was called in the days looked back over. */
-  calls: { name: string; n: number }[];
-  /** The tools the agent has. */
-  tools: string[];
-  /** The lessons that stand. */
-  lessons: Lesson[];
-  /** What woke it in the last day and what each kind of wake cost: counted where the last day of the journal could be asked. */
-  woke?: Woke[];
-  /** How much it did itself and how much it gave to workers, in the days of `WORKERS_DAYS`: counted where the journal's notes of workers could be asked. */
-  workers?: Workers;
-}
 
 /** The days looked back over for what was given to workers: a week, since how an agent divides its work changes faster than which tools it holds. */
 export const WORKERS_DAYS = 7;
@@ -64,59 +49,26 @@ export function workersOf(notes: JournalEvent[], since: number, calls: number): 
   return { calls, started: all.length, readers: all.filter((w) => w.reader).length, other: all.filter((w) => w.other).length };
 }
 
-/**
- * The note of a count, written when the agent is shown it: `{ days, total, never, kept, waiting }`,
- * `never` only where there were calls enough to judge by, the lessons only where there is a tool
- * for them. It is what the owner's status line reads: the keeper has no list of the agent's tools.
- */
+/** How often the tools were called, and which of `tools` never were: null while there are too few calls to say anything of any one tool. */
+export function neverCalled(calls: { name: string; n: number }[], tools: string[]): { total: number; never: string[] } | null {
+  const total = calls.reduce((sum, c) => sum + c.n, 0);
+  if (total < CALLS_MIN) return null;
+  const called = new Set(calls.filter((c) => c.n > 0).map((c) => c.name));
+  return { total, never: tools.filter((name) => !called.has(name)).sort() };
+}
+
+/** The kind of the note a count leaves when the agent is shown it: what each measure counted, by the measure's id (brain/measures.ts). */
 export const WORKING_KIND = 'working.counted.v1';
-export interface Counted { days: number; total: number; never?: string[]; kept?: number; waiting?: number; workers?: Workers; woke?: Woke[] }
 
-export function countedOf(w: Working): Counted {
-  const total = w.calls.reduce((sum, c) => sum + c.n, 0);
-  const called = new Set(w.calls.filter((c) => c.n > 0).map((c) => c.name));
-  const kept = w.lessons.filter((l) => l.accepted !== undefined).length;
-  return {
-    days: WORKING_DAYS, total,
-    ...(total >= CALLS_MIN ? { never: w.tools.filter((name) => !called.has(name)).sort() } : {}),
-    ...(w.tools.includes('lesson') ? { kept, waiting: w.lessons.length - kept } : {}),
-    ...(w.workers === undefined ? {} : { workers: w.workers }),
-    ...(w.woke === undefined || w.woke.length === 0 ? {} : { woke: w.woke }),
-  };
-}
-
-/** The last count in a few characters, for a status line: empty when nothing was counted yet or there is nothing to remark. */
+/** The last count in a few characters, for a status line, from what the measures `tools` and `lessons` left in it: empty when nothing was counted yet or there is nothing to remark. */
 export function workingBadge(events: JournalEvent[]): string {
-  let last: Counted | null = null;
-  for (let i = events.length - 1; i >= 0 && last === null; i--) {
-    const e = events[i]!;
-    if (e.type === 'note' && e.kind === WORKING_KIND && typeof e.data === 'object' && e.data !== null) last = e.data as Counted;
-  }
-  if (last === null) return '';
+  const last = events.findLast((e) => e.type === 'note' && e.kind === WORKING_KIND && typeof e.data === 'object' && e.data !== null);
+  if (last === undefined) return '';
+  const { tools, lessons } = (last as { data: { tools?: { never?: unknown }; lessons?: { kept?: unknown; waiting?: unknown } } }).data;
   const parts: string[] = [];
-  if (Array.isArray(last.never) && last.never.length > 0) parts.push(`${last.never.length} ${last.never.length === 1 ? 'tool' : 'tools'} unused`);
-  if (typeof last.kept === 'number' && typeof last.waiting === 'number') parts.push(last.kept + last.waiting === 0 ? 'no lessons' : `lessons ${last.kept} kept${last.waiting > 0 ? `, ${last.waiting} waiting` : ''}`);
+  if (Array.isArray(tools?.never) && tools.never.length > 0) parts.push(`${tools.never.length} ${tools.never.length === 1 ? 'tool' : 'tools'} unused`);
+  if (typeof lessons?.kept === 'number' && typeof lessons.waiting === 'number') parts.push(lessons.kept + lessons.waiting === 0 ? 'no lessons' : `lessons ${lessons.kept} kept${lessons.waiting > 0 ? `, ${lessons.waiting} waiting` : ''}`);
   return parts.join(' · ');
-}
-
-/** The same in a few lines of words; empty when there is nothing worth saying. */
-export function workingText(w: Working): string {
-  const parts: string[] = [];
-  const total = w.calls.reduce((sum, c) => sum + c.n, 0);
-  if (total >= CALLS_MIN) {
-    const called = new Set(w.calls.filter((c) => c.n > 0).map((c) => c.name));
-    const never = w.tools.filter((name) => !called.has(name)).sort();
-    if (never.length > 0) {
-      parts.push(`in the last ${WORKING_DAYS} days you called your tools ${total} times and never called ${never.slice(0, NAMED).map((name) => `\`${name}\``).join(', ')}${never.length > NAMED ? ` and ${never.length - NAMED} more` : ''}`);
-    }
-  }
-  const kept = w.lessons.filter((l) => l.accepted !== undefined).length;
-  const waiting = w.lessons.length - kept;
-  if (w.tools.includes('lesson')) parts.push(w.lessons.length === 0 ? 'you hold no lesson' : `of your lessons ${kept} ${kept === 1 ? 'is' : 'are'} kept and ${waiting} ${waiting === 1 ? 'waits' : 'wait'} to be`);
-  const said = parts.join('; ');
-  const more = [aloneText(w), wokeText(w.woke ?? [])].filter((part) => part !== '').map((part) => `${part[0]!.toUpperCase()}${part.slice(1)}`);
-  if (more.length === 0) return said;
-  return said === '' ? `${more[0]![0]!.toLowerCase()}${more[0]!.slice(1)}${more.length > 1 ? `. ${more.slice(1).join('. ')}` : ''}` : `${said}. ${more.join('. ')}`;
 }
 
 /**
@@ -125,9 +77,8 @@ export function workingText(w: Working): string {
  * gave enough away. A count alone is passed over: an agent shown for weeks that it never called a
  * tool did nothing about it, so what is asked for here is two decisions, each to be recorded.
  */
-export function aloneText(w: Working): string {
-  const k = w.workers;
-  if (k === undefined || !w.tools.includes('subagent') || k.calls < OWN_MIN || k.started * CALLS_A_WORKER >= k.calls) return '';
+export function aloneText(k: Workers, tools: string[]): string {
+  if (!tools.includes('subagent') || k.calls < OWN_MIN || k.started * CALLS_A_WORKER >= k.calls) return '';
   const kinds = [k.readers > 0 ? `${k.readers} only to read` : '', k.other > 0 ? `${k.other} of another kind` : ''].filter((part) => part !== '').join(', ');
   return `in the last ${WORKERS_DAYS} days you made ${k.calls} tool calls yourself and started ${k.started === 0 ? 'no worker' : `${k.started} ${k.started === 1 ? 'worker' : 'workers'}${kinds === '' ? '' : ` (${kinds})`}`}. `
     + 'Look back over those days for two things. Parts you did one after another that did not depend on each other: they could have gone side by side. '
@@ -175,7 +126,7 @@ export function wokeOf(events: JournalEvent[], since: number): Woke[] {
       turn.turns += 1;
       did = false; said = false;
     } else if (e.type === 'assistant' && turn !== null) {
-      turn.input += Number(e.usage?.input) || 0;
+      turn.input += tokenCount(e.usage?.input);
       if ((e.toolCalls?.length ?? 0) > 0) did = true;
       const words = e.text.trim();
       said = words !== '' && words !== QUIET_REPLY;

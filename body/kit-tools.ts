@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } 
 import { dirname, join } from 'node:path';
 import { fetchMissing, provideOrgans, type Organ } from '../immune/organs';
 import { fromOwner } from '../brain/owned';
-import { pastOf } from './asked';
+import { dropLeftUnfinished } from '../immune/whole';
 import { KIT_API, gitTreeOf, kitHash, readInstalled, writeInstalled } from './kits';
 import type { Tool, ToolContext } from './tools';
 
@@ -19,6 +19,9 @@ import type { Tool, ToolContext } from './tools';
 export const KITS_REPOSITORY = 'https://github.com/RayforceDB/teneral-kits';
 
 const NAME = /^[a-z][a-z0-9-]{0,39}$/;
+/** Where a kit is laid out while it is taken, beside the kits. */
+const TAKE_PREFIX = '.take-';
+const TAKING = /^\.take-/;
 const SHOWN_CAP = 6000;
 
 interface Listed { name: string; version: string; api: unknown; description: string; keywords: string[]; manifest: Record<string, unknown> }
@@ -108,12 +111,38 @@ function archives(kit: string, manifest: Record<string, unknown>, arch: string):
   });
 }
 
+/** `trees`: for each kit, the id git gives its directory at that commit. What is laid out here is held to it. */
+export interface Primal { commit: string; kits: string[]; trees: Record<string, string> }
+/**
+ * The kits the agent has that are not what the repository each came from publishes now. Told by what the kit holds,
+ * not by its version: a kit mended under the same version is behind all the same. A primal kit is left out, since
+ * the species says which one the agent has; so is one the body could not load, which comes with the species. A
+ * repository that cannot be asked now is read as it was last fetched; one never fetched says nothing.
+ */
+export async function kitsBehind(kitsDir: string, o: { primal?: Primal | null } = {}): Promise<{ name: string; yours: string; published: string; source: string }[]> {
+  const behind: { name: string; yours: string; published: string; source: string }[] = [];
+  const heads = new Map<string, { store: string; commit: string; kits: Listed[] } | null>();
+  for (const [name, have] of Object.entries(readInstalled(kitsDir)).sort(([a], [b]) => a.localeCompare(b))) {
+    if (o.primal?.kits.includes(name)) continue;
+    if (!heads.has(have.source)) {
+      try { const { store, commit } = await fetched(kitsDir, have.source); heads.set(have.source, { store, commit, kits: await listed(store, commit) }); }
+      catch { heads.set(have.source, null); }
+    }
+    const head = heads.get(have.source);
+    const kit = head?.kits.find((k) => k.name === name);
+    if (head === null || head === undefined || kit === undefined || !fitsApi(kit.api)) continue;
+    const tree = await git(head.store, ['rev-parse', '--verify', '-q', `${head.commit}:${name}`]);
+    let mine: string;
+    try { mine = gitTreeOf(join(kitsDir, name)); } catch { continue; }
+    if (tree.ok && tree.out.trim() !== mine) behind.push({ name, yours: have.version, published: kit.version, source: have.source });
+  }
+  return behind;
+}
+
 /**
  * The kits every agent of the species has, as the species pins them (species/primal.json): their names, and the commit
  * of the kits' repository they are taken at. null for a text that is not of that form, or names none.
  */
-/** `trees`: for each kit, the id git gives its directory at that commit. What is laid out here is held to it. */
-export interface Primal { commit: string; kits: string[]; trees: Record<string, string> }
 export function primalOf(text: string | undefined | null): Primal | null {
   try {
     const v = JSON.parse(text ?? '') as { commit?: unknown; kits?: unknown; trees?: unknown };
@@ -157,7 +186,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
       const a = (args ?? {}) as { action?: unknown; name?: unknown; query?: unknown; from?: unknown };
       const source = typeof a.from === 'string' && a.from.trim() !== '' ? a.from.trim() : home;
       if (source !== home) {
-        const now = pastOf(ctx).latest('stimulus');
+        const now = ctx.past.latest('stimulus');
         if (!(now?.type === 'stimulus' && fromOwner(now.source))) throw new Error(`${source} is not where your species publishes its kits, and what a kit holds runs in your body. A kit from another place is taken only while your owner is the one asking for it`);
       }
       mkdirSync(kitsDir, { recursive: true });
@@ -212,7 +241,9 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
       if (a.action === 'take') {
         if (!fitsApi(kit.api)) throw new Error(`${name} ${kit.version} was written for kit api ${String(kit.api)}, and your body gives ${KIT_API}: it would not load`);
         // Laid out beside its place and moved there whole, so a body that reads the kits never finds half of one.
-        const stage = mkdtempSync(join(kitsDir, '.take-'));
+        // What a take that was killed left laid out is removed first: nothing else ever would.
+        dropLeftUnfinished([kitsDir], Date.now(), TAKING);
+        const stage = mkdtempSync(join(kitsDir, TAKE_PREFIX));
         try {
           const out = await git(store, ['--work-tree', stage, 'checkout', '-q', commit, '--', name]);
           if (!out.ok || !existsSync(join(stage, name, 'kit.json'))) throw new Error(`${name} could not be laid out: ${out.err.slice(0, 300)}`);

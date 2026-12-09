@@ -10,7 +10,7 @@ import { isProtected } from '../immune/protected';
 import { speciesRef as resolveSpecies } from './species';
 import { authDir, userAgent } from '../brain/providers';
 import { envAt } from '../stem/configuration';
-import { gitOk, gitRaw as git, run, short } from '../immune/run';
+import { gitOk, gitRaw as git, run, short, reasonOf, COMMIT } from '../immune/run';
 import { writeWhole } from '../immune/whole';
 
 // Offering a change to the species, and witnessing somebody else's offer.
@@ -35,8 +35,6 @@ import { writeWhole } from '../immune/whole';
 // honest agent from publishing by mistake what it should not, and gives the human who merges
 // something to go by.
 
-const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-const COMMIT = /^[0-9a-f]{40}$/;
 
 // --- settings ---
 
@@ -104,10 +102,10 @@ export interface Outlet { url: string; slug: string; owner: string; fork: boolea
  * `TENERAL_FORK` (`owner/name`) names the fork outright. Unset, GitHub is asked who the token
  * belongs to, and the fork is that account's repository of the species' name, when it is a fork of
  * the species. An account that may push to the species itself and has no fork, one the maintainer
- * added to it, pushes there. Anyone else is told to make the fork. `TENERAL_FORK_URL` gives the address git pushes
+ * added to it, pushes there. Anyone else has the fork made with their own token; where GitHub refuses that, the owner is to be asked. `TENERAL_FORK_URL` gives the address git pushes
  * to where it cannot be told from the species' own: a GitHub server of one's own, or a test.
  */
-export async function outletOf(i: Install, hub: Hub, send?: typeof fetch): Promise<Outlet> {
+export async function outletOf(i: Install, hub: Hub, send?: typeof fetch, wait: (ms: number) => Promise<unknown> = (ms) => Bun.sleep(ms)): Promise<Outlet> {
   const onGitHub = githubRemote(hub.url) !== null;
   const urlOf = (slug: string): string => {
     if (i.s.TENERAL_FORK_URL) return i.s.TENERAL_FORK_URL;
@@ -137,7 +135,21 @@ export async function outletOf(i: Install, hub: Hub, send?: typeof fetch): Promi
   if (repo !== null && repo.full_name !== hub.slug) throw new Error(`${slug} exists and is not a fork of ${hub.slug}. If the fork has another name, TENERAL_FORK in .env names it, as owner/name`);
   const species = await api(hub, i.auth, 'GET', `/repos/${hub.slug}`, undefined, send) as { permissions?: { push?: unknown } } | null;
   if (species?.permissions?.push === true) return own;
-  throw new Error(`${login} has no fork of ${hub.slug} yet. Your owner makes one, with one click, at https://github.com/${hub.slug}/fork; then run this again`);
+  // No fork yet: make it, with the account's own token, rather than leave the offer waiting on a click nobody was asked for.
+  if (repo === null) {
+    try {
+      await api(hub, i.auth, 'POST', `/repos/${hub.slug}/forks`, { default_branch_only: true }, send);
+      // GitHub makes a fork a little after it says yes.
+      for (let n = 0; n < 15; n++) {
+        const made = await api(hub, i.auth, 'GET', `/repos/${slug}`, undefined, send).catch(() => null) as { fork?: unknown; parent?: { full_name?: unknown } } | null;
+        if (made?.fork === true && made.parent?.full_name === hub.slug) return { url: urlOf(slug), slug, owner: login, fork: true };
+        await wait(2000);
+      }
+    } catch (err) {
+      if (!(err instanceof GitHubError)) throw err;
+    }
+  }
+  throw new Error(`${login} has no fork of ${hub.slug} yet, and could not make one. Ask your owner now, in a message, to make it with one click at https://github.com/${hub.slug}/fork, and record the offer as waiting with ownerAsk: nothing tells you when a fork appears. Then run this again`);
 }
 
 // --- the leak scan ---
@@ -254,9 +266,9 @@ export function scan(root: string, base: string, tip: string, secrets: readonly 
   // private layout merely because the species has not merged it yet. This is a narrow receipt of
   // the existing promotion, not permission to publish other new top-level paths.
   try {
-    const current = JSON.parse(readFileSync(join(root, '.teneral', 'state.json'), 'utf8')) as { current?: unknown };
-    if (typeof current.current === 'string' && COMMIT.test(current.current)) {
-      for (const entry of git(root, 'ls-tree', '-z', '--name-only', current.current).split('\0').filter(Boolean)) {
+    const current = currentOf(root);
+    if (current !== null) {
+      for (const entry of git(root, 'ls-tree', '-z', '--name-only', current).split('\0').filter(Boolean)) {
         if (/^[a-z][a-z0-9_-]*$/.test(entry)) layout.add(entry);
       }
     }
@@ -346,16 +358,16 @@ const GATES = ['body', 'organs', 'packages', 'types', 'tests-stem', 'tests-body'
 async function seedGates(root: string, commit: string, o: { provider?: string; signal?: AbortSignal; checks?: readonly Check[]; smoke?: boolean }): Promise<GateResult> {
   // Named like a gate checkout, so one left behind by a kill is cleared with those at the next start.
   const tree = join(root, '.teneral', `gate-offer-${short(commit)}`);
-  // This offer's checkout and no other: a gate run of the stem's on a mutation may have its own beside it at this moment.
+  // This offer's checkouts and no other, this one and the one the gates make (`apart`): a gate run of the stem's on a mutation may have its own beside them at this moment.
   const drop = () => dropGateTree(root, tree);
   mkdirSync(join(root, '.teneral'), { recursive: true });
   drop();
   try {
     git(root, 'worktree', 'add', '--detach', tree, commit);
     return await runGates(tree, commit, commit, o.checks ?? DEFAULT_CHECKS, {
-      signal: o.signal, provider: o.provider, ...(o.smoke === undefined ? {} : { smoke: o.smoke }),
+      signal: o.signal, provider: o.provider, apart: 'offered-', ...(o.smoke === undefined ? {} : { smoke: o.smoke }),
       // As long as the owner gave the gates of a mutation on this machine: an offer runs the same checks on the same disk.
-      checkTimeoutMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000), smokeTimeoutMs: allowance(process.env.TENERAL_SMOKE_SECONDS, 1000),
+      checkComputeMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000),
     });
   } catch (err) {
     return { ok: false, gate: 'immune', output: reasonOf(err) };
@@ -544,12 +556,18 @@ export function install(root: string, env: Record<string, string | undefined> = 
   return { root, s: settings(root, env), auth: authDir(root), owner: join(root, '.teneral', 'owner'), id: identity(join(root, '.teneral')) };
 }
 
-/** The generation that is current, for the journal; the checkout's own commit before there is a state. */
-function generation(root: string): string {
+/** The generation the install's state names as current: null before there is a state, or where it cannot be read. */
+function currentOf(root: string): string | null {
   try {
     const current = (JSON.parse(readFileSync(join(root, '.teneral', 'state.json'), 'utf8')) as { current?: unknown }).current;
-    if (typeof current === 'string' && COMMIT.test(current)) return current;
-  } catch { /* never started */ }
+    return typeof current === 'string' && COMMIT.test(current) ? current : null;
+  } catch { return null; }
+}
+
+/** The generation that is current, for the journal; the checkout's own commit before there is a state. */
+function generation(root: string): string {
+  const current = currentOf(root);
+  if (current !== null) return current;
   return git(root, 'rev-parse', 'HEAD').trim();
 }
 
@@ -634,11 +652,6 @@ function footer(i: Install, r: Report, key: Key): string {
 
 export interface NetOptions { send?: typeof fetch; progress?: (line: string) => void }
 
-/**
- * How long a push or a fetch may take. Asking for a head is a few bytes and has gitRemote's own
- * short limit; these carry commits, and a first push over a slow line needs more than that.
- */
-const TRANSFER_MS = 3 * 60_000;
 
 /**
  * `publish <branch>`: push the checked commit to `contrib/<individual>/<name>` on the species'
@@ -664,7 +677,7 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   const key = ensureKey(i.auth, i.id);
 
   // The species as it stands at its home, now: an offer built on an older head is one the maintainer would have to mend.
-  o.progress?.('Checking the species head (up to 15 seconds)');
+  o.progress?.('Checking the species head');
   const heads = gitRemote(i.root, i.auth, ['ls-remote', hub.url, `refs/heads/${hub.branch}`]);
   if (heads.code !== 0) return { status: 1, text: `${remoteFailure(hub, 'Asking for the species\' head', heads)}\nNothing was published.` };
   const theirs = heads.stdout.toString().split(/\s+/)[0] ?? '';
@@ -690,8 +703,8 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   // As GitHub names a branch of another repository: `<owner>:<branch>`.
   const head = out.fork ? `${out.owner}:${target}` : target;
   // Forced: the branch is this individual's own, and a mended offer replaces the one before it.
-  o.progress?.(`Pushing ${target} (up to ${TRANSFER_MS / 60_000} minutes)`);
-  const pushed = gitRemote(i.root, i.auth, ['push', '--quiet', out.url, `+${commit}:refs/heads/${target}`], TRANSFER_MS);
+  o.progress?.(`Pushing ${target}`);
+  const pushed = gitRemote(i.root, i.auth, ['push', '--quiet', out.url, `+${commit}:refs/heads/${target}`]);
   if (pushed.code !== 0) return { status: 1, text: `${remoteFailure(there, `Pushing ${target}`, pushed)}\nNothing was published. Run this again once that is mended.` };
 
   let pull: Pull;
@@ -770,7 +783,7 @@ export async function witness(i: Install, pr: number, o: WitnessOptions = {}): P
   let problem = '';
   // Into FETCH_HEAD only: no ref of this repository moves, the species' ref least of all.
   const fetched = (ref: string): string | null => {
-    const r = gitRemote(i.root, i.auth, ['fetch', '--quiet', '--no-tags', hub.url, ref], TRANSFER_MS);
+    const r = gitRemote(i.root, i.auth, ['fetch', '--quiet', '--no-tags', hub.url, ref]);
     if (r.code === 0) return git(i.root, 'rev-parse', 'FETCH_HEAD').trim();
     problem = remoteFailure(hub, `Fetching ${ref}`, r);
     return null;
@@ -1168,12 +1181,6 @@ export async function main(
         }
         return say(approvePending(i, shown.report.commit));
       }
-      case 'token':
-        // The command that stored a token the owner typed. It put an owner's own account, with whatever that account
-        // may write to, into the agent's shell, and what the agent then published appeared under the owner's name.
-        err('`offer token` is gone. An offer goes out under the agent\'s own account on GitHub, never its owner\'s: ./one setup github signs the agent in to its account (/login github in ./one talk does the same).');
-        err('An agent the maintainer trusts is added to the species\' repository by its own account; any other publishes from that account\'s fork.');
-        return 1;
       case '': case 'help': case '-h': case '--help':
         out(USAGE);
         return 0;

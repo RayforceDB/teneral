@@ -99,7 +99,7 @@ export interface Past {
   entities(): Entity[];
   /** What is tied to one of them, by name: the stretches that named it, who was named beside it, and the memories that have the name in their words. */
   about(name: string): About;
-  /** The tokens the agent's own time took from `since` on, in milliseconds (`ownSpend` in brain/agenda.ts). */
+  /** The tokens the agent's own time took from `since` on, in milliseconds (`ownSpentSince` in brain/spend-table.ts). */
   ownSpent(since: number): number;
   /** What the requests cost as of `now`: by span of time, and over the last day by what woke the agent (brain/costs-table.ts). `generation` is the one being lived, null when none is. */
   costs(now: number, generation: string | null): Costs;
@@ -262,7 +262,6 @@ function finder(
   };
 }
 
-/** The past of `journal`, asked of the journal itself. */
 /** What the events' column `source` holds of an event: for a stimulus where it came from, for a note its kind, for a call of a tool its name. */
 const columnSource = (e: JournalEvent): string => (e.type === 'stimulus' ? e.source : e.type === 'note' ? e.kind : e.type === 'tool.intent' ? e.name : '').slice(0, 64);
 /** Whether an event is one a selection chooses: the same rule the database is asked by, for a journal read through. */
@@ -293,6 +292,7 @@ export function talliedOf(events: readonly JournalEvent[], q: Chosen, by: Tallie
   return [...counts].map(([key, n]) => ({ key, n })).sort((x, y) => (by === 'day' ? x.key.localeCompare(y.key) : y.n - x.n || x.key.localeCompare(y.key)));
 }
 
+/** The past of `journal`, asked of the journal itself. */
 export function journalPast(journal: string): Past {
   const lines = reader(journal);
   let tied: { seen: number; ties: ReturnType<typeof tiesOf> } | null = null;
@@ -414,13 +414,18 @@ export function journalPast(journal: string): Past {
       const text = (line.event as { text?: unknown }).text;
       return line.event.type === 'assistant' && typeof text === 'string' && text.trim() !== '';
     })?.off ?? null, () => usedOf(lines().map((line) => line.event))),
-    asked: () => lines().findLast((line) => line.event.type === 'stimulus')?.off ?? null,
+    // As the database answers both: the latest thing said is the latest, whatever became of it, and the event asked
+    // for is shown whatever became of it, with only what still stands around it.
+    asked: () => lines.all().findLast((line) => line.event.type === 'stimulus')?.off ?? null,
     around(id, before, after) {
-      const all = lines();
-      const at = all.findIndex((line) => line.event.id === id);
+      const every = lines.all();
+      const at = every.findIndex((line) => line.event.id === id);
       if (at === -1) return null;
-      const from = Math.max(0, at - before);
-      return { events: all.slice(from, at + after + 1).map((line) => line.event), at: at - from };
+      // So many events of the journal before it and behind it, and of those what still stands.
+      const standing = new Set(lines());
+      const earlier = every.slice(Math.max(0, at - Math.max(0, Math.floor(before))), at).filter((line) => standing.has(line));
+      const later = every.slice(at + 1, at + 1 + Math.max(0, Math.floor(after))).filter((line) => standing.has(line));
+      return { events: [...earlier, every[at]!, ...later].map((line) => line.event), at: earlier.length };
     },
     sync() {},
     persist() {},
@@ -1106,11 +1111,9 @@ export interface TimelineEntry {
 
 /**
  * The episodes whose time overlaps `from`..`to` (ISO times, either may be left out), in order, with
- * what is remembered of each. Asked of `past`, which asks the tables of the database where it has
- * them; a journal's path is read through, as before there were tables.
+ * what is remembered of each, asked of the past.
  */
-export function timeline(past: Pick<Past, 'episodes' | 'remembered'> | string, from?: string, to?: string): TimelineEntry[] {
-  const asked = typeof past === 'string' ? journalPast(past) : past;
+export function timeline(asked: Pick<Past, 'episodes' | 'remembered'>, from?: string, to?: string): TimelineEntry[] {
   const lo = from === undefined ? Number.NEGATIVE_INFINITY : Date.parse(from);
   const hi = to === undefined ? Number.POSITIVE_INFINITY : Date.parse(to);
   if (Number.isNaN(lo) || Number.isNaN(hi)) throw new Error('`from` and `to` must be times such as 2026-11-14 or 2026-11-14T09:30:00Z');

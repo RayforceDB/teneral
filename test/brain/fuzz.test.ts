@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { ARRIVED, buildMessages, needsTurn, type Sight } from '../../brain/memory';
+import { ARRIVED, buildMessages, owes, type Sight } from '../../brain/memory';
+import { standing } from '../../brain/owned';
 import { imageChars } from '../../body/images';
 import { toChatMessages, toResponsesInput } from '../../brain/provider';
 import type { JournalEvent } from '../../brain/journal';
@@ -246,8 +247,10 @@ function checkChat(messages: ReturnType<typeof buildMessages>): void {
  * limit, message for message, except that the newest user message may have lost its middle.
  */
 function checkIsTail(trimmed: ReturnType<typeof buildMessages>, whole: ReturnType<typeof buildMessages>): void {
-  const kept = trimmed.slice(1);
-  if (kept.length === 1 && (kept[0]!.content ?? '').startsWith('[context] The last exchange was too large')) return;
+  // The line that tells of what was left out is no part of the conversation.
+  const kept = trimmed.slice(1).filter((m, i) => !(i === 0 && (m.content ?? '').startsWith('[context] A part of your conversation is not shown here')));
+  // Nothing after what was asked fits: that, where there is room for it, and the line that says so.
+  if (kept.length <= 2 && (kept.at(-1)!.content ?? '').startsWith('[context] The last exchange was too large')) return;
   // The steps since the newest stimulus were themselves too many: the stimulus, a line saying so, and the latest steps, which are the end of the whole.
   const gap = kept.findIndex((m) => m.role === 'user' && (m.content ?? '').startsWith('[context] You have taken more steps'));
   if (gap !== -1) {
@@ -359,7 +362,7 @@ test('any journal at any budget gives a request a provider accepts', () => {
         const whole = buildMessages(events, SYSTEM, Number.MAX_SAFE_INTEGER, blind ? undefined : fuzzSight(max, refused));
         checkIsTail(trimmed, whole);
         checkNotWasteful(trimmed, whole, budget);
-        needsTurn(events);
+        owes(standing(events));
       } catch (err) {
         throw new Error(`seed ${seed}, budget ${budget}, images ${max}: ${err instanceof Error ? err.message : String(err)}\n${JSON.stringify(events)}`);
       }

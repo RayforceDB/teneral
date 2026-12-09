@@ -346,7 +346,7 @@ test('a', () => { expect(a).toBe(2); });
 }, SLOW);
 
 test('default checks: a candidate that type-checks and passes its tests but never becomes ready fails last, at smoke', async () => {
-  const result = await candidate({ 'body/main.ts': 'for (;;) { /* alive and useless */ }\n' }, { smokeTimeoutMs: 1500, killGraceMs: 200 });
+  const result = await candidate({ 'body/main.ts': 'for (;;) { /* alive and useless */ }\n' }, { smokeSilenceMs: 1500, killGraceMs: 200 });
   expect(result.ok).toBe(false);
   expect(result.gate).toBe('smoke');
 }, SLOW);
@@ -433,7 +433,7 @@ async function smoke(main: string, opts: GateOptions = {}) {
   writeFiles(dir, { 'body/main.ts': main });
   const next = commitAll(dir, 'candidate');
   const t = Date.now();
-  const result = await runGates(dir, seed, next, [], { smoke: true, smokeTimeoutMs: 20_000, killGraceMs: 200, ...opts });
+  const result = await runGates(dir, seed, next, [], { smoke: true, smokeSilenceMs: 20_000, killGraceMs: 200, ...opts });
   return { result, dir, ms: Date.now() - t };
 }
 
@@ -453,7 +453,7 @@ test('smoke: a body that becomes ready and answers what is waiting passes, and i
 }, SLOW);
 
 test('smoke: a body that spins before it is ready is rejected for not becoming ready', async () => {
-  const r = await smoke('for (;;) { /* alive and useless */ }\n', { smokeTimeoutMs: 1500 });
+  const r = await smoke('for (;;) { /* alive and useless */ }\n', { smokeSilenceMs: 1500 });
   expect(r.result.ok).toBe(false);
   expect(r.result.gate).toBe('smoke');
   expect(r.result.output).toContain('did not journal generation.ready');
@@ -463,7 +463,7 @@ test('smoke: a body that spins before it is ready is rejected for not becoming r
 test('smoke: a body that becomes ready and then never replies is rejected for not replying', async () => {
   const ready = MINI_BODY.slice(0, MINI_BODY.indexOf('if (readFileSync'));
   for (const rest of ['for (;;) { /* spins */ }\n', 'await new Promise(() => {});\n']) {
-    const r = await smoke(ready + rest, { smokeTimeoutMs: 1500 });
+    const r = await smoke(ready + rest, { smokeSilenceMs: 1500 });
     expect(r.result.ok).toBe(false);
     expect(r.result.gate).toBe('smoke');
     expect(r.result.output).toContain('became ready but did not reply');
@@ -575,6 +575,19 @@ test('the stub endpoint takes a request that carries image parts, over either pr
   }
 });
 
+test("the stub endpoint answers an Anthropic Messages request with a text block a Messages body can read", async () => {
+  const stub = startStubProvider();
+  try {
+    const { messagesProvider } = await import("../../brain/provider");
+    const ask = messagesProvider({ baseUrl: stub.url, apiKey: "none", model: "smoke" });
+    const reply = await ask([{ role: "system", content: "s" }, { role: "user", content: "hello" }], []);
+    expect(reply.text.length).toBeGreaterThan(0);
+    expect(reply.toolCalls).toEqual([]);
+  } finally {
+    stub.stop();
+  }
+});
+
 // --- the smoke gate and the Responses protocol ---
 
 test('the stub endpoint answers a Responses request as an event stream that ends completed', async () => {
@@ -645,21 +658,22 @@ await Bun.write(answers, JSON.stringify(questions.map((q, i) => (i < ${right} ? 
   return { journal, examiner };
 }
 
-test('a mutation that changes the memory and remembers worse than the running generation is refused, with the two scores', async () => {
-  const { journal, examiner } = examined(20, 29);
-  const { dir, seed } = makeRepo({ 'brain/exam.ts': examiner, 'brain/recall.ts': 'export const a = 1;\n' });
-  writeFiles(dir, { 'brain/recall.ts': 'export const a = 2;\n' });
-  const next = commitAll(dir, 'a cleverer recall');
-  const result = await runGates(dir, seed, next, NO_CHECKS, { journal });
+test('a mutation that changes the memory and remembers worse than the running generation is refused, with the two scores of the same exam', async () => {
+  // The generation running finds 29 of 30, asked now; the gate asks it in a checkout of its own commit.
+  const running = examined(29, 29);
+  const { dir, seed } = makeRepo({ 'brain/exam.ts': running.examiner, 'brain/recall.ts': 'export const a = 1;\n' });
+  writeFiles(dir, { 'brain/exam.ts': examined(20, 29).examiner, 'brain/recall.ts': 'export const a = 2;\n' });
+  const result = await runGates(dir, seed, commitAll(dir, 'a cleverer recall'), NO_CHECKS, { journal: running.journal });
   expect(result).toMatchObject({ ok: false, gate: 'memory' });
-  expect(result.output).toContain('of 30 questions the candidate finds the answer to 20 (67%), and the generation running found 97%');
+  expect(result.output).toContain('of 30 questions the candidate finds the answer to 20 (67%), and the generation running finds the answer to 29 of the same questions (97%), asked now of the same journal');
+  // Nothing of the checkout the gate made for the generation running is left.
+  expect(readdirSync(join(dir, '.teneral')).filter((name) => name.startsWith('gate-'))).toEqual([]);
 });
 
-test('where the running generation can be asked, both sit the same exam: what it scored on another day does not refuse a candidate that remembers as well', async () => {
+test('what the running generation scored on another day is no measure: a candidate that finds what it finds today passes, and one that finds less does not', async () => {
   // The running generation scored 29 of 30 when it last sat the exam; asked today, on today's journal, it finds 20.
   const running = examined(20, 29);
   const { dir, seed } = makeRepo({ 'brain/exam.ts': running.examiner, 'brain/recall.ts': 'export const a = 1;\n' });
-  git(dir, 'worktree', 'add', '-q', '--detach', join(dir, '.teneral', 'live'), seed);
   // A candidate that finds the same 20 is no worse, though 20 is far below the 29 of that other day.
   writeFiles(dir, { 'brain/recall.ts': 'export const a = 2;\n' });
   expect(await runGates(dir, seed, commitAll(dir, 'the same memory, moved'), NO_CHECKS, { journal: running.journal })).toEqual({ ok: true, gate: 'all', output: '' });
@@ -668,6 +682,14 @@ test('where the running generation can be asked, both sit the same exam: what it
   const result = await runGates(dir, seed, commitAll(dir, 'a worse recall'), NO_CHECKS, { journal: running.journal });
   expect(result).toMatchObject({ ok: false, gate: 'memory' });
   expect(result.output).toContain('of 30 questions the candidate finds the answer to 10 (33%), and the generation running finds the answer to 20 of the same questions (67%), asked now of the same journal');
+});
+
+test('where the generation running gives no answers of its own there is nothing to hold a candidate against, and its memory is taken', async () => {
+  const { journal } = examined(20, 29);
+  // The generation running has an exam that fails; the candidate mends it.
+  const { dir, seed } = makeRepo({ 'brain/exam.ts': 'process.exit(1);\n', 'brain/recall.ts': 'export const a = 1;\n' });
+  writeFiles(dir, { 'brain/exam.ts': examined(5, 29).examiner, 'brain/recall.ts': 'export const a = 2;\n' });
+  expect(await runGates(dir, seed, commitAll(dir, 'an exam that answers'), NO_CHECKS, { journal })).toEqual({ ok: true, gate: 'all', output: '' });
 });
 
 test('a candidate is held apart to the questions the index was never told the answer to: finding those worse is refused though the whole score hides it', async () => {
@@ -689,8 +711,9 @@ const questions = (await Bun.file(asked).text()).split('\\n').filter((l) => l !=
 const missed = ${JSON.stringify(missed)};
 await Bun.write(answers, JSON.stringify(questions.map((q) => (missed.includes(q.split(' ')[1]) ? ['somewhere-else'] : ['answer-' + q.split(' ')[1]]))));
 `;
-  const { dir, seed } = makeRepo({ 'brain/exam.ts': examiner(apart.slice(0, 2)), 'brain/recall.ts': 'export const a = 1;\n' });
-  writeFiles(dir, { 'brain/recall.ts': 'export const a = 2;\n' });
+  // The generation running finds them all.
+  const { dir, seed } = makeRepo({ 'brain/exam.ts': examiner([]), 'brain/recall.ts': 'export const a = 1;\n' });
+  writeFiles(dir, { 'brain/exam.ts': examiner(apart.slice(0, 2)), 'brain/recall.ts': 'export const a = 2;\n' });
   const result = await runGates(dir, seed, commitAll(dir, 'keys only'), NO_CHECKS, { journal });
   expect(result).toMatchObject({ ok: false, gate: 'memory' });
   expect(result.output).toContain(`of the ${apart.length} questions held out of the index the candidate finds the answer to ${apart.length - 2}`);
@@ -808,8 +831,8 @@ test('the files the memory is made of are whatever the exam of either commit loa
   writeFiles(dir, { 'brain/apart.ts': 'export const a = 2;\n' });
   const apart = commitAll(dir, 'beside the memory');
   expect(await runGates(dir, seed, apart, NO_CHECKS, { journal })).toEqual({ ok: true, gate: 'all', output: '' });
-  // Loaded by the exam: the candidate sits it, and this one finds 20 of 30 where 29 were found.
-  writeFiles(dir, { 'brain/vectors.ts': 'export const near = 2;\n' });
+  // Loaded by the exam: the candidate sits it, and this one finds 10 of 30 where the generation running finds 20.
+  writeFiles(dir, { 'brain/vectors.ts': 'export const near = 2;\n', 'brain/exam.ts': `import './vectors';\n${examined(10, 29).examiner}` });
   const next = commitAll(dir, 'the vectors');
   expect(memoryFiles(dir, apart, next)).toContain('brain/vectors.ts');
   expect(closureAt(dir, next, ['brain/exam.ts'])).toEqual(['brain/exam.ts', 'brain/vectors.ts']);
@@ -832,9 +855,9 @@ test('the seed\'s own stem loads files the agent changes on its own word, and a 
 /** A stem that can be asked to show it loads, as the seed's can: `rest` is what it does when asked. */
 const CHECKED_STEM = (rest: string) => `if (process.argv[2] === '--check') {\n${rest}\n}\nthrow new Error('this test never supervises');\n`;
 
-test('a candidate whose stem does not load is refused at its own gate, with what it said; one that loads passes, and a stem from before it could be asked is not asked', async () => {
-  const run = async (main: string | null) => {
-    const { dir, seed } = makeRepo({ 'body/a.ts': 'export const a = 1;\n', ...(main === null ? {} : { 'stem/main.ts': main }) });
+test('a candidate whose stem does not load is refused at its own gate, with what it said; one that loads passes', async () => {
+  const run = async (main: string) => {
+    const { dir, seed } = makeRepo({ 'body/a.ts': 'export const a = 1;\n', 'stem/main.ts': main });
     writeFiles(dir, { 'body/a.ts': 'export const a = 2;\n' });
     return runGates(dir, seed, commitAll(dir, 'the body alone'), NO_CHECKS, { stemCheck: true, killGraceMs: 200 });
   };
@@ -847,9 +870,8 @@ test('a candidate whose stem does not load is refused at its own gate, with what
   expect(broken.fault).toBeUndefined();
   expect(broken.output).toContain('STEM-CHECK-MARK');
   expect(broken.output).toContain('bun stem/main.ts --check');
-  // A stem that would take the argument for a start is never given it.
-  expect(await run("throw new Error('started');\n")).toEqual({ ok: true, gate: 'all', output: '' });
-  expect(await run(null)).toEqual({ ok: true, gate: 'all', output: '' });
+  // Every stem is asked: one that does not know the question fails at it.
+  expect(await run("throw new Error('started');\n")).toMatchObject({ ok: false, gate: STEM_CHECK_GATE });
 }, 60_000);
 
 test('the seed\'s own stem shows that it loads, with the owner\'s commands, and changes nothing', () => {

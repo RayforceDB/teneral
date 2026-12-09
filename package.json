@@ -4,7 +4,7 @@
   "description": "An agent distilled by evolution: each individual rebuilds itself, and what proves itself is offered back to the species.",
   "author": "Rayforce Technologies Inc.",
   "license": "MIT",
-  "homepage": "https://rayforcedb.github.io/teneral/",
+  "homepage": "https://teneral.ai/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/RayforceDB/teneral.git"

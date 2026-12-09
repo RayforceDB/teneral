@@ -1,17 +1,18 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
-  copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync,
+  copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, watch, writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { appendEvent, readEvents } from '../brain/journal';
-import { ENGINES_FILE, ORGANS_FILE, ORGAN_CHECK_TIMEOUT_MS, organRoot, parsePins, provideOrgans, type Organ, type Pins } from './organs';
+import { watchSilence } from './silence';
+import { ENGINES_FILE, ORGANS_FILE, organRoot, parsePins, provideOrgans, type Organ, type Pins } from './organs';
 import { PACKAGES_FILE, PACKAGES_LOCK, linkPackages, providePackages, type Installer, type Packages } from './packages';
 import { protectedChanges } from './protected';
 import { judgeCopies, judgeOutside, type OutsideOptions } from './species-rule';
-import { QUESTIONS_MIN, cloze, examine, lastResult, questionsOf, rate } from '../brain/exam';
+import { QUESTIONS_MIN, cloze, examine, questionsOf, rate } from '../brain/exam';
 import { importClosure } from './closure';
-import { git, gitRaw, gitRun, run } from './run';
+import { git, gitRaw, gitRun, run, pause } from './run';
 
 export interface GateResult {
   ok: boolean;
@@ -35,7 +36,6 @@ export interface Check {
 export const DEFAULT_CHECKS: readonly Check[] = [
   { gate: 'types', cmd: ['bun', 'x', 'tsc', '--noEmit'] },
   // Two runs, so the tests of what supervises and judges the agent, and the agent's own, of its body and its brain, each have to show up and pass on their own.
-  // A lineage from before there was a brain has no test/brain, and bun then runs what test/body holds.
   // The files of a run are tested side by side, each in a world of its own (`--parallel`): one after another in one process they took four
   // times as long, and a file could pass only because another had run before it. An update is not to cost an agent ten minutes of tests.
   { gate: 'tests-stem', cmd: ['bun', 'test', '--parallel', 'test/stem', 'test/immune', 'test/species', 'test/keeper'], bunSummary: true },
@@ -294,7 +294,7 @@ export function dropGateTree(root: string, tree: string): void {
   try { rmSync(tree, { recursive: true, force: true }); } catch { /* left for the owner; the next gate run will say why it cannot start */ }
   // Only this gate's registration: a repository-wide prune can forget candidate/live
   // when their back-pointer is temporarily missing during recovery.
-  rmSync(join(root, '.git', 'worktrees', basename(tree)), { recursive: true, force: true });
+  try { rmSync(join(root, '.git', 'worktrees', basename(tree)), { recursive: true, force: true }); } catch { /* git forgets it at its next prune of this worktree */ }
 }
 
 /** Inside a gate checkout: the checks' temp directory, and the throwaway install the smoke run lives in. Both dot-named, so bun's test scan skips them. */
@@ -306,8 +306,9 @@ const GATE_SMOKE = '.smoke';
  * that exists only in the agent's worktree (ignored files, edits git was told to
  * overlook) can make them pass.
  */
-function makeGateTree(root: string, commit: string): string {
-  const tree = join(root, '.teneral', `gate-${commit.slice(0, 12)}`);
+function makeGateTree(root: string, commit: string, whose = ''): string {
+  // `whose` keeps apart two checkouts of one commit that may stand at the same moment: making one removes what has its name.
+  const tree = join(root, '.teneral', `gate-${whose}${commit.slice(0, 12)}`);
   mkdirSync(dirname(tree), { recursive: true });
   // A gate run that was killed may have left its checkout behind.
   dropGateTree(root, tree);
@@ -337,7 +338,6 @@ class Tail {
   }
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 /** Signals the whole process group a command was started in, so what it started goes with it. */
 function signalGroup(pid: number, signal: NodeJS.Signals): void {
@@ -360,39 +360,44 @@ interface Running {
 }
 
 /**
- * What stays behind to end a started command when the process that started it is gone. A command
- * has a process group of its own, so that all of it can be stopped; for the same reason nothing
- * stops it when its starter is killed outright: a test run cut by a time limit in the middle of a
- * smoke run left the body it had started alive for good, with a database of its own, asking a
- * stand-in model that was no longer there. This looks twice a second, in a group of its own so that
- * it outlives its starter, and ends by itself when the command's group is empty.
+ * What a started command runs under, so that it ends when the process that started it is gone. A
+ * command has a process group of its own, so that all of it can be stopped; for the same reason
+ * nothing stops it when its starter is killed outright: a test run cut by a time limit in the
+ * middle of a smoke run left the body it had started alive for good, with a database of its own,
+ * asking a stand-in model that was no longer there.
+ *
+ * So the command is started by this, which leads the group and holds the reading end of a pipe
+ * whose writing end only the starter has. The starter writes nothing; when it is gone, however it
+ * went, the pipe ends, and this kills the whole group, itself with it. Nothing is looked at on a
+ * timer, and there is no moment in which the command runs and this does not. It ends with the
+ * command's own exit code, and leaves a request to end to the command: it outlives a SIGTERM, so
+ * that the command has its time to end well.
  */
-const WATCH = `
-const starter = Number(process.argv.at(-2)), group = Number(process.argv.at(-1));
-setInterval(() => {
-  try { process.kill(-group, 0); } catch (e) { if (e.code !== 'EPERM') process.exit(0); }
-  if (process.ppid === starter) return;
-  try { process.kill(-group, 'SIGKILL'); } catch {}
-  process.exit(0);
-}, 500);
+const UNDER = `
+const { spawn } = require('node:child_process');
+const [cmd, ...args] = JSON.parse(process.argv.at(-1));
+process.on('SIGTERM', () => {});
+const gone = () => { try { process.kill(0, 'SIGKILL'); } catch {} process.exit(1); };
+process.stdin.on('end', gone); process.stdin.on('close', gone); process.stdin.on('error', gone);
+process.stdin.resume();
+const c = spawn(cmd, args, { stdio: ['ignore', 'inherit', 'inherit'] });
+c.on('error', (e) => { process.stderr.write('could not start ' + [cmd, ...args].join(' ') + ': ' + e.message + '\\n'); process.exit(127); });
+c.on('exit', (code) => process.exit(code ?? 1));
 `;
 
 /**
  * Starts a command without waiting for it, in a process group of its own and with no terminal:
  * unlike `sh`, this leaves the event loop free, so a stop signal is heard while it runs.
  */
-function start(cmd: readonly string[], cwd: string, env: Record<string, string>, keepBytes = 4_000_000): Running {
+function start(cmd: readonly string[], cwd: string, env: Record<string, string>, keepBytes = 4_000_000, said: () => void = () => {}): Running {
   const stdout = new Tail(keepBytes);
   const stderr = new Tail(keepBytes);
-  const child = spawn(cmd[0]!, cmd.slice(1), { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  // Its input is the pipe that ends with this process: nothing is ever written to it, and it is never closed here.
+  const child = spawn(process.execPath, ['-e', UNDER, JSON.stringify(cmd)], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  child.stdin!.on('error', () => { /* it ended first */ });
   const pid = child.pid ?? 0;
-  if (pid > 0) {
-    try {
-      spawn(process.execPath, ['-e', WATCH, String(process.pid), String(pid)], { detached: true, stdio: 'ignore' }).unref();
-    } catch { /* nothing to watch it with: it is stopped as before, by whoever started it */ }
-  }
-  child.stdout!.on('data', (chunk: Buffer) => stdout.push(chunk));
-  child.stderr!.on('data', (chunk: Buffer) => stderr.push(chunk));
+  child.stdout!.on('data', (chunk: Buffer) => { stdout.push(chunk); said(); });
+  child.stderr!.on('data', (chunk: Buffer) => { stderr.push(chunk); said(); });
   let finished = false;
   const exited = new Promise<number>((resolve) => {
     const finish = (code: number) => {
@@ -415,10 +420,10 @@ function start(cmd: readonly string[], cwd: string, env: Record<string, string>,
   const stop = async (graceMs: number): Promise<boolean> => {
     if (finished || pid === 0) return true;
     signalGroup(pid, 'SIGTERM');
-    await Promise.race([exited, sleep(graceMs)]);
+    await Promise.race([exited, pause(graceMs)]);
     if (finished) return true;
     signalGroup(pid, 'SIGKILL');
-    await Promise.race([exited, sleep(5_000)]);
+    await Promise.race([exited, pause(5_000)]);
     return finished;
   };
   return { pid, stdout, stderr, exited, done: () => finished, stop };
@@ -445,20 +450,39 @@ interface CheckRun {
   interrupted: boolean;
 }
 
+/** How long a check may print nothing and do no work before it is stopped: the measure a body is judged by. */
+const CHECK_SILENCE_MS = 60_000;
+/**
+ * How long a check and everything it starts may compute, in the processor's time, before it is stopped. Silence
+ * does not end a check that computes for ever, and while the gates run no body does: without this a commit whose
+ * test never returns would leave the agent with no body. Counted in what the check computed and not by the clock,
+ * so that a slow disk or a busy machine fails no check.
+ */
+const CHECK_COMPUTE_MS = 60 * 60_000;
+
+/** What ends a check before it ends itself. */
+export interface CheckBounds { signal?: AbortSignal; graceMs: number; silenceMs?: number; computeMs?: number }
+
 export async function runCheck(
-  cmd: readonly string[], cwd: string, env: Record<string, string>, o: { signal?: AbortSignal; graceMs: number; timeoutMs: number },
+  cmd: readonly string[], cwd: string, env: Record<string, string>, o: CheckBounds,
 ): Promise<CheckRun> {
-  const running = start(cmd, cwd, env);
+  let watched: ReturnType<typeof watchSilence> | undefined;
+  const running = start(cmd, cwd, env, undefined, () => watched?.heard());
   const abort = aborted(o.signal);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), o.timeoutMs); });
-  const first = await Promise.race([running.exited, abort.promise.then(() => 'abort' as const), timeout]);
-  clearTimeout(timer);
+  // No term is set for a check. It is stopped when it has gone silent, or has computed more than a check may.
+  const silenceMs = o.silenceMs ?? CHECK_SILENCE_MS, computeMs = o.computeMs ?? CHECK_COMPUTE_MS;
+  const stalled = new Promise<'silent' | 'spent'>((resolve) => {
+    watched = watchSilence(running.pid, silenceMs, () => resolve('silent'), () => {}, { computeMs, over: () => resolve('spent') });
+  });
+  const first = await Promise.race([running.exited, abort.promise.then(() => 'abort' as const), stalled]);
+  watched?.end();
   abort.forget();
   let note = '';
   if (typeof first !== 'number') {
     const stopped = await running.stop(o.graceMs);
-    if (first === 'timeout') note = `\n[stopped: it was still running after ${o.timeoutMs} ms${stopped ? '' : ', and could not be killed'}]`;
+    const could = stopped ? '' : ', and could not be killed';
+    if (first === 'silent') note = `\n[stopped: for ${silenceMs / 1000} s it printed nothing, computed nothing and read and wrote nothing${could}]`;
+    if (first === 'spent') note = `\n[stopped: it had computed for more than ${Math.round(computeMs / 60_000)} minutes of the processor's time, which is what a check may (TENERAL_CHECK_MINUTES)${could}]`;
   }
   const code = typeof first === 'number' ? first : 1;
   const stdout = running.stdout.text();
@@ -473,22 +497,21 @@ export async function runCheck(
  * else. Returns the directory to hand on as TENERAL_ORGANS, null when nothing is pinned.
  */
 export async function tryOrgans(
-  root: string, organs: readonly Organ[], tmp: string, o: { signal?: AbortSignal; graceMs?: number; timeoutMs?: number } = {},
+  root: string, organs: readonly Organ[], tmp: string, o: Partial<CheckBounds> = {},
 ): Promise<{ dir: string | null; problem?: string; interrupted?: boolean }> {
   const provided = await provideOrgans(root, organs, { verify: true, signal: o.signal });
   if (provided.problem !== undefined) return provided.interrupted ? { dir: null, interrupted: true } : { dir: null, problem: provided.problem };
   if (provided.dir === null) return { dir: null };
   const env = { ...checkEnv(tmp), TENERAL_ORGANS: provided.dir };
-  const timeoutMs = o.timeoutMs ?? ORGAN_CHECK_TIMEOUT_MS;
   for (const organ of organs) {
     if (!organ.check) continue;
     const cwd = organRoot(root, organ);
-    const r = await runCheck([join(cwd, organ.check[0]!), ...organ.check.slice(1)], cwd, env, { signal: o.signal, graceMs: o.graceMs ?? 5_000, timeoutMs });
+    const r = await runCheck([join(cwd, organ.check[0]!), ...organ.check.slice(1)], cwd, env, { ...o, graceMs: o.graceMs ?? 5_000 });
     if (r.interrupted) return { dir: null, interrupted: true };
     if (r.code !== 0) {
       // The reason goes last: a gate's output is kept from its end.
       return { dir: null, problem: `${r.output.trimEnd()}\norgan ${organ.name}: its check (${organ.check.join(' ')}), run in the organ's directory, `
-        + `did not exit with 0 within ${timeoutMs / 1000} s` };
+        + 'did not exit with 0' };
     }
   }
   return { dir: provided.dir };
@@ -499,8 +522,8 @@ const STUB_REPLY = 'This is the stem\'s stand-in for the model during a smoke te
 
 /**
  * A model endpoint on a free local port that answers every request with one fixed assistant
- * message: as chat-completions (streamed if the request asks for that), or, at `/responses`, as a
- * Responses event stream. It exists only while a smoke run needs it: the candidate has to show it
+ * message: as chat-completions (streamed if the request asks for that), at `/responses` as a
+ * Responses event stream, or at `/messages` as an Anthropic Messages reply. It exists only while a smoke run needs it: the candidate has to show it
  * can take a turn over the protocol its configuration uses, not that the real model is reachable.
  */
 export function startStubProvider(): { url: string; stop: () => void } {
@@ -522,6 +545,14 @@ export function startStubProvider(): { url: string; stop: () => void } {
           { type: 'response.completed', response: { ...response, status: 'completed', output: [item], usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } } },
         ];
         return sse(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
+      }
+      if (new URL(req.url).pathname.endsWith("/messages")) {
+        // Anthropic Messages, as a provider that is not streamed answers it.
+        return Response.json({
+          id: "msg_smoke", type: "message", role: "assistant", model: "smoke",
+          content: [{ type: "text", text: STUB_REPLY }], stop_reason: "end_turn", stop_sequence: null,
+          usage: { input_tokens: 0, output_tokens: 0 },
+        });
       }
       let wantsStream = false;
       try {
@@ -553,7 +584,7 @@ const SMOKE_STIMULUS = 'This is the stem checking that a new generation can star
  */
 async function smokeRun(
   tree: string, commit: string, env: Record<string, string>,
-  o: { signal?: AbortSignal; graceMs: number; timeoutMs: number; replyMs?: number; provider?: string; organs?: string },
+  o: { signal?: AbortSignal; graceMs: number; silenceMs: number; provider?: string; organs?: string },
 ): Promise<{ problem: string | null; interrupted: boolean }> {
   const home = join(tree, GATE_SMOKE);
   const at: BodyPlaces = {
@@ -580,26 +611,42 @@ async function smokeRun(
   let wasAborted = false;
   void abort.promise.then(() => { wasAborted = true; });
   try {
+    // Not a limit on how long it may take to start and reply, which is the machine's: a limit on how long it may say
+    // nothing and write nothing to its journal without having replied, as the stem has for the body it runs.
+    let changed = (): void => {};
+    let silent = false;
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const heard = (): void => {
+      clearTimeout(quiet);
+      quiet = setTimeout(() => { silent = true; changed(); }, o.silenceMs);
+      changed();
+    };
+    const watching = watch(dirname(at.journal), heard);
+    watching.on('error', () => { /* what it says is still heard */ });
     const running = start(BODY_CMD, tree, {
       ...env, ...bodyEnv(at),
       TENERAL_CONTEXT_CHARS: '100000', TENERAL_BASE_URL: stub.url, TENERAL_API_KEY: 'smoke', TENERAL_MODEL: 'smoke', TENERAL_HEARTBEAT_MINUTES: '0',
-    }, 4096);
-    let deadline = Date.now() + o.timeoutMs;
+    }, 4096, heard);
+    heard();
     let ready = false;
     let replied = false;
     const look = () => {
       const events = readEvents(at.journal);
       const readyAt = events.findIndex((e) => e.type === 'generation.ready' && e.gen === commit);
-      // Once it is ready, how long it took to start is behind it: when a time to reply in is given, that is what is left.
-      if (!ready && readyAt !== -1 && o.replyMs !== undefined) deadline = Math.min(deadline, Date.now() + o.replyMs);
       ready = readyAt !== -1;
       replied = ready && events.some((e, i) => i > readyAt && e.type === 'assistant');
     };
-    for (;;) {
-      const over = running.done();
-      look();
-      if (replied || over || wasAborted || Date.now() >= deadline) break;
-      await Promise.race([running.exited, abort.promise, sleep(50)]);
+    try {
+      for (;;) {
+        const over = running.done();
+        const next = new Promise<void>((resolve) => { changed = resolve; });
+        look();
+        if (replied || over || wasAborted || silent) break;
+        await Promise.race([running.exited, abort.promise, next]);
+      }
+    } finally {
+      clearTimeout(quiet);
+      watching.close();
     }
     const died = running.done();
     const code = died ? await running.exited : null;
@@ -610,7 +657,7 @@ async function smokeRun(
     const missing = ready ? 'became ready but did not reply: its journal holds no assistant event' : 'did not journal generation.ready';
     let problem = replied
       ? 'became ready and replied, but could not be stopped afterwards, even with SIGKILL'
-      : `${missing} ${code === null ? (ready && o.replyMs !== undefined ? `within ${o.replyMs / 1000} s of being ready` : `within ${o.timeoutMs / 1000} s`) : `before it exited with ${code}`}`;
+      : `${missing} ${code === null ? `and said nothing for ${o.silenceMs / 1000} s` : `before it exited with ${code}`}`;
     if (!stopped && !replied) problem += ', and it could not be stopped afterwards';
     const said = running.stderr.text().trim();
     return {
@@ -637,15 +684,11 @@ export const STEM_CHECK_FLAG = '--check';
  * (the providers, the journal's readers, the memory the exam is counted with), which a mutation
  * changes on its own word; the tests run with a bare environment and the smoke run starts only the
  * body, so a change there that the stem cannot load passed every gate and showed at the next start,
- * when no stem was left to go back with. A stem from before it could be asked this is not asked.
+ * when no stem was left to go back with.
  */
 async function stemCheck(
-  tree: string, env: Record<string, string>, o: { signal?: AbortSignal; graceMs: number; timeoutMs: number; provider?: string },
+  tree: string, env: Record<string, string>, o: CheckBounds & { provider?: string },
 ): Promise<{ problem: string | null; interrupted: boolean }> {
-  const main = join(tree, 'stem', 'main.ts');
-  let source = '';
-  try { source = readFileSync(main, 'utf8'); } catch { /* no stem of its own under that name */ }
-  if (!source.includes(`'${STEM_CHECK_FLAG}'`)) return { problem: null, interrupted: false };
   // An install that is not there: nothing of the real one is read, and nothing is made.
   const home = join(tree, GATE_SMOKE, 'stem-check');
   const r = await runCheck(['bun', 'stem/main.ts', STEM_CHECK_FLAG], tree, {
@@ -671,16 +714,16 @@ export interface GateOptions {
   smoke?: boolean;
   /** Whether the candidate's stem is started far enough to show that it loads (see `stemCheck`). Default: as `smoke`. */
   stemCheck?: boolean;
-  /** How long the smoke run has to become ready and reply. Default 30 s. */
-  smokeTimeoutMs?: number;
-  /** How long a candidate that became ready has to reply, when that is less than what is left of the time above. Not given: all that is left. */
-  smokeReplyMs?: number;
-  /** How long one check may run. Default 10 minutes. */
-  checkTimeoutMs?: number;
+  /** How long the body of the smoke run may say nothing, and write nothing to its journal, without having replied. Default 60 s, the stem's measure for a body. */
+  smokeSilenceMs?: number;
+  /** How long a check, or the check of an organ, may print nothing and do no work. Default 60 s. */
+  checkSilenceMs?: number;
+  /** How long a check and what it starts may compute, in the processor's time. Default 60 minutes; the owner's TENERAL_CHECK_MINUTES. */
+  checkComputeMs?: number;
+  /** A word for the name of this run's checkout, for a run that may go on beside the stem's own on the same commit (an offer's). */
+  apart?: string;
   /** The configured provider's id. The smoke run is made as that provider, against the stub, with a dummy key. */
   provider?: string;
-  /** How long the check of one organ may run. Default ORGAN_CHECK_TIMEOUT_MS. */
-  organTimeoutMs?: number;
   /** In place of bun's install, for tests of the `packages` gate. */
   install?: Installer;
   /** Which ref is the species, and the launcher this supervisor runs under: what a change outside the free paths is held to (immune/species-rule.ts). */
@@ -715,24 +758,24 @@ export const EXAM_SLACK = 0.02;
  * (`bun brain/exam.ts --answer`), against a copy of the journal; the counting is done here, by the
  * code of the generation that is running, so that no candidate grades itself.
  *
- * Both sit the same exam: the generation running is asked the same questions of the same copy, in
- * its own checkout. What it scored when it last sat the exam was on an older journal with other
- * questions, and a candidate that remembers exactly as well was refused for the difference between
- * the two days. That older score is the measure only where the running generation cannot be asked. Returns why the candidate fails, or null: when it passes, when it leaves the
- * memory as it is, and when there is nothing yet to hold it against.
+ * Both sit the same exam: the generation running is asked the same questions of the same copy, in a
+ * checkout of its own commit that the gate makes for it. What it scored when it last sat the exam
+ * was on an older journal with other questions, and is no measure of a candidate. Returns why the
+ * candidate fails, or null: when it passes, when it leaves the memory as it is, when there are too
+ * few questions, and when the generation running gives no answers of its own to hold it against,
+ * which is said.
  */
 async function memoryExam(
   root: string, from: string, to: string, tree: string, env: Record<string, string>, journal: string,
-  o: { signal?: AbortSignal; graceMs: number; timeoutMs: number },
+  o: CheckBounds,
 ): Promise<{ interrupted: boolean; problem: string | null }> {
   const pass = { interrupted: false, problem: null };
   if (from === to || !existsSync(journal)) return pass;
   if (git(root, 'diff', '--name-only', from, to, '--', ...memoryFiles(root, from, to)).trim() === '') return pass;
   const events = readEvents(journal);
-  const held = lastResult(events);
   const own = questionsOf(events);
   const questions = own.length >= QUESTIONS_MIN ? own : [...own, ...cloze(events)];
-  if (held === null || questions.length < QUESTIONS_MIN) return pass;
+  if (questions.length < QUESTIONS_MIN) return pass;
   if (!existsSync(join(tree, 'brain', 'exam.ts'))) return { interrupted: false, problem: 'the candidate changes the memory and has no brain/exam.ts: a memory that cannot be examined is not taken' };
   const tmp = join(tree, GATE_TMP);
   const [copy, asked, answers] = [join(tmp, 'exam-journal.jsonl'), join(tmp, 'exam-questions.jsonl'), join(tmp, 'exam-answers.json')];
@@ -750,27 +793,37 @@ async function memoryExam(
   const given = Array.isArray(found) ? found : [];
   const answerOf = new Map(questions.map((q, i) => [q.question, Array.isArray(given[i]) ? (given[i] as unknown[]).filter((id): id is string => typeof id === 'string') : []]));
   const score = examine((question) => answerOf.get(question) ?? [], questions);
-  // The generation running, asked the same now, where its checkout is at hand and is that generation.
-  let now: ReturnType<typeof examine> | null = null;
+  // The generation running, asked the same now, in a checkout of its own commit with its own packages.
+  const theirs = join(tmp, 'exam-answers-running.json');
+  const again = join(tmp, 'exam-journal-running.jsonl');
+  // A copy of its own: the candidate has had its hands on the other one.
+  copyFileSync(journal, again);
+  const was = makeGateTree(root, from, 'running-');
   let running: Map<string, string[]> | null = null;
-  const live = join(root, '.teneral', 'live');
-  if (existsSync(join(live, 'brain', 'exam.ts')) && git(live, 'rev-parse', 'HEAD').trim() === from) {
-    const theirs = join(tmp, 'exam-answers-running.json');
-    const again = join(tmp, 'exam-journal-running.jsonl');
-    // A copy of its own: the candidate has had its hands on the other one.
-    copyFileSync(journal, again);
-    const b = await runCheck(['bun', 'brain/exam.ts', '--answer', again, asked, theirs], live, env, o);
-    if (b.interrupted) return { interrupted: true, problem: null };
-    try {
-      const told: unknown = JSON.parse(readFileSync(theirs, 'utf8'));
-      const list = Array.isArray(told) ? told : null;
-      if (list !== null) {
-        running = new Map(questions.map((q, i) => [q.question, Array.isArray(list[i]) ? (list[i] as unknown[]).filter((id): id is string => typeof id === 'string') : []]));
-        now = examine((question) => running!.get(question) ?? [], questions);
-      }
-    } catch { /* it could not be asked: held against what it last scored, below */ }
+  try {
+    const had = await providePackages(root, packagesAt(root, from), { signal: o.signal });
+    if (had.problem !== undefined) {
+      if (had.interrupted) return { interrupted: true, problem: null };
+      return { interrupted: false, problem: `${had.problem}\nthe generation running could not be given its packages to sit the memory's exam, so the candidate could not be held against it. This says nothing of the candidate` };
+    }
+    linkPackages(was, had.dir);
+    if (existsSync(join(was, 'brain', 'exam.ts'))) {
+      const b = await runCheck(['bun', 'brain/exam.ts', '--answer', again, asked, theirs], was, env, o);
+      if (b.interrupted) return { interrupted: true, problem: null };
+      try {
+        const told: unknown = JSON.parse(readFileSync(theirs, 'utf8'));
+        if (Array.isArray(told)) running = new Map(questions.map((q, i) => [q.question, Array.isArray(told[i]) ? (told[i] as unknown[]).filter((id): id is string => typeof id === 'string') : []]));
+      } catch { /* it gave no answers: said below */ }
+    }
+  } finally {
+    dropGateTree(root, was);
   }
-  const measure = now ?? held.recall;
+  if (running === null) {
+    console.error(`[gates] the generation running (${from.slice(0, 12)}) gives no answers to the memory's exam, so there is nothing to hold the candidate against: its memory is taken unexamined`);
+    return pass;
+  }
+  const answered = running;
+  const now = examine((question) => answered.get(question) ?? [], questions);
   const percent = (share: number): string => `${Math.round(share * 100)}%`;
   // The questions held out of the index are the ones nothing was told the answer to (`heldOut` in brain/recall.ts): the
   // others are found by being keys, whatever else a candidate does to the memory, so they would hide a memory that finds
@@ -778,22 +831,21 @@ async function memoryExam(
   const apart = questions.filter((q) => q.held === true);
   if (apart.length >= QUESTIONS_MIN) {
     const unaided = examine((question) => answerOf.get(question) ?? [], apart);
-    const theirs = running !== null ? examine((question) => running!.get(question) ?? [], apart) : held.held ?? null;
-    if (theirs !== null && rate(unaided) + Math.max(EXAM_SLACK, 1 / unaided.questions) < rate(theirs)) {
+    const theirs = examine((question) => answered.get(question) ?? [], apart);
+    if (rate(unaided) + Math.max(EXAM_SLACK, 1 / unaided.questions) < rate(theirs)) {
       return {
         interrupted: false,
         problem: `this mutation changes the memory and finds worse what it was not told the answer to: of the ${unaided.questions} questions held out of the index the candidate finds the answer to ${unaided.passed} (${percent(rate(unaided))}), `
-          + `and the generation running ${running !== null ? `finds ${theirs.passed} (${percent(rate(theirs))}), asked now of the same journal` : `found ${percent(rate(theirs))} when it last sat the exam`}. bun brain/exam.ts shows which.`,
+          + `and the generation running finds ${theirs.passed} (${percent(rate(theirs))}), asked now of the same journal. bun brain/exam.ts shows which.`,
       };
     }
   }
   // Never less than one question's worth: with few questions, one more or less is chance.
-  if (rate(score) + Math.max(EXAM_SLACK, 1 / score.questions) >= rate(measure)) return pass;
+  if (rate(score) + Math.max(EXAM_SLACK, 1 / score.questions) >= rate(now)) return pass;
   return {
     interrupted: false,
     problem: `this mutation changes the memory and remembers worse: of ${score.questions} questions the candidate finds the answer to ${score.passed} (${percent(rate(score))}), `
-      + (now !== null ? `and the generation running finds the answer to ${now.passed} of the same questions (${percent(rate(now))}), asked now of the same journal. bun brain/exam.ts shows which.`
-        : `and the generation running found ${percent(rate(held.recall))} when it last sat the exam (${held.at.slice(0, 16).replace('T', ' ')} UTC). bun brain/exam.ts shows which.`),
+      + `and the generation running finds the answer to ${now.passed} of the same questions (${percent(rate(now))}), asked now of the same journal. bun brain/exam.ts shows which.`,
   };
 }
 
@@ -817,6 +869,7 @@ export async function runGates(
   const interrupted = (): GateResult => fail('interrupted', 'the gate run was stopped before it finished; nothing was decided');
   const smoke = opts.smoke ?? checks === DEFAULT_CHECKS;
   const graceMs = opts.killGraceMs ?? 5_000;
+  const bounds: CheckBounds = { signal: opts.signal, graceMs, silenceMs: opts.checkSilenceMs, computeMs: opts.checkComputeMs };
   let root: string;
   let pins: Pins;
   let packages: Packages | null;
@@ -855,7 +908,7 @@ export async function runGates(
 
   let tree: string;
   try {
-    tree = makeGateTree(root, to);
+    tree = makeGateTree(root, to, opts.apart ?? '');
   } catch (err) {
     return fault('git', err instanceof Error ? err.message : String(err));
   }
@@ -863,7 +916,7 @@ export async function runGates(
     let env = checkEnv(join(tree, GATE_TMP));
     // Before anything of the candidate's runs, so its tests and its smoke run find the organs it pins.
     // No network: an archive the agent did not put in the cache is a rejection, not a download.
-    const tried = await tryOrgans(root, organs, join(tree, GATE_TMP), { signal: opts.signal, graceMs, timeoutMs: opts.organTimeoutMs });
+    const tried = await tryOrgans(root, organs, join(tree, GATE_TMP), bounds);
     if (tried.interrupted) return interrupted();
     if (tried.problem !== undefined) return fail('organs', tried.problem);
     if (tried.dir !== null) env = { ...env, TENERAL_ORGANS: tried.dir };
@@ -873,7 +926,7 @@ export async function runGates(
     if (provided.problem !== undefined) return provided.interrupted ? interrupted() : (provided.unreachable ? fault : fail)('packages', provided.problem);
     if (!linkPackages(tree, provided.dir)) return fail('packages', 'body/node_modules is in the commit; it must be a directory the stem links, never a tracked one');
     for (const check of checks) {
-      const r = await runCheck(check.cmd, tree, env, { signal: opts.signal, graceMs, timeoutMs: opts.checkTimeoutMs ?? 600_000 });
+      const r = await runCheck(check.cmd, tree, env, bounds);
       if (r.interrupted) return interrupted();
       if (r.code !== 0) return fail(check.gate, r.output);
       const problem = check.bunSummary ? bunSummaryProblem(r.stderr) : null;
@@ -881,18 +934,18 @@ export async function runGates(
       if (problem) return fail(check.gate, `${r.output}\n${problem}`);
     }
     if (opts.stemCheck ?? smoke) {
-      const r = await stemCheck(tree, env, { signal: opts.signal, graceMs, timeoutMs: opts.checkTimeoutMs ?? 600_000, provider: opts.provider });
+      const r = await stemCheck(tree, env, { ...bounds, provider: opts.provider });
       if (r.interrupted) return interrupted();
       if (r.problem !== null) return fail(STEM_CHECK_GATE, r.problem);
     }
     if (opts.journal !== undefined) {
-      const exam = await memoryExam(root, from, to, tree, env, opts.journal, { signal: opts.signal, graceMs, timeoutMs: opts.checkTimeoutMs ?? 600_000 });
+      const exam = await memoryExam(root, from, to, tree, env, opts.journal, bounds);
       if (exam.interrupted) return interrupted();
       if (exam.problem !== null) return fail('memory', exam.problem);
     }
     if (smoke) {
       // Last, so a body is only ever started once its types and tests are in order.
-      const r = await smokeRun(tree, to, env, { signal: opts.signal, graceMs, timeoutMs: opts.smokeTimeoutMs ?? 30_000, replyMs: opts.smokeReplyMs, provider: opts.provider, organs: tried.dir ?? undefined });
+      const r = await smokeRun(tree, to, env, { signal: opts.signal, graceMs, silenceMs: opts.smokeSilenceMs ?? 60_000, provider: opts.provider, organs: tried.dir ?? undefined });
       if (r.interrupted) return interrupted();
       if (r.problem !== null) return fail('smoke', r.problem);
     }

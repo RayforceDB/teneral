@@ -1,4 +1,5 @@
 import { appendEvent, readEvents } from '../brain/journal';
+import { openCommunity } from './community';
 import { runTurn } from '../brain/loop';
 import { ProviderError, type Provider } from '../brain/provider';
 import { ROUND_LIMIT_REPLY } from '../brain/quiet';
@@ -107,7 +108,7 @@ export function ownDriver(o: OwnOptions): Driver {
       const reader = spec.work === null;
       const hands = new Set(HANDS);
       // What it looks at is kept beside its own journal, and shown to it from there: the journal's path does not lead to the agent's store.
-      const ctx: ToolContext = { workspace: spec.work ?? `${spec.dir}/work`, journal, past: journalPast(journal), gen: o.gen, mutationCommit: null, id: o.id, inbox: `${spec.dir}/inbox`, peers: `${spec.dir}/peers.json`, soul: `${spec.dir}/notes`, images: spec.dir };
+      const ctx: ToolContext = { workspace: spec.work ?? `${spec.dir}/work`, journal, past: journalPast(journal), gen: o.gen, mutationCommit: null, community: openCommunity(null, []), toolNames: HANDS, id: o.id, inbox: `${spec.dir}/inbox`, peers: `${spec.dir}/peers.json`, soul: `${spec.dir}/notes`, images: spec.dir };
       const turn = { journal, gen: o.gen, ctx, system: () => (reader ? READER_SYSTEM : SYSTEM), budgetChars: o.budgetChars, stoppedBy: STOPPED, ...(reader ? {} : { sight: { load: imageStore(spec.dir), max: DEFAULT_IMAGES } }) };
       // One that goes on after a restart has the steps it had not taken yet, and has spent what its journal says it spent.
       const before = readEvents(journal).filter((e) => e.type === 'assistant');

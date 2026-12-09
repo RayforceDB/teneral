@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RayError, dayName, fromRayNs, libraryAt, openRay, toRayDay, toRayNs, type Column } from '../../brain/ray';
+import { RayError, dayName, libraryAt, openRay, toRayDay, toRayNs, type Column } from '../../brain/ray';
 import { library, ray } from './rayforce';
 
 const real = test.skipIf(library === null);
@@ -11,11 +11,9 @@ test('the library is looked for under the name it is pinned by', () => {
   expect(libraryAt('/o')).toBe('/o/rayforce/librayforce.so');
 });
 
-test('a journal time becomes the database\'s nanoseconds and back, to the millisecond', () => {
+test('a journal time becomes the database\'s nanoseconds, to the millisecond', () => {
   expect(toRayNs('2000-01-01T00:00:00.000Z')).toBe(0n);
   expect(toRayNs('2000-01-01T00:00:01.500Z')).toBe(1_500_000_000n);
-  expect(fromRayNs(toRayNs('2026-11-14T10:00:00.123Z'))).toBe('2026-11-14T10:00:00.123Z');
-  expect(fromRayNs(toRayNs('1999-12-31T23:59:59.000Z'))).toBe('1999-12-31T23:59:59.000Z');
   expect(() => toRayNs('yesterday')).toThrow('not a time');
 });
 
@@ -83,7 +81,7 @@ real('columns handed over come back cell for cell: text in any script, times, an
   expect(t.names).toEqual(['id', 'ts', 'kind', 'off', 'w', 'day', 'kept']);
   expect(t.rows).toBe(3);
   for (const name of t.names) expect(t.columns[name]).toEqual(given[name]!.data);
-  expect(fromRayNs((t.columns.ts as BigInt64Array)[0]!)).toBe('2026-11-14T10:00:00.123Z');
+  expect((t.columns.ts as BigInt64Array)[0]).toBe(toRayNs('2026-11-14T10:00:00.123Z'));
 });
 
 real('a bound table is queried like any other', () => {

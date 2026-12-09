@@ -1,6 +1,6 @@
 import type { JournalEvent } from './journal';
 import { knownOf, knownStart, knownStep, type Fact, type Intention, type Known, type KnownState } from './known';
-import type { Column, Ray, Table } from './ray';
+import { nums, strs, syms, bools, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
 
 // What the agent knows and means to do, as tables of the database: one row for every fact and
@@ -18,16 +18,12 @@ import { boundAs, type Projection } from './store';
 //   puts         seq data          the replies that put to the owner something that waited, each as a reply holding only the marks it put
 //
 // What was known at an earlier moment is the same step taken over the notes up to then and those
-// replies (`knownBefore`): of every other reply the step reads nothing.
+// replies (`knownThen`): of every other reply the step reads nothing.
 
 export const KNOWN = 'known';
 /** Changed with the step in brain/known.ts or with the columns below. */
 export const KNOWN_VERSION = 6;
 
-const strs = (data: string[]): Column => ({ type: 'str', data });
-const syms = (data: string[]): Column => ({ type: 'sym', data });
-const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, BigInt) });
-const bools = (data: boolean[]): Column => ({ type: 'bool', data: Uint8Array.from(data, (b) => (b ? 1 : 0)) });
 
 /** What is known, kept in tables. The store drives it (brain/store.ts). */
 export function knownProjection(): Projection {

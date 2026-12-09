@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { JournalEvent } from '../../brain/journal';
 import { Heart, afterTurn, heartCommand, restInOf, type HeartAsks, type HeartState } from '../../heart/coordinator';
 import { appendEvent, readEvents, type EventBody } from '../../brain/journal';
 import { join } from 'node:path';
@@ -6,16 +7,19 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { known } from '../../brain/known';
 import { agendaFor } from './agenda-for';
-import { needsTurn } from '../../brain/memory';
+import { owes } from '../../brain/memory';
 import { standing } from '../../brain/owned';
 import { journalPast } from '../../brain/past';
 import { clockText } from '../../body/sensors';
+
+/** A journal's last turn: from the last thing said to the agent. */
+const lastTurn = (events: JournalEvent[]): JournalEvent[] => events.slice(events.findLastIndex((e) => e.type === 'stimulus'));
 
 /** What a body gives its heart to ask, answered here from a journal read through. */
 const asksOf = (journal: string): HeartAsks => {
   const past = journalPast(journal);
   return {
-    owed: () => needsTurn(standing(readEvents(journal))),
+    owed: () => owes(standing(standing(readEvents(journal)))),
     owner: () => past.stands().owner,
     known: () => past.known(),
     pulse: (now) => ({ source: 'clock', text: `${clockText(new Date(now))} ${agendaFor(readEvents(journal), now)}` }),
@@ -41,7 +45,7 @@ test('a turn that did something is settled once; a tick, an interruption, a quie
     const from = readEvents(journal).length;
     for (const e of more) appendEvent(journal, 'g', e);
     const state: HeartState = { look: false, pulse: false };
-    afterTurn(state, readEvents(journal), true, from);
+    afterTurn(state, readEvents(journal).slice(from));
     return state.look;
   };
   const asked: EventBody = { type: 'stimulus', source: 'terminal', text: 'do it' };
@@ -71,10 +75,10 @@ test('a scheduled work turn preserves an already requested look without starting
   const events = setup();
   appendEvent(events, 'g', { type: 'stimulus', source: 'work', text: 'Resume a waiting commitment.' });
   appendEvent(events, 'g', { type: 'assistant', text: 'Checked the dependency.', toolCalls: [] });
-  afterTurn(state, readEvents(events));
+  afterTurn(state, lastTurn(readEvents(events)));
   expect(state.look).toBe(true);
   const fresh: HeartState = { look: false, pulse: false };
-  afterTurn(fresh, readEvents(events));
+  afterTurn(fresh, lastTurn(readEvents(events)));
   expect(fresh.look).toBe(false);
 });
 
@@ -104,7 +108,7 @@ test('settling a turn makes up no tick: a step it queued is told when its time c
     settled++;
     appendEvent(journal, 'g', { type: 'note', kind: 'memory.intention.v1', data: { text: 'Finish the other half.', work: { status: 'queued', next: 'Run the second step.', attempts: 0, resumeAt: 0 } } });
   } }));
-  heart.completed(readEvents(journal));
+  heart.completed(lastTurn(readEvents(journal)));
   expect(await heart.next()).toBe('reflect');
   expect(settled).toBe(1);
   expect(known(readEvents(journal)).intentions[0]!.work?.status).toBe('queued');
@@ -155,7 +159,7 @@ test('a fresh individual waits for its first dialogue instead of starting idle w
   let reflected = 0;
   const heart = new Heart({ asks: asksOf(journal), born: () => false, emit: () => { throw new Error('no agenda before birth'); }, settle: async () => { reflected++; }, remember: async () => { throw new Error('no memory work before birth'); }, onError: () => {} });
   appendEvent(journal, 'g', { type: 'stimulus', source: 'birth', text: 'Hello.' });
-  heart.requestPulse(); heart.completed(readEvents(journal));
+  heart.requestPulse(); heart.completed(lastTurn(readEvents(journal)));
   expect(await heart.next()).toBe('turn');
   appendEvent(journal, 'g', { type: 'assistant', text: 'Hello. What may I call you?', toolCalls: [] });
   expect(await heart.next()).toBe('wait');
@@ -175,7 +179,7 @@ test('what the agent waits for is told when it has come: after the turn is settl
     remember: async () => { order.push('remember'); return false; },
     arrived: () => { order.push('ask'); const s = come; come = null; return s; },
   }));
-  heart.completed(readEvents(journal));
+  heart.completed(lastTurn(readEvents(journal)));
   expect(await heart.next()).toBe('reflect');
   // Nothing has come, and it is not rest: it waits, having asked.
   expect(await heart.next()).toBe('wait');

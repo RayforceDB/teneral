@@ -1,6 +1,6 @@
 import { ownStart, ownStep, type OwnState } from './idle';
 import type { JournalEvent } from './journal';
-import type { Column, Ray, Table } from './ray';
+import { nums, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
 
 // What the agent's own time cost, as a table of the database: a row for every reply in a turn the
@@ -22,7 +22,6 @@ export function spendProjection(): Projection {
   let state: OwnState = ownStart();
   let rows: { seq: number; at: number; tokens: number }[] = [];
   let made: Record<string, Record<string, Column>> | null = null;
-  const nums = (data: number[]): Column => ({ type: 'i64', data: BigInt64Array.from(data, (n) => BigInt(Math.trunc(n))) });
   return {
     name: SPEND,
     version: SPEND_VERSION,

@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { JournalEvent } from '../brain/journal';
+import { StringDecoder } from 'node:string_decoder';
+import { DAY_MS, type JournalEvent } from '../brain/journal';
 import type { Past } from '../brain/past';
 import { healthBadge, healthFrom } from '../brain/health';
 import { waitsBadge } from '../brain/known';
@@ -11,9 +12,9 @@ import { subagents } from './subagents';
 import { memoryCommand } from '../keeper/memory';
 import type { Chosen, TalliedBy } from '../brain/store';
 
-// A door in the body for its owner's tools. The agent asks its past through the database, and its
-// owner's page and terminal read the journal's file whole, for every view: another reading of the
-// same life, by other code, which could show an owner something else than the agent sees. A
+// A door in the body for its owner's tools. The agent asks its past through the database. Its
+// owner's page and terminal once read the journal's file whole, for every view: another reading of
+// the same life, by other code, which could show an owner something else than the agent sees. A
 // second client of the database would be no better: a question binds what it compares against
 // under names the whole server shares, and two that ask at once would write over each other.
 //
@@ -63,10 +64,13 @@ function chosen(raw: unknown): Chosen {
   return out;
 }
 
-/** What one question is answered with. Throws for one that is not understood. */
+/** More events than a life names generations in: `before` is answered with all of them. */
+const LIFE = 1_000_000;
+
 /** What the body says of itself to what it answers: the generation it lives, and the characters of a request it works with now. */
 export interface Living { gen: string; budget: () => number }
 
+/** What one question is answered with. Throws for one that is not understood. */
 export function answer(past: Past, ask: string, raw: unknown, living: Living): unknown {
   const a = record(raw);
   switch (ask) {
@@ -154,7 +158,21 @@ export function answer(past: Past, ask: string, raw: unknown, living: Living): u
       return {
         badge: [healthBadge(healthFrom(past, now, held)) || 'memory well · exam pending', workingBadge(past.notes([WORKING_KIND]))].filter((part) => part !== '').join(' · '),
         waits: waitsBadge(held, now),
-        troubled: troubles(past.notes([TROUBLE_KIND, OVER_KIND]), now - 24 * 3_600_000),
+        troubled: troubles(past.notes([TROUBLE_KIND, OVER_KIND]), now - DAY_MS),
+      };
+    }
+    case 'before': {
+      // What lies before the part of the conversation a client shows (keeper/before.ts): up to a moment, oldest first.
+      if (typeof a.until !== 'string' || !Number.isFinite(Date.parse(a.until))) throw new Error('before takes `until`, a time');
+      // The moment itself is included: an event's time is told to the millisecond, and what is chosen ends before `until`.
+      const until = new Date(Date.parse(a.until) + 1).toISOString();
+      const upTo = (events: JournalEvent[]): JournalEvent[] => events.filter((e) => e.ts < until);
+      const kinds = texts(a.kinds, 40) ?? [], sources = texts(a.sources, 12) ?? [];
+      return {
+        generations: past.chosen({ types: ['generation.started', 'generation.ready', 'generation.promoted', 'generation.rolledback'], until }, false, LIFE),
+        notes: kinds.length === 0 ? [] : upTo(past.notes(kinds)),
+        stimuli: sources.length === 0 ? [] : upTo(past.stimuli(sources)),
+        spoke: past.chosen({ type: 'assistant', until }, false, 1).length > 0,
       };
     }
     case 'lived':
@@ -179,17 +197,34 @@ export function answer(past: Past, ask: string, raw: unknown, living: Living): u
 export function openDoor(journal: string, past: Past, living: Living, log: (line: string) => void = () => {}): { close(): void } {
   const path = doorAt(journal);
   try { rmSync(path, { force: true }); } catch { /* none was left */ }
-  const pending = new WeakMap<object, string>();
+  // Of each client: its question as far as it has come, read as text across the pieces it arrives in, and what of the answers the socket has not taken yet.
+  type Client = { decoder: StringDecoder; text: string; unsent: Buffer[] };
+  const clients = new WeakMap<object, Client>();
+  type Writes = { write(data: Buffer): number };
+  // A socket takes what fits and says how much: the rest is kept and sent when it says it has room again (`drain`).
+  const flush = (socket: Writes, client: Client): void => {
+    while (client.unsent.length > 0) {
+      const next = client.unsent[0]!;
+      const taken = socket.write(next);
+      if (taken < 0) { client.unsent = []; return; }
+      if (taken < next.length) { client.unsent[0] = next.subarray(taken); return; }
+      client.unsent.shift();
+    }
+  };
   try {
     const server = Bun.listen({
       unix: path,
       socket: {
+        open(socket) { clients.set(socket, { decoder: new StringDecoder('utf8'), text: '', unsent: [] }); },
+        drain(socket) { const client = clients.get(socket); if (client !== undefined) flush(socket, client); },
         data(socket, chunk) {
-          const text = (pending.get(socket) ?? '') + Buffer.from(chunk).toString('utf8');
+          const client = clients.get(socket);
+          if (client === undefined) return;
+          const text = client.text + client.decoder.write(Buffer.from(chunk));
           // A question is small: more than this without a line's end is no question.
           if (text.length > 64_000) { socket.end(); return; }
           const lines = text.split('\n');
-          pending.set(socket, lines.pop() ?? '');
+          client.text = lines.pop() ?? '';
           for (const line of lines) {
             if (line.trim() === '') continue;
             let reply: unknown;
@@ -200,8 +235,9 @@ export function openDoor(journal: string, past: Past, living: Living, log: (line
             } catch (err) {
               reply = { ok: false, why: (err instanceof Error ? err.message : String(err)).slice(0, 400) };
             }
-            socket.write(`${JSON.stringify(reply)}\n`);
+            client.unsent.push(Buffer.from(`${JSON.stringify(reply)}\n`, 'utf8'));
           }
+          flush(socket, client);
         },
         error() { /* a client that went away asks nothing more */ },
       },

@@ -37,6 +37,15 @@ export function sizeOf(m: ChatMessage): number {
 
 /** Episodes are swapped for their memories in steps of this share of the room. Each step moves where a request first differs from the one before. */
 const STEP = 0.2;
+/**
+ * How much more of the conversation is swapped for memories at once, in shares of the size chosen
+ * for what is shown as it happened. Each swap changes the front of every request after it, so a
+ * provider reads all of it anew. On the same rebuilt hour as RESULTS_STEP (brain/memory.ts), with
+ * outputs shortened in steps of 4 (rounded up then): 0.2 cost 6.74, 0.5 cost 5.74 and 1 cost 5.01
+ * in units of a million uncached characters. 1 would leave almost nothing shown as it happened right after a
+ * swap; 0.5 leaves at least half of the chosen size.
+ */
+const SWAP_STEP = 0.5;
 /** Characters of the conversation shown as it happened, unless the owner says otherwise. About 30 thousand tokens. */
 export const DEFAULT_TAIL_CHARS = 100_000;
 /** Characters the logbook may take. Past it, the oldest memories leave the request; they stay in the journal. */
@@ -139,6 +148,10 @@ export function pinnedAmong(events: JournalEvent[], kept: Episode[]): Set<number
   return held;
 }
 
+/** What is said under a memory that a later one made outdated: the agent's own words for what no longer holds, and from when. */
+const outdatedLine = (o: { why: string; since: string }): string =>
+  ` Something in it no longer holds since ${when(o.since)}${o.why === '' ? '' : `, as you said then: ${o.why}`}. Where the two differ, the later one is how things are.`;
+
 /**
  * The first `count` remembered episodes as the logbook shows them: each as its own memory, or
  * several as the one memory that stands for them. Where memories of several nest, the widest is
@@ -147,10 +160,6 @@ export function pinnedAmong(events: JournalEvent[], kept: Episode[]): Set<number
  * shown as it happened, for as long as the pinned stretches together fit their share of the room,
  * and is never taken into a wider memory.
  */
-/** What is said under a memory that a later one made outdated: the agent's own words for what no longer holds, and from when. */
-const outdatedLine = (o: { why: string; since: string }): string =>
-  ` Something in it no longer holds since ${when(o.since)}${o.why === '' ? '' : `, as you said then: ${o.why}`}. Where the two differ, the later one is how things are.`;
-
 export function entries(kept: Episode[], count: number, { memories, quarantined, merges }: Remembered, pins?: Pins, outdated?: Map<string, { why: string; since: string }>): Entry[] {
   const endsAt = new Map(kept.map((e, i) => [e.last, i]));
   const out: Entry[] = [];
@@ -211,8 +220,15 @@ function unremembered(q: QuarantineData): ChatMessage[] {
 const SEAM = `${MEMORY_MARK} What follows is shown as it happened.`;
 
 export interface Logbook {
-  /** What stands before the part shown as it happened: the memories of what no longer fits, then what the agent knows. Empty when there is neither. */
+  /** What stands before the part shown as it happened: the memories of what no longer fits. Empty when there are none. */
   head: ChatMessage[];
+  /**
+   * What the agent knows and means to do, the lessons that bear on now and how its memory stands: shown after the
+   * conversation, not before it. It changes with every `work`, `done` or fact, and a provider reuses a request only up
+   * to the first thing that changed: placed before the conversation it made the whole conversation new each time.
+   * Its size is counted in the room all the same.
+   */
+  knowing: ChatMessage[];
   /**
    * The line between the two, when there is a head: the first message of the part shown as it
    * happened. That part may begin in the middle of a turn, with a reply; a provider wants a
@@ -291,7 +307,7 @@ export function logbook(head: Head, messages: ChatMessage[], origin: number[], r
   const most = Math.max(0, Math.floor(room * KNOWING_SHARE));
   const known = head.knowing.length <= most ? head.knowing : head.knowing.length <= KNOWING_CUT.length || most <= KNOWING_CUT.length ? '' : `${head.knowing.slice(0, most - KNOWING_CUT.length)}${KNOWING_CUT}`;
   const knowing: ChatMessage[] = known === '' ? [] : [{ role: 'user', content: known }];
-  const nothingSwapped: Logbook = { head: knowing, seam: null, start: 0 };
+  const nothingSwapped: Logbook = { head: [], knowing, seam: null, start: 0 };
   const { kept, told: all } = head;
   if (kept.length === 0) return nothingSwapped;
 
@@ -322,7 +338,9 @@ export function logbook(head: Head, messages: ChatMessage[], origin: number[], r
   // fits, and the rest of the room is for what was just said. Nothing of ordinary size comes near this.
   const told = headOfCount(count);
   const fitsAtAll = (messages: ChatMessage[]): boolean => messages.reduce((n, m) => n + sizeOf(m), SEAM.length) <= room * HEAD_MOST;
-  return { head: fitsAtAll(told) ? told : fitsAtAll(knowing) ? knowing : [], seam: { role: 'user', content: SEAM }, start: ends[count - 1]! };
+  const shown = fitsAtAll(told) ? told : fitsAtAll(knowing) ? knowing : [];
+  const memories = shown === knowing ? [] : shown.slice(0, shown.length - knowing.length);
+  return { head: memories, knowing: shown.length === 0 ? [] : knowing, seam: { role: 'user', content: SEAM }, start: ends[count - 1]! };
 }
 
 /**
@@ -341,7 +359,7 @@ export function swapped(head: Pick<Head, 'kept' | 'whole'>, room: number, chosen
   const { kept, whole } = head;
   if (kept.length === 0) return 0;
   const want = Math.min(room, Math.max(0, chosen.tailChars ?? DEFAULT_TAIL_CHARS));
-  const step = Math.max(1, Math.floor(want * STEP));
+  const step = Math.max(1, Math.floor(want * SWAP_STEP));
   const toSwap = whole > want ? Math.ceil((whole - want) / step) * step : 0;
   if (toSwap <= 0) return 0;
   let count = 1;

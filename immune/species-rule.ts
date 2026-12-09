@@ -43,9 +43,6 @@ export function someOf(paths: readonly string[], most = 8): string {
 
 // --- what the species holds ---
 
-/** How long the stem waits for the species' remote before it judges against what it has. */
-const FETCH_MS = 30_000;
-
 export interface OutsideOptions {
   /** TENERAL_UPSTREAM: which ref is the species, as species/species.ts resolves it in the install's repository. */
   upstream?: string;
@@ -63,9 +60,9 @@ export interface OutsideOptions {
 
 /** Bring the species' branch from its remote into its remote-tracking ref, and nothing else. Why it could not be done, or null. */
 function fetchSpecies(root: string, remote: { name: string; branch: string }): string | null {
-  const r = gitRemote(root, authDir(root), ['fetch', '--quiet', '--no-tags', remote.name, `+refs/heads/${remote.branch}:refs/remotes/${remote.name}/${remote.branch}`], FETCH_MS);
+  const r = gitRemote(root, authDir(root), ['fetch', '--quiet', '--no-tags', remote.name, `+refs/heads/${remote.branch}:refs/remotes/${remote.name}/${remote.branch}`]);
   if (r.code === 0) return null;
-  return r.timedOut ? 'it did not answer in time' : (r.stderr || r.stdout.toString()).trim().split('\n').at(-1)?.slice(0, 300) || 'git fetch failed';
+  return r.timedOut ? 'nothing came from it for a minute' : (r.stderr || r.stdout.toString()).trim().split('\n').at(-1)?.slice(0, 300) || 'git fetch failed';
 }
 
 export interface SpeciesBase {
@@ -135,9 +132,9 @@ export type OutsideVerdict =
   /** `fault`: the species could not be reached, so the refusal may be of a commit the species has by now; it is not held against the commit. */
   | { ok: false; gate: string; output: string; fault?: boolean };
 
-/** The launcher version the stem of `commit` says it needs: a number, null for a stem from before the launcher, or why it cannot be told. */
-export function launcherNeeded(dir: string, commit: string): number | null | { problem: string } {
-  if (gitPaths(dir, 'ls-tree', '-z', '--name-only', commit, '--', 'stem/launch.json').length === 0) return null;
+/** The launcher version the stem of `commit` says it needs, or why it cannot be told. A stem that says nothing is started by no launcher (stem/launcher.ts). */
+export function launcherNeeded(dir: string, commit: string): number | { problem: string } {
+  if (gitPaths(dir, 'ls-tree', '-z', '--name-only', commit, '--', 'stem/launch.json').length === 0) return { problem: 'it has no stem/launch.json, which says by which launcher a stem can be started' };
   let needs: unknown = null;
   try { needs = (JSON.parse(run(dir, 'show', `${commit}:stem/launch.json`).stdout.toString()) as { launcher?: unknown } | null)?.launcher; } catch { /* said below */ }
   if (typeof needs !== 'number' || !Number.isInteger(needs) || needs < 1) return { problem: 'its stem/launch.json does not say which launcher version it needs' };
@@ -182,14 +179,14 @@ export function judgeOutside(root: string, from: string, to: string, changed: st
   }
   const no = (output: string): OutsideVerdict => ({ ok: false, gate: STEM_GATE, output });
   const needs = launcherNeeded(root, to);
-  if (typeof needs === 'object' && needs !== null) {
+  if (typeof needs === 'object') {
     return no(`this commit changes files outside ${AREA} (${someOf(stem)}), and its stem cannot be started here: ${needs.problem}. Put stem/launch.json back as it was.`);
   }
   if (o.launcher === undefined || o.launcher === null) {
     return no(`this commit changes files outside ${AREA} (${someOf(stem)}), so it brings another stem, and this supervisor was not started by the launcher (stem/launcher.ts), which is what starts another stem. `
       + `So ${UPDATE}; an install run without the container is started with bun start.`);
   }
-  if (needs !== null && needs > o.launcher) {
+  if (needs > o.launcher) {
     return no(`the stem of this commit says it needs launcher version ${needs}, and this install's launcher is version ${o.launcher}. The launcher is your owner's install, and no mutation changes it: ${UPDATE}. Nothing else is wrong with this commit so far.`);
   }
   return { ok: true };
@@ -200,8 +197,9 @@ export function judgeOutside(root: string, from: string, to: string, changed: st
 /** The patches of the commits in a range that are no merges, each by the id git gives its change, with the commit that holds it. */
 function patches(root: string, range: string): Map<string, string> {
   const found = new Map<string, string>();
-  // `range` is made here of commit ids alone. Each line of the answer is `<patch id> <commit>`.
-  const r = ran(['sh', '-c', `git log -p --no-merges --no-ext-diff --no-textconv --format='commit %H' ${range} -- | git patch-id --stable`], { cwd: root, timeoutMs: 120_000 });
+  // `range` is made here of commit ids alone. Each line of the answer is `<patch id> <commit>`. No time is set for
+  // it: how long git takes over a long range is the disk's, and a rule that fails on a slow one refuses every mutation.
+  const r = ran(['sh', '-c', `git log -p --no-merges --no-ext-diff --no-textconv --format='commit %H' ${range} -- | git patch-id --stable`], { cwd: root, timeoutMs: 0 });
   if (r.code !== 0) throw new Error(`the patches of ${range} could not be read: ${saidBy(r).slice(0, 300)}`);
   for (const line of r.stdout.toString().split('\n')) {
     const [id, commit] = line.split(' ');
@@ -227,9 +225,12 @@ export function judgeCopies(root: string, from: string, to: string, o: OutsideOp
   if (head === null || !/^[0-9a-f]{40,64}$/.test(head) || !/^[0-9a-f]{40,64}$/.test(from) || !/^[0-9a-f]{40,64}$/.test(to)) return { ok: true };
   // Everything of the species is in the candidate already: there is nothing left that could have been copied.
   if (run(root, 'merge-base', '--is-ancestor', head, to).code === 0) return { ok: true };
+  // The candidate's own commits first: they are few, and where there are none nothing of the species need be read.
+  const own = patches(root, `${from}..${to}`);
+  if (own.size === 0) return { ok: true };
   const untaken = patches(root, `${to}..${head}`);
   if (untaken.size === 0) return { ok: true };
-  const copies = [...patches(root, `${from}..${to}`)].filter(([id]) => untaken.has(id)).map(([id, own]) => `${short(own)} copies ${short(untaken.get(id)!)}`);
+  const copies = [...own].filter(([id]) => untaken.has(id)).map(([id, mine]) => `${short(mine)} copies ${short(untaken.get(id)!)}`);
   if (copies.length === 0) return { ok: true };
   return {
     ok: false, gate: SPECIES_GATE,

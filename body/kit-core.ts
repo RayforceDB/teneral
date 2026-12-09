@@ -74,10 +74,10 @@ export interface KitChat {
   service: KitService;
 }
 
-/** One service's line into the agent, as its kit holds it. */
 /** A message as a kit hands it over: all the engine takes, but for whose word it is. A kit has no place to say that. */
 export type KitMessage = Omit<ChatMessage, 'owner'>;
 
+/** One service's line into the agent, as its kit holds it. */
 export interface ChatLine {
   /** A message, in order. Thrown from: nothing was taken, and the kit gives the message again. */
   take: (m: KitMessage) => Promise<void>;
@@ -146,6 +146,8 @@ export interface KitCore {
   worker: (spec: KitWorker) => WorkerHand;
   /** Brings a chat service, under the kit's own name. Once for a kit. */
   chat: (spec: KitChat) => ChatLine;
+  /** Answers a message as `chat_reply` does: for a kit's own tool that answers by it (the Zulip kit's `zulip_reply`, which what the kit tells the agent names). */
+  reply: (message: string, content: string, ctx: ToolContext, signal?: AbortSignal, everyone?: boolean) => Promise<string>;
   /**
    * The kit's own notes in the agent's journal: what it must find again after a restart and cannot
    * ask the service, such as how far it read. A kind is the kit's own: it begins with the kit's name
@@ -158,8 +160,6 @@ export interface KitCore {
   imageMaxBytes: number;
   /** A line of the body's own, as `[<kit>] ...`. One that says something failed is shown to the agent and its owner as a trouble. */
   say: (line: string) => void;
-  /** Answers a message as `chat_reply` does: for a tool a kit keeps under an older name. */
-  reply: (message: string, content: string, ctx: ToolContext, signal?: AbortSignal, everyone?: boolean) => Promise<string>;
 }
 
 /** What a kit told of that concerned nothing the agent holds: `{ source, about, text }`. Set down, and no turn began for it. */
@@ -232,6 +232,7 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
     setting: (name) => readKitSettings(deps.auth, kit)[name],
     profile: () => (deps.auth === undefined || deps.auth === '' ? null : kitProfile(deps.auth, kit)),
     maybeSent: (message) => new MaybeSent(message),
+    reply: (message, content, ctx, signal, everyone) => chatReply.run({ message, content, ...(everyone === true ? { everyone: true } : {}) }, ctx, signal),
     notes(kind) {
       // A kit reads and writes its own notes and no others: not the agent's memory, and not another kit's.
       if (!kind.startsWith(`${kit}.`) || !/^[a-z0-9][a-z0-9._-]{0,80}$/.test(kind)) throw new Error(`the kit ${kit} keeps notes only of its own kinds, which begin with "${kit}."`);
@@ -243,7 +244,6 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
     keepImage: (bytes) => deps.keepImage(bytes),
     imageMaxBytes: deps.imageMaxBytes,
     say: (line) => { deps.say(line.startsWith(`[${kit}] `) ? line : `[${kit}] ${line}`); },
-    reply: (message, content, ctx, signal, everyone) => chatReply.run({ message, content, ...(everyone === true ? { everyone: true } : {}) }, ctx, signal),
     species: () => { try { return deps.species(); } catch { return null; } },
     worker(spec) {
       if (works) throw new Error(`the kit ${kit} already brought its kind of worker`);
@@ -267,6 +267,8 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
       const source = `agent:${kit}`;
       return {
         emit: (text, o) => {
+          // What a kit tells is shown to the agent as it is: it is words, and there are some.
+          if (typeof text !== 'string' || text.trim() === '') throw new Error(`the kit ${kit} told of nothing: what it tells is text`);
           const emit = deps.emit();
           if (emit === null) throw new Error(`the kit ${kit} spoke before the body listened: a kit tells from its sensor, not while it loads`);
           const about = aboutOf(o?.about);

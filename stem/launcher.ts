@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, watch, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 // The launcher: the one program the container starts, and the one part of the stem that is the
@@ -23,13 +23,13 @@ import { dirname, join } from 'node:path';
 // - Before a stem promotes a generation whose stem differs, it writes `.teneral/trial.json`,
 //   `{ "generation", "previous" }`. Until the journal holds a `generation.ready` of that generation
 //   written under the new stem, the launcher holds that stem on trial: if it cannot be started,
-//   ends by itself, or does not get that far in time, the launcher goes back to `previous`, with
+//   ends by itself, or falls silent before it gets that far, the launcher goes back to `previous`, with
 //   the state file and a `generation.rolledback` event written by its own hand.
 // - `.teneral/state.json` is `{ "current", "previous" }`, and a journal event is one line of JSON.
 
 /** This launcher's version of the contract above. */
 export const LAUNCHER = 2;
-/** The directory of a generation that holds its supervisor and says which launcher it needs; and the name it had before. */
+/** The directory of a generation that holds its supervisor and says which launcher it needs. */
 const OWN = 'stem';
 /** A supervisor exits with this to say: the generation changed and its stem is not mine; start that one. */
 export const RELAUNCH_EXIT = 85;
@@ -39,8 +39,12 @@ export const OUTDATED_EXIT = 78;
 export interface LaunchOptions {
   /** The install: the owner's checkout. */
   root: string;
-  /** How long a stem on trial has to bring its generation to ready. Default 5 minutes: the supervisor's own 60 s for the body, and time to spare for unpacking organs. */
-  trialMs?: number;
+  /**
+   * How long a stem on trial may say nothing, with nothing written to the journal, and not have its
+   * generation ready. Default 60 s, the supervisor's own measure for a body. Not a limit on how long
+   * a start may take: a body that lays a long journal out again on a slow disk says how far it is.
+   */
+  silenceMs?: number;
   /** How long a stem told to stop has before it is killed outright. Default 20 s. */
   graceMs?: number;
   log?: (line: string) => void;
@@ -111,6 +115,7 @@ export async function launch(o: LaunchOptions): Promise<number> {
   const trialPath = join(root, '.teneral', 'trial.json');
   const journal = join(root, 'memory', 'journal.jsonl');
   const env = { ...process.env, TENERAL_ROOT: root, TENERAL_LAUNCHER: String(LAUNCHER) };
+  const silenceMs = o.silenceMs ?? 60_000;
 
   const readState = (): { current: string; previous: string | null } | null => {
     const s = json(statePath) as { current?: unknown; previous?: unknown } | null;
@@ -135,8 +140,8 @@ export async function launch(o: LaunchOptions): Promise<number> {
 
   /**
    * One run of the stem in `home`. With `gen`, it is on trial: `ready` says whether the journal
-   * gained that generation's `generation.ready` during the run, and a run that has not got there
-   * within the trial time is stopped. `said` is the end of what it wrote to stderr.
+   * gained that generation's `generation.ready` during the run, and a run that falls silent before
+   * it got there is stopped (`late`). `said` is the end of what it wrote to stderr.
    */
   const run = (home: string, dir: string, args: string[], gen: string | null): Promise<{ code: number; ready: boolean; late: boolean; said: string }> => new Promise((resolve) => {
     let said = Buffer.alloc(0);
@@ -168,20 +173,34 @@ export async function launch(o: LaunchOptions): Promise<number> {
     stem.stderr!.on('data', (chunk: Buffer) => {
       (o.stderr ?? ((c: Buffer) => { process.stderr.write(c); }))(chunk);
       said = Buffer.concat([said, chunk]).subarray(-2000);
+      heard();
     });
     const stop = () => {
       stem.kill('SIGTERM');
       setTimeout(() => stem.kill('SIGKILL'), o.graceMs ?? 20_000).unref();
     };
-    const poll = gen === null ? undefined : setInterval(look, 200);
-    const limit = gen === null ? undefined : setTimeout(() => {
-      look();
-      if (ready) return;
-      late = true;
-      stop();
-    }, o.trialMs ?? 300_000);
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    /** Something was said or journaled: the measure of silence starts again. */
+    function heard(): void {
+      clearTimeout(limit);
+      if (gen === null || ready) return;
+      limit = setTimeout(() => {
+        look();
+        if (ready) return;
+        late = true;
+        stop();
+      }, silenceMs);
+    }
+    // The journal is looked at when its directory changes, not on a timer.
+    let watching: ReturnType<typeof watch> | undefined;
+    if (gen !== null) {
+      mkdirSync(dirname(journal), { recursive: true });
+      watching = watch(dirname(journal), () => { look(); heard(); });
+      watching.on('error', () => { /* the stem's own words are still heard */ });
+    }
+    heard();
     const done = (code: number) => {
-      clearInterval(poll);
+      watching?.close();
       clearTimeout(limit);
       child = null;
       look();
@@ -232,7 +251,7 @@ export async function launch(o: LaunchOptions): Promise<number> {
         if (stopping || !trial || ran.ready) return ran.code === RELAUNCH_EXIT ? 0 : ran.code;
         said = ran.said;
         problem = ran.late
-          ? `that stem did not bring it to ready within ${(o.trialMs ?? 300_000) / 1000} s`
+          ? `that stem said nothing for ${silenceMs / 1000} s and had not brought it to ready`
           : `that stem ended with status ${ran.code} before the generation was ready`;
       }
       if (!trial) {

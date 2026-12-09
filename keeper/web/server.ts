@@ -1,6 +1,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
+import { onChange } from '../../brain/changes';
+import { paths } from '../../stem/supervisor';
 import { readEvents } from '../../brain/journal';
 import { readState } from '../../stem/supervisor';
 import { install, ownerCommand, publishing, reports } from '../../species/offer';
@@ -26,7 +28,8 @@ import { Session } from './state';
 //
 // It is a window, as `./one talk` is: it does not start the agent and closing it stops nothing.
 // What the owner sends from it goes where a line typed at the terminal goes (keeper/owner.ts), and
-// what it shows is read from the journal. It has no store of its own.
+// what it shows is the end of the journal as it grows, and what the running body answers of its
+// past (body/door.ts). It has no store of its own.
 //
 // It is a plain program that is told where to listen and under what address its owner sees it. It
 // knows nothing of a container: `one` runs it in the agent's, with a port of this machine's
@@ -51,7 +54,6 @@ export interface WebOptions {
   /** The secret of this run. Made when not given. */
   secret?: string;
   env?: Record<string, string | undefined>;
-  pollMs?: number;
 }
 
 export interface Web {
@@ -104,7 +106,7 @@ async function viewOf(root: string, session: Session, what: string): Promise<unk
   switch (what) {
     case 'usage': {
       const r = await ask<UsageAnswer>('usage');
-      return { spans: r.spans.map((x) => ({ name: clean(x.name), ...x.spent })), sources: r.sources.map((x) => ({ name: clean(x.name), ...x.spent })) };
+      return { spans: r.spans.map((x) => ({ name: clean(x.name), ...x.spent })), sources: r.sources.map((x) => ({ name: clean(x.name), ...x.spent, stimuli: x.stimuli, missingUsage: x.missingUsage, uncached: x.spent.input - x.spent.cached })) };
     }
     case 'generations':
       return { list: generations((await ask<{ list: LivedRow[] }>('lived')).list, current).map((g) => ({ commit: clean(g.commit).slice(0, 40), readyAt: g.readyAt === null ? null : Date.parse(g.readyAt), replies: g.replies, current: g.current })).reverse() };
@@ -179,13 +181,21 @@ async function command(root: string, session: Session, line: string, env: Record
 export async function web(o: WebOptions): Promise<Web> {
   const secret = o.secret ?? randomBytes(24).toString('base64url');
   const base = new URL(o.url ?? `http://${o.host === '0.0.0.0' || o.host === '::' ? '127.0.0.1' : o.host}:${o.port}`);
-  const session = new Session(o.root, o.env ?? process.env);
+  const session = await Session.over(o.root, o.env ?? process.env);
   const js = await script();
   const encoder = new TextEncoder();
   const streams = new Set<{ send: () => void }>();
-  const timer = setInterval(() => { if (session.poll()) for (const s of streams) s.send(); }, o.pollMs ?? 250);
-  // Where the agent stands can change with no line added: its supervisor went away, a generation was promoted.
-  const slow = setInterval(() => { session.version += 1; for (const s of streams) s.send(); }, 2000);
+  // The journal and the body's pulse are looked at when they are written.
+  const reread = (): void => { if (session.poll()) for (const s of streams) s.send(); };
+  const where = paths(o.root);
+  const watched = [...new Set([dirname(where.journal), dirname(where.pulse)])].map((dir) => onChange(dir, reread, (why) => console.error(`[web] ${dir} cannot be watched (${why}): the open page will refresh on its timer`)));
+  // Where the agent stands can change with nothing written: its supervisor went away, or a pulse grew old. That is told by the clock.
+  const slow = setInterval(() => {
+    if (!streams.size) return;
+    session.poll(); // Catch up if the last write had no watch callback.
+    session.version += 1;
+    for (const s of streams) s.send();
+  }, 2000);
 
   const cookieOf = (request: Request): string => (new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`).exec(request.headers.get('cookie') ?? '')?.[1] ?? '');
 
@@ -315,7 +325,7 @@ export async function web(o: WebOptions): Promise<Web> {
   return {
     address: `${base.origin}/?k=${secret}`,
     fetch,
-    stop: () => { clearInterval(timer); clearInterval(slow); streams.clear(); },
+    stop: () => { for (const end of watched) end(); clearInterval(slow); streams.clear(); },
   };
 }
 

@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { chmodSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bashEnv, readClipped, runBash, TOOLS, type ToolContext } from '../../body/tools';
+import { jobHistory } from '../../body/jobs';
 import { SKILL_TOOLS } from '../../body/skill-tools';
 import { MAX_HOPS, archive, collect, deliver } from '../../body/envelope';
 import { git } from '../../immune/run';
@@ -21,13 +23,13 @@ function context(workspace: string, gen = 'gen'): ToolContext {
   const soul = join(data, 'soul');
   mkdirSync(soul, { recursive: true });
   return {
-    workspace, journal: join(data, 'journal.jsonl'), past: journalPast(join(data, 'journal.jsonl')), gen, mutationCommit: null,
+    workspace, journal: join(data, 'journal.jsonl'), past: journalPast(join(data, 'journal.jsonl')), gen, mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'],
     id: 'me', inbox: join(data, 'inbox'), peers: join(data, 'peers.json'), soul,
   };
 }
 
 test('the seed tools exist', () => {
-  expect([...TOOLS, ...SKILL_TOOLS].map((t) => t.spec.name).sort()).toEqual(['about', 'allowed', 'bash', 'chat_attention', 'chat_edit', 'chat_fetch', 'chat_history', 'chat_places', 'chat_react', 'chat_reply', 'chat_send', 'community', 'contact', 'done', 'edit', 'events', 'forget', 'intend', 'jobs', 'know', 'lesson', 'look', 'measure', 'mutate', 'open', 'outdated', 'read', 'recall', 'schedule', 'send', 'skill', 'skill_outcome', 'skill_search', 'skill_show', 'timeline', 'work', 'write']);
+  expect([...TOOLS, ...SKILL_TOOLS].map((t) => t.spec.name).sort()).toEqual(['about', 'allowed', 'bash', 'chat_attention', 'chat_edit', 'chat_fetch', 'chat_history', 'chat_lookup', 'chat_places', 'chat_react', 'chat_reply', 'chat_send', 'community', 'contact', 'done', 'edit', 'events', 'forget', 'intend', 'jobs', 'know', 'lesson', 'look', 'measure', 'mutate', 'open', 'outdated', 'read', 'recall', 'schedule', 'send', 'skill', 'skill_outcome', 'skill_search', 'skill_show', 'timeline', 'work', 'write']);
 });
 
 test('write creates parent directories and read returns the content', async () => {
@@ -180,9 +182,12 @@ test('edit with no new text is refused before the file is touched', async () => 
   expect(readFileSync(join(ctx.workspace, 'f.txt'), 'utf8')).toBe('one');
 });
 
-test('a command that outlives the limit is killed and reported as timed out, with what it printed', async () => {
-  const out = await runBash('echo before; sleep 5; echo late', mkdtempSync(join(tmpdir(), 'teneral-ws-')), 300);
-  expect(out).toContain('timed out');
+/** A signal that aborts after `ms`: the owner interrupting, which is all that ends a command from outside it. */
+const interruptedIn = (ms: number): AbortSignal => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
+
+test('a command the owner interrupts is killed and reported so, with what it printed', async () => {
+  const out = await runBash('echo before; sleep 5; echo late', mkdtempSync(join(tmpdir(), 'teneral-ws-')), interruptedIn(300));
+  expect(out).toContain('interrupted by your owner');
   expect(out).toContain('before');
   expect(out).not.toContain('late');
   expect(out).not.toContain('null');
@@ -205,15 +210,15 @@ test('the process keeps running while a command runs', async () => {
   expect(ticks).toBeGreaterThan(5);
 });
 
-test('on timeout everything the command started is killed, not only bash', async () => {
+test('interrupted, everything the command started is killed, not only bash', async () => {
   // The marker makes this run's sleep findable among every process on the machine.
   const marker = `30.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   const survivors = () => Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim();
-  const running = runBash(`sleep ${marker} & wait`, mkdtempSync(join(tmpdir(), 'teneral-ws-')), 300);
+  const running = runBash(`sleep ${marker} & wait`, mkdtempSync(join(tmpdir(), 'teneral-ws-')), interruptedIn(300));
   await Bun.sleep(150);
   expect(survivors()).not.toBe('');
 
-  expect(await running).toContain('timed out');
+  expect(await running).toContain('interrupted by your owner');
 
   for (let i = 0; i < 50 && survivors() !== ''; i++) await Bun.sleep(20);
   expect(survivors()).toBe('');
@@ -224,7 +229,7 @@ test('endless output is bounded, keeps both ends and still reports the exit', as
   expect(out.length).toBeLessThan(21_000);
   expect(out.startsWith('exit 7\nfirst\ny\n')).toBe(true);
   expect(out.endsWith('y\nlast\n')).toBe(true);
-  expect(out).toMatch(/\[49\d{5} characters dropped here\]/);
+  expect(out).toMatch(/\[about 49\d{5} bytes of 5000011 dropped here\]/);
 });
 
 test('mutate does not depend on the hooks or signing of the repo it runs in', async () => {
@@ -300,13 +305,13 @@ test('the cut never falls inside a character: an emoji at either edge is kept wh
 test('a background job that keeps the output open does not hold the call: bash exited, so its exit is reported', async () => {
   const marker = `30.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   const started = Date.now();
-  const out = await runBash(`sleep ${marker} & echo hi`, ws());
+  const dir = ws();
+  const out = await runBash(`sleep ${marker} & echo hi`, dir, undefined, { journal: join(dir, 'journal.jsonl'), gen: 'g1', name: 'left' });
   try {
     expect(Date.now() - started).toBeLessThan(3000);
     expect(out.startsWith('exit 0\nhi\n')).toBe(true);
-    expect(out).not.toContain('timed out');
-    expect(out).toContain('still running');
-    // It is left running: only a timeout kills.
+    expect(out).toContain('still running: the background job left');
+    // It is left running: only an interruption kills.
     expect(Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`]).stdout.toString().trim()).not.toBe('');
   } finally {
     Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
@@ -322,18 +327,18 @@ test('a job that left the process group cannot hold the call either', async () =
   expect(out.startsWith('exit 0\nhi\n')).toBe(true);
 });
 
-test('a timeout does not wait for a job that escaped the kill and still holds the output', async () => {
+test('an interruption does not wait for a job that escaped the kill and still holds the output', async () => {
   const marker = `30.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   const started = Date.now();
-  const out = await runBash(`setsid sleep ${marker} & sleep 20`, ws(), 300);
+  const out = await runBash(`setsid sleep ${marker} & sleep 20`, ws(), interruptedIn(300));
   Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
   expect(Date.now() - started).toBeLessThan(3000);
-  expect(out).toContain('timed out');
+  expect(out).toContain('interrupted by your owner');
 });
 
-test('a command with no output, and one that exits before the limit, report the plain exit', async () => {
+test('a command with no output, and one that exits with a status of its own, report the plain exit', async () => {
   expect(await runBash('true', ws())).toBe('exit 0\n');
-  expect(await runBash('exit 4', ws(), 5000)).toBe('exit 4\n');
+  expect(await runBash('exit 4', ws())).toBe('exit 4\n');
 });
 
 test('bytes that are not UTF-8 come back as well-formed text', async () => {
@@ -484,7 +489,7 @@ test('bash stopped by its signal is killed at once with its children and theirs,
   // bash, a child of it, and a child of that child: three processes in one group.
   const command = 'echo started; (sleep 301 & echo $! > grandchild.pid; wait) & echo $! > child.pid; wait';
   const began = Date.now();
-  const running = runBash(command, dir, 60_000, controller.signal);
+  const running = runBash(command, dir, controller.signal);
   const pid = async (name: string): Promise<number> => {
     for (let i = 0; i < 200; i++) {
       try {
@@ -510,9 +515,9 @@ test('bash is not started at all under a signal that has already aborted, and a 
   const dir = mkdtempSync(join(tmpdir(), 'teneral-ws-'));
   const controller = new AbortController();
   controller.abort();
-  expect(await runBash('touch ran', dir, 5000, controller.signal)).toMatch(/^not run: interrupted by your owner/);
+  expect(await runBash('touch ran', dir, controller.signal)).toMatch(/^not run: interrupted by your owner/);
   expect(() => readFileSync(join(dir, 'ran'))).toThrow();
-  expect(await runBash('echo hi', dir, 5000, new AbortController().signal)).toBe('exit 0\nhi\n');
+  expect(await runBash('echo hi', dir, new AbortController().signal)).toBe('exit 0\nhi\n');
 });
 
 test('the bash tool hands its signal on; the tools that are over in a moment take none', async () => {
@@ -535,13 +540,46 @@ test('send addresses a peer by the id its owner wrote down, and by its name when
 
 test('a job left running that prints after the call returned is not killed by its own output', async () => {
   const dir = ws();
-  const out = await runBash('(sleep 1; echo tick; echo tock >&2; sleep 0.3; touch survived) & echo started', dir);
+  const out = await runBash('(sleep 1; echo tick; echo tock >&2; sleep 0.3; touch survived) & echo started', dir, undefined, { journal: join(dir, 'journal.jsonl'), gen: 'g1', name: 'prints' });
   expect(out.startsWith('exit 0\nstarted\n')).toBe(true);
   expect(out).toContain('still running');
   expect(out).not.toContain('tick');
+  const log = /goes to (\S+)\. /.exec(out)![1]!;
   const until = Date.now() + 5000;
   while (!existsSync(join(dir, 'survived')) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
   expect(existsSync(join(dir, 'survived'))).toBe(true);
+  // And what it printed after the call returned is kept where the agent was told.
+  expect(readFileSync(log, 'utf8')).toBe('started\ntick\ntock\n');
+});
+
+test('a command that is waited for is let go, not killed, when something arrives for the agent: it goes on as a job with its output and its status kept', async () => {
+  const dir = ws();
+  const journal = join(dir, 'journal.jsonl');
+  let arrived = (): void => {};
+  let listening = 0;
+  const arrives = (heard: () => void): (() => void) => { arrived = heard; listening += 1; return () => { listening -= 1; }; };
+  const began = Date.now();
+  const running = runBash('echo begun; sleep 1.5; echo done; touch finished; exit 3', dir, undefined, { journal, gen: 'g1', name: 'long' }, arrives);
+  await Bun.sleep(300);
+  expect(listening).toBe(1);
+  arrived();
+  const out = await running;
+  expect(Date.now() - began).toBeLessThan(1200);
+  expect(listening).toBe(0);
+  expect(out).toStartWith('still running\nbegun\n');
+  expect(out).toContain('it goes on as the job long');
+  expect(existsSync(join(dir, 'finished'))).toBe(false);
+  // It was not killed: it ends by itself, and the job's record says where its status and its output are.
+  const until = Date.now() + 5000;
+  while (!existsSync(join(dir, 'finished')) && Date.now() < until) await Bun.sleep(50);
+  expect(existsSync(join(dir, 'finished'))).toBe(true);
+  await Bun.sleep(100);
+  const job = jobHistory(readEvents(journal).filter((e) => e.type === 'note')).get('long')!;
+  expect(readFileSync(job.exit!, 'utf8').trim()).toBe('3');
+  expect(readFileSync(job.log!, 'utf8')).toBe('begun\ndone\n');
+  // One that ends by itself is answered as ever, and nothing is left listening.
+  expect(await runBash('echo quick', dir, undefined, { journal, gen: 'g1', name: 'quick' }, arrives)).toBe('exit 0\nquick\n');
+  expect(listening).toBe(0);
 });
 
 test('what is kept of a text that came in pieces is in the order it came, also where the beginning stopped short of a pair', () => {
@@ -558,7 +596,7 @@ test('what is kept of a text that came in pieces is in the order it came, also w
 
 test('a command sees nothing named as a key, a token, a secret or a password, nor where the sign-ins lie, and everything else', () => {
   expect(bashEnv({
-    HOME: '/h', TENERAL_MODEL: 'm', TENERAL_API_KEY: 'a', AGENTMAIL_API_KEY: 'b', GH_TOKEN: 'c', github_token: 'd', DB_PASSWORD: 'e', CLIENT_SECRET: 'f', KEY: 'g',
+    HOME: '/h', TENERAL_MODEL: 'm', TENERAL_API_KEY: 'a', AGENTMAIL_API_KEY: 'b', ANTHROPIC_API_KEY: 'unused', GH_TOKEN: 'c', github_token: 'd', DB_PASSWORD: 'e', CLIENT_SECRET: 'f', KEY: 'g',
     // Paths, counts and settings that only sound like one.
     TENERAL_RAYBOARD_TOKEN_FILE: '/t', TENERAL_SUBAGENT_TOKENS: '5', TENERAL_OWN_TOKENS_DAY: '9', KEYBOARD: 'us', SSH_AUTH_SOCK: '/s', TENERAL_KIT_GITHUB_SETTINGS: '/auth/kits/github/settings.json',
     // Where every sign-in lies is no command's to know.
@@ -610,7 +648,7 @@ test('a command that is running when the body is killed does not outlive it', { 
   const dir = ws();
   const marker = `300.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   const script = join(dir, 'body.ts');
-  writeFileSync(script, `import { runBash } from ${JSON.stringify(join(import.meta.dir, '../../body/tools'))};\nconsole.log('started');\nawait runBash('sleep ${marker}', ${JSON.stringify(dir)}, 250_000);\n`);
+  writeFileSync(script, `import { runBash } from ${JSON.stringify(join(import.meta.dir, '../../body/tools'))};\nconsole.log('started');\nawait runBash('sleep ${marker}', ${JSON.stringify(dir)});\n`);
   for (const how of ['SIGKILL', 'SIGTERM'] as const) {
     const body = Bun.spawn([process.execPath, script], { stdout: 'pipe', stderr: 'ignore' });
     try {

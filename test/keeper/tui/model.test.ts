@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { OWNER_REASON } from '../../../keeper/back';
 import type { EventBody, JournalEvent } from '../../../brain/journal';
 import { ENTRY_LIMIT, Transcript, UNBORN, endsWithQuestion, stand, stateWord, unfinished, type Entry, type Standing } from '../../../keeper/tui/model';
-import { soulName, soulNameIn } from '../../../keeper/tui/talk';
+import { soulNameIn } from '../../../keeper/tui/talk';
 import { clockText } from '../../../body/sensors';
 
 const A = 'a'.repeat(40);
@@ -395,20 +395,20 @@ test('a very long reply is cut and says how much is in the journal; the entries 
 // --- the individual's name ---
 
 test('the name comes from a name line in SOUL.md, else from its first heading, else there is none', () => {
-  expect(soulName('# SOUL\n\nName: Mira\n\nI am curious.')).toBe('Mira');
-  expect(soulName('**Name:** Mira.\n')).toBe('Mira');
-  expect(soulName('- name: `Mira`')).toBe('Mira');
-  expect(soulName('Имя: Мира\n')).toBe('Мира');
-  expect(soulName('My name — Mira')).toBe('Mira');
-  expect(soulName('# Mira\n\nI like rain.')).toBe('Mira');
-  expect(soulName('# Soul\n\nI have not chosen a name yet.')).toBeNull();
-  expect(soulName('# SOUL.md\n')).toBeNull();
-  expect(soulName('I am someone without a heading.')).toBeNull();
-  expect(soulName('')).toBeNull();
-  expect(soulName(`# ${'A very long title that is no name at all, clearly'}`)).toBeNull();
+  expect(soulNameIn(['# SOUL\n\nName: Mira\n\nI am curious.'])).toBe('Mira');
+  expect(soulNameIn(['**Name:** Mira.\n'])).toBe('Mira');
+  expect(soulNameIn(['- name: `Mira`'])).toBe('Mira');
+  expect(soulNameIn(['Имя: Мира\n'])).toBe('Мира');
+  expect(soulNameIn(['My name — Mira'])).toBe('Mira');
+  expect(soulNameIn(['# Mira\n\nI like rain.'])).toBe('Mira');
+  expect(soulNameIn(['# Soul\n\nI have not chosen a name yet.'])).toBeNull();
+  expect(soulNameIn(['# SOUL.md\n'])).toBeNull();
+  expect(soulNameIn(['I am someone without a heading.'])).toBeNull();
+  expect(soulNameIn([''])).toBeNull();
+  expect(soulNameIn([`# ${'A very long title that is no name at all, clearly'}`])).toBeNull();
   // Nothing in the soul can draw on the header.
-  expect(soulName('name: Mi\x1b[31mra\x07')).toBe('Mira');
-  expect(soulName('## Not first level\nrenamed: no')).toBeNull();
+  expect(soulNameIn(['name: Mi\x1b[31mra\x07'])).toBe('Mira');
+  expect(soulNameIn(['## Not first level\nrenamed: no'])).toBeNull();
 });
 
 test('every .md file of the soul is looked at: a name line in any of them wins over a heading in any, whatever the files are called', () => {

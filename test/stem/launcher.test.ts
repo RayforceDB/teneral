@@ -84,10 +84,10 @@ function generation(root: string, main: string, launcher: number | null = 1): st
   return commitAll(work, 'another stem');
 }
 
-async function run(root: string, o: { trialMs?: number } = {}) {
+async function run(root: string, o: { silenceMs?: number } = {}) {
   const logs: string[] = [];
   let stderr = '';
-  const code = await launch({ root, trialMs: o.trialMs ?? 20_000, graceMs: 2_000, log: (line) => logs.push(line), stderr: (chunk) => { stderr += chunk.toString(); } });
+  const code = await launch({ root, silenceMs: o.silenceMs ?? 20_000, graceMs: 2_000, log: (line) => logs.push(line), stderr: (chunk) => { stderr += chunk.toString(); } });
   const ran = existsSync(join(root, 'stems.log')) ? readFileSync(join(root, 'stems.log'), 'utf8').trim().split('\n') : [];
   return { code, logs, stderr, ran, state: existsSync(paths(root).state) ? readState(paths(root)) : null, events: readEvents(paths(root).journal) };
 }
@@ -205,7 +205,7 @@ const FAILURES: [string, string, RegExp][] = [
   ['falls over at once', stem('B', 'console.error("B: the new stem fell over"); process.exit(3);'), /that stem ended with status 3 before the generation was ready/],
   ['ends quietly before its generation is ready', stem('B', 'process.exit(0);'), /that stem ended with status 0 before the generation was ready/],
   ['gives up as if nothing could run', stem('B', 'process.exit(1);'), /that stem ended with status 1 before the generation was ready/],
-  ['never brings its generation to ready', stem('B', 'setInterval(() => {}, 1000);'), /that stem did not bring it to ready within 0\.6 s/],
+  ['never brings its generation to ready', stem('B', 'setInterval(() => {}, 1000);'), /that stem said nothing for 0\.6 s and had not brought it to ready/],
   ['only asks for another stem, over and over', stem('B', `process.exit(${RELAUNCH_EXIT});`), /its stem asked for another stem to be started without having changed the generation/],
 ];
 
@@ -213,7 +213,7 @@ test.each(FAILURES)('a new stem that %s: the launcher goes back to the generatio
   const { root, p, seed } = install(stem('A', HEALTHY));
   const b = generation(root, main);
   writeFileSync(join(root, '.teneral', 'next'), b);
-  const r = await run(root, { trialMs: 600 });
+  const r = await run(root, { silenceMs: 600 });
   // The generation before runs again, under its own stem, and is what the launcher ends with.
   expect(r.code).toBe(0);
   expect(r.ran[0]).toBe(`A runs ${s7(seed)} from live, launcher ${LAUNCHER}`);
@@ -233,6 +233,17 @@ test.each(FAILURES)('a new stem that %s: the launcher goes back to the generatio
   const types = r.events.map((e) => e.type);
   expect(types.indexOf('generation.rolledback')).toBeGreaterThan(types.indexOf('generation.promoted'));
   expect(types.at(-1)).toBe('generation.ready');
+});
+
+test('a new stem that takes long and says how far it is is not taken for silent: the trial has no time to be over in', async () => {
+  const { root, seed } = install(stem('A', HEALTHY));
+  // Ready after four times the silence allowed, with a word in every half of it.
+  const b = generation(root, stem('B', 'let said = 0; const going = setInterval(() => { console.error("B: still laying it out"); if (++said === 8) { clearInterval(going); ready(); process.exit(0); } }, 300);'));
+  writeFileSync(join(root, '.teneral', 'next'), b);
+  const r = await run(root, { silenceMs: 600 });
+  expect(r.code).toBe(0);
+  expect(r.state).toEqual({ current: b, previous: seed });
+  expect(r.events.filter((e) => e.type === 'generation.rolledback')).toHaveLength(0);
 });
 
 test('what the failed stem last wrote to stderr is shown as it comes and is in the reason', async () => {

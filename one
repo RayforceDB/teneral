@@ -777,8 +777,8 @@ case "$command" in
     ;;
 
   offer)
-    # The command for offers (species/offer.ts), beside the agent. `approve` and
-    # `token` ask at the terminal and refuse without one; the rest only read and print.
+    # The command for offers (species/offer.ts), beside the agent. `approve`
+    # asks at the terminal and refuses without one; the rest only read and print.
     prepare
     # The current generation's own, like the rest of the owner's commands.
     exec docker run --rm --interactive ${tty[@]+"${tty[@]}"} \

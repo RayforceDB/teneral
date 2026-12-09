@@ -10,7 +10,7 @@ import { conversationBefore, lessonsBefore, lessonsFrom } from './lessons-table'
 import type { Placed } from './memory-table';
 import { LATER_NOTES, LINK_NOTES, laterNoteOf, outdatedStretches } from './links';
 import { MEMORY_MARK, knowingOf, swapped, type Head, type Sizes, pinnedOf } from './logbook';
-import { OVERLAP_EPISODES, assemble, buildMessages, frameOf, narrow, owes, type Frame, type Sight, type View } from './memory';
+import { OVERLAP_EPISODES, assemble, frameOf, narrow, owes, type Frame, type Sight, type View } from './memory';
 import type { ChatMessage } from './provider';
 import { BACK_KIND, PIN_KIND, UNPIN_KIND, WITHDRAW_KIND, pinned } from './owned';
 import { EPISODE_KIND, MERGE_KIND, QUARANTINE_KIND, remembered } from './remembered';
@@ -100,24 +100,17 @@ function lessonsText(past: Past, ray: Ray, events: JournalEvent[], whole: boolea
 }
 
 /**
- * The request for `events`, which is the journal up to some event. Asked of the database where
- * there is a past: the same request, made from the last part of the conversation and what the
- * tables hold of the rest, read up to the last of `events` whatever was journaled since (a turn's
- * own mark of what was shown, or something that arrived just now). Made from `events` themselves
- * when there is no past, or when asking it fails: nothing is lost to the database. A reader that
- * holds only the last part of the journal gives `whole`, which reads the rest for that case.
+ * The request for `events`, which is the journal up to some event: made from the past, from the
+ * last part of the conversation and what is held of the rest, read up to the last of `events`
+ * whatever was journaled since (a turn's own mark of what was shown, or something that arrived
+ * just now). Where the last of `events` does not stand, or there is none, the conversation is read
+ * to its end. What the past cannot answer is this request's failure, never a request made of
+ * `events` alone: they may be one event, and a model asked with that would answer as if it knew.
  */
-export function requestFrom(past: Past | undefined, events: JournalEvent[], system: string, budgetChars: number, sight: Sight | undefined, view: View = {}, whole?: () => JournalEvent[]): ChatMessage[] {
+export function requestFrom(past: Past, events: JournalEvent[], system: string, budgetChars: number, sight: Sight | undefined, view: View = {}): ChatMessage[] {
   const last = events.at(-1)?.id;
-  if (past !== undefined && last !== undefined) {
-    try {
-      const at = past.places([last]).get(last);
-      if (at !== undefined) return assemble(frameFrom(past, budgetChars - system.toWellFormed().length, view, sight !== undefined, at + 1), system, budgetChars, sight, view);
-    } catch (err) {
-      console.error(`[memory] the request was made from the journal, not the database: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-  return buildMessages(whole === undefined ? events : whole(), system, budgetChars, sight, view);
+  const at = last === undefined ? undefined : past.places([last]).get(last);
+  return assemble(frameFrom(past, budgetChars - system.toWellFormed().length, view, sight !== undefined, at === undefined ? undefined : at + 1), system, budgetChars, sight, view);
 }
 
 /**
@@ -241,7 +234,7 @@ export function frameAsOf(past: Past, episode: Placed, room: number, chosen: Siz
 }
 
 /**
- * Whether a turn is owed (`needsTurn` in brain/memory.ts), asked without reading the journal
+ * Whether a turn is owed (`owes` in brain/memory.ts), asked without reading the journal
  * through: nothing before the latest thing said to the agent bears on it, so the past is asked
  * where that lies and the journal is read from there. When a conversation was taken back since,
  * the latest thing said that still stands is asked for, and the conversation as it stands from

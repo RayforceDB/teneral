@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -122,10 +123,19 @@ test('when the facts outgrow their room, the newest are shown and a line says ho
 test('every request shows what is known, also while nothing has been swapped for a memory', () => {
   const events = [said('hello'), fact('The owner is in Lisbon'), replied('hi'), said('where am I?')];
   const shown = buildMessages(events, 'S', 200_000).map((m) => m.content);
-  expect(shown[1]).toStartWith('[memory] What you know');
-  expect(shown.slice(2)).toEqual(['hello', 'hi', 'where am I?']);
+  // After the conversation, not before it: it changes often, and what comes before it is then sent as it was the time before.
+  expect(shown.at(-1)).toStartWith('[memory] What you know');
+  expect(shown.slice(1, -1)).toEqual(['hello', 'hi', 'where am I?']);
   // With nothing known, a request is as it always was.
   expect(buildMessages([events[0]!, events[2]!, events[3]!], 'S', 200_000).map((m) => m.content)).toEqual(['S', 'hello', 'hi', 'where am I?']);
+});
+
+test('a new fact changes only the end of a request: the conversation before it is sent as it was', () => {
+  const events = [said('hello'), fact('The owner is in Lisbon'), replied('hi'), said('where am I?')];
+  const before = buildMessages(events, 'S', 200_000);
+  const after = buildMessages([...events, fact('The owner flies on Friday')], 'S', 200_000);
+  expect(after.slice(0, -1)).toEqual(before.slice(0, -1));
+  expect(after.at(-1)!.content).toContain('The owner flies on Friday');
 });
 
 test('a fact is found by recall like a memory', () => {
@@ -198,7 +208,7 @@ test('what the agent took on itself in a later turn is not part of what it knew 
 });
 
 const tool = (name: string) => TOOLS.find((t) => t.spec.name === name)!;
-const context = (journal: string): ToolContext => ({ workspace: '/tmp', journal, past: journalPast(journal), gen: 'g', mutationCommit: null, id: 'me', inbox: '/tmp/none', peers: '/tmp/none.json', soul: '/tmp' });
+const context = (journal: string): ToolContext => ({ workspace: '/tmp', journal, past: journalPast(journal), gen: 'g', mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'], id: 'me', inbox: '/tmp/none', peers: '/tmp/none.json', soul: '/tmp' });
 
 test('intend takes something on, done closes it by its mark', async () => {
   const ctx = context(journalOf([said('remind me')]));
@@ -207,7 +217,7 @@ test('intend takes something on, done closes it by its mark', async () => {
   const out = await tool('intend').run({ text: 'Send the weekly report to the owner', due }, ctx);
   const [open] = known(readEvents(ctx.journal)).intentions;
   expect(out).toBe(`Taken on as ${open!.mark}, due ${due}. It stays in front of you until you call done for it.`);
-  expect(buildMessages(readEvents(ctx.journal), 'S', 200_000)[1]!.content).toContain(`${open!.mark} [due ${due}] Send the weekly report to the owner`);
+  expect(buildMessages(readEvents(ctx.journal), 'S', 200_000).at(-1)!.content).toContain(`${open!.mark} [due ${due}] Send the weekly report to the owner`);
 
   await expect(tool('done').run({ intention: 'I00000000', how: 'x' }, ctx)).rejects.toThrow(`Open: ${open!.mark}`);
   // Closing a step is where what it belonged to is most easily lost: the reply asks for what follows.

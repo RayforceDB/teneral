@@ -13,7 +13,7 @@ import { dueSchedule, scheduleDueAt } from './schedule';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { appendEvent, appendEvents, readEvents, readEventsFrom, type JournalEvent } from '../brain/journal';
+import { DAY_MS, appendEvent, appendEvents, readEventsFrom, type JournalEvent } from '../brain/journal';
 import { PAIRED_SOURCE } from '../brain/owners';
 import { frameFrom, turnOwed } from '../brain/frame';
 import { swapped } from '../brain/logbook';
@@ -22,11 +22,11 @@ import { DEFAULT_IMAGES, IMAGE_MAX_BYTES, imageRoute, imageStore, keepImage, roo
 import { runTurn, mayStayQuiet } from '../brain/loop';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { PATIENCE, describeDelay, failureKind, refusalNote, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
-import { TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, tickAt, watchJournal, type Sensor, type Stimulus } from './sensors';
+import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, tickAt, watchJournal, type Sensor, type Stimulus } from './sensors';
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { REFLECTION_KIND, followUps, lookDueAt, lookedAt, offered, reportAsk, settle, standingText, tickDueOf, worthATick } from '../brain/agenda';
+import { REFLECTION_KIND, followUps, shownToLook, lookDueAt, lookedAt, offered, reportAsk, settle, kitsText, standingText, tickDueOf, worthATick } from '../brain/agenda';
 import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -41,10 +41,11 @@ import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, readInstalled, type Kits, type KitSensor } from './kits';
 import { kitSettingsFile } from './kit-settings';
 import { kitCore, names } from './kit-core';
-import { primalOf, kitTool } from './kit-tools';
+import { primalOf, kitTool, kitsBehind } from './kit-tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
-import { JOB_KIND, endedJob, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
+import { JOB_KIND, endedJob, jobsNow, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
+import { GATHER_MS, gathered, together } from './gather';
 import { foregroundPrompt } from './prompt';
 import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce, enter, meet, supposeAll, whoLines } from './participants';
 import type { ChatMessage, Mode, Speaker } from './chat';
@@ -87,8 +88,11 @@ const ownerTyped = (): JournalEvent[] => past.stimuli(['terminal', PAIRED_SOURCE
 const sinceSaid = (): JournalEvent[] => {
   const from = past.asked();
   const tail = from === null ? [] : readEventsFrom(journal, from);
-  // Nothing was said yet, or the place leads to something else than a thing said: the journal whole.
-  return tail[0]?.type === 'stimulus' ? tail : readEvents(journal);
+  if (tail[0]?.type === 'stimulus') return tail;
+  // Nothing was said yet, or the place leads to something else than a thing said: the past is asked for the latest
+  // thing said that stands and what stands from there on, as for whether a turn is owed (`turnOwed` in brain/frame.ts).
+  const said = past.chosen({ type: 'stimulus' }, true, 1)[0];
+  return past.standingFrom(said === undefined ? 0 : past.places([said.id]).get(said.id) ?? 0);
 };
 const workspace = env('TENERAL_WORKSPACE');
 // Which provider, over which protocol, with which credentials: brain/provider.ts reads that from the environment.
@@ -113,13 +117,7 @@ const tailSet = Number(process.env.TENERAL_TAIL_CHARS);
 // Characters the memories of older episodes may take. As above.
 const logbookSet = Number(process.env.TENERAL_LOGBOOK_CHARS);
 // The budget for this run, chosen from the journal's measurements against the window the provider table gives this model.
-// Older stems smoke the candidate before its own gate code runs. Their isolated stub has
-// no model window; size that fixture explicitly, never an unknown production endpoint.
-const smokeStub = journal === join(workspace, '.smoke', 'memory', 'journal.jsonl')
-  && process.env.TENERAL_MODEL === 'smoke' && process.env.TENERAL_API_KEY === 'smoke'
-  && /^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(process.env.TENERAL_BASE_URL ?? '');
-const budgetChoice = configuredBudget(noted(SENT_KIND, REFUSED_KIND), smokeStub && process.env.TENERAL_CONTEXT_CHARS === undefined
-  ? { ...process.env, TENERAL_CONTEXT_CHARS: '100000' } : process.env);
+const budgetChoice = configuredBudget(noted(SENT_KIND, REFUSED_KIND), process.env);
 // How much of the past a request shows: the owner's word where it is given, else a share of that budget (body/adaptive-budget.ts).
 const tailChars = tailSet > 0 ? Math.floor(tailSet) : shares(budgetChoice.budgetChars).tailChars;
 const logbookChars = logbookSet > 0 ? Math.floor(logbookSet) : shares(budgetChoice.budgetChars).logbookChars;
@@ -144,8 +142,6 @@ const glanceProvider = process.env.TENERAL_GLANCE_MODEL?.trim() ? connect({ ...p
 const soulHead = (): string => { try { return readFileSync(join(soulDir, 'identity.md'), 'utf8'); } catch { return ''; } };
 const inboxDir = env('TENERAL_INBOX');
 const ownerDir = env('TENERAL_OWNER');
-// A fresh individual never inherits this install's personal accounts or agenda. These integrations
-// are explicitly scoped to its workspace; the former parent-directory guesses are not a fallback.
 // The owner's accounts in every chat service: what they typed in their terminal, and what they paired (body/pairing.ts).
 // What is known is also written beside the owner's directory, for `/owner` in their terminal to show.
 const owners = new Owners({
@@ -213,8 +209,11 @@ const coreOf = (kit: string) => {
     auth: process.env.TENERAL_AUTH,
     gen, worker: (driver, tiers) => subagents.bring(driver, tiersFrom({ [driver.name]: tiers ?? {} })[driver.name]),
   });
-  kitDisposers.push(made.dispose);
-  return made.core;
+  // Once: a kit refused after it was loaded is taken away then, and not again when the kits are read anew.
+  let disposed = false;
+  const dispose = (): void => { if (disposed) return; disposed = true; made.dispose(); };
+  kitDisposers.push(dispose);
+  return { core: made.core, dispose };
 };
 async function readKits(): Promise<string> {
   for (const dispose of kitDisposers.splice(0)) { try { dispose(); } catch { /* what it brought is left */ } }
@@ -252,6 +251,18 @@ for (const { kit, why, without } of taking) {
 }
 const ctx: ToolContext = { isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
 toolsOf = ctx;
+/**
+ * The tools that wait for something now (a command that has not ended), each told when something arrives for the
+ * agent: a waited command is then let go as a job and the turn goes on (`runBash` in body/tools.ts). The agent's own
+ * clock arrives too: a turn that waits is not given a tick, so a command still waited for when a beat of the heart
+ * has passed is let go as at a tick. Nothing is killed by either, and with the heart turned off only what arrives lets go.
+ */
+const waitingTools = new Set<() => void>();
+ctx.arrives = (heard) => {
+  waitingTools.add(heard);
+  const beat = heartbeatMs > 0 ? setTimeout(heard, heartbeatMs) : undefined;
+  return () => { waitingTools.delete(heard); clearTimeout(beat); };
+};
 ctx.skills = openSkills(ctx);
 try { seedBuiltIn(ctx); } catch (err) { say(`[skills] the built-in skills were not seeded: ${err instanceof Error ? err.message : String(err)}`); }
 // A verification holds for one generation: the enabled skills are verified again for this one, so that they go on being found and offered.
@@ -282,8 +293,17 @@ function stoppedJobsTold(): ReturnType<typeof tellStopped> {
 }
 // Told to stop by whoever started this body: the stem, for a change of model, the owner's `back` or `down`, or a
 // terminal that closed. A signal that is not handled ends the process where it stands, and nothing registered for
-// its exit runs: a command in the middle of its two minutes went on with nobody to limit it, and what the store had
+// its exit runs: a command in the middle of its run went on with nobody to end it, and what the store had
 // gained was laid out again at the next start. So it is handled, and ends the process the ordinary way.
+/**
+ * Ends this body with `code`, the store written first: what was laid out since it was last written
+ * is not laid out again by the next body. Every way out but the first failures of a start goes by
+ * here, the hand-over to a new generation too, which is the commonest of them.
+ */
+function leave(code: number): never {
+  try { past.sync(); past.persist(); } catch (err) { say(`[memory] the store could not be written: ${err instanceof Error ? err.message : String(err)}`); }
+  process.exit(code);
+}
 /** Set once this body was told to stop. */
 let toldToStop = false;
 for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
@@ -294,9 +314,8 @@ for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
     killLiveBash();
     try { subagents.stopAll(); } catch { /* not made yet: nothing runs */ }
     try { stopBackground(); } catch { /* as above */ }
-    try { past.sync(); past.persist(); } catch { /* laid out again from the journal at the next start */ }
     // As one that was killed by the signal: never 0, which says the owner ended it in good order (stem/supervisor.ts).
-    process.exit(signal === 'SIGTERM' ? 143 : 129);
+    leave(signal === 'SIGTERM' ? 143 : 129);
   });
 }
 // A job the agent left running is not stopped for that: the same generation is started again and finds it, and tells
@@ -320,10 +339,19 @@ let ownerArrived = 0;
 let current: AbortController | null = null;
 /**
  * When the next try of a failed turn is due, or null when none is. After a provider-side failure
- * (a rate or usage limit) the turn is only retried at or after this time; a tick of the clock or
- * an inbox message does not hurry it. The owner's own line always does: that is in emit.
+ * (a rate or usage limit) the turn is only retried at or after this time, unless something is said
+ * to the agent first: that is in emit.
  */
 let retryAt: number | null = null;
+/**
+ * How many things were said to the agent: by its owner, by anyone who wrote to it, by a service that
+ * told it something. Each gets one try of a failed turn at once, whatever wait the failures had come
+ * to: only whoever says it knows that a limit is over, and the agent had no way to learn it but its
+ * own timer. What nobody said is not among them: a tick of the clock, the agent's own work coming due
+ * or ending, and talk that addressed nobody. So a provider at its limit is asked as often as the
+ * agent is spoken to, and no more.
+ */
+let saidArrived = 0;
 /** The already-requested mutation to hand to the stem once no foreground terminal line is unanswered. */
 let handoff: string | null = null;
 /** The one turn given, after a mutation was requested, to an owner's line that arrived beside it has been run. */
@@ -401,7 +429,6 @@ function heardOn(service: string): (m: ChatMessage, how: How) => void {
   };
 }
 
-// A stimulus is on disk before anything reacts to it, so a crash right after cannot lose it.
 // A glance reads the overheard talk and what was decided of it, what the agent last said, and its agenda: each asked of the past.
 const glanceDeps = () => ({
   journal, gen, provider: glanceProvider, who: soulHead, emit,
@@ -419,10 +446,15 @@ function saidLately(): string[] {
 /** The glance being made beside a running turn, if one is. */
 let glancing: Promise<unknown> | null = null;
 function glanceBeside(): Promise<unknown> {
-  glancing ??= decide(glanceDeps()).then((decided) => { if (decided !== null) say(`[glance] overheard talk, beside the turn: ${decided}`); }).finally(() => { glancing = null; });
+  // What fails in it (the journal could not be written) is said and ends nothing: the talk still waits, and the heart glances at it at rest.
+  glancing ??= decide(glanceDeps())
+    .then((decided) => { if (decided !== null) say(`[glance] overheard talk, beside the turn: ${decided}`); })
+    .catch((err: unknown) => { say(`[glance] the glance beside the turn failed: ${err instanceof Error ? err.message : String(err)}`); })
+    .finally(() => { glancing = null; });
   return glancing;
 }
 
+// A stimulus is on disk before anything reacts to it, so a crash right after cannot lose it.
 function emit(s: Stimulus): void {
   if (s.source === 'terminal') terminalPrompt.submitted();
   if (s.source === 'terminal' && heartCommand(s.text)) {
@@ -435,18 +467,18 @@ function emit(s: Stimulus): void {
     // Talk that addressed nobody is set down and glanced at by the heart before a turn is spent on it (heart/glance.ts).
     if (setDown(journal, gen, waitingTalk(past), { ...s, overheard: s.overheard })) {
       // While a turn runs the heart is not asked: the deciding is done beside it, so that what concerns the agent reaches that turn.
-      if (working && process.env.TENERAL_BACKGROUND !== 'serial') void glanceBeside();
+      if (working) glanceBeside();
       idleWake?.();
     }
     return;
   }
-  appendEvent(journal, gen, { type: 'stimulus', source: s.source, text: s.text });
+  recordStimulus(journal, gen, s);
+  for (const heard of [...waitingTools]) heard();
   // A typed line may name one of the owner's chat accounts, or take the accounts of a service back (brain/owners.ts).
   if (s.source === 'terminal' && / (is|account is) me$/i.test(s.text.trim())) owners.heard(ownerTyped());
-  if (ownerStimulus(s)) {
-    ownerArrived += 1;
-    // Only the owner's own channels end a wait for a failed turn. A tick, a peer, or another
-    // Zulip sender is journaled but cannot hurry a provider already at its limit.
+  if (ownerStimulus(s)) ownerArrived += 1;
+  if (s.source !== 'clock' && s.source !== 'work' && s.overheard === undefined) {
+    saidArrived += 1;
     retryAt = null;
   }
   wake?.();
@@ -539,8 +571,8 @@ const sensors: Sensor[] = [
     wake?.();
   }),
   // The owner's lines from `./one talk`, which may come and go while this process lives.
-  owner(ownerDir, undefined, interrupt, ownerWord, ownerPairing),
-  inbox(inboxDir, ctx.id, 2000, ctx.peers),
+  owner(ownerDir, interrupt, ownerWord, ownerPairing),
+  inbox(inboxDir, ctx.id, ctx.peers),
 ];
 
 /** One turn. Returns what was thrown, or null when it ran to its end. */
@@ -609,10 +641,8 @@ let restNotBefore = 0;
  * and what the request formed is journaled when no turn is running: a note that changed what a
  * turn is shown, in the middle of it, would cost the turn its provider's cache. A request thrown
  * away at the first message is paid for and comes to nothing, which is how most of them ended.
- * TENERAL_BACKGROUND=serial brings back the old way: whatever arrives cancels it.
  */
 let background: { done: Promise<boolean>; stop: AbortController } | null = null;
-const beside = process.env.TENERAL_BACKGROUND !== 'serial';
 const stopBackground = (): void => { background?.stop.abort(); };
 /** What a request beside a turn formed, waiting for the turn to end. */
 const formed: Parameters<typeof appendEvent>[2][][] = [];
@@ -642,6 +672,7 @@ async function rest(): Promise<boolean> {
       append: (bodies) => { if (working) formed.push(bodies); else appendEvents(journal, gen, bodies); },
       asked: past,
       species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind, own: s.own.length }); },
+      kits: async () => kitsText(await kitsBehind(kitsDir, { primal })),
     }).then((slept) => {
       const said = { remembered: 'formed a memory', merged: 'made several memories into one', reflected: 'looked over what it is doing', quarantined: 'no memory could be formed of one stretch; it stays in the journal as it happened' };
       if (slept === 'remembered' || slept === 'merged' || slept === 'reflected' || slept === 'quarantined') say(`[memory] ${said[slept]}`);
@@ -659,10 +690,10 @@ async function rest(): Promise<boolean> {
     });
     background = { done, stop };
   }
-  const { done, stop } = background;
+  const { done } = background;
   let arrived!: () => void;
   const woken = new Promise<true>((resolve) => { arrived = () => resolve(true); });
-  wake = beside ? arrived : () => { stop.abort(); arrived(); };
+  wake = arrived;
   resting = true;
   try {
     return await Promise.race([done, woken]);
@@ -713,7 +744,7 @@ function nextTickAt(): number | undefined {
 /** Whether time of its own may be given now. Heartbeat and /heart share the same pulse construction; only the owner command is manual. */
 function mayTick(now: number): boolean {
   // Past what the owner allows a day for time of its own, there is no tick: whatever arrives is still answered.
-  if (!clockMayTick(sinceSaid(), soulDir) || (ownTokensDay !== null && past.ownSpent(now - 24 * 3_600_000) >= ownTokensDay)) return false;
+  if (!clockMayTick(sinceSaid(), soulDir) || (ownTokensDay !== null && past.ownSpent(now - DAY_MS) >= ownTokensDay)) return false;
   // Time of its own is time at rest: no tick while the owner is in conversation, none when the
   // agenda holds nothing that can be acted on now, and fewer when the last ones came to nothing.
   const stands = past.stands();
@@ -723,7 +754,8 @@ function mayTick(now: number): boolean {
 /** What a tick offers; what waits and is offered for a look is not offered again before a wait that doubles. */
 function tickAgenda(now: number): string {
   const text = agendaNow(now);
-  for (const item of followUps(past.known(), now).slice(0, 5)) {
+  const shown = shownToLook(followUps(past.known(), now));
+  for (const item of [...shown.untimed, ...shown.waiting]) {
     if (item.work !== undefined) appendEvent(journal, gen, { type: 'note', kind: WORK_KIND, data: { intention: item.id, work: lookedAt(item.work, now) } });
   }
   return text;
@@ -735,6 +767,24 @@ const STORE_WRITE_MS = 5 * 60_000;
 let storeWrittenAt = Date.now();
 /** How often a job the agent left running is looked at, while there is one: its end sends no signal of its own. */
 const JOB_LOOK_MS = 2000;
+// When an ending of the agent's own work (a job, a subagent) was first seen and not yet told: see body/gather.ts.
+let endingSince: number | undefined;
+/**
+ * The jobs and subagents that have ended, told as one wake, once nothing more of that work runs or the first of them
+ * has waited GATHER_MS; null while there is nothing to tell or it is being gathered. While endings are gathered, no
+ * other work of the agent's own is started either: it would be a turn of its own, with the endings right behind it.
+ */
+function endings(now: number): ReturnType<typeof together> {
+  const jobs = past.states('job', { state: 'running', gen }).map((row) => row.event);
+  const subs = past.states('subagent', { state: 'ended' }).map((row) => row.event);
+  const { ended, running } = jobsNow(jobs, gen);
+  if (ended === 0 && subs.length === 0) { endingSince = undefined; return null; }
+  endingSince ??= now;
+  const working = running > 0 || past.states('subagent', { state: 'running' }).length > 0 || past.states('subagent', { state: 'queued' }).length > 0;
+  if (!gathered(endingSince, now, working)) return null;
+  endingSince = undefined;
+  return together([endedJob(journal, gen, jobs), endedSubagent(journal, gen, subs)]);
+}
 const heart = new Heart({
   // What the heart reads for itself, asked of the past.
   asks: { owed: () => turnOwed(past, journal), owner: () => past.stands().owner, known: () => past.known(), pulse: (now) => ({ source: 'clock', text: `${clockText(new Date(now))} ${agendaByDay(now)}` }) },
@@ -772,7 +822,7 @@ const heart = new Heart({
     if (quitting) return null;
     const now = Date.now();
     // Each asks for what it reads: an interruption lies after the latest thing said, a job and a subagent are notes of their own, and work is what is known.
-    const own = heldByInterrupt(sinceSaid()) ? null : stoppedJobsTold() ?? endedJob(journal, gen, past.states('job', { state: 'running', gen }).map((row) => row.event)) ?? endedSubagent(journal, gen, past.states('subagent', { state: 'ended' }).map((row) => row.event)) ?? dueWorkOf(journal, gen, now, past.known()) ?? dueSchedule(journal, gen, now, past);
+    const own = heldByInterrupt(sinceSaid()) ? null : stoppedJobsTold() ?? endings(now) ?? (endingSince !== undefined ? null : dueWorkOf(journal, gen, now, past.known()) ?? dueSchedule(journal, gen, now, past));
     // And the species, heard from now and then: an offer it has moved past is retired, and the agent told.
     return own ?? staleOffers(now);
   },
@@ -782,7 +832,9 @@ const heart = new Heart({
     // And what it set itself to do again and again: the next time one comes round.
     const round = held ? undefined : scheduleDueAt(now, past);
     const job = !held && past.states('job', { state: 'running', gen }).length > 0;
-    return Math.min(offersLookAt - now, ...(due === undefined ? [] : [due - now]), ...(round === undefined ? [] : [Math.max(0, round - now)]), ...(job ? [JOB_LOOK_MS] : []));
+    // Endings being gathered are told when their time is up, whether or not anything else happens by then.
+    const gathering = held || endingSince === undefined ? [] : [Math.max(0, endingSince + GATHER_MS - now)];
+    return Math.min(offersLookAt - now, ...(due === undefined ? [] : [due - now]), ...(round === undefined ? [] : [Math.max(0, round - now)]), ...(job ? [JOB_LOOK_MS] : []), ...gathering);
   },
   // The clock: time of the agent's own, offered at rest when a tick is due and there is something to offer.
   tick: () => {
@@ -820,7 +872,7 @@ stops.push(() => { for (const stop of kitSensors.splice(0)) stop(); });
   for (const e of noted(HEARD_KIND)) {
     if (e.type !== 'note' || e.kind !== HEARD_KIND || typeof e.data !== 'object' || e.data === null || Array.isArray(e.data)) continue;
     const d = e.data as Partial<Heard>;
-    if (typeof d.service === 'string' && typeof d.where === 'string' && d.how !== 'dm' && known.size < 50) known.add(`${d.service}\n${d.where}`);
+    if (typeof d.service === 'string' && typeof d.where === 'string' && d.how !== 'dm') known.add(`${d.service}\n${d.where}`);
   }
   for (const key of known) { const [service, channel] = key.split('\n'); hearIn(service!, channel!); }
 }
@@ -832,7 +884,7 @@ stops.push(watchJournal(journal, () => { if (!resting || quitting || words.lengt
 let failures = 0;
 let streak: { kind: FailureKind; count: number } = { kind: 'passing', count: 0 };
 for (;;) {
-  if (handoff !== null) process.exit(75);
+  if (handoff !== null) leave(75);
   settleWords();
   // Also true right after a restart: an unfinished turn or a stem note is picked up here.
   while (!quitting && turnOwed(past, journal)) {
@@ -840,16 +892,16 @@ for (;;) {
     if (words.length > 0) { settleWords(); continue; }
     if (retryAt !== null && Date.now() < retryAt) {
       // A failed turn is still owed but its next try is not due. Sleep past it without waking on
-      // every stimulus: a clock tick or an inbox message must not hammer a provider already at
-      // its limit (see retryAt). The owner's own line clears it in emit.
+      // what nobody said: a clock tick or the agent's own work must not hammer a provider already
+      // at its limit (see retryAt). Something said to the agent clears it in emit.
       const wait = retryAt - Date.now();
-      say(`[retry] waiting ${describeDelay(wait)} for the provider's limit before the next try, or until the owner writes`);
+      say(`[retry] waiting ${describeDelay(wait)} for the provider's limit before the next try, or until something is said to it`);
       await idle(wait);
-      // Any stimulus can end the sleep. Recheck the deadline before calling the provider: only
-      // the owner's own message clears retryAt, and the scheduled time may not have arrived.
+      // Anything can end the sleep. Recheck the deadline before calling the provider: only what
+      // was said to the agent clears retryAt, and the scheduled time may not have arrived.
       continue;
     }
-    const before = ownerArrived;
+    const before = saidArrived;
     // The stimulus that woke this turn is already in the journal. Start after the last settled
     // reply/interruption, not at the current end, and include any late work answered by the turn.
     // As a place in the journal's file: what the turn did is read from there when it is over.
@@ -859,14 +911,15 @@ for (;;) {
     working = false;
     journalFormed();
     settleWords();
-    heart.completed(readEventsFrom(journal, turnFrom), process.env.TENERAL_REFLECT_AFTER_TURN !== '0', 0);
+    // TENERAL_REFLECT_AFTER_TURN=0 is for a test of something else: the turns it counts are then only the ones it caused.
+    if (process.env.TENERAL_REFLECT_AFTER_TURN !== '0') heart.completed(readEventsFrom(journal, turnFrom));
     if (handoff !== null) {
       const last = past.latest('stimulus');
       // A terminal line read during the mutation turn is durable and must get its reply now.
       // Re-running mutate would be rejected as a repeated request, so keep the original handoff.
       // Once: a turn that does not settle it (calls that are all refused, a failure) is not tried again here, and the
       // next generation finds the line still owed. Tried again, it went on for as long as the model kept calling.
-      if (answeredBeside || last?.type !== 'stimulus' || last.source !== 'terminal' || !turnOwed(past, journal)) process.exit(75);
+      if (answeredBeside || last?.type !== 'stimulus' || last.source !== 'terminal' || !turnOwed(past, journal)) leave(75);
       answeredBeside = true;
     }
     if (failed === null) {
@@ -887,7 +940,7 @@ for (;;) {
     if (next === 'exit') {
       // Not the provider: waiting mends nothing. As a crash the stem counts it, and rolls this generation back if it goes on.
       say(`[giving up] ${PATIENCE} turns in a row failed in this generation's own code; exiting so the stem can act`);
-      process.exit(1);
+      leave(1);
     }
     if (next === 'record' && error instanceof ProviderError) {
       // The one failure that is journaled: as a reply, it ends the owed turn, and it is where the owner will read it.
@@ -900,26 +953,25 @@ for (;;) {
       continue;
     }
     const delay = retryDelayMs(failures, error instanceof ProviderError ? error.retryAfterMs : null);
-    const ownerWrote = ownerArrived !== before;
+    const spokenTo = saidArrived !== before;
     const note = {
       type: 'note' as const,
       kind: 'turn.failed',
       data: {
         kind, failures, message: (error instanceof Error ? error.message : String(error)).slice(0, 600),
-        retryAt: ownerWrote ? null : new Date(Date.now() + delay).toISOString(),
+        retryAt: spokenTo ? null : new Date(Date.now() + delay).toISOString(),
       },
     };
     // For the owner and the record: the turn is still owed, and the journal shows why nothing is
     // coming and when the next try is. Written before any await, so it cannot loop with the retry.
     appendEvent(journal, gen, note);
-    if (ownerWrote) {
-      // The owner wrote while the turn ran; that message gets its try now, once. Other traffic
-      // remains journaled but leaves the provider's backoff in force.
-      say(`[retry] ${failures} in a row; the owner wrote meanwhile, trying again now`);
+    if (spokenTo) {
+      // Something was said to the agent while the turn ran; that gets its try now, once.
+      say(`[retry] ${failures} in a row; something was said to it meanwhile, trying again now`);
       continue;
     }
     retryAt = Date.now() + delay;
-    say(`[retry] ${failures} in a row; trying again in ${describeDelay(delay)}, or when the owner writes`);
+    say(`[retry] ${failures} in a row; trying again in ${describeDelay(delay)}, or when something is said to it`);
     await idle(delay);
   }
   if (quitting) break;
@@ -1002,7 +1054,5 @@ for (;;) {
 modelStop.abort();
 stopBackground();
 journalFormed();
-// What was laid out since the store was last written: a body that ends in good order leaves nothing for the next to lay out again.
-try { past.sync(); past.persist(); } catch (err) { say(`[memory] the store could not be written: ${err instanceof Error ? err.message : String(err)}`); }
 for (const stop of stops) stop();
-process.exit(0);
+leave(0);

@@ -1,20 +1,19 @@
 import {
-  existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+  existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { identity } from '../body/envelope';
 import { BODY_CMD, DEFAULT_CHECKS, allowance, bodyEnv, dropLeftoverGateTrees, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, stemDiff, strayModules, type GateResult } from '../immune/gates';
-import { LINEAGE_BRANCH, git, gitOk, gitRun, run } from '../immune/run';
-export { allowance };
+import { LINEAGE_BRANCH, git, gitOk, gitRun, run, reasonOf, COMMIT, pause } from '../immune/run';
 import {
   appendEvent, isMutationRejection, isMutationRequest, journalSize, readEvents, readEventsFrom, type JournalEvent,
 } from '../brain/journal';
-import { parsePins, provideOrgans } from '../immune/organs';
-import { linkPackages, providePackages } from '../immune/packages';
+import { organCache, parsePins, provideOrgans } from '../immune/organs';
+import { linkPackages, packagesCache, providePackages } from '../immune/packages';
 import { authDir, providerFor } from '../brain/providers';
 import { cageNotice } from '../immune/species-rule';
 import { isInert } from '../immune/protected';
 import { describe, watchConfiguration, type Managed } from './configuration';
-import { writeWhole } from '../immune/whole';
+import { dropLeftAside, dropLeftUnfinished, writeWhole } from '../immune/whole';
 
 /** The agent exits with this code to ask for a mutation. */
 export const MUTATION_EXIT = 75;
@@ -112,9 +111,7 @@ export function installRoot(stemDir: string, env: Record<string, string | undefi
   return home.endsWith(join('.teneral', 'live')) ? dirname(dirname(home)) : home;
 }
 
-const COMMIT = /^[0-9a-f]{40}$/;
 const isCommit = (value: unknown): value is string => typeof value === 'string' && COMMIT.test(value);
-const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 export function readState(p: Paths): State {
   let parsed: unknown;
@@ -130,19 +127,9 @@ export function readState(p: Paths): State {
   return { current: s.current, previous: s.previous };
 }
 
-/**
- * Writes `text` to `path` so that the file is either what it was or all of `text`, also after the
- * machine lost power: written aside and flushed, renamed into place, and the directory flushed so
- * that the new name is on the disk too. A directory that cannot be flushed (some filesystems
- * refuse) leaves the file whole all the same.
- */
-export function writeDurably(path: string, text: string): void {
-  writeWhole(path, text, { durable: true });
-}
-
 /** The state reaches the disk before anything is done about it, so a kill at any point can be repaired from it. */
 export function saveState(p: Paths, state: State): void {
-  writeDurably(p.state, `${JSON.stringify(state, null, 2)}\n`);
+  writeWhole(p.state, `${JSON.stringify(state, null, 2)}\n`, { durable: true });
 }
 
 const isWorktree = (dir: string): boolean => existsSync(join(dir, '.git'));
@@ -264,7 +251,7 @@ function answerPendingMutation(p: Paths, gen: string, events: JournalEvent[]): b
 }
 
 /** The kind of the note the stem journals when the owner changed the model while the agent ran. */
-export const PROVIDER_CHANGED = 'provider.changed';
+const PROVIDER_CHANGED = 'provider.changed';
 
 /** Journals which model the agent thinks with from here on, and from which provider. Never the key or the address. */
 function noteProvider(p: Paths, gen: string, to: Managed): void {
@@ -440,13 +427,12 @@ interface ChildRecord {
   cmd: string[];
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 async function goneWithin(pid: number, ms: number): Promise<boolean> {
   const deadline = Date.now() + ms;
   while (pidAlive(pid)) {
     if (Date.now() >= deadline) return false;
-    await sleep(20);
+    await pause(20);
   }
   return true;
 }
@@ -513,15 +499,14 @@ export interface Options {
   /** Restarts after a crash one generation gets, whether or not it replied in between, before it is given up on. A long run gives them back; see `stableRunMs`. Default 10. */
   restartBudget?: number;
   /**
-   * How long a generation promoted over another has, in each run until its first reply, to journal an assistant
-   * event. The promotion note always owes a turn, so a healthy one replies; one that is alive but silent is
-   * killed and rolled back. Default 10 minutes.
+   * How long a generation promoted over another may, in each run until its first reply, show nothing: no reply
+   * journaled, and nothing new in what its brain says it is doing with the model (the pulse). The promotion note
+   * always owes a turn, so a healthy one replies; one that is alive but silent is killed and rolled back. It is no
+   * term for the reply: a model that is still being read, however slowly, is not silence. Default 10 minutes.
    */
   probationMs?: number;
   /** A run that lasted at least this long before ending abnormally gives the generation its restart budget back. Default 1 hour. */
   stableRunMs?: number;
-  /** How often `.env` is looked at for the owner changing the model or its provider (stem/configuration.ts). Default 2 s. */
-  configPollMs?: number;
   /** Where the body's stderr is shown as it comes. Default: this process's stderr. */
   stderr?: (chunk: Uint8Array) => void;
   log?: (line: string) => void;
@@ -551,7 +536,7 @@ function forwardStderr(stream: ReadableStream<Uint8Array>, show: (chunk: Uint8Ar
   })().catch(() => {});
   return {
     tail: async () => {
-      await Promise.race([drained, sleep(500)]);
+      await Promise.race([drained, pause(500)]);
       void reader.cancel().catch(() => {});
       return kept.toString('utf8').trim();
     },
@@ -573,16 +558,15 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
   const restartBudget = opts.restartBudget ?? 10;
   const probationMs = opts.probationMs ?? 600_000;
   const stableRunMs = opts.stableRunMs ?? 3_600_000;
-  const configPollMs = opts.configPollMs ?? 2_000;
   const showStderr = opts.stderr ?? ((chunk: Uint8Array) => { process.stderr.write(chunk); });
   const log = opts.log ?? ((line: string) => console.error(`[teneral] ${line}`));
   const gates = opts.gates
     ?? ((dir: string, from: string, to: string, stop?: AbortSignal) => runGates(dir, from, to, DEFAULT_CHECKS, {
       signal: stop, killGraceMs, provider: process.env.TENERAL_PROVIDER,
-      checkTimeoutMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000), smokeTimeoutMs: allowance(process.env.TENERAL_SMOKE_SECONDS, 1000),
+      checkComputeMs: allowance(process.env.TENERAL_CHECK_MINUTES, 60_000),
       // What lies outside the body is held to the species, whose head the stem fetches itself before it judges.
       outside: { upstream: process.env.TENERAL_UPSTREAM, launcher: Number(process.env.TENERAL_LAUNCHER) || null, log },
-      // With the journal, a candidate that changes the memory is held against what the running generation last scored in its exam.
+      // With the journal, a candidate that changes the memory is held against the running generation, which sits the same exam of the same journal now.
       journal: p.journal,
     }));
 
@@ -631,6 +615,15 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
     }
     const leftover = dropLeftoverGateTrees(p.root);
     if (leftover.length > 0) log(`removed gate checkouts left by an earlier run: ${leftover.join(', ')}`);
+    // What a writer killed in the middle of a file left beside it (immune/whole.ts), where this install's files are written.
+    const kits = join(p.auth, 'kits');
+    let ofKits: string[] = [];
+    try { ofKits = readdirSync(kits).map((name) => join(kits, name)); } catch { /* no kit has signed in */ }
+    const aside = dropLeftAside([join(p.root, '.teneral'), p.owner, p.auth, kits, ...ofKits, join(p.root, '.teneral', 'offers'), p.inbox, p.soul]);
+    if (aside.length > 0) log(`removed ${aside.length} unfinished ${aside.length === 1 ? 'file' : 'files'} a killed writer left`);
+    const caches = organCache(p.root);
+    const unfinished = dropLeftUnfinished([packagesCache(p.root), caches.archives, caches.trees, caches.sets]);
+    if (unfinished.length > 0) log(`removed ${unfinished.length} unfinished ${unfinished.length === 1 ? 'install' : 'installs'} a killed start left in the caches`);
     // The cage is the owner's and stays as it is, whatever the generation's commit holds; the owner is only told.
     const cage = cageNotice(p.root, dirname(import.meta.dir));
     if (cage !== null) log(cage);
@@ -725,7 +718,12 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         // Its packages likewise: the tree it was gated with is in the cache, and one that is gone is
         // installed again from the lock, which needs the registry. The workspace gets the same link
         // unless the agent has an install of its own there.
-        const packages = await providePackages(p.root, packagesAt(p.root, gen));
+        const packages = await providePackages(p.root, packagesAt(p.root, gen), {
+          signal: preparing.signal,
+          // An install prints nothing; whoever waits for this start (stem/launcher.ts) is told that it is at work.
+          atWork: () => log(`still installing the packages of ${gen.slice(0, 12)}`),
+        });
+        if (packages.problem !== undefined && packages.interrupted) return 'stopped';
         if (packages.problem !== undefined) throw new Error(packages.problem);
         linkLive(p, packages.dir, log);
         linkPackages(p.candidate, packages.dir);
@@ -775,7 +773,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         log(`cannot record the body of generation ${gen} in ${p.child}: ${reasonOf(err)}; it was stopped`);
         return 'halted';
       }
-      const timers: { ready?: ReturnType<typeof setTimeout>; kill?: ReturnType<typeof setTimeout>; probation?: ReturnType<typeof setTimeout>; config?: ReturnType<typeof setInterval> } = {};
+      const timers: { ready?: ReturnType<typeof setTimeout>; kill?: ReturnType<typeof setTimeout>; probation?: ReturnType<typeof setTimeout> } = {};
       // Ask first; a generation that does not go within the grace period is killed outright.
       const stop = () => {
         if (timers.kill !== undefined) return;
@@ -803,7 +801,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       waitForReady();
       /** This run was ended because the owner changed the model: the body is started again with it, and nothing is counted. */
       let reconfigured = false;
-      timers.config = setInterval(() => {
+      const changed = (): void => {
         // Once told to stop, a body is not told again, and what `.env` says then is taken up before the next start.
         if (timers.kill !== undefined || stopping) return;
         const to = configuration.take();
@@ -812,12 +810,25 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         log(`the owner changed the model to ${describe(to)}; starting the agent again with it`);
         try { noteProvider(p, gen, to); } catch { /* the note is a courtesy; the change is not */ }
         stop();
-      }, configPollMs);
+      };
+      // `.env` is looked at when it is written, not on a timer: the install's directory is watched, since a file
+      // that is replaced whole is another file than the one a watch of it would hold.
+      let settings: FSWatcher | undefined;
+      try {
+        settings = watch(p.root, (_how, name) => { if (name === null || name === '.env') changed(); });
+        settings.on('error', (err) => log(`.env is no longer watched (${err.message}): a change of the model is taken up when the agent next starts`));
+      } catch (err) {
+        log(`.env cannot be watched (${err instanceof Error ? err.message : String(err)}): a change of the model is taken up when the agent next starts`);
+      }
+      // What was written between the last look and the watch beginning.
+      changed();
       /** This run was ended because a newly promoted generation stayed silent. */
       let silent = false;
       if (probation) {
         // `from`: where the journal ended when this measure of time began.
+        const pulseNow = (): string => { try { return readFileSync(p.pulse, 'utf8'); } catch { return ''; } };
         const measure = (from: number): void => {
+          const pulse = pulseNow();
           timers.probation = setTimeout(() => {
             let replied = false;
             let waived = false;
@@ -831,6 +842,8 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
             if (replied) return;
             // The owner stopped its turn, or its provider would not answer: that is neither a reply nor silence. The time starts again.
             if (waived) return measure(next);
+            // Its brain is at something with the model that it was not at when this stretch began: that is not silence either.
+            if (pulseNow() !== pulse) return measure(next);
             silent = true;
             stop();
           }, probationMs);
@@ -845,7 +858,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       clearTimeout(timers.ready);
       clearTimeout(timers.kill);
       clearTimeout(timers.probation);
-      clearInterval(timers.config);
+      settings?.close();
       terminate = null;
       rmSync(p.child, { force: true });
       const lastWords = await said.tail();
@@ -897,7 +910,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       if (decision === 'rollback') {
         const to = state.previous!;
         let reason = late ? `said nothing for ${readyTimeoutMs / 1000} s without being ready, and was stopped` : `exited with ${code} before it was ready`;
-        if (silent) reason = `started but did not reply within ${probationMs / 1000} s of being promoted, so it was stopped`;
+        if (silent) reason = `started, but for ${probationMs / 1000} s after being promoted it neither replied nor showed anything new of a request to its model, so it was stopped`;
         else if (spent) reason = `kept crashing after ${restartBudget} restarts`;
         else if (ready) reason = `crashed ${CRASH_LIMIT} times without a reply`;
         // What it last wrote to stderr is usually the actual cause.
@@ -966,7 +979,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         // it does not bring the generation to ready. Written before the state, so a state that names the new
         // generation is never without it; one left by a kill before the state was saved names nothing current.
         try {
-          writeDurably(p.trial, `${JSON.stringify({ generation: request.commit, previous: gen })}\n`);
+          writeWhole(p.trial, `${JSON.stringify({ generation: request.commit, previous: gen })}\n`, { durable: true });
         } catch (err) {
           log(`cannot record that the stem of ${request.commit} is on trial: ${reasonOf(err)}`);
           return 'halted';

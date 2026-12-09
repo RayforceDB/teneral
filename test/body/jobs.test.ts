@@ -1,11 +1,16 @@
+import type { JournalEvent } from '../../brain/journal';
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOLS } from '../../body/tools';
-import { endedJob, jobHistory, jobsLeftRunning, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
+import { endedJob, jobHistory, jobsNow, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
 import { readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
+
+/** Whether the journal records a job of this generation as left running. */
+const jobsLeftRunning = (events: JournalEvent[], gen: string): boolean => [...jobHistory(events).values()].some((job) => job.gen === gen && job.state === 'running');
 
 function tool(name: string) {
   const found = TOOLS.find((t) => t.spec.name === name);
@@ -15,7 +20,7 @@ function tool(name: string) {
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'teneral-jobs-'));
-  return { dir, ctx: { workspace: dir, journal: join(dir, 'journal.jsonl'), past: journalPast(join(dir, 'journal.jsonl')), gen: 'g1', mutationCommit: null, id: 'mica', inbox: join(dir, 'inbox'), peers: join(dir, 'peers.json'), soul: dir } };
+  return { dir, ctx: { workspace: dir, journal: join(dir, 'journal.jsonl'), past: journalPast(join(dir, 'journal.jsonl')), gen: 'g1', mutationCommit: null, community: openCommunity(null, []), toolNames: ['bash'], id: 'mica', inbox: join(dir, 'inbox'), peers: join(dir, 'peers.json'), soul: dir } };
 }
 
 const alive = (pid: number): boolean => {
@@ -127,7 +132,8 @@ test('a group that still holds processes, none of them recorded and none its lea
 test('a job left running is told once when it has ended, and its record is closed first', async () => {
   const { ctx } = setup();
   const out = await tool('bash').run({ name: 'suite', command: 'sleep 0.3 >/dev/null 2>&1 &' }, ctx);
-  expect(out).toContain('background job suite; you are woken when it ends');
+  expect(out).toContain('the background job suite.');
+  expect(out).toContain('You are woken when it ends');
   const ask = () => endedJob(ctx.journal, 'g1', readEvents(ctx.journal));
   // Still running: nothing to tell, and someone has to look again.
   expect(ask()).toBeNull();
@@ -140,6 +146,20 @@ test('a job left running is told once when it has ended, and its record is close
   expect(jobHistory(readEvents(ctx.journal)).get('suite')).toMatchObject({ state: 'stopped', reason: 'ended' });
   expect(ask()).toBeNull();
   expect(jobsLeftRunning(readEvents(ctx.journal), 'g1')).toBe(false);
+});
+
+test('jobs that have ended are told together, in one message, and each once', async () => {
+  const { ctx } = setup();
+  await tool('bash').run({ name: 'first', command: 'sleep 0.2 >/dev/null 2>&1 &' }, ctx);
+  await tool('bash').run({ name: 'second', command: 'sleep 0.2 >/dev/null 2>&1 &' }, ctx);
+  expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 0, running: 2 });
+  await Bun.sleep(600);
+  expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 2, running: 0 });
+  const told = endedJob(ctx.journal, 'g1', readEvents(ctx.journal));
+  expect(told?.text).toContain('The background job first');
+  expect(told?.text).toContain('The background job second');
+  expect(endedJob(ctx.journal, 'g1', readEvents(ctx.journal))).toBeNull();
+  expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 0, running: 0 });
 });
 
 test('a job of another generation, one still running and one the agent stopped are not told', async () => {

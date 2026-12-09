@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
+import { openCommunity } from '../../body/community';
 import { mkdtempSync, mkdirSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SKILL_TOOLS, seedRecoverySkill } from '../../body/skill-tools';
+import { SKILL_TOOLS, seedSkill } from '../../body/skill-tools';
 import type { ToolContext } from '../../body/tools';
 import { readEvents } from '../../brain/journal';
 import { selectSkill, skillState } from '../../brain/skills';
@@ -14,7 +15,7 @@ function context(): ToolContext {
   mkdirSync(workspace); mkdirSync(soul);
   mkdirSync(join(workspace, 'brain', 'skill-packages'), { recursive: true });
   cpSync(join(process.cwd(), 'brain/skill-packages/lost-response-recovery'), join(workspace, 'brain/skill-packages/lost-response-recovery'), { recursive: true });
-  return { workspace, journal: join(root, 'journal.jsonl'), past: journalPast(join(root, 'journal.jsonl')), gen: 'gen', mutationCommit: null,
+  return { workspace, journal: join(root, 'journal.jsonl'), past: journalPast(join(root, 'journal.jsonl')), gen: 'gen', mutationCommit: null, community: openCommunity(null, []),
     id: 'me', inbox: join(root, 'inbox'), peers: join(root, 'peers.json'), soul,
     toolNames: [...SKILL_TOOLS.map(t => t.spec.name), 'bash'] };
 }
@@ -68,17 +69,17 @@ test('registration is content-idempotent and unknown runners cannot become packa
 
 test('the built-in recovery skill is registered once and reverified only for a new runtime', async () => {
   const ctx = context();
-  seedRecoverySkill(ctx);
+  seedSkill(ctx, 'lost-response-recovery');
   const first = readEvents(ctx.journal);
   expect(first.map(e => e.type === 'note' ? (e.data as { op?: string }).op : '')).toEqual(['register', 'verify', 'enable']);
-  seedRecoverySkill(ctx);
+  seedSkill(ctx, 'lost-response-recovery');
   expect(readEvents(ctx.journal)).toHaveLength(3);
   ctx.gen = 'next';
-  seedRecoverySkill(ctx);
+  seedSkill(ctx, 'lost-response-recovery');
   const next = readEvents(ctx.journal);
   expect(next).toHaveLength(5);
   expect(next.slice(3).map(e => e.type === 'note' ? (e.data as { op?: string }).op : '')).toEqual(['verify', 'enable']);
-  seedRecoverySkill(ctx);
+  seedSkill(ctx, 'lost-response-recovery');
   expect(readEvents(ctx.journal)).toHaveLength(5);
   const hash = first[0]!.type === 'note' ? (first[0].data as { hash: string }).hash : '';
   const state = skillState(readEvents(ctx.journal), ctx.journal);
@@ -90,7 +91,7 @@ test('the built-in recovery skill is registered once and reverified only for a n
 test('a failed built-in verification is never enabled by the seed', () => {
   const ctx = context();
   ctx.toolNames = [];
-  seedRecoverySkill(ctx);
+  seedSkill(ctx, 'lost-response-recovery');
   const state = skillState(readEvents(ctx.journal), ctx.journal);
   expect(state.verifications).toHaveLength(1);
   expect(state.verifications[0]?.status).toBe('fail');
@@ -101,17 +102,17 @@ test('a failed built-in verification is never enabled by the seed', () => {
 
 test('disable is reversible but a revoked exact hash cannot return through later notes', async () => {
   const ctx = context();
-  seedRecoverySkill(ctx);
+  seedSkill(ctx, 'lost-response-recovery');
   const first = readEvents(ctx.journal)[0]!;
   const hash = first.type === 'note' ? (first.data as { hash: string }).hash : '';
   await tool('skill').run({ action: 'disable', hash }, ctx);
-  seedRecoverySkill(ctx);
+  seedSkill(ctx, 'lost-response-recovery');
   expect(JSON.parse(await tool('skill_search').run({ query: 'lost response' }, ctx)).status).toBe('none');
   await tool('skill').run({ action: 'enable', hash }, ctx);
   expect(JSON.parse(await tool('skill_search').run({ query: 'lost response' }, ctx)).status).toBe('selected');
   await tool('skill').run({ action: 'revoke', hash }, ctx);
   await expect(tool('skill').run({ action: 'enable', hash }, ctx)).rejects.toThrow('revoked');
-  seedRecoverySkill(ctx);
+  seedSkill(ctx, 'lost-response-recovery');
   expect(JSON.parse(await tool('skill_search').run({ query: 'lost response' }, ctx)).status).toBe('none');
 });
 test('path containment and outcome inputs are enforced', async () => {

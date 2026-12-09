@@ -144,6 +144,13 @@ export class Screen {
   }
 }
 
+/** The most blank rows a held live region is given to keep its last row in place (`Inline.paint`). */
+const HOLD_ROWS = 2;
+/** Finished rows kept for paging. */
+const HISTORY_ROWS = 20_000;
+/** Finished rows that may wait unprinted while the owner reads an older page. Past it the page is left for the newest: the rows that wait must all still be among those kept. */
+const QUEUE_ROWS = 10_000;
+
 /**
  * The normal screen, used as any program's output is: what is finished is printed once and
  * scrolls away into the terminal's own scrollback, where the terminal's scrollbar, selection,
@@ -162,13 +169,6 @@ export class Screen {
  * No row is ever written into the last column: a full row would leave the cursor waiting to
  * wrap, and terminals differ on what happens next.
  */
-/** The most blank rows a held live region is given to keep its last row in place (`Inline.paint`). */
-const HOLD_ROWS = 2;
-/** Finished rows kept for paging. */
-const HISTORY_ROWS = 20_000;
-/** Finished rows that may wait unprinted while the owner reads an older page. Past it the page is left for the newest: the rows that wait must all still be among those kept. */
-const QUEUE_ROWS = 10_000;
-
 export class Inline {
   /** The live rows as they were last written; null when the region has to be written whole. */
   private shown: string[] | null = null;

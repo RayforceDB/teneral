@@ -4,6 +4,7 @@ import { formatList, generations } from '../back';
 import { helpRows, takes, type Command } from '../commands';
 import { formatUsage, type UsageAnswer } from '../usage';
 import { askBody } from '../door';
+import { askBefore, standingBefore, type Before } from '../before';
 import type { Answer as MemoryAnswer } from '../memory';
 import type { LivedRow } from '../../brain/lived-table';
 import { journalSize, readEventsFrom, type JournalEvent } from '../../brain/journal';
@@ -15,7 +16,7 @@ import { configured } from '../../stem/configuration';
 import { JOB_KIND, jobHistory, jobStatus, type JobRecord } from '../../body/jobs';
 import * as providers from '../../brain/providers';
 import { holder, readState, type Paths } from '../../stem/supervisor';
-import { Follower } from '../talk';
+import { Follower, HISTORY_BYTES } from '../talk';
 import { EMPTY, attach, edit, insert, sent, type Edit } from './editor';
 import {
   Clip, IMAGES_PER_MESSAGE, IMAGE_MAX_BYTES, NotKept, keepFitted, look, namedLikeImage, pathsIn, sizeText, whyNoClipboard, withMarkers,
@@ -30,6 +31,7 @@ import { SPIN_MS, glyphs, type Glyphs } from './theme';
 import { TROUBLE_KIND, type Trouble } from '../../brain/trouble';
 import { offersApart, surveyOffers, type MemorySurvey, type OffersSurvey } from './survey';
 import { beatOf, beatWords, cacheUse, contextUse, elapsed, entryRows, gap, liveRows, shortDir, status, welcome, type BarAction, type Look, type Offered } from './view';
+import { envAt } from '../../stem/configuration';
 
 // The talk client: `./one talk` at a terminal. The owner's lines go out through the owner channel
 // (keeper/owner.ts) and everything shown is read back from the journal, exactly as the plain
@@ -41,8 +43,6 @@ import { beatOf, beatWords, cacheUse, contextUse, elapsed, entryRows, gap, liveR
 // with its outcome, a notice) is printed once and scrolls away into the terminal's own
 // scrollback; only the live region at the bottom is redrawn (see `Inline` in screen.ts).
 
-/** How far back the journal is read on attaching, as in the plain client. */
-const HISTORY_BYTES = 256_000;
 /** How much of that is shown at once: the last few things the owner said, and what came of them. */
 const SHOWN_EXCHANGES = 3;
 const SHOWN_ENTRIES = 40;
@@ -57,12 +57,11 @@ const STALE_PULSE_MS = 120_000;
 const MEMORY_BADGE_MS = 30_000;
 /** How long what the memory's state was worked out from may stand while the journal has not grown: only the passing of time could change it then. */
 const MEMORY_STALE_MS = 5 * 60_000;
-/** Entries still under way that the live region lays out; older ones wait unseen. */
 /** One thing a menu offers: what it is called, what it does, and the command line it stands for; null for a line that only says something. */
 interface MenuItem { name: string; about: string; run: string | null }
-/** One of the actions under the footer, with the menu it opens. */
 /** A commit as the stem and the agent name it to the owner (mutation to 202b3cf6c50e): the same letters here, so that one is found by the other. */
 const SHORT = 12;
+/** One of the actions under the footer, with the menu it opens. */
 interface Action extends BarAction { items: () => MenuItem[] }
 /** How many troubles a menu lists. */
 const TROUBLES_LISTED = 8;
@@ -94,43 +93,6 @@ const HELP = [
   'While the agent is doing something, the line over the input box says what: waking (its first start, before its first words), thinking, running <tool>, mutating (it proposed a change to its own body and the stem is checking it), starting (between two runs). At other times it is resting, not running, or waiting for you: its last finished reply ended with a question mark and nothing has arrived since. While it is thinking, the same line says what the model itself is doing, as the agent reports it: waiting for its first word and for how long, reasoning or writing, with the last words that arrived, and how long nothing new has come when that is long. A line that keeps changing is thought; a body from before this says nothing there. While nothing is asked of it, the agent may be remembering: forming a memory of an episode that is over, which the same line then says.',
 ];
 
-/**
- * What the part of the journal before `upTo` says of the things that outlive any window onto it:
- * the generations it names, and whether this individual has ever spoken. Read in pieces; only
- * lines that can matter are parsed.
- */
-export function lineage(path: string, upTo: number): Pick<Standing, 'spoke' | 'known' | 'current'> {
-  let s = UNBORN;
-  let fd: number;
-  try {
-    fd = openSync(path, 'r');
-  } catch {
-    return s;
-  }
-  try {
-    const chunk = Buffer.alloc(1 << 20);
-    let rest = Buffer.alloc(0);
-    for (let offset = 0; offset < upTo;) {
-      const n = readSync(fd, chunk, 0, Math.min(chunk.length, upTo - offset), offset);
-      if (n === 0) break;
-      offset += n;
-      const data = Buffer.concat([rest, chunk.subarray(0, n)]);
-      const end = data.lastIndexOf(0x0a);
-      rest = Buffer.from(data.subarray(end + 1));
-      for (const line of data.toString('utf8', 0, end + 1).split('\n')) {
-        if (!line.includes('"generation.') && (s.spoke || !line.includes('"assistant"'))) continue;
-        try {
-          const e = JSON.parse(line) as JournalEvent;
-          if (typeof e?.type === 'string' && (e.type.startsWith('generation.') || e.type === 'assistant')) s = stand(s, e);
-        } catch { /* a torn line */ }
-      }
-    }
-  } catch { /* what was read so far stands */ } finally {
-    closeSync(fd);
-  }
-  return { spoke: s.spoke, known: s.known, current: s.current };
-}
-
 const tidyName = (raw: string | undefined): string | null => {
   const name = (raw ?? '').replace(/[*_`#[\]]/g, '').replace(/\s+/g, ' ').replace(/[.,;:!]+$/, '').trim();
   return name !== '' && [...name].length <= 32 ? name : null;
@@ -145,18 +107,9 @@ const nameHeading = (text: string): string | null => {
 };
 
 /**
- * The individual's own name, from one file of its soul: a line `name: ...` (or `имя: ...`), else
- * the first first-level heading unless that is only the page's title. Null when neither gives a
- * short name.
- */
-export function soulName(text: string): string | null {
-  const t = clean(text);
-  return /^[ \t]*(?:[-*+][ \t]+)?[*_]{0,2}(?:my[ \t]+)?(?:name|имя)[*_]{0,2}[ \t]*[:：—–-]/imu.test(t) ? nameLine(t) : nameHeading(t);
-}
-
-/**
- * The name the soul gives, whatever its files are called: every `.md` file there is looked at,
- * `SOUL.md` and `identity.md` first. A `name:` line in any of them wins over a heading in any.
+ * The individual's own name as its soul gives it, whatever the soul's files are called: every `.md` file there
+ * is looked at, `SOUL.md` and `identity.md` first. A line `name: ...` (or `имя: ...`) in any of them wins over
+ * the first first-level heading in any, unless that is only the page's title. Null when neither gives a short name.
  */
 export function soulNameIn(texts: string[]): string | null {
   const cleaned = texts.map(clean);
@@ -194,13 +147,9 @@ export function ago(ms: number): string {
   return `${Math.floor(min / 60 / 24)} days ago`;
 }
 
-/** A value from `.env`, for the few settings worth showing where the environment does not have them. Never a secret. */
+/** A value from `.env`, read as the stem reads it, for the few settings worth showing where the environment does not have them. Never a secret. */
 function envLine(root: string, key: 'TENERAL_MODEL' | 'TENERAL_PROVIDER' | 'TENERAL_HEARTBEAT_MINUTES'): string | undefined {
-  try {
-    return new RegExp(`^${key}=(.*)$`, 'm').exec(readFileSync(join(root, '.env'), 'utf8'))?.[1]?.trim();
-  } catch {
-    return undefined;
-  }
+  return envAt(root)?.[key]?.trim();
 }
 
 export interface TalkScreenOptions {
@@ -217,10 +166,11 @@ export interface TalkScreenOptions {
   /** How often the terminal is asked whether it is still there. Default 15 s. */
   lifelineMs?: number;
   /**
-   * How the status line learns what only the whole journal and git can tell (keeper/tui/survey.ts).
-   * Default: worked out here, at once, which is for a test and a small journal. The client at a
-   * terminal gives the ones that work it out in a program of their own, so that no key waits for
-   * a journal to be read; an answer that comes later is painted when it comes.
+   * How the status line learns what only the agent's past and git can tell (keeper/tui/survey.ts).
+   * The memory's state is asked of the running body (`ask`); `memory` stands in for the body in a
+   * test. What waits to go out is by default worked out here, at once, which is for a test: the
+   * client at a terminal gives one that works it out in a program of its own, so that no key
+   * waits for git; an answer that comes later is painted when it comes.
    */
   survey?: {
     memory?: (journal: string, now: number) => MemorySurvey | Promise<MemorySurvey>;
@@ -333,16 +283,12 @@ export class TalkScreen {
   }
 
   /** Print the welcome panel, where things stand and the recent history, then keep the live region under it. */
-  open(): void {
+  open(earlier: Before | null = null): void {
     const { journal } = this.o.paths;
-    const size = journalSize(journal);
-    const from = Math.max(0, size - HISTORY_BYTES);
-    let before: JournalEvent[] = [];
-    try {
-      before = readEventsFrom(journal, from);
-    } catch { /* a journal that cannot be read has no history to show */ }
+    const { size, from, events: before } = this.window();
     if (from > 0) {
-      this.standing = { ...UNBORN, ...lineage(journal, from) };
+      // What lies before the window is the body's to say (keeper/before.ts): with no body, only the window is known.
+      if (earlier !== null) this.standing = { ...UNBORN, ...standingBefore(earlier) };
       this.transcript.truncated = true;
     }
     for (const e of before) this.take(e, false);
@@ -385,9 +331,27 @@ export class TalkScreen {
     this.tick();
   }
 
+  /** The end of the journal that is shown at the start, and where in the journal it begins. */
+  private window(): { size: number; from: number; events: JournalEvent[] } {
+    const { journal } = this.o.paths;
+    const size = journalSize(journal), from = Math.max(0, size - HISTORY_BYTES);
+    try { return { size, from, events: readEventsFrom(journal, from) }; } catch { return { size, from, events: [] }; /* a journal that cannot be read has no history to show */ }
+  }
+
+  /** What lies before the window, asked of the body: null when the window is the whole journal, or no body answers. */
+  async lifeBefore(): Promise<Before | null> {
+    const { from, events } = this.window();
+    return from === 0 ? null : askBefore(this.o.paths.journal, events[0], new Set(events.map((e) => e.id)), [], [], this.o.ask ?? askBody);
+  }
+
   /** Until the owner leaves. Returns the exit status. */
   run(): Promise<number> {
-    this.open();
+    // A window that is the whole journal has nothing before it: it is opened at once, with nothing asked.
+    if (this.window().from === 0) { this.open(); return this.live(); }
+    return this.lifeBefore().then((earlier) => { this.open(earlier); return this.live(); });
+  }
+
+  private live(): Promise<number> {
     const timer = setInterval(() => this.tick(), TICK_MS);
     this.lifeline.start();
     this.stops.push(() => clearInterval(timer), () => this.lifeline.stop());
@@ -548,7 +512,9 @@ export class TalkScreen {
     const took = (found: MemorySurvey | null, at: number): void => {
       if (found !== null) this.troubled = found.troubled;
       // A journal that cannot be read says nothing of the memory.
-      this.memory = { read: at, made: at, size, badge: found?.badge ?? '', waits: found?.waits ?? '' };
+      // What another program answered is taken for what it is only where it is that: two short texts.
+      const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+      this.memory = { read: at, made: at, size, badge: text(found?.badge), waits: text(found?.waits) };
     };
     let asked: MemorySurvey | Promise<MemorySurvey>;
     try {
@@ -1082,7 +1048,7 @@ export class TalkScreen {
         void this.ask<{ list: LivedRow[] }>(this.o.paths.journal, 'lived')
           .then((lived) => formatList(generations(lived.list, this.standing.current ?? readState(this.o.paths).current)))
           .catch((err: unknown) => `They could not be asked: ${err instanceof Error ? err.message : String(err)}`)
-          .then((list) => this.page('generations, oldest first', clean(list).split('\n')));
+          .then((list) => { if (!this.closed) this.page('generations, oldest first', clean(list).split('\n')); });
         return;
       case '/reasoning':
         return this.reasoning();
@@ -1090,7 +1056,7 @@ export class TalkScreen {
         void this.ask<UsageAnswer>(this.o.paths.journal, 'usage', { now: this.now() })
           .then((told) => formatUsage(told, this.now()))
           .catch((err: unknown) => [`It could not be asked: ${err instanceof Error ? err.message : String(err)}`])
-          .then((lines) => this.page('what the model was asked for', lines));
+          .then((lines) => { if (!this.closed) this.page('what the model was asked for', lines); });
         return;
       case '/model': {
         // The owner's word about the model (keeper/model.ts): written to .env once tested, where the stem finds it. The agent is not told by the command itself.
@@ -1130,6 +1096,8 @@ export class TalkScreen {
           })
           .catch((err: unknown) => [`It could not be done: ${err instanceof Error ? err.message : String(err)}`])
           .then((lines) => {
+            // The owner left meanwhile: the terminal is theirs again, and nothing more is written to it.
+            if (this.closed) return;
             const shown = clean(lines.join('\n')).split('\n');
             if (shown.length <= 2) this.say(shown.join(' ')); else this.page('the agent\'s memory', shown);
           });
@@ -1415,7 +1383,6 @@ export class TalkScreen {
       : null;
 
     const model = clean(this.o.env.TENERAL_MODEL ?? '').slice(0, 40);
-    const effort = clean(this.o.env.TENERAL_REASONING_EFFORT ?? '').slice(0, 16);
     const at = s.current === null ? 0 : s.known.indexOf(s.current) + 1;
     const generation = s.current === null ? '' : `${at > 0 ? `gen ${at} ` : ''}${shortSha(s.current)}`;
     const state = active ? '' : word;
@@ -1441,7 +1408,7 @@ export class TalkScreen {
       subagents: s.subagents,
       edit: this.edit,
       inputFocused: this.bar === null,
-      about: [model, effort === '' ? '' : `effort ${effort}`, state, ...(background ? [remembering === '' ? 'background: agenda' : 'background: remembering'] : []), ...this.memoryBadges(now), shortDir(clean(this.o.env.TENERAL_HOST_DIR || this.o.paths.root), g), generation],
+      about: [model, state, ...(background ? [remembering === '' ? 'background: agenda' : 'background: remembering'] : []), ...this.memoryBadges(now), shortDir(clean(this.o.env.TENERAL_HOST_DIR || this.o.paths.root), g), generation],
       tip: this.tips()[tip % this.tips().length]!,
       context,
       hint,

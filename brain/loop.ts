@@ -11,6 +11,7 @@ import { IMAGE_REFUSAL_KIND, imageChars, refusedImages, type ImageRoute } from '
 import type { Provider, Reply } from './provider';
 import type { Usage } from './journal';
 import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, ROUND_LIMIT_REPLY, SAME_REQUEST_REPLY, quietEnd, quietReply } from './quiet';
+import { sizeOf } from './logbook';
 import { saysNoImages, saysTooLong } from './retry';
 import { SHOWN_KIND } from './shown';
 import type { Tool, ToolContext } from '../body/tools';
@@ -29,6 +30,8 @@ interface TurnInputs {
   /** Called with a tool's name just before it runs. */
   onTool?: (name: string) => void;
   maxRounds?: number;
+  /** Told how many bytes each reading of what the journal gained during the turn took: none of them is the journal again from its start. */
+  onJournalRead?: (bytes: number) => void;
   /** Who stopped the turn when `signal` aborts, as the results of the calls it cut read. Without it, the owner: only they interrupt the agent's own turns. */
   stoppedBy?: { cut: string; notRun: string };
   /** Characters of the conversation shown as it happened; what is older is shown as memories. Default: brain/logbook.ts. */
@@ -81,20 +84,20 @@ export function mayStayQuiet(source: string | undefined): boolean {
 /** How far back a refresh looks for an event it already holds: what one read can overlap the next by is a line or two. */
 const KEPT_IDS = 64;
 
-/** For tests: count only incremental suffix reads, not the one full read at turn start. */
-export const journalSuffixReads: { path: string; bytes: number }[] = [];
-
 /**
  * One turn's view of the journal: from the latest thing said to the agent on, which is all a turn
  * reads of it, and what is added while the turn runs. The place of that thing is asked of the past
  * and the journal is read from there; it is read whole only when nothing was said yet. `whole`
  * says which. Only the small suffix added during the turn is reparsed.
  */
-function turnJournal(journal: string, past: Past): { read: () => JournalEvent[]; refresh: () => void; whole: boolean } {
+function turnJournal(journal: string, past: Past, onRead?: (bytes: number) => void): { read: () => JournalEvent[]; refresh: () => void; whole: boolean } {
   let from = past.asked();
   let events = from === null ? readEvents(journal) : readEventsFrom(journal, from);
   // What the place led to is the thing said, or the journal is another than the past knows: then it is read whole.
-  if (from !== null && events[0]?.type !== 'stimulus') { from = null; events = readEvents(journal); }
+  if (from !== null && events[0]?.type !== 'stimulus') {
+    console.error(`[turn] the place the past gave for the latest thing said (${from}) leads to no thing said: the journal is read whole for this turn`);
+    from = null; events = readEvents(journal);
+  }
   let offset = journalSize(journal);
   const whole = from === null;
   return {
@@ -104,7 +107,7 @@ function turnJournal(journal: string, past: Past): { read: () => JournalEvent[];
       const size = journalSize(journal);
       // A journal only grows. Replacing or truncating it falls back to the full reader.
       if (size < offset) { events = whole ? readEvents(journal) : readEventsFrom(journal, from!); offset = size; return; }
-      journalSuffixReads.push({ path: journal, bytes: size - offset });
+      onRead?.(size - offset);
       // The read goes to the file's end as it is then, which may be past the size just measured: a line the stem
       // appended in between is read now, and would be read again at the next refresh. No event stands twice in a turn's view.
       const have = new Set(events.slice(-KEPT_IDS).map((e) => e.id));
@@ -139,15 +142,6 @@ function arrivedSince(events: JournalEvent[], shown: number): boolean {
   return events.slice(shown).some((e: JournalEvent) => e.type === 'stimulus' || stemNote(e) !== null);
 }
 
-/**
- * Model, tools, model, ... until a reply with no tool calls. 'mutation' means: exit with 75 now.
- *
- * 'interrupted' means the owner stopped the turn (`signal`). The request to the model is cancelled
- * and its reply, if any was on the way, is lost; a running tool is told to stop. Every call that was
- * journaled still gets a result, and the journal ends with `turn.interrupted`, after which no turn
- * is owed. Two things an interruption does not undo: a reply with no tool calls that had already
- * arrived ends the turn as 'done', and a mutation already requested stays requested.
- */
 /**
  * The arguments of a call, with what a model wrote in the wrong shape put right where it can only
  * mean one thing: text that is JSON where the tool takes an object, a list, a number or a yes or
@@ -196,6 +190,15 @@ export function noOpCall(call: { name: string; args: unknown }): boolean {
 export const HANDED_OVER = 'error: not run. Your mutation is already requested, and this body hands over to the stem as soon as this turn ends: no tool runs before that. Answer in words now, with no tool call, or with nothing if there is nothing to say; what needs a tool waits for the generation that follows.';
 export const NO_OP_RESULT = 'Not run: this call does nothing. A turn ends with a reply that has no tool call in it; on a clock turn with nothing to do, that reply is exactly ' + QUIET_REPLY + '. A second round of calls like this ends the turn for you.';
 
+/**
+ * Model, tools, model, ... until a reply with no tool calls. 'mutation' means: exit with 75 now.
+ *
+ * 'interrupted' means the owner stopped the turn (`signal`). The request to the model is cancelled
+ * and its reply, if any was on the way, is lost; a running tool is told to stop. Every call that was
+ * journaled still gets a result, and the journal ends with `turn.interrupted`, after which no turn
+ * is owed. Two things an interruption does not undo: a reply with no tool calls that had already
+ * arrived ends the turn as 'done', and a mutation already requested stays requested.
+ */
 export async function runTurn(d: TurnDeps): Promise<'done' | 'mutation' | 'interrupted'> {
   // The thing just said, asked of the past where the turn has one: the journal is not read through for it.
   const said = d.signal?.aborted ? undefined : d.ctx.past.latest('stimulus') ?? undefined;
@@ -210,6 +213,9 @@ export async function runTurn(d: TurnDeps): Promise<'done' | 'mutation' | 'inter
   }
 }
 
+/** A request refused as too long with no more than this beside its system prompt cannot be helped by leaving something out. */
+const LEAST_BESIDE = 500;
+
 async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interrupted'> {
   const interrupted = (): 'interrupted' => {
     appendEvent(d.journal, d.gen, { type: 'turn.interrupted' });
@@ -218,9 +224,16 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // Asked at each request, not once a turn: a kit taken in a turn brings its tools to the request after (body/kits.ts).
   const specsNow = () => d.tools.map((t) => t.spec);
   const specsSizeNow = (): number => JSON.stringify(specsNow()).length;
-  let budget = requestBudget(d.budget === undefined ? d.budgetChars : d.budget.budgetChars);
+  const budget = requestBudget(d.budget === undefined ? d.budgetChars : d.budget.budgetChars);
+  // Once the provider refused a request as too long: what may stand beside the system prompt, for the rest of the turn.
+  let tight = Infinity;
+  // The size of the first request refused so in this turn, until it is journaled for the chooser.
+  let refusedChars: number | null = null;
+  let measured = false;
   // How much of the journal the model has been shown. The journal only grows, so everything past this is new to it.
   let shown = 0;
+  // A local close is a second assistant event for an already journaled request.
+  let requestMarker: string | undefined;
   // Set when the provider refused a request because of its images; holds for the rest of the turn.
   let blind = false;
   // A length-limited answer gets one continuation per turn. A second cut-off stays visibly marked.
@@ -228,8 +241,8 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // An empty reply to someone owed words is asked for once more; what the first one cost is counted with the second.
   let emptied: { usage?: Usage } | null = null;
   const route = d.imageRoute;
-  const journal = turnJournal(d.journal, d.ctx.past);
-  const request = (events: JournalEvent[], system: string, budgetChars: number, sight: Sight | undefined, view: View): ChatMessage[] => requestFrom(d.ctx.past, events, system, budgetChars, sight, view, journal.whole ? undefined : () => readEvents(d.journal));
+  const journal = turnJournal(d.journal, d.ctx.past, d.onJournalRead);
+  const request = (events: JournalEvent[], system: string, budgetChars: number, sight: Sight | undefined, view: View): ChatMessage[] => requestFrom(d.ctx.past, events, system, budgetChars, sight, view);
   // A clock turn that decides to do nothing still needs a terminal assistant event. Store the
   // internal marker in that case, not its streamed words; keeper hides it in both clients.
   const quietTick = mayStayQuiet(journal.read().findLast(e => e.type === 'stimulus')?.source);
@@ -290,13 +303,18 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     shown = events.length;
     // Durable request boundary: a late stimulus before a finished reply must remain owed
     // even if this process dies before the extra round. Older readers ignore this note.
-    appendEvent(d.journal, d.gen, { type: 'note', kind: SHOWN_KIND, data: { through: events.at(-1)?.id ?? null, ...(continued ? { continued: true } : {}) } });
+    requestMarker = appendEvent(d.journal, d.gen, { type: 'note', kind: SHOWN_KIND, data: { through: events.at(-1)?.id ?? null, ...(continued ? { continued: true } : {}) } }).id;
     const system = d.system();
-    let halved = false;
+    // Refusals for length in this round.
+    let shrunk = 0;
     let reply: Reply;
     let streamed = false;
     for (let attempt = 0; ; attempt++) {
-      const messages = request(events, system, budget - specsSizeNow(), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
+      const messages = request(events, system, Math.min(budget - specsSizeNow(), system.length + tight), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, {
+        tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }),
+        // Refused twice, the newest outputs of tools are shown by their beginning and end too: one of them may be what takes so many tokens.
+        ...(shrunk >= 2 ? { resultsChars: 0 } : {}),
+      });
       if (attempt === 0) {
         const request = JSON.stringify(messages);
         sameRequests = round > 0 && request === lastRequest ? sameRequests + 1 : 0;
@@ -316,9 +334,13 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
         // What the provider charged, for the request-size chooser (body/adaptive-budget.ts).
         // Only when a chooser is in play: tests that don't pass `budget` keep the historical event sequence.
         if (d.budget !== undefined) {
-          // A refusal is a measurement only once the half was taken: then the size was the matter. Refused again at half, it
-          // was something else the provider would not have, and the chooser must not shrink later requests for it.
-          if (halved) appendEvent(d.journal, d.gen, { type: 'note', kind: REFUSED_KIND, data: { restartKey: d.budget.restartKey, chars: budget + specsSizeNow() } });
+          // A refusal is a measurement only once a smaller request was taken: then the size was the matter. Refused at every size, it
+          // was something else the provider would not have, and the chooser must not shrink later requests for it. What is noted is
+          // the size first refused, not the smallest: one dense output must not leave the next start with room for nothing.
+          if (refusedChars !== null && !measured) {
+            appendEvent(d.journal, d.gen, { type: 'note', kind: REFUSED_KIND, data: { restartKey: d.budget.restartKey, chars: refusedChars } });
+            measured = true;
+          }
           const chars = messages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
           const images = messages.flatMap(m => m.images ?? []);
           const estimatedImageTokens = images.reduce((sum, image) => sum + imageChars(image) / 4, 0);
@@ -339,10 +361,15 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
             }
           }
           blind = true;
-        } else if (!halved && saysTooLong(err)) {
-          // Characters are only an estimate of tokens. Half is tried once and kept for the rest of the turn.
-          budget = Math.floor(budget / 2);
-          halved = true;
+        } else if (saysTooLong(err)) {
+          // Characters are only an estimate of tokens. What was sent beside the prompt is halved, and not the budget, which may be
+          // twice what was sent; again and again, until the provider takes it or there is nothing left to leave out.
+          const sent = messages.reduce((sum, m) => sum + sizeOf(m), 0);
+          const beside = sent - system.length;
+          if (beside <= LEAST_BESIDE) throw err;
+          refusedChars ??= sent + specsSizeNow();
+          tight = Math.floor(beside / 2);
+          shrunk += 1;
         } else throw err;
       }
     }
@@ -387,7 +414,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       // each making two full requests. Over something the model never saw nothing is written, as at the round limit.
       journal.refresh();
       if (arrivedSince(journal.read(), shown)) return 'done';
-      appendEvent(d.journal, d.gen, { type: 'assistant', text: CUT_CALL_REPLY, toolCalls: [] });
+      appendEvent(d.journal, d.gen, { type: 'assistant', text: CUT_CALL_REPLY, toolCalls: [], loopCloseFor: requestMarker });
       d.onText?.(CUT_CALL_REPLY);
       return 'done';
     }
@@ -405,7 +432,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       // As at the round limit: over something the model never saw, no finished reply is written, so that stays owed.
       journal.refresh();
       if (arrivedSince(journal.read(), shown)) return 'done';
-      appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : NO_OP_REPLY, toolCalls: [] });
+      appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : NO_OP_REPLY, toolCalls: [], loopCloseFor: requestMarker });
       return 'done';
     }
 
@@ -483,7 +510,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     if (stopped) {
       journal.refresh();
       if (arrivedSince(journal.read(), shown)) return 'done';
-      appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : stopped, toolCalls: [] });
+      appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : stopped, toolCalls: [], loopCloseFor: requestMarker });
       if (!quietTick) d.onText?.(stopped);
       return 'done';
     }
@@ -492,6 +519,6 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // mark that as answered; without it the turn stays owed and the caller starts another.
   journal.refresh();
   if (arrivedSince(journal.read(), shown)) return 'done';
-  appendEvent(d.journal, d.gen, { type: 'assistant', text: ROUND_LIMIT_REPLY, toolCalls: [] });
+  appendEvent(d.journal, d.gen, { type: 'assistant', text: ROUND_LIMIT_REPLY, toolCalls: [], loopCloseFor: requestMarker });
   return 'done';
 }

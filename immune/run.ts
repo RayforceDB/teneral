@@ -9,6 +9,7 @@ export function run(cmd: string[], o: { cwd?: string; stdin?: Buffer | string; e
   try {
     p = Bun.spawnSync(cmd, {
       cwd: o.cwd, stdin: o.stdin === undefined ? 'ignore' : Buffer.from(o.stdin), stdout: 'pipe', stderr: 'pipe',
+      // `timeoutMs: 0` is no limit.
       timeout: o.timeoutMs ?? 600_000, ...(o.env ? { env: o.env } : {}),
     });
   } catch (err) {
@@ -17,6 +18,13 @@ export function run(cmd: string[], o: { cwd?: string; stdin?: Buffer | string; e
   }
   return { code: p.exitCode ?? 1, stdout: Buffer.from(p.stdout ?? ''), stderr: (p.stderr ?? '').toString(), ...(p.exitedDueToTimeout ? { timedOut: true } : {}) };
 }
+
+/** Why something failed, from whatever was thrown. */
+export const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+/** A commit's full name. */
+export const COMMIT = /^[0-9a-f]{40}$/;
+/** Resolves after `ms`. */
+export const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 /** What a program that failed said, for a reader: its stderr, or its stdout when it said nothing there. */
 export const saidBy = (r: Ran): string => (r.stderr || r.stdout.toString()).trim();

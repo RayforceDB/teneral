@@ -1,8 +1,10 @@
+import { PRIVATE_ROUTE_KIND } from './private-route';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { onChange } from '../brain/changes';
+import { dirname, join } from 'node:path';
 import { archive, collect, type Arrival } from './envelope';
 import { peerName, readPeers } from './peers';
-import type { JournalEvent } from '../brain/journal';
+import { appendEvent, type JournalEvent } from '../brain/journal';
 import { fromOwner } from '../brain/owned';
 import { INTERRUPT_SUFFIX, MEMORY_SUFFIX } from '../keeper/owner';
 
@@ -11,6 +13,8 @@ const PAIRING_SUFFIX = '.pairing';
 import { QUIET_REPLY } from '../brain/quiet';
 
 export interface Stimulus {
+  /** Internal routing evidence, never rendered. */
+  privateRoute?: import('./private-route').PrivateRoute;
   /**
    * Which sensor produced it, and with that whose word it is. 'terminal' is the owner, shown to the model as plain user text.
    * A sensor of any other channel names its source `owner:<channel>` only after authenticating the configured owner there.
@@ -23,6 +27,13 @@ export interface Stimulus {
    * Such a stimulus may be glanced at before it becomes a turn (heart/glance.ts).
    */
   overheard?: string;
+  /** Adapter identity of an unmixed chat turn. Never confers authority. */
+  conversation?: { service: string; place: string };
+}
+
+export function recordStimulus(path: string, gen: string, s: Stimulus): void {
+  const stimulus = appendEvent(path, gen, { type: 'stimulus', source: s.source, text: s.text, ...(s.conversation ? { conversation: s.conversation } : {}) });
+  if (s.privateRoute) appendEvent(path, gen, { type: 'note', kind: PRIVATE_ROUTE_KIND, data: { stimulus: stimulus.id, key: s.privateRoute.key, message: s.privateRoute.message } });
 }
 
 /** Only a source the body itself established as the owner's may hurry a failed-turn retry. */
@@ -44,7 +55,10 @@ export function terminal(lines: AsyncIterable<string>, onQuit: () => void): Sens
         if (text === '/quit') return onQuit();
         if (text !== '') emit({ source: 'terminal', text });
       }
-    })();
+    })().catch((err: unknown) => {
+      // The terminal could no longer be read: said once, and the agent goes on with what else reaches it.
+      console.error(`[terminal] no more is read from it: ${err instanceof Error ? err.message : String(err)}`);
+    });
     return () => { stopped = true; };
   };
 }
@@ -52,15 +66,15 @@ export function terminal(lines: AsyncIterable<string>, onQuit: () => void): Sens
 /** The longest delay a timer holds; a longer one fires at once. About 24 days. */
 export const TIMER_MAX_MS = 2 ** 31 - 1;
 
+/** What a tick says when nothing tells it the agenda. */
+const NO_AGENDA = 'Otherwise, if something is worth doing now, do it; if not, say so in one line.';
+
 /**
  * Whether a tick may be given now. Not before the soul holds a file: until then the agent is in the
  * middle of being born and is waiting for its owner, not for time of its own. And not while the
  * newest stimulus is a tick it has not finished answering: a night without the provider leaves one
  * tick to answer, not one for every interval.
  */
-/** What a tick says when nothing tells it the agenda. */
-const NO_AGENDA = 'Otherwise, if something is worth doing now, do it; if not, say so in one line.';
-
 export function clockMayTick(events: JournalEvent[], soulDir: string): boolean {
   if (!existsSync(soulDir) || !readdirSync(soulDir).some((name) => name.endsWith('.md'))) return false;
   const newest = events.findLastIndex((e) => e.type === 'stimulus');
@@ -116,10 +130,10 @@ export function clockTick(now: number, at: number | undefined, mayTick: () => bo
 export const KIT_SENSOR_NAMES = new Set<string>();
 
 /** Messages other agents and programs dropped into this agent's inbox directory. */
-export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: string): Sensor {
+export function inbox(dir: string, id: string, peersFile?: string): Sensor {
   return (emit) => {
     const say = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-    // Files that failed in this process. Without this, one that was journaled but cannot be moved would be emitted on every poll.
+    // Files that failed in this process. Without this, one that was journaled but cannot be moved would be emitted at every look.
     const failed = new Set<string>();
     let listing = '';
     const take = (arrival: Arrival): void => {
@@ -134,8 +148,8 @@ export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: st
       // decides nothing, and is shown when it is not the id, as the sender's word like `from`.
       const addressed = e.to === id ? '' : `, addressed to ${e.to}`;
       const reply = `${addressed}${e.replyTo === null ? '' : `, in reply to ${e.replyTo}`}`;
-      // The name is display metadata, never sender authentication. A legacy peer named exactly
-      // like the id remains supported; an unmapped sender is visibly unknown. Preserve the raw id
+      // The name is display metadata, never sender authentication. A peer the owner wrote without an id is the one
+      // named exactly like the sender's id; an unmapped sender is visibly unknown. Preserve the raw id
       // because replyTo is checked against the archived envelope, not against this label.
       let name: string | undefined;
       try { name = peersFile === undefined ? undefined : peerName(readPeers(peersFile), e.from); }
@@ -148,7 +162,7 @@ export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: st
       emit({ source: `agent:${KIT_SENSOR_NAMES.has(label.toLowerCase()) ? `inbox-${label}` : label}`, text: `(message ${e.id}${identity}${reply}) ${e.text}` });
       archive(dir, arrival.file, 'seen');
     };
-    // This runs in a timer, where anything thrown ends the process: a file that vanished between
+    // This runs where anything thrown ends the process: a file that vanished between
     // listing and moving, or one that may not be moved, must cost one line of log and nothing more.
     const poll = () => {
       try {
@@ -163,14 +177,14 @@ export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: st
         }
         listing = '';
       } catch (err) {
-        // Said once per kind of failure, not every poll.
+        // Said once per kind of failure, not at every look.
         if (say(err) !== listing) console.error(`[inbox] could not read ${dir}: ${say(err)}`);
         listing = say(err);
       }
     };
+    const stop = onChange(dir, poll, (why) => console.error(`[inbox] ${dir} is not watched, and what arrives there waits for the next start: ${why}`));
     poll();
-    const timer = setInterval(poll, intervalMs);
-    return () => clearInterval(timer);
+    return stop;
   };
 }
 
@@ -189,14 +203,14 @@ export function inbox(dir: string, id: string, intervalMs = 2000, peersFile?: st
  * memory, and `onWord` gets what it holds (brain/owned.ts decides what it means). One that ends in
  * `.pairing` is a pairing code, and `onPairing` gets what it holds (body/pairing.ts); it is not journaled.
  */
-export function owner(dir: string, intervalMs = 250, onInterrupt: () => void = () => {}, onWord: (text: string) => void = () => {}, onPairing: (text: string) => void = () => {}): Sensor {
+export function owner(dir: string, onInterrupt: () => void = () => {}, onWord: (text: string) => void = () => {}, onPairing: (text: string) => void = () => {}): Sensor {
   return (emit) => {
     const say = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-    // Files that failed in this process. Without this, a line that was journaled but cannot be removed would be said on every poll.
+    // Files that failed in this process. Without this, a line that was journaled but cannot be removed would be said at every look.
     const failed = new Set<string>();
     let listing = '';
     let starting = true;
-    // This runs in a timer, where anything thrown ends the process.
+    // This runs where anything thrown ends the process.
     const poll = () => {
       const first = starting;
       starting = false;
@@ -234,27 +248,26 @@ export function owner(dir: string, intervalMs = 250, onInterrupt: () => void = (
         }
         listing = '';
       } catch (err) {
-        // Said once per kind of failure, not every poll.
+        // Said once per kind of failure, not at every look.
         if (say(err) !== listing) console.error(`[owner] could not read ${dir}: ${say(err)}`);
         listing = say(err);
       }
     };
+    const stop = onChange(dir, poll, (why) => console.error(`[owner] ${dir} is not watched, and what the owner writes there waits for the next start: ${why}`));
     poll();
-    const timer = setInterval(poll, intervalMs);
-    return () => clearInterval(timer);
+    return stop;
   };
 }
 
 /** Calls `wake` when the journal changed: for what another process wrote there, which no sensor of this one heard. It journals nothing itself. */
-export function watchJournal(path: string, wake: () => void, intervalMs = 1000): () => void {
+export function watchJournal(path: string, wake: () => void): () => void {
   let previous = '';
-  const poll = () => {
+  const look = () => {
     try {
       const st = statSync(path);
       const signature = `${st.size}:${st.mtimeMs}`;
       if (signature !== previous) { previous = signature; wake(); }
-    } catch { /* Journal may not exist yet; next poll retries. */ }
+    } catch { /* no journal yet: its making is a change too */ }
   };
-  const timer = setInterval(poll, intervalMs);
-  return () => clearInterval(timer);
+  return onChange(dirname(path), look, (why) => console.error(`[journal] ${path} is not watched, and what another process writes there is found at the next thing that arrives: ${why}`));
 }
