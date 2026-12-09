@@ -188,6 +188,15 @@ export function noOpCall(call: { name: string; args: unknown }): boolean {
 
 /** What a call is answered with in the turn after a mutation was requested: said so that the model stops calling and answers. */
 export const HANDED_OVER = 'error: not run. Your mutation is already requested, and this body hands over to the stem as soon as this turn ends: no tool runs before that. Answer in words now, with no tool call, or with nothing if there is nothing to say; what needs a tool waits for the generation that follows.';
+/** Calls that may stand beside a message that ends the turn: they record or acknowledge, and their result needs no reading. */
+const BESIDE_AN_ENDING = new Set(['chat_reply', 'chat_send', 'chat_react', 'work', 'done', 'intend', 'know', 'contact']);
+
+/** Whether this reply's calls end the turn: a message sent with `then: end`, delivered, and nothing beside it but what records it, all of it done. */
+function endsWithMessage(calls: { id: string; name: string; args: unknown }[], succeeded: Set<string>): boolean {
+  const ends = calls.some((c) => (c.name === 'chat_reply' || c.name === 'chat_send') && (c.args as { then?: unknown } | null)?.then === 'end');
+  return ends && calls.every((c) => BESIDE_AN_ENDING.has(c.name) && succeeded.has(c.id));
+}
+
 export const NO_OP_RESULT = 'Not run: this call does nothing. A turn ends with a reply that has no tool call in it; on a clock turn with nothing to do, that reply is exactly ' + QUIET_REPLY + '. A second round of calls like this ends the turn for you.';
 
 /**
@@ -437,6 +446,8 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     }
 
     let stopped: string | undefined;
+    // The calls of this reply that ran and succeeded.
+    const succeeded = new Set<string>();
     for (const call of reply.toolCalls) {
       if (stopped) {
         appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: 'Not started after a repeated refusal.' });
@@ -502,6 +513,16 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
       // Well-formed, too: half of a character pair in the journal would go into every later request.
       appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok, output: output.toWellFormed() });
+      if (ok) succeeded.add(call.id);
+    }
+    // A message the agent said ends its turn (`then: end`, body/chat-tools.ts) ends it here once it is delivered: asked
+    // again, the model would only say it has nothing to add, a whole request for that. What else it called beside the
+    // message may only be what records or acknowledges it; anything that ran and whose result it has not seen keeps the turn going.
+    if (endsWithMessage(reply.toolCalls, succeeded) && d.ctx.mutationCommit === null && !d.signal?.aborted && !stopped) {
+      journal.refresh();
+      if (arrivedSince(journal.read(), shown)) continue;
+      appendEvent(d.journal, d.gen, { type: 'assistant', text: QUIET_REPLY, toolCalls: [], loopCloseFor: requestMarker });
+      return 'done';
     }
     // A mutation that was requested before the interruption is the stem's to judge now; the interruption is dropped.
     // Requested in this turn, it ends here. In the turn after, the model is first let say its words, having been told why nothing ran.

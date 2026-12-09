@@ -1056,3 +1056,38 @@ for (const [rounds, close] of [[1, ROUND_LIMIT_REPLY], [2, NO_OP_REPLY]] as cons
     }
   });
 }
+
+// A stand-in for the chat tools: delivered, or refused when its content says so.
+const chatTool = (name: string): Tool => ({
+  spec: { name, description: '', parameters: {} },
+  async run(args) { if ((args as { content?: string }).content === 'refuse') throw new Error('not delivered'); return 'Message sent as zulip:9.'; },
+});
+const recordWork: Tool = { spec: { name: 'work', description: '', parameters: {} }, async run() { return 'recorded'; } };
+const answer = (then?: string, content = 'Here it is.'): Reply['toolCalls'][number] => ({ id: `c${Math.random()}`, name: 'chat_reply', args: { message: 'zulip:1', content, ...(then === undefined ? {} : { then }) } });
+
+test('a message sent with then: end ends the turn once delivered, with no request to say there is nothing to add', async () => {
+  const s = setup([{ text: '', toolCalls: [answer('end'), { id: 'w', name: 'work', args: {} }] }], [chatTool('chat_reply'), recordWork]);
+  expect(await runTurn(s.deps)).toBe('done');
+  expect(s.seen).toHaveLength(1);
+  const last = readEvents(s.journal).at(-1)!;
+  expect(last).toMatchObject({ type: 'assistant', text: QUIET_REPLY, toolCalls: [] });
+});
+
+test('without then: end, or with anything else beside it, or when it was not delivered, the model is asked again', async () => {
+  for (const calls of [[answer()], [answer('end'), { id: 'e', name: 'echo', args: {} }], [answer('end', 'refuse')]]) {
+    const s = setup([{ text: '', toolCalls: calls }, { text: QUIET_REPLY, toolCalls: [] }], [chatTool('chat_reply'), echo]);
+    expect(await runTurn(s.deps)).toBe('done');
+    expect(s.seen).toHaveLength(2);
+  }
+});
+
+test('what arrived while the message went out is not left unseen: the turn goes on', async () => {
+  const s = setup([], [{ ...chatTool('chat_reply'), async run() {
+    appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'one more thing' });
+    return 'Message sent as zulip:9.';
+  } }]);
+  s.deps.provider = (() => { const replies: Reply[] = [{ text: '', toolCalls: [answer('end')] }, { text: 'and that too', toolCalls: [] }]; return async (m: ChatMessage[]) => { s.seen.push(m); return replies.shift()!; }; })();
+  expect(await runTurn(s.deps)).toBe('done');
+  expect(s.seen).toHaveLength(2);
+  expect(JSON.stringify(s.seen[1])).toContain('one more thing');
+});
