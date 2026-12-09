@@ -117,3 +117,37 @@ test('a reply the output bound stopped is marked and its calls are held; a refus
   const no = await connect({ TENERAL_PROVIDER: 'anthropic', TENERAL_BASE_URL: 'https://api.anthropic.com/v1', TENERAL_MODEL: 'm', TENERAL_API_KEY: 'k' }, refused.send)([{ role: 'user', content: 'go' }], []);
   expect(no.text).toContain('refusal]');
 });
+
+test('what is known goes back before the conversation on the chat and Responses wires, and stays last on Messages', async () => {
+  const { knownFirst, toResponsesInput, toChatMessages } = await import('../../brain/provider');
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'S' },
+    { role: 'user', content: 'an old memory', place: 'memory' },
+    { role: 'user', content: 'hello' },
+    { role: 'assistant', content: 'hi' },
+    { role: 'user', content: 'and now?' },
+    { role: 'user', content: '[memory] known', place: 'known' },
+  ];
+  expect(knownFirst(messages).map((m) => m.content)).toEqual(['S', 'an old memory', '[memory] known', 'hello', 'hi', 'and now?']);
+  // With no memories, right after the system prompt.
+  expect(knownFirst(messages.filter((m) => m.place !== 'memory')).map((m) => m.content)).toEqual(['S', '[memory] known', 'hello', 'hi', 'and now?']);
+  // The marker never goes on the wire.
+  expect(JSON.stringify(toChatMessages(knownFirst(messages)))).not.toContain('place');
+  expect(JSON.stringify(toResponsesInput(knownFirst(messages)))).not.toContain('place');
+  expect(toMessagesInput(messages).messages.at(-1)!.content.at(-1)).toEqual({ type: 'text', text: '[memory] known' });
+});
+
+test('the chat and Responses providers send what is known before the conversation', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const send = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return Response.json({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] });
+  }) as typeof fetch;
+  const chat = connect({ TENERAL_PROVIDER: 'compatible', TENERAL_BASE_URL: 'https://example.invalid/v1', TENERAL_MODEL: 'm', TENERAL_API_KEY: 'k' }, send);
+  await chat([{ role: 'system', content: 'S' }, { role: 'user', content: 'hello' }, { role: 'user', content: '[memory] known', place: 'known' }], []);
+  // Adjacent user messages are one on this wire, as before #223: what is known comes first in it.
+  const sent = (bodies[0]!.messages as { content: string }[]).map((m) => m.content);
+  expect(sent[0]).toBe('S');
+  expect(sent[1]!.indexOf('[memory] known')).toBe(0);
+  expect(sent[1]!.indexOf('hello')).toBeGreaterThan(0);
+});
