@@ -451,12 +451,13 @@ test('plan affinity uses our session identity and retains cache key and byte-sta
  expect(headers.at(-1)!.has('session-id')).toBe(false);
 });
 
-test('Anthropic chat honors bounded replies using max_tokens', async () => {
+test('Anthropic honors bounded replies using max_tokens, and bounds an unbounded one itself', async () => {
   const seen: { url?: string; init?: RequestInit } = {};
   const provider = connect({ TENERAL_PROVIDER: 'anthropic', TENERAL_BASE_URL: 'https://api.anthropic.com/v1', TENERAL_API_KEY: 'test-only', TENERAL_MODEL: 'claude-test' },
-    fakeFetch(200, { choices: [{ message: { content: 'hello' } }] }, seen));
+    fakeFetch(200, { content: [{ type: 'text', text: 'hello' }], stop_reason: 'end_turn', usage: { input_tokens: 3, output_tokens: 1 } }, seen));
   await provider([{ role: 'user', content: 'hi' }], [], { maxOutputTokens: 512 });
-  const body = JSON.parse(seen.init!.body as string);
-  expect(body.max_tokens).toBe(512);
-  expect(body).not.toHaveProperty('max_completion_tokens');
+  expect(seen.url).toBe('https://api.anthropic.com/v1/messages');
+  expect(JSON.parse(seen.init!.body as string).max_tokens).toBe(512);
+  await provider([{ role: 'user', content: 'hi' }], []);
+  expect(JSON.parse(seen.init!.body as string).max_tokens).toBe(16_000);
 });
