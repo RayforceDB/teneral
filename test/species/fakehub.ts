@@ -27,7 +27,7 @@ if (import.meta.main) {
    * `login`: whose token it is; unset, the species' owner. `push`: whether that account may push to the species; unset, it may.
    * A fork is a bare repository beside the species', at `<login>/<name>.git`: it is there when a test made it.
    */
-  const mode: { pulls?: number; comments?: number; private?: boolean; login?: string; push?: boolean } = {};
+  const mode: { pulls?: number; comments?: number; private?: boolean; login?: string; push?: boolean; forks?: boolean } = {};
 
   const gitAt = (...args: string[]): string => {
     const p = Bun.spawnSync(['git', '-C', bare, ...args], { stdout: 'pipe', stderr: 'pipe' });
@@ -133,6 +133,13 @@ if (import.meta.main) {
       };
 
       if (rest === '' && req.method === 'GET') return json(200, { full_name: slug, permissions: { push: mode.push !== false } });
+      if (rest === '/forks' && req.method === 'POST') {
+        // A token that may not make a fork is refused, as a fine-grained one without the right is.
+        if (!mode.forks) return json(403, { message: 'Resource not accessible by personal access token' });
+        const account = mode.login ?? owner;
+        if (!existsSync(forkDir(account))) Bun.spawnSync(['git', 'clone', '-q', '--bare', bare, forkDir(account)]);
+        return json(202, { full_name: `${account}/${slug.split('/')[1]}`, fork: true, parent: { full_name: slug } });
+      }
       if (rest === '/pulls' && req.method === 'POST') {
         if (mode.pulls) {
           const status = mode.pulls;
@@ -196,7 +203,7 @@ export interface FakeHub {
   /** The REST API's base. */
   api: string;
   state: () => Promise<{ seen: Seen[]; pushes: { user: string; path: string }[]; pulls: Pull[]; comments: { issue: number; body: string; html_url: string }[] }>;
-  mode: (m: { pulls?: number; comments?: number; private?: boolean; login?: string; push?: boolean }) => Promise<void>;
+  mode: (m: { pulls?: number; comments?: number; private?: boolean; login?: string; push?: boolean; forks?: boolean }) => Promise<void>;
   stop: () => void;
 }
 

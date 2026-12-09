@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { connect } from '../brain/provider';
 import { authDir, missingConfig, providerFor } from '../brain/providers';
 import { accessToken, apiBase } from '../brain/signin';
-import { MANAGED, configured, parseConfigured, withProvider, type Managed } from '../stem/configuration';
+import { modelSettings, configured, parseConfigured, withProvider, type Managed } from '../stem/configuration';
 import { envText, listModels, plainValue, testProvider, writeEnv, type ModelChoice } from './setup';
 
 // `/model` in the talk clients: which model the agent thinks with, and the owner's word for
@@ -55,7 +55,7 @@ export async function modelList(root: string, o: ModelOptions = {}): Promise<str
   let listed: ModelChoice[] = [];
   try {
     const { baseUrl, bearer } = await reach(root, now, o.fetch ?? fetch);
-    listed = await listModels(baseUrl, bearer, o.fetch ?? fetch);
+    listed = await listModels(baseUrl, bearer, o.fetch ?? fetch, now.TENERAL_PROVIDER);
   } catch (err) {
     return [`The provider could not be asked: ${err instanceof Error ? err.message : String(err)}`];
   }
@@ -99,10 +99,10 @@ export async function switchModel(root: string, raw: string, o: ModelOptions = {
     // Keep unrelated edits, but do not undo a provider or model change made during the test.
     const existing = readFileSync(file, 'utf8');
     const latest = parseConfigured(existing);
-    if (MANAGED.some((name) => latest[name] !== now[name])) {
+    if (modelSettings(now.TENERAL_PROVIDER).some((name) => latest[name] !== now[name])) {
       return still('The provider settings in .env changed while the model was being tested. This command did not write anything; check /model and try again.');
     }
-    writeEnv(file, envText(existing, Object.fromEntries(MANAGED.map((name) => [name, next[name] ?? null]))), true);
+    writeEnv(file, envText(existing, Object.fromEntries(modelSettings(now.TENERAL_PROVIDER).map((name) => [name, next[name] ?? null]))), true);
     return {
       changed: true,
       lines: [`${model} passed the test at ${entry.name}:`, ...result.lines, `.env now says TENERAL_MODEL=${model}. The agent's body is started again with it within a few seconds; a turn in progress begins again.`],

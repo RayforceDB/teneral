@@ -3,13 +3,13 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_PROVIDER, PROVIDERS, contextWindow, credentialFile, findProvider, missingConfig, planNotice, providerFor, userAgent } from '../../brain/providers';
 
-test('the table offers the four providers, each under an id of its own', () => {
-  expect(PROVIDERS.map((p) => p.id)).toEqual(['chatgpt', 'openai', 'compatible', 'kimi']);
+test('the table offers the providers, each under an id of its own', () => {
+  expect(PROVIDERS.map((p) => p.id)).toEqual(['chatgpt', 'openai', 'compatible', 'kimi', 'anthropic']);
   expect(new Set(PROVIDERS.map((p) => p.id)).size).toBe(PROVIDERS.length);
   for (const p of PROVIDERS) {
     expect(p.id).toMatch(/^[a-z][a-z0-9-]*$/);
     expect(p.name.length).toBeGreaterThan(0);
-    expect(['chat', 'responses']).toContain(p.wire);
+    expect(['chat', 'responses', 'messages']).toContain(p.wire);
     expect(['key', 'chatgpt-signin']).toContain(p.auth);
     expect(p.notes.length).toBeGreaterThan(0);
   }
@@ -83,4 +83,10 @@ test('the context window of a model is the documented one, and null where nothin
   expect(contextWindow('nobody', 'gpt-6.1-sol')).toBeNull();
   expect(contextWindow('', '')).toBeNull();
   expect(contextWindow('openai', 'constructor')).toBeNull();
+});
+
+test('Anthropic requires the managed key, not ambient Anthropic or Claude credentials', () => {
+  expect(findProvider('anthropic')).toMatchObject({ wire: 'messages', auth: 'key', baseUrl: 'https://api.anthropic.com/v1', tools: 'flat' });
+  const env = { TENERAL_PROVIDER: 'anthropic', TENERAL_BASE_URL: 'https://api.anthropic.com/v1', TENERAL_MODEL: 'claude-haiku-4-5-20251001', ANTHROPIC_API_KEY: 'unused' };
+  expect(missingConfig(env, '/r', () => true)).toEqual(['TENERAL_API_KEY']);
 });

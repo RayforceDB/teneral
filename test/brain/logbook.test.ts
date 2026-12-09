@@ -165,11 +165,14 @@ test('when the logbook itself outgrows its share, the oldest memories leave it a
 test('what is shown as it happened is held near the size chosen for it, however much room the model has', () => {
   const { events } = life(1000);
   // Room for everything ten times over, but only about one episode is wanted word for word.
+  // What is swapped moves in steps of half that size, so between a half and all of it is shown as it happened: here the last episode only.
   const shown = buildMessages(events, 'S', 100_000, undefined, { tailChars: 1200 }).map((m) => m.content);
   expect(shown[2]).toBe('The first thing\n\nI did one.');
-  expect(shown[3]).toBe('[memory] What follows is shown as it happened.');
-  expect(shown[4]).toStartWith('two bbb');
+  expect(shown[4]).toBe('The second thing\n\nI did two.');
+  expect(shown[5]).toBe('[memory] What follows is shown as it happened.');
+  expect(shown[6]).toBe('three');
   expect(shown.join('')).not.toContain('aaa');
+  expect(shown.join('')).not.toContain('bbb');
 });
 
 test('unless told otherwise, that size is the default, far below the room', () => {

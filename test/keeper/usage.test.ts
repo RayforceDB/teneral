@@ -31,11 +31,15 @@ test('usage is added up by span of time and by what woke the agent, and a reply 
   const lines = formatUsage(r);
   expect(lines[0]).toMatch(/requests +input +cached +output +input\/request$/);
   expect(lines[2]).toMatch(/^the last 24 hours +4 +10k +85% +65 +2\.5k$/);
-  expect(lines.join('\n')).toContain('by what woke it');
+  expect(lines.join('\n')).toContain('the last 24 hours, by source');
+  expect(lines.join('\n')).toMatch(/clock +1 +1 +0 +500 +1500 +20/);
 });
 
 test('a journal with no usage says so, and the footer says nothing of a cache the body does not report', () => {
-  expect(formatUsage(usageReport([said('terminal', 5), reply(4, undefined)], NOW, null))).toEqual(['The journal holds no usage: this body does not journal what its requests cost.']);
+  const shown = formatUsage(usageReport([said('terminal', 5), reply(4, undefined), said('clock', 3)], NOW, null)).join('\n');
+  expect(shown).toMatch(/stimuli +measured requests +missing usage +cached input +uncached input +output/);
+  expect(shown).toMatch(/terminal +1 +0 +1 +0 +0 +0/);
+  expect(shown).toMatch(/clock +1 +0 +0 +0 +0 +0/);
   expect(cacheUse(50_000, null)).toBe('');
   expect(cacheUse(50_000, 0)).toBe('cached 0%');
   expect(cacheUse(54_396, 52_608)).toBe('cached 97%');

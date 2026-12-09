@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 // A stand-in for OpenAI, for tests: the sign-in endpoints, the list of models, the Responses API
-// as a stream and chat-completions. It is as strict as the documentation of the ChatGPT plan route
+// as a stream and chat-completions; and Anthropic's Messages API beside them. It is as strict as the documentation of the ChatGPT plan route
 // reads, so a request that the fake takes is one the documentation allows; whether the real
 // service agrees in every detail cannot be shown here.
 
@@ -231,6 +231,29 @@ export async function startFakeOpenAi(o: { port?: number; hostname?: string; exp
     });
   };
 
+  /** Anthropic's Messages API, as far as a turn needs it: the key in `x-api-key`, content blocks, tool use and its results. */
+  const messages = (req: Request, body: Record<string, unknown>): Response => {
+    const anthropicError = (status: number, message: string) => Response.json({ type: 'error', error: { type: 'invalid_request_error', message } }, { status });
+    if (!fake.keys.has(req.headers.get('x-api-key') ?? '')) return anthropicError(401, 'invalid x-api-key');
+    if (!req.headers.get('anthropic-version')) return anthropicError(400, 'anthropic-version header is required');
+    if (typeof body.max_tokens !== 'number') return anthropicError(400, 'max_tokens: Field required');
+    const turns = Array.isArray(body.messages) ? body.messages as { role: string; content: { type: string; text?: string }[] }[] : [];
+    if (turns[0]?.role !== 'user' || turns.at(-1)?.role !== 'user') return anthropicError(400, 'messages must begin and end with a user turn');
+    if (turns.some((t) => t.content.some((b) => b.type === 'text' && (b.text ?? '').trim() === ''))) return anthropicError(400, 'text content blocks must be non-empty');
+    const lastTurn = turns.at(-1)!;
+    const lastUser = lastTurn.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+    const tools = (Array.isArray(body.tools) ? body.tools : []) as { name: string }[];
+    const reply = fake.replies.shift() ?? decide(lastUser, lastTurn.content.some((b) => b.type === 'tool_result'), tools.map((t) => t.name));
+    if (reply.status !== undefined) return Response.json(reply.body ?? {}, { status: reply.status });
+    serial += 1;
+    const content = [
+      ...(reply.text !== undefined ? [{ type: 'text', text: reply.text }] : []),
+      ...(reply.calls ?? []).map((call, n) => ({ type: 'tool_use', id: `toolu_fake_${serial}_${n}`, name: call.name, input: call.args })),
+    ];
+    return Response.json({ id: `msg_fake_${serial}`, type: 'message', role: 'assistant', model: body.model, content,
+      stop_reason: (reply.calls ?? []).length > 0 ? 'tool_use' : 'end_turn', usage: { input_tokens: 10, output_tokens: 2 } });
+  };
+
   const server = Bun.serve({
     hostname: o.hostname ?? '127.0.0.1',
     port: o.port ?? 0,
@@ -325,6 +348,7 @@ export async function startFakeOpenAi(o: { port?: number; hostname?: string; exp
 
       if (req.method === 'POST' && url.pathname === '/v1/responses') return responses(req, json);
       if (req.method === 'POST' && url.pathname === '/v1/chat/completions') return chat(req, json);
+      if (req.method === 'POST' && url.pathname === '/v1/messages') return messages(req, json);
       // Nothing of ChatGPT's own lives here, and a client that asks for it is wrong.
       return new Response('not found', { status: 404 });
     },

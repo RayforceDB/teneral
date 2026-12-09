@@ -450,12 +450,12 @@ type Spent = { name: string; requests: number; input: number; cached: number; ou
 function viewParts(which: Tab, got: Record<string, unknown>, now: number): [string, () => HTMLElement][] {
   if (which === '/report') return reportParts(got as unknown as Report, now);
   if (which === '/usage') {
-    const spans = (got.spans ?? []) as Spent[], sources = ((got.sources ?? []) as Spent[]).filter((x) => x.requests > 0);
+    const spans = (got.spans ?? []) as Spent[], sources = (got.sources ?? []) as (Spent & { stimuli?: number; missingUsage?: number; uncached?: number })[];
     const most = Math.max(1, ...sources.map((x) => x.input + x.output));
     return [
       ['spans', () => section('What the requests cost', null, el('div', 'table', el('div', 'tr th', el('span', '', ''), el('span', '', 'requests'), el('span', '', 'read'), el('span', '', 'from cache'), el('span', '', 'written')),
         ...spans.map((x) => el('div', 'tr', el('span', 'name', x.name), el('span', '', count(x.requests)), el('span', '', count(x.input)), el('span', 'cache', x.input > 0 ? percent(x.cached / x.input) : '—', ...(x.input > 0 ? [meter(x.cached / x.input, x.cached / x.input >= 0.7 ? 'good' : x.cached / x.input < 0.3 ? 'bad' : 'amber')] : [])), el('span', '', count(x.output))))))],
-      ['sources', () => section('What the last day went on', null, ...(sources.length === 0 ? [el('div', 'empty', ic('usage'), 'Nothing was asked in the last day.')] : sources.map((x) => el('div', 'bar-row', el('div', 'top', el('span', 'name', x.name), el('span', 'n', `${count(x.input + x.output)} tokens · ${count(x.requests)} requests`)), meter((x.input + x.output) / most, 'brand')))))],
+      ['sources', () => section('Reported usage by source (last 24 hours)', null, ...(sources.length === 0 ? [el('div', 'empty', ic('usage'), 'No source activity was reported in the last day.')] : sources.map((x) => el('div', 'bar-row', el('div', 'top', el('span', 'name', x.name), el('span', 'n', `${x.stimuli ?? "—"} stimuli · ${x.requests} measured requests · ${x.missingUsage ?? "—"} missing usage · ${x.cached} cached input · ${x.uncached ?? x.input - x.cached} uncached input · ${x.output} output`)), meter((x.input + x.output) / most, 'brand')))))],
     ];
   }
   if (which === '/generations') {

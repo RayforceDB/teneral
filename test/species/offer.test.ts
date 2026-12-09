@@ -796,6 +796,7 @@ t('an owner with no right to write to the species publishes through their fork: 
   expect(before.text).toContain(`alice has no fork of ${SLUG} yet`);
   expect(before.text).toContain(`https://github.com/${SLUG}/fork`);
   expect(before.text).not.toMatch(/approv/i);
+  expect(before.text).toContain('ownerAsk');
   expect((await w.hub.state()).pushes).toEqual([]);
 
   const forked = fork(w, 'alice');
@@ -806,7 +807,7 @@ t('an owner with no right to write to the species publishes through their fork: 
   expect(gitRun(w.bare, 'rev-parse', '--verify', '--quiet', `refs/heads/${target}`).code).not.toBe(0);
   const state = await w.hub.state();
   expect(state.pushes).toEqual([{ user: 'x-access-token', path: '/git/alice/teneral.git/git-receive-pack' }]);
-  const post = state.seen.find((r) => r.method === 'POST')!;
+  const post = state.seen.find((r) => r.method === 'POST' && r.path.endsWith('/pulls'))!;
   expect(post.path).toBe(`/repos/${SLUG}/pulls`);
   expect(post.body).toMatchObject({ head: `alice:${target}`, base: 'main' });
   // The species holds the offered commit as the pull request's head, which is where a witness fetches it from.
@@ -824,6 +825,20 @@ t('an owner with no right to write to the species publishes through their fork: 
   expect(again.text).toContain('already open');
   expect(git(forked, 'rev-parse', `refs/heads/${target}`)).toBe(signed);
   expect(second).not.toBe(commit);
+});
+
+t('an owner\'s account with no fork has one made with its own token, and the offer goes out in the same run', async () => {
+  const w = await world();
+  const i = install(w.root);
+  await w.hub.mode({ login: 'alice', push: false, forks: true });
+  const commit = offer(w.root, 'greeting', GREETING);
+  await checkBranch(i, 'offer/greeting', { gates: passes });
+  const forkUrl = `${w.hub.git.replace(/teneral\.git$/, '')}alice/teneral.git`;
+  const out = await publish({ ...i, s: { ...i.s, TENERAL_FORK_URL: forkUrl } }, 'offer/greeting');
+  expect(out.text).toContain('in your fork alice/teneral');
+  expect(out.status).toBe(0);
+  expect((await w.hub.state()).seen.some((r) => r.method === 'POST' && r.path === `/repos/${SLUG}/forks`)).toBe(true);
+  expect(git(join(w.base, 'alice', 'teneral.git'), 'rev-parse', `refs/heads/contrib/${i.id}/greeting`)).toBe(commit);
 });
 
 t('a maintainer with a redirected repository that is not a fork publishes to the species', async () => {

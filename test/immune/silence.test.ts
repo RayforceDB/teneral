@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { once } from 'node:events';
+import { existsSync, readFileSync } from 'node:fs';
 import { run } from '../../immune/run';
 import { SILENT_EXIT, computedMs, underSilence, watchSilence, workOf } from '../../immune/silence';
 
@@ -10,8 +11,21 @@ const counted = test.skipIf(!existsSync('/proc/self/stat'));
 const started = (script: string) => spawn('sh', ['-c', script], { stdio: 'ignore' });
 
 counted('a program that computes or writes is at work though it says nothing; one that only waits is not', async () => {
-  const busy = started('while :; do :; done'), writing = started('while :; do echo x; sleep 0.01; done > /dev/null'), waiting = started('sleep 30');
+  const busy = started('while :; do :; done'), writing = started('while :; do echo x; sleep 0.01; done > /dev/null');
+  // Both commands are shell builtins. Leave stdin open and empty so read cannot finish.
+  const waiting = spawn('sh', ['-c', 'printf R; read -r line'], { stdio: ['pipe', 'pipe', 'ignore'] });
   try {
+    await once(waiting, 'spawn');
+    const deadline = performance.now() + 5_000;
+    let marked = false;
+    for (;;) {
+      if (waiting.exitCode !== null || waiting.signalCode !== null) throw new Error('waiting shell exited before sampling');
+      marked ||= waiting.stdout.read(1)?.toString() === 'R';
+      // Seeing the marker alone can race the end of printf. Wait until the shell is asleep in read.
+      if (marked && /^State:\s+S\b/m.test(readFileSync(`/proc/${waiting.pid}/status`, 'utf8'))) break;
+      if (performance.now() >= deadline) throw new Error('waiting shell did not block after its ready marker');
+      await Bun.sleep(5);
+    }
     const before = [busy, writing, waiting].map((c) => workOf(c.pid!)!);
     await Bun.sleep(400);
     const after = [busy, writing, waiting].map((c) => workOf(c.pid!)!);
@@ -19,7 +33,10 @@ counted('a program that computes or writes is at work though it says nothing; on
     // What the children it started did is counted with it: the loop itself only starts them.
     expect(after[1]!).toBeGreaterThan(before[1]!);
     expect(after[2]!).toBe(before[2]!);
-  } finally { for (const c of [busy, writing, waiting]) c.kill('SIGKILL'); }
+  } finally {
+    for (const c of [busy, writing, waiting]) c.kill('SIGKILL');
+    waiting.stdin.destroy(); waiting.stdout.destroy();
+  }
   // One that is gone has done nothing more.
   expect(workOf(2 ** 22 + 7)).toBe(0);
 });

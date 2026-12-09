@@ -575,6 +575,19 @@ test('the stub endpoint takes a request that carries image parts, over either pr
   }
 });
 
+test("the stub endpoint answers an Anthropic Messages request with a text block a Messages body can read", async () => {
+  const stub = startStubProvider();
+  try {
+    const { messagesProvider } = await import("../../brain/provider");
+    const ask = messagesProvider({ baseUrl: stub.url, apiKey: "none", model: "smoke" });
+    const reply = await ask([{ role: "system", content: "s" }, { role: "user", content: "hello" }], []);
+    expect(reply.text.length).toBeGreaterThan(0);
+    expect(reply.toolCalls).toEqual([]);
+  } finally {
+    stub.stop();
+  }
+});
+
 // --- the smoke gate and the Responses protocol ---
 
 test('the stub endpoint answers a Responses request as an event stream that ends completed', async () => {
