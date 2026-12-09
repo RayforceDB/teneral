@@ -106,7 +106,7 @@ async function viewOf(root: string, session: Session, what: string): Promise<unk
   switch (what) {
     case 'usage': {
       const r = await ask<UsageAnswer>('usage');
-      return { spans: r.spans.map((x) => ({ name: clean(x.name), ...x.spent })), sources: r.sources.map((x) => ({ name: clean(x.name), ...x.spent })) };
+      return { spans: r.spans.map((x) => ({ name: clean(x.name), ...x.spent })), sources: r.sources.map((x) => ({ name: clean(x.name), ...x.spent, stimuli: x.stimuli, missingUsage: x.missingUsage, uncached: x.spent.input - x.spent.cached })) };
     }
     case 'generations':
       return { list: generations((await ask<{ list: LivedRow[] }>('lived')).list, current).map((g) => ({ commit: clean(g.commit).slice(0, 40), readyAt: g.readyAt === null ? null : Date.parse(g.readyAt), replies: g.replies, current: g.current })).reverse() };
