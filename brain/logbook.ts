@@ -211,8 +211,15 @@ function unremembered(q: QuarantineData): ChatMessage[] {
 const SEAM = `${MEMORY_MARK} What follows is shown as it happened.`;
 
 export interface Logbook {
-  /** What stands before the part shown as it happened: the memories of what no longer fits, then what the agent knows. Empty when there is neither. */
+  /** What stands before the part shown as it happened: the memories of what no longer fits. Empty when there are none. */
   head: ChatMessage[];
+  /**
+   * What the agent knows and means to do, the lessons that bear on now and how its memory stands: shown after the
+   * conversation, not before it. It changes with every `work`, `done` or fact, and a provider reuses a request only up
+   * to the first thing that changed: placed before the conversation it made the whole conversation new each time.
+   * Its size is counted in the room all the same.
+   */
+  knowing: ChatMessage[];
   /**
    * The line between the two, when there is a head: the first message of the part shown as it
    * happened. That part may begin in the middle of a turn, with a reply; a provider wants a
@@ -291,7 +298,7 @@ export function logbook(head: Head, messages: ChatMessage[], origin: number[], r
   const most = Math.max(0, Math.floor(room * KNOWING_SHARE));
   const known = head.knowing.length <= most ? head.knowing : head.knowing.length <= KNOWING_CUT.length || most <= KNOWING_CUT.length ? '' : `${head.knowing.slice(0, most - KNOWING_CUT.length)}${KNOWING_CUT}`;
   const knowing: ChatMessage[] = known === '' ? [] : [{ role: 'user', content: known }];
-  const nothingSwapped: Logbook = { head: knowing, seam: null, start: 0 };
+  const nothingSwapped: Logbook = { head: [], knowing, seam: null, start: 0 };
   const { kept, told: all } = head;
   if (kept.length === 0) return nothingSwapped;
 
@@ -322,7 +329,9 @@ export function logbook(head: Head, messages: ChatMessage[], origin: number[], r
   // fits, and the rest of the room is for what was just said. Nothing of ordinary size comes near this.
   const told = headOfCount(count);
   const fitsAtAll = (messages: ChatMessage[]): boolean => messages.reduce((n, m) => n + sizeOf(m), SEAM.length) <= room * HEAD_MOST;
-  return { head: fitsAtAll(told) ? told : fitsAtAll(knowing) ? knowing : [], seam: { role: 'user', content: SEAM }, start: ends[count - 1]! };
+  const shown = fitsAtAll(told) ? told : fitsAtAll(knowing) ? knowing : [];
+  const memories = shown === knowing ? [] : shown.slice(0, shown.length - knowing.length);
+  return { head: memories, knowing: shown.length === 0 ? [] : knowing, seam: { role: 'user', content: SEAM }, start: ends[count - 1]! };
 }
 
 /**
