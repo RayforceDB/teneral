@@ -165,18 +165,24 @@ for (const echo of [false, true]) test('peer-only wakes stop after three replies
   }
 });
 
-test('talk that addressed nobody is marked as overheard, with its lines alone; the owner\'s own words and what addresses the agent are not', async () => {
+test('talk that addressed nobody is marked as overheard, with its lines alone, the owner\'s too; what addresses the agent is not', async () => {
   const r = room();
   await r.c.take(r.said('which port is it?', { channel: { id: 'c1', name: '#build' }, place: 'c1' }));
   r.after(60_000);
   expect(r.got[0]!.overheard).toBe('In #build\nroom 1\n{"content":"which port is it?"}');
   expect(r.got[0]!.text).toContain('Take part as a member would');
+  // The owner talking to others in a channel is glanced at too, and keeps the owner's source for when it is looked at.
   await r.c.take(r.said('plan for tomorrow', { owner: true }));
   r.after(0);
   expect(r.got[1]!.source).toBe('owner:parley');
-  expect(r.got[1]!.overheard).toBeUndefined();
+  expect(r.got[1]!.overheard).toContain('plan for tomorrow');
   await r.c.take(r.said('mica, are you there?', { mentioned: true }));
   expect(r.got[2]!.overheard).toBeUndefined();
+  // What the owner says to the agent itself, a mention or a direct message, is never glanced at.
+  await r.c.take(r.said('mica, look at this', { owner: true, mentioned: true }));
+  expect(r.got[3]!.overheard).toBeUndefined();
+  await r.c.take(r.said('and this', { owner: true, kind: 'direct', place: 'dm/1' }));
+  expect(r.got[4]!.overheard).toBeUndefined();
 });
 
 test('in a channel listened to for mentions, talk never wakes it; a failed wake loses neither the message nor its context', async () => {

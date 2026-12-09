@@ -398,8 +398,10 @@ export function chat(o: ChatOptions): Chat {
         + `One message, with ${w.reply} to the message you answer, named by its id as ${w.name}:<id>${w.history === undefined ? `. ${NO_HISTORY} ` : `; use ${w.history} first when you need more of the conversation. `}`
         + `Never relay private console or DM information into ${w.channels}.\n`
         + t.lines.map(l => l.line).join('\n') + who([...t.lines].reverse()),
-      // Its owner's own words get their turn; anything else that addressed nobody may be glanced at first (heart/glance.ts).
-      ...(owners ? {} : { overheard: `${t.name === undefined ? '' : `In ${t.name}${t.urgent === '' ? '' : `. ${t.urgent}`}\n`}${t.lines.map(l => l.line).join('\n')}${who([...t.lines].reverse())}` }),
+      // Talk that addressed nobody may be glanced at first (heart/glance.ts), its owner's too: a message, a mention or a
+      // direct message from them wakes the agent as before, but what they say to others in a channel was a whole turn each
+      // time, and on one individual 12 of 12 such turns in a day ended with nothing to add.
+      ...({ overheard: `${t.name === undefined ? '' : `In ${t.name}${t.urgent === '' ? '' : `. ${t.urgent}`}\n`}${t.lines.map(l => l.line).join('\n')}${who([...t.lines].reverse())}` }),
     });
     talk.delete(place);
     if (people) unpeopled.delete(place);
