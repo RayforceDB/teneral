@@ -44,6 +44,23 @@ export interface MemoryData extends Span {
   outcome: Outcome;
   /** Whose words the stretch was made of. Memories from before this was counted have none. */
   voices?: Voices;
+  conversation?: { service: string; place: string };
+}
+
+function address(value: unknown): MemoryData['conversation'] {
+  const a = value as Partial<NonNullable<MemoryData['conversation']>> | null;
+  return typeof a?.service === 'string' && a.service && typeof a.place === 'string' && a.place ? { service: a.service, place: a.place } : undefined;
+}
+
+/** Only ascribe a stretch to a conversation when every stimulus has the same adapter address. */
+export function conversationOf(events: JournalEvent[]): Pick<MemoryData, 'conversation'> {
+  let conversation: MemoryData['conversation'];
+  for (const e of events) if (e.type === 'stimulus') {
+    const next = address(e.conversation);
+    if (!next || (conversation && (next.service !== conversation.service || next.place !== conversation.place))) return {};
+    conversation = next;
+  }
+  return conversation ? { conversation } : {};
 }
 
 /** Whose words these events are, counted. */
@@ -145,7 +162,8 @@ export function remembered(events: JournalEvent[]): Remembered {
     }
     if (e.kind === EPISODE_KIND) {
       if (!text(d.title) || !text(d.text) || !OUTCOMES.includes(d.outcome as Outcome)) continue;
-      memories.set(at.from, { ...at, title: d.title, text: d.text, outcome: d.outcome as Outcome, ...voicesIn(d), id: e.id, at: e.ts });
+      const conversation = address(d.conversation);
+      memories.set(at.from, { ...at, ...(conversation ? { conversation } : {}), title: d.title, text: d.text, outcome: d.outcome as Outcome, ...voicesIn(d), id: e.id, at: e.ts });
       quarantined.delete(at.from);
     } else {
       if (memories.has(at.from)) continue;

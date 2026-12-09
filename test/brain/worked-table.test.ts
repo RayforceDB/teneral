@@ -3,6 +3,7 @@ import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JournalEvent } from '../../brain/journal';
+import { ROUND_LIMIT_REPLY } from '../../brain/quiet';
 import { workedOf, type Worked } from '../../brain/measures';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
 import { openStore } from '../../brain/store';
@@ -18,7 +19,7 @@ function life(): JournalEvent[] {
   const out: JournalEvent[] = [];
   let at = T0;
   const say = (source: string, text: string): JournalEvent => { const e = ev(at += MIN, { type: 'stimulus', source, text }); out.push(e); return e; };
-  const reply = (text: string, input: number, calls: string[] = []): void => { out.push(ev(at += 5_000, { type: 'assistant', text, toolCalls: calls.map((name, i) => ({ id: `k${n}-${i}`, name, args: {} })), usage: { input, output: 10, cached: Math.floor(input / 2) } })); };
+  const reply = (text: string, input: number, calls: string[] = []): void => { note('brain.shown.v1', { through: out.at(-1)!.id }); out.push(ev(at += 5_000, { type: 'assistant', text, toolCalls: calls.map((name, i) => ({ id: `k${n}-${i}`, name, args: {} })), usage: { input, output: 10, cached: Math.floor(input / 2) } })); };
   const call = (name: string, ok: boolean, output: string): void => {
     const callId = `c${++n}`;
     out.push(ev(at += 1_000, { type: 'tool.intent', callId, name, args: {} }));
@@ -34,7 +35,7 @@ function life(): JournalEvent[] {
     call('bash', true, 'exit 127\nbash: line 1: python3: command not found');
     call('bash', true, 'exit 0\nok');
     reply('Here.', 51_000);
-    // A command to the keeper is no line to answer; a second line is answered through a chat tool.
+    // A command to the keeper is no line to answer; a chat reply is requested but there is no delivery.
     say('terminal', '/usage');
     say('owner:zulip', 'And this?');
     reply('', 20_000, ['chat_reply']);
@@ -42,7 +43,7 @@ function life(): JournalEvent[] {
     for (let i = 0; i < 3; i++) { say('clock', 'Clock tick'); reply('[teneral: no reply]', 40_000); }
     say('work', 'The background job x has ended.'); reply('', 30_000, ['read']); call('read', false, `no such file /tmp/run-${day}${i9(day)}/out.log at 0x7ffdeadbeef`); reply('[teneral: no reply]', 31_000);
     say('agent:github', 'GitHub pull request 7'); reply('[teneral: no reply]', 45_000);
-    say('owner:zulip', 'Still there?'); reply('[round limit reached]', 10_000);
+    say('owner:zulip', 'Still there?'); reply(ROUND_LIMIT_REPLY, 10_000);
     // What it asked to become, and what it asked of others.
     out.push(ev(at += MIN, { type: 'mutation.requested', commit: 'a'.repeat(40), motive: 'm' }));
     out.push(ev(at += MIN, { type: 'mutation.rejected', commit: 'a'.repeat(40), gate: day % 2 === 0 ? 'tests-body' : 'species', output: 'x' }));
@@ -71,7 +72,7 @@ test('how the agent worked, made from its events: what woke it, what failed agai
   expect(day.find((x) => x.what === 'your owner')!.turns).toBe(5);
   expect(w.failures(end - DAY).again).toEqual([{ tool: 'bash', said: 'bash: line #: python3: command not found', times: 5 }]);
   expect(w.changes(end - 7 * DAY).refused.map((r) => r.gate).sort()).toEqual(['species', 'tests-body']);
-  expect(w.waits(end - 7 * DAY)).toMatchObject({ wordless: 7 });
+  expect(w.waits(end - 7 * DAY)).toMatchObject({ wordless: 14, unknown: 0 });
   expect(w.asked(end - 7 * DAY)).toMatchObject({ others: 7, owner: 7 });
 });
 

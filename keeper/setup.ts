@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { installRoot } from '../stem/supervisor';
 import { ProviderError, connect, type Provider } from '../brain/provider';
-import { CHATGPT_USAGE_URL, PROVIDERS, authDir, findProvider, userAgent, type ProviderEntry } from '../brain/providers';
-import { MANAGED, envAt } from '../stem/configuration';
+import { CHATGPT_USAGE_URL, PROVIDERS, anthropicBudgetReady, authDir, findProvider, userAgent, type ProviderEntry } from '../brain/providers';
+import { envAt, envOf, modelSettings } from '../stem/configuration';
 import { CALLBACK_PORT, DEFAULT_ISSUER, accessToken, readCredentials, signIn } from '../brain/signin';
 import { writeWhole } from '../immune/whole';
 
@@ -74,7 +74,8 @@ export function envText(existing: string | null, values: Record<string, string |
     .filter((entry): entry is [string, string] => entry[1] !== null)
     .map(([name, value]) => `${name}=${plainValue(value)}`);
   if (existing === null) return `${FRESH}${lines.join('\n')}\n${OTHER_SETTINGS}`;
-  const kept = existing.split('\n').filter((line) => !MANAGED.some((name) => new RegExp(`^\\s*(export\\s+)?${name}\\s*=`).test(line)));
+  const replaced = modelSettings(values.TENERAL_PROVIDER ?? undefined);
+  const kept = existing.split('\n').filter((line) => !replaced.some((name) => new RegExp(`^\\s*(export\\s+)?${name}\\s*=`).test(line)));
   while (kept.length > 0 && kept.at(-1) === '') kept.pop();
   return `${lines.join('\n')}\n${kept.join('\n')}${kept.length > 0 ? '\n' : ''}`;
 }
@@ -99,9 +100,15 @@ export interface ModelChoice {
  * cannot be asked. The ChatGPT plan route answers `{models: [{slug, display_name, visibility}]}`
  * and only those marked for listing are offered; a key gets the usual `{data: [{id}]}`.
  */
-export async function listModels(baseUrl: string, bearer: string, send: typeof fetch = fetch): Promise<ModelChoice[]> {
+export async function listModels(baseUrl: string, bearer: string, send: typeof fetch = fetch, providerId?: string): Promise<ModelChoice[]> {
   try {
-    const res = await send(`${baseUrl.replace(/\/+$/, '')}/models`, { headers: { authorization: `Bearer ${bearer}`, 'user-agent': userAgent() }, signal: AbortSignal.timeout(20_000) });
+    // The Anthropic catalog is native even when chat uses the compatibility endpoint.
+    const headers = new Headers({ 'user-agent': userAgent() });
+    if (providerId === 'anthropic') {
+      headers.set('x-api-key', bearer);
+      headers.set('anthropic-version', '2023-06-01');
+    } else headers.set('authorization', `Bearer ${bearer}`);
+    const res = await send(`${baseUrl.replace(/\/+$/, '')}/models`, { redirect: providerId === 'anthropic' ? 'error' : 'follow', headers, signal: AbortSignal.timeout(20_000) });
     if (!res.ok) return [];
     const body = await res.json() as { models?: unknown; data?: unknown };
     if (Array.isArray(body.models)) {
@@ -206,6 +213,7 @@ export interface Dialogue {
   models: (offered: ModelChoice[], listed: number) => void;
   /** The owner's answer as typed: a number in the list, a name, or nothing for `fallback`. */
   model: (fallback: string | undefined) => Promise<string | null>;
+  budget: () => Promise<string | null>;
   testing: (provider: string, model: string) => void;
   /** While the test runs: which request, and how it stands. */
   progress?: (step: TestStep, state: 'asking' | 'ok' | 'failed', ms: number) => void;
@@ -278,6 +286,7 @@ export function plainDialogue(io: Io): Dialogue {
       offered.forEach((m, i) => io.say(`  ${i + 1}. ${m.id}${m.label ? `  (${m.label})` : ''}`));
       if (listed > offered.length) io.say(`  ... and ${listed - offered.length} more; any of them can be typed by name.`);
     },
+    budget: () => io.ask('Maximum characters per request (positive integer): '),
     model: (fallback) => io.ask(fallback ? `Model: a number, or a name [${fallback}]: ` : 'Model name (it must support tool calls): '),
     testing: (provider, model) => io.say(`\nTesting ${provider} with ${model}: one question, then one that must come back as a tool call ...`),
     tested: (result) => { for (const line of result.lines) io.say(line); },
@@ -431,7 +440,13 @@ export async function setup(o: SetupOptions): Promise<number> {
       }
 
       // --- which model ---
-      const listed = await listModels(baseUrl, bearer, send);
+      const listed = await listModels(baseUrl, bearer, send, entry.id);
+      // Prefer the known-window default if the key can use it, even below the display cutoff.
+      // Of the table's models, the first the key can use: each has a window that is known, so no ceiling is asked for.
+      if (entry.id === 'anthropic') {
+        const at = entry.models.map((id) => listed.findIndex(m => m.id === id)).find((i) => i >= 0) ?? -1;
+        if (at > 0) listed.unshift(...listed.splice(at, 1));
+      }
       const offered = listed.length > 0 ? listed.slice(0, 30) : entry.models.map((id) => ({ id, label: '' }));
       ui.models(offered, listed.length);
       let model = '';
@@ -448,6 +463,15 @@ export async function setup(o: SetupOptions): Promise<number> {
         }
       }
       values.TENERAL_MODEL = model;
+      const previousChars = entry.id === 'anthropic' ? envAt(root)?.TENERAL_CONTEXT_CHARS : undefined;
+      if (entry.id === 'anthropic') {
+        let chars = previousChars;
+        while (!anthropicBudgetReady(model, chars)) {
+          ui.problem('This model needs a positive character budget (TENERAL_CONTEXT_CHARS).');
+          chars = (await need(ui.budget())).trim();
+        }
+        values.TENERAL_CONTEXT_CHARS = chars === undefined ? null : String(Number(chars));
+      }
 
       // --- the test, through the body's own provider code ---
       let again = true;
@@ -474,6 +498,9 @@ export async function setup(o: SetupOptions): Promise<number> {
 
       // --- only now, the configuration ---
       const existing = existsSync(envFile) ? readFileSync(envFile, 'utf8') : null;
+      if (entry.id === 'anthropic' && (existing === null ? undefined : envOf(existing).TENERAL_CONTEXT_CHARS) !== previousChars) {
+        throw new Error('TENERAL_CONTEXT_CHARS changed during setup; no changes were written. Run setup again.');
+      }
       writeEnv(envFile, envText(existing, values), replace);
       const names = Object.entries(values).filter(([, value]) => value !== null).map(([name, value]) => (name === 'TENERAL_API_KEY' ? name : `${name}=${value}`));
       await ui.wrote(names, entry);

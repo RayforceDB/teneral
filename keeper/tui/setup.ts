@@ -254,6 +254,10 @@ export class SetupScreens extends Pages implements Dialogue {
     }, 'starting the test');
   }
 
+  budget(): Promise<string | null> {
+    return this.type('The request budget', ['Maximum characters per request (positive integer)'], false);
+  }
+
   testing(provider: string, model: string): void {
     const fresh = () => ({ state: 'waiting' as const, ms: 0, since: this.now() });
     this.test = { provider, model, steps: { 'a reply': fresh(), 'a tool call': fresh() }, result: null };

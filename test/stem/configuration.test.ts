@@ -116,3 +116,17 @@ test('an invalid daily cap stops startup before supervision and tells the owner 
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+for (const limit of [undefined, '45000']) test(`leaving Anthropic reconciles the destination ceiling: ${limit ?? 'absent'}`, () => {
+  const dir = root();
+  try {
+    const env: Record<string, string | undefined> = {};
+    const file = join(dir, '.env');
+    writeFileSync(file, 'TENERAL_PROVIDER=anthropic\nTENERAL_API_KEY=k\nTENERAL_BASE_URL=https://api.test/v1\nTENERAL_MODEL=fixture\nTENERAL_CONTEXT_CHARS=90000\n');
+    const watch = watchConfiguration(dir, env);
+    expect(env.TENERAL_CONTEXT_CHARS).toBe('90000');
+    writeFileSync(file, `${KEYED}TENERAL_MODEL=gpt-5.4\n${limit ? `TENERAL_CONTEXT_CHARS=${limit}\n` : ''}`);
+    expect(watch.take()?.TENERAL_PROVIDER).toBe('openai');
+    expect(env.TENERAL_CONTEXT_CHARS).toBe(limit);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

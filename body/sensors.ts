@@ -1,9 +1,10 @@
+import { PRIVATE_ROUTE_KIND } from './private-route';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { onChange } from '../brain/changes';
 import { dirname, join } from 'node:path';
 import { archive, collect, type Arrival } from './envelope';
 import { peerName, readPeers } from './peers';
-import type { JournalEvent } from '../brain/journal';
+import { appendEvent, type JournalEvent } from '../brain/journal';
 import { fromOwner } from '../brain/owned';
 import { INTERRUPT_SUFFIX, MEMORY_SUFFIX } from '../keeper/owner';
 
@@ -12,6 +13,8 @@ const PAIRING_SUFFIX = '.pairing';
 import { QUIET_REPLY } from '../brain/quiet';
 
 export interface Stimulus {
+  /** Internal routing evidence, never rendered. */
+  privateRoute?: import('./private-route').PrivateRoute;
   /**
    * Which sensor produced it, and with that whose word it is. 'terminal' is the owner, shown to the model as plain user text.
    * A sensor of any other channel names its source `owner:<channel>` only after authenticating the configured owner there.
@@ -24,6 +27,13 @@ export interface Stimulus {
    * Such a stimulus may be glanced at before it becomes a turn (heart/glance.ts).
    */
   overheard?: string;
+  /** Adapter identity of an unmixed chat turn. Never confers authority. */
+  conversation?: { service: string; place: string };
+}
+
+export function recordStimulus(path: string, gen: string, s: Stimulus): void {
+  const stimulus = appendEvent(path, gen, { type: 'stimulus', source: s.source, text: s.text, ...(s.conversation ? { conversation: s.conversation } : {}) });
+  if (s.privateRoute) appendEvent(path, gen, { type: 'note', kind: PRIVATE_ROUTE_KIND, data: { stimulus: stimulus.id, key: s.privateRoute.key, message: s.privateRoute.message } });
 }
 
 /** Only a source the body itself established as the owner's may hurry a failed-turn retry. */

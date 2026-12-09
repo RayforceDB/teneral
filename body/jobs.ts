@@ -217,16 +217,28 @@ export function endedText(job: Pick<JobRecord, 'name' | 'command' | 'log' | 'exi
  * A job of this generation that the agent left running and that has ended, as what the agent is
  * told of it; null when none has. Without this an agent that says "the tests are running" and
  * ends its turn hears nothing of them until a time it set itself, or the clock's next tick. The
- * record is closed in the journal before the agent is told, so a job is told once. One at a time:
- * the next is found after the turn this one starts. It is the heart that asks (heart/coordinator.ts).
+ * record is closed in the journal before the agent is told, so a job is told once. All that have
+ * ended are told together. It is the heart that asks (heart/coordinator.ts).
  */
 export function endedJob(journal: string, gen: string, events: JournalEvent[]): Stimulus | null {
+  // All that have ended, in one message: each told by itself was a turn of its own (body/gather.ts).
+  const told: string[] = [];
   for (const job of jobHistory(events).values()) {
     if (job.gen !== gen || job.state !== 'running' || jobStatus(job) !== 'gone') continue;
     appendEvent(journal, gen, { type: 'note', kind: JOB_KIND, data: { ...job, state: 'stopped', reason: 'ended' } });
-    return { source: 'work', text: endedText(job) };
+    told.push(endedText(job));
   }
-  return null;
+  return told.length === 0 ? null : { source: 'work', text: told.join('\n\n') };
+}
+
+/** Of this generation's jobs that are recorded as running, how many have ended and how many still run: nothing is closed or told. */
+export function jobsNow(events: JournalEvent[], gen: string): { ended: number; running: number } {
+  let ended = 0, running = 0;
+  for (const job of jobHistory(events).values()) {
+    if (job.gen !== gen || job.state !== 'running') continue;
+    if (jobStatus(job) === 'gone') ended += 1; else running += 1;
+  }
+  return { ended, running };
 }
 
 /** How long after it was stopped a job is still worth telling of: an older one the agent has long since passed. */

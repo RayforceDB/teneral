@@ -314,3 +314,11 @@ test('an expired message does not emit or clear context after its attachment wai
   expect(r.got[0]!.text).toContain('pending context');
   expect(r.got[0]!.text).not.toContain('[image: x.png]');
 });
+
+test('adapter-attested private audience is carried separately from rendered chat', async () => {
+  const r = room();
+  const privateAudience = { audience: 'one-to-one' as const, conversationId: 'internal-room-id' };
+  await r.c.take(r.said('2', { kind: 'direct', owner: true, sender: { id: 'owner', name: 'Owner' }, privateAudience }));
+  expect(r.got[0]).toMatchObject({ privateRoute: { key: expect.stringMatching(/^[a-f0-9]{64}$/), message: '1' } });
+  expect(r.got[0]!.text).not.toContain(privateAudience.conversationId);
+});

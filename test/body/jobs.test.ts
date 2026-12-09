@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOLS } from '../../body/tools';
-import { endedJob, jobHistory, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
+import { endedJob, jobHistory, jobsNow, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
 import { readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
 
@@ -146,6 +146,20 @@ test('a job left running is told once when it has ended, and its record is close
   expect(jobHistory(readEvents(ctx.journal)).get('suite')).toMatchObject({ state: 'stopped', reason: 'ended' });
   expect(ask()).toBeNull();
   expect(jobsLeftRunning(readEvents(ctx.journal), 'g1')).toBe(false);
+});
+
+test('jobs that have ended are told together, in one message, and each once', async () => {
+  const { ctx } = setup();
+  await tool('bash').run({ name: 'first', command: 'sleep 0.2 >/dev/null 2>&1 &' }, ctx);
+  await tool('bash').run({ name: 'second', command: 'sleep 0.2 >/dev/null 2>&1 &' }, ctx);
+  expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 0, running: 2 });
+  await Bun.sleep(600);
+  expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 2, running: 0 });
+  const told = endedJob(ctx.journal, 'g1', readEvents(ctx.journal));
+  expect(told?.text).toContain('The background job first');
+  expect(told?.text).toContain('The background job second');
+  expect(endedJob(ctx.journal, 'g1', readEvents(ctx.journal))).toBeNull();
+  expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 0, running: 0 });
 });
 
 test('a job of another generation, one still running and one the agent stopped are not told', async () => {
