@@ -80,7 +80,8 @@ test('a subagent knows only its task, has hands and nothing else, works in a cop
   expect(existsSync(join(l.workspace, 'made.txt'))).toBe(false);
   expect(git(l.workspace, 'show', `${c.branch}:made.txt`)).toBe('by the subagent');
   expect(git(l.workspace, 'diff', '--name-only', `${c.branch}~1`, c.branch!)).toBe('made.txt');
-  expect(existsSync(join(c.dir, 'work'))).toBe(false);
+  // The copy is removed after the ending is noted, and not waited for (body/subagents.ts): it goes a little later.
+  await l.until('its copy is removed', () => !existsSync(join(c.dir, 'work')));
   expect(existsSync(join(c.dir, 'journal.jsonl'))).toBe(true);
 
   const told = endedSubagent(l.journal, 'g1', readEvents(l.journal));
