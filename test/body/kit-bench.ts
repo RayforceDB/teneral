@@ -1,3 +1,4 @@
+import { OVERHEARD_KIND } from '../../heart/glance';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,13 +64,14 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
   const events = (): JournalEvent[] => (o.held ? o.held.events() : readEvents(journal));
   const made = kitCore(kit, {
     api: KIT_API, id: 'bench',
-    emit: () => (s) => { if (o.emit) o.emit(s); if (!o.held) appendEvent(journal, 'g', { type: 'stimulus', ...s }); got.push(s); },
+    // As body/main.ts does: what is to be glanced at is set down as overheard, not journaled as a stimulus.
+    emit: () => (s) => { if (o.emit) o.emit(s); if (!o.held) appendEvent(journal, 'g', s.overheard === undefined ? { type: 'stimulus', ...s } : { type: 'note', kind: OVERHEARD_KIND, data: { source: s.source, text: s.text, lines: s.overheard } }); got.push(s); },
     owners: () => o.owners ?? { is: (id) => paired.has(id), claim: () => false, any: () => paired.size > 0 },
     who: (_service, speakers) => o.who?.(speakers) ?? '',
     peer: () => (sender) => o.peer?.(sender) ?? false,
     mode: (_service, channel) => o.mode?.(channel) ?? 'ambient',
     heard: () => (m, how) => { o.heard?.(m, how); },
-    delivered: (sources) => events().filter((e) => e.type === 'stimulus' && sources.includes(e.source)),
+    delivered: (sources) => events().filter((e) => (e.type === 'stimulus' && sources.includes(e.source)) || (e.type === 'note' && e.kind === OVERHEARD_KIND)),
     concerns: (address) => o.concerns?.(address) ?? true,
     entered: (_service, place, members) => o.entered?.(place, members) ?? '',
     notes: { put: (kind, data) => { if (o.held) o.held.note?.(kind, data); else appendEvent(journal, 'g', { type: 'note', kind, data }); }, all: (kind) => events().filter((e) => e.type === 'note' && e.kind === kind) },

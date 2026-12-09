@@ -102,9 +102,11 @@ export interface ChatLine {
   /**
    * A side line, for what the service tells of that is no message and nobody's word, such as a
    * reaction put on one: told to the agent under a source of its own, `agent:<kit>-<name>`, and
-   * never as the owner's. `delivered` is what was told on it before.
+   * never as the owner's. `delivered` is what was told on it before. With `glance`, a line or two that says
+   * what happened, it is glanced at first like talk that addressed nobody (heart/glance.ts): it costs a turn
+   * only when the glance finds it calls for one. What was glanced at counts as told in `delivered` too.
    */
-  side: (name: string) => { emit: (text: string) => void; delivered: () => { source: string; text: string }[] };
+  side: (name: string) => { emit: (text: string, o?: { glance?: string }) => void; delivered: () => { source: string; text: string }[] };
 }
 
 export interface KitCore {
@@ -333,8 +335,13 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
           KIT_SENSOR_NAMES.add(`${kit}-${name}`);
           sides.push(`${kit}-${name}`);
           return {
-            emit: (text) => { emitNow({ source: side, text }); },
-            delivered: () => deps.delivered([side]).flatMap((e) => (e.type === 'stimulus' ? [{ source: e.source, text: e.text }] : [])),
+            emit: (text, o) => { emitNow({ source: side, text, ...(typeof o?.glance === 'string' && o.glance.trim() !== '' ? { overheard: o.glance.slice(0, 2000) } : {}) }); },
+            delivered: () => deps.delivered([side]).flatMap((e) => {
+              if (e.type === 'stimulus') return [{ source: e.source, text: e.text }];
+              // Set down for a glance: told all the same, whatever the glance made of it.
+              const d = e.type === 'note' ? e.data as { source?: unknown; text?: unknown } | null : null;
+              return d !== null && d.source === side && typeof d.text === 'string' ? [{ source: side, text: d.text }] : [];
+            }),
           };
         },
       };
