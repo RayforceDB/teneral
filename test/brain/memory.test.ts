@@ -843,9 +843,10 @@ const outputs = (events: JournalEvent[], view: Parameters<typeof buildMessages>[
 test('an older output of a tool is shown by its beginning and its end, with how to see the rest; a recent one is whole', () => {
   const events = [said('go'), ...step('a', 30_000), ...step('b', 30_000), ...step('c', 30_000), replied('done'), said('next')];
   const [a, b, c] = outputs(events, { resultsChars: 30_000 });
-  // The newest 30,000 characters hold the last output whole.
+  // The newest 30,000 characters hold the last output whole; the line behind them moves in steps of twice that, so b is still whole.
   expect(c).toHaveLength(30_000);
-  for (const [id, text] of [['a', a!], ['b', b!]] as const) {
+  expect(b).toHaveLength(30_000);
+  for (const [id, text] of [['a', a!]] as const) {
     expect(text.length).toBeLessThan(1_400);
     expect(text.startsWith(`BEGIN-${id} xxx`)).toBe(true);
     expect(text.endsWith(`xxx END-${id}`)).toBe(true);
@@ -874,16 +875,18 @@ test('which outputs are old moves in steps: while the journal grows by less than
   const before = sent(base);
   let grown = [...base];
   let same = 0;
-  // A step is a fifth of 40,000: 8,000 characters. Small replies add up to less than that.
+  // A step is twice 40,000: 80,000 characters. Replies that add up to far less change nothing already sent.
   for (let i = 0; i < 6; i++) {
-    grown = [...grown, said(`q${i} ${'.'.repeat(500)}`), replied(`r${i} ${'.'.repeat(500)}`)];
+    grown = [...grown, said(`q${i} ${'.'.repeat(2_000)}`), replied(`r${i} ${'.'.repeat(2_000)}`)];
     if (sent([...grown, said('now')]) === before) same += 1;
   }
   expect(same).toBe(6);
-  // Past a step, the next output goes, and stays gone.
-  grown = [...grown, said('big'), replied('.'.repeat(17_000)), said('now')];
+  // Past a step, every output behind the line goes at once, and stays gone; the newest 40,000 characters stay whole.
+  grown = [...grown, said('big'), replied('.'.repeat(40_000)), said('now')];
   expect(sent(grown)).not.toBe(before);
-  expect(outputs(grown, { resultsChars: 40_000 }).map((text) => text.length < 2_000)).toEqual([true, true, false]);
+  expect(outputs(grown, { resultsChars: 40_000 }).map((text) => text.length < 2_000)).toEqual([true, true, true]);
+  grown = [...grown, said('small'), replied('.'.repeat(1_000)), said('now')];
+  expect(outputs(grown, { resultsChars: 40_000 }).map((text) => text.length < 2_000)).toEqual([true, true, true]);
 });
 
 test('with room for everything, or when asked for all of it, no output is shortened; a cut never splits a character', () => {

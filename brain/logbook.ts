@@ -37,6 +37,15 @@ export function sizeOf(m: ChatMessage): number {
 
 /** Episodes are swapped for their memories in steps of this share of the room. Each step moves where a request first differs from the one before. */
 const STEP = 0.2;
+/**
+ * How much more of the conversation is swapped for memories at once, in shares of the size chosen
+ * for what is shown as it happened. Each swap changes the front of every request after it, so a
+ * provider reads all of it anew. On the same rebuilt hour as RESULTS_STEP (brain/memory.ts), with
+ * outputs shortened in steps of 4 (rounded up then): 0.2 cost 6.74, 0.5 cost 5.74 and 1 cost 5.01
+ * in units of a million uncached characters. 1 would leave almost nothing shown as it happened right after a
+ * swap; 0.5 leaves at least half of the chosen size.
+ */
+const SWAP_STEP = 0.5;
 /** Characters of the conversation shown as it happened, unless the owner says otherwise. About 30 thousand tokens. */
 export const DEFAULT_TAIL_CHARS = 100_000;
 /** Characters the logbook may take. Past it, the oldest memories leave the request; they stay in the journal. */
@@ -350,7 +359,7 @@ export function swapped(head: Pick<Head, 'kept' | 'whole'>, room: number, chosen
   const { kept, whole } = head;
   if (kept.length === 0) return 0;
   const want = Math.min(room, Math.max(0, chosen.tailChars ?? DEFAULT_TAIL_CHARS));
-  const step = Math.max(1, Math.floor(want * STEP));
+  const step = Math.max(1, Math.floor(want * SWAP_STEP));
   const toSwap = whole > want ? Math.ceil((whole - want) / step) * step : 0;
   if (toSwap <= 0) return 0;
   let count = 1;
