@@ -225,6 +225,25 @@ test('a bun test check needs bun\'s own summary, not just exit 0', async () => {
   expect((await check('printf " 0 pass\n 2 skip\n 0 fail\nRan 2 tests across 1 file. [1.00ms]\n" >&2')).ok).toBe(false);
 });
 
+test('a long tests-stem failure keeps the Bun assertion and the final recap', async () => {
+  const { dir, seed } = makeRepo({ 'body/live.test.ts': `
+    import { expect, test } from 'bun:test';
+    test('synthetic transition', () => { expect('waiting').toBe('receiving'); });
+    for (let i = 0; i < 250; i++) test('later passing test ' + i, () => {});
+  ` });
+  const check = (cmd: string[]) => runGates(dir, seed, seed, [{ gate: 'tests-stem', cmd, bunSummary: true }]);
+  const r = await check(['bun', 'test', '--parallel', 'body']);
+  expect(r).toMatchObject({ ok: false, gate: 'tests-stem' });
+  expect(r.output.length).toBeLessThanOrEqual(4000);
+  for (const text of ['Expected: "receiving"', 'Received: "waiting"', '(fail) synthetic transition', '250 pass', '1 fail', 'Ran 251 tests']) {
+    expect(r.output).toContain(text);
+  }
+  // An isolated name in the recap isn't an assertion. Keep the ordinary tail instead.
+  const end = "\n120 tests failed:\n" + Array.from({ length: 120 }, (_, i) => `(fail) repeated name in a long final recap ${i}\n`).join("") + " 120 fail\n";
+  const bare = await check(['bun', '-e', `process.stderr.write('x'.repeat(8000) + ${JSON.stringify(end)}); process.exitCode = 1`]);
+  expect(bare.output).toBe(('x'.repeat(4000) + end).slice(-4000));
+});
+
 test('a summary counts only on stderr and only as the last thing there', async () => {
   const { dir, seed } = makeRepo({ 'body/a.ts': 'a\n' });
   writeFiles(dir, { 'body/a.ts': 'b\n' });

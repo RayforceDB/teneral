@@ -450,6 +450,25 @@ interface CheckRun {
   interrupted: boolean;
 }
 
+const FAILURE_LIMIT = 4000;
+
+/** Bun prints the assertion and stack before `(fail)`, then repeats just the name in its recap. */
+function bunFailureExcerpt({ stdout, stderr, output }: CheckRun): string {
+  if (output.length <= FAILURE_LIMIT) return output;
+  const recap = /^\d+ tests? failed:\r?$/m.exec(stderr);
+  const details = recap ? stderr.slice(0, recap.index) : stderr;
+  const failure = /^\(fail\) [^\r\n]{0,300}/m.exec(details);
+  if (!failure) return output;
+
+  const end = failure.index + failure[0].length;
+  const start = Math.max(0, end - 3000);
+  // If the ordinary tail already contains this context, don't shorten it.
+  if (output.length - stdout.length - start <= FAILURE_LIMIT) return output;
+  const context = stderr.slice(start, end);
+  const gap = '\n[...]\n';
+  return context + gap + output.slice(-(FAILURE_LIMIT - context.length - gap.length));
+}
+
 /** How long a check may print nothing and do no work before it is stopped: the measure a body is judged by. */
 const CHECK_SILENCE_MS = 60_000;
 /**
@@ -863,7 +882,7 @@ export function protectedDiff(dir: string, a: string, b: string): string[] {
 export async function runGates(
   dir: string, from: string, to: string, checks: readonly Check[] = DEFAULT_CHECKS, opts: GateOptions = {},
 ): Promise<GateResult> {
-  const fail = (gate: string, output: string): GateResult => ({ ok: false, gate, output: output.slice(-4000) });
+  const fail = (gate: string, output: string): GateResult => ({ ok: false, gate, output: output.slice(-FAILURE_LIMIT) });
   /** The run could not be made: said as a rejection, and not held against the commit. */
   const fault = (gate: string, output: string): GateResult => ({ ...fail(gate, output), fault: true });
   const interrupted = (): GateResult => fail('interrupted', 'the gate run was stopped before it finished; nothing was decided');
@@ -928,7 +947,7 @@ export async function runGates(
     for (const check of checks) {
       const r = await runCheck(check.cmd, tree, env, bounds);
       if (r.interrupted) return interrupted();
-      if (r.code !== 0) return fail(check.gate, r.output);
+      if (r.code !== 0) return fail(check.gate, check.bunSummary ? bunFailureExcerpt(r) : r.output);
       const problem = check.bunSummary ? bunSummaryProblem(r.stderr) : null;
       // The reason goes last: fail() keeps the end of the output.
       if (problem) return fail(check.gate, `${r.output}\n${problem}`);
