@@ -280,6 +280,18 @@ export interface View extends Sizes {
 export const DEFAULT_RESULTS_CHARS = 40_000;
 
 /**
+ * How far the line between whole and shortened outputs moves at once, in shares of `fullChars`.
+ * Every move rewrites what was already sent from that output on, and a provider then reads it all
+ * anew; whole outputs left a little longer are read from its cache for a twentieth of the price.
+ * The line is rounded down, so the newest `fullChars` stay whole and what lies behind them is
+ * shortened a step at a time. Rebuilding an individual's requests of 2026-12-08 17:00-18:00 from
+ * its journal (125 requests, memories swapped in steps of 0.5): steps of 0.2 (with 0.2 for the
+ * memories) let 75.9% of what was sent be cached, steps of 1 80.1%, of 2 83.1% at 7% fewer
+ * characters a request, of 4 84.9% at the same cost as 2 with larger requests.
+ */
+const RESULTS_STEP = 2;
+
+/**
  * Shows the older outputs of tools by their beginning and their end.
  *
  * What tools print is close to half of everything in a journal, and most of it matters only while
@@ -300,8 +312,9 @@ export const DEFAULT_RESULTS_CHARS = 40_000;
  */
 function shortenResults(messages: ChatMessage[], ids: Map<ChatMessage, string>, fullChars: number, places: number[], total: number): void {
   if (total <= fullChars) return;
-  const step = Math.max(1, Math.floor(fullChars * STEP));
-  const old = Math.ceil((total - fullChars) / step) * step;
+  const step = Math.max(1, Math.floor(fullChars * RESULTS_STEP));
+  // Rounded down: the newest `fullChars` are always whole, and the line follows behind them a step at a time.
+  const old = Math.floor((total - fullChars) / step) * step;
   for (const [i, m] of messages.entries()) {
     if (places[i]! > old) return;
     const text = m.content ?? '';
