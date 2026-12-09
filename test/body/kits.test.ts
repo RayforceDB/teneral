@@ -213,7 +213,10 @@ test('the kit tool lists what the repository holds, finds by words, shows one, t
   put(repo, 'browser', { version: '1.1.0', description: 'Opens web pages.' }, 'export default { prompt: "opens pages better" };');
   commit(repo, 'newer');
   expect(await kit.run({ action: 'list' }, ctx)).toContain('- browser 1.1.0 [yours at 1.0.0; `take` brings 1.1.0]');
-  expect(await kit.run({ action: 'take', name: 'browser' }, ctx)).toContain('took, in place of 1.0.0, browser 1.1.0');
+  const replaced = await kit.run({ action: 'take', name: 'browser' }, ctx);
+  expect(replaced).toContain('took, in place of 1.0.0, browser 1.1.0');
+  // A kit replaced while loaded may run on old imported modules: the take says so, and a first take does not.
+  expect(replaced).toContain('until your next restart');
   expect(existsSync(left)).toBe(false);
   expect((await loadKits(dir, env)).loaded[0]?.prompt).toBe('opens pages better');
 
