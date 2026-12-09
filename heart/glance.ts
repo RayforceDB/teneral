@@ -27,7 +27,9 @@ import type { Stimulus } from '../body/sensors';
 //
 // It fails open. A request that cannot be made, or an answer that is not plainly "ignore", is a
 // look: a glance may save a turn and must never cost a message. What addresses the agent, a
-// mention, a direct message, its owner's word, is never glanced at; it gets its turn.
+// mention or a direct message, its owner's or anyone's, is never glanced at; it gets its turn. What
+// the owner says in a channel without addressing the agent is glanced at like anyone's talk, and
+// keeps its source, and with it the owner's word, when it is looked at.
 
 /** Talk that was overheard and waits for a glance: the stimulus it becomes, and the lines alone. */
 export const OVERHEARD_KIND = 'chat.overheard.v1';
