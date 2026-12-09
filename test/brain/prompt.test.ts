@@ -159,9 +159,9 @@ import * as providerCode from '../../brain/provider';
 import { PROVIDERS } from '../../brain/providers';
 import * as signinCode from '../../brain/signin';
 
-test('it names both wire protocols by the functions that speak them, and says which one is the default', () => {
-  expect(new Set(PROVIDERS.map((p) => p.wire))).toEqual(new Set(['chat', 'responses']));
-  for (const name of ['openAiProvider', 'responsesProvider', 'connect'] as const) {
+test('it names the wire protocols by the functions that speak them, and says which one is the default', () => {
+  expect(new Set(PROVIDERS.map((p) => p.wire))).toEqual(new Set(['chat', 'responses', 'messages']));
+  for (const name of ['openAiProvider', 'responsesProvider', 'messagesProvider', 'connect'] as const) {
     expect(typeof providerCode[name]).toBe('function');
     expect(flat).toContain(`\`${name}\``);
   }

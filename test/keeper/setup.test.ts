@@ -270,7 +270,7 @@ test('a key provider needs no way back and is set up in one run', async () => {
   expect(await run(owner(['2', 'sk-fake-key', '']), { callback: false })).toBe(0);
 });
 
-test('Anthropic: discover with native headers, then test reply and tool with chat bearer auth', async () => {
+test('Anthropic: discover, then test reply and tool on the Messages API, with the native headers throughout', async () => {
   const io = owner(['5', 'sk-fake-key', '', '0', '120000']);
   const paths: string[] = [];
   const send = (async (input, init) => {
@@ -283,12 +283,13 @@ test('Anthropic: discover with native headers, then test reply and tool with cha
       expect(headers.get('anthropic-version')).toBe('2023-06-01');
       return Response.json({ data: [{ id: 'claude-listed' }] });
     }
-    expect(headers.get('authorization')).toBe('Bearer sk-fake-key');
+    expect(headers.get('x-api-key')).toBe('sk-fake-key');
+    expect(headers.has('authorization')).toBe(false);
     return fetch(fake.url + url.pathname, init);
   }) as typeof fetch;
   expect(await run(io, { fetch: send })).toBe(0);
   expect(configuredBudget([], envAt(root)!)).toMatchObject({ windowTokens: null, budgetChars: 120000 });
-  expect(paths).toEqual(['/v1/models', '/v1/chat/completions', '/v1/chat/completions']);
+  expect(paths).toEqual(['/v1/models', '/v1/messages', '/v1/messages']);
   expect(dotEnv()).toContain('TENERAL_PROVIDER=anthropic\nTENERAL_BASE_URL=https://api.anthropic.com/v1\nTENERAL_API_KEY=sk-fake-key\nTENERAL_MODEL=claude-listed\n');
   expect(io.hidden).toHaveLength(1);
   expect(io.out.join('\n')).not.toContain('sk-fake-key');
@@ -303,7 +304,8 @@ const noAnthropicCatalog = (async (input, init) => {
 test('Anthropic fallback default starts without a ceiling or a catalog', async () => {
   expect(await run(owner(['5', 'sk-fake-key', '']), { fetch: noAnthropicCatalog })).toBe(0);
   expect(envAt(root)?.TENERAL_CONTEXT_CHARS).toBeUndefined();
-  expect(configuredBudget([], envAt(root)!)).toMatchObject({ windowTokens: 200000 });
+  expect(envAt(root)?.TENERAL_MODEL).toBe('claude-sonnet-5-5');
+  expect(configuredBudget([], envAt(root)!)).toMatchObject({ windowTokens: 1_000_000 });
 });
 
 test('typed Anthropic model: cancelling the ceiling or failing the tool test leaves the old file untouched', async () => {

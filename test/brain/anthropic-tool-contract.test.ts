@@ -12,7 +12,7 @@ import { connect } from '../../brain/provider';
 import { findProvider } from '../../brain/providers';
 
 // Exercise serialization, not server acceptance. No listener, remote model, or tool dispatch.
-test('Anthropic Chat carries the body and installed kit schemas as flat function tools', async () => {
+test('Anthropic Messages carries the body and installed kit schemas as tools with input schemas', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'anthropic-contract-'));
   try {
     const entry = findProvider('anthropic')!;
@@ -20,7 +20,7 @@ test('Anthropic Chat carries the body and installed kit schemas as flat function
     const requests: Request[] = [];
     const provider = connect({ TENERAL_PROVIDER: entry.id, TENERAL_MODEL: model, TENERAL_BASE_URL: entry.baseUrl!, TENERAL_API_KEY: 'offline' }, (async (url, init) => {
       requests.push(new Request(url, init));
-      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'ok' } }] });
+      return Response.json({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
     }) as typeof fetch);
     // Same construction order as body/main.ts, including the script's dynamic list of callable tools.
     const subagents = new Subagents({ provider, journal: join(dir, 'journal'), gen: 'test', notes: () => [], workspace: dir, dir, tools: TOOLS, budgetChars: 4096, drivers: [], id: 'test' });
@@ -45,16 +45,19 @@ test('Anthropic Chat carries the body and installed kit schemas as flat function
     expect(requests).toHaveLength(1);
     const req = requests[0]!;
     expect(req.method).toBe('POST');
-    expect(req.url).toBe('https://api.anthropic.com/v1/chat/completions');
-    expect(req.headers.get('authorization')).toBe('Bearer offline');
+    expect(req.url).toBe('https://api.anthropic.com/v1/messages');
+    expect(req.headers.get('x-api-key')).toBe('offline');
+    expect(req.headers.get('anthropic-version')).toBe('2023-06-01');
+    expect(req.headers.has('authorization')).toBe(false);
     const body = await req.json();
-    expect(body).toEqual({ model, messages, max_tokens: 256, tools: specs.map(spec => ({ type: 'function', function: spec })) });
+    expect(body).toEqual({ model, messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }], max_tokens: 256,
+      tools: specs.map(spec => ({ name: spec.name, description: spec.description, input_schema: spec.parameters })) });
     // https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools
     const names = new Set<string>();
-    for (const { function: spec } of body.tools) {
+    for (const spec of body.tools) {
       expect(spec.name).toMatch(/^[a-zA-Z0-9_-]{1,128}$/);
       expect(spec.description).toBeString();
-      expect(spec.parameters.type).toBe('object');
+      expect(spec.input_schema.type).toBe('object');
       names.add(spec.name);
     }
     expect(names.size).toBe(specs.length);

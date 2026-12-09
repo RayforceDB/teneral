@@ -556,6 +556,144 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
   };
 }
 
+// --- Anthropic's Messages API, with prompt caching ---
+//
+// The third wire protocol, Anthropic's own. Its compatibility endpoint for chat completions keeps no
+// prompt cache, so every request there is read in full; this one is told where to cache. The loop
+// hands over the same chat-shaped list; here it becomes `system`, `messages` of content blocks and
+// `tools`, and the reply is read from the content blocks. The model's thinking blocks are not kept
+// or sent back (the journal has no field for them): leaving all of them out is a history the API
+// accepts, where an edited one would not be.
+
+export interface MessagesConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+}
+
+/** The API version this code was written against: https://platform.claude.com/docs/en/api/versioning. */
+const ANTHROPIC_VERSION = '2023-06-01';
+/** The output bound when the caller sets none. The model's thinking counts against it too. */
+const MESSAGES_MAX_TOKENS = 16_000;
+
+type Block = Record<string, unknown>;
+interface Turn { role: 'user' | 'assistant'; content: Block[] }
+
+const imageBlock = (image: Image): Block => ({ type: 'image', source: { type: 'base64', media_type: image.mime, data: image.data } });
+const textBlock = (text: string | null | undefined): Block[] => (typeof text === 'string' && text.trim() !== '' ? [{ type: 'text', text }] : []);
+
+/**
+ * The list as the Messages API takes it, and where its cache breakpoint goes. A tool's result goes
+ * back as a `tool_result` block in a user turn, images and all; turns of one role in a row are one
+ * turn. The breakpoint is on the last block before the request's last message: that message is
+ * what the agent knows (brain/memory.ts puts it last because it changes often), so everything up
+ * to it is what the next request begins with too, and is read from the cache then.
+ */
+export function toMessagesInput(messages: ChatMessage[]): { system: Block[]; messages: Turn[] } {
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content ?? '').filter((t) => t !== '').join('\n\n');
+  const rest = messages.filter((m) => m.role !== 'system');
+  const turns: Turn[] = [];
+  const add = (role: Turn['role'], blocks: Block[]): void => {
+    if (blocks.length === 0) return;
+    const last = turns.at(-1);
+    if (last?.role === role) last.content.push(...blocks);
+    else turns.push({ role, content: blocks });
+  };
+  const convert = (m: ChatMessage): void => {
+    if (m.role === 'user') add('user', [...textBlock(m.content), ...(m.images ?? []).map(imageBlock)]);
+    else if (m.role === 'assistant') {
+      add('assistant', [...textBlock(m.content), ...(m.tool_calls ?? []).map((call) => {
+        const args = parseArgs(call.function.arguments);
+        // The API takes a call's input only as an object; what the model wrote that was not one is kept as it was.
+        const input = typeof args === 'object' && args !== null && !Array.isArray(args) ? args : { arguments: call.function.arguments };
+        return { type: 'tool_use', id: call.id, name: call.function.name, input };
+      })]);
+    } else if (m.role === 'tool') {
+      const content = [...textBlock(m.content), ...(m.images ?? []).map(imageBlock)];
+      add('user', [{ type: 'tool_result', tool_use_id: m.tool_call_id ?? '', ...(content.length === 0 ? {} : { content }) }]);
+    }
+  };
+  // Stimuli in a row read as one message, as on the other wires; the last message stays apart, so the breakpoint can stand before it.
+  const head = joinedStimuli(rest.slice(0, -1));
+  for (const m of head) convert(m);
+  const marked = turns.at(-1)?.content.at(-1);
+  if (rest.length > 0) convert(rest.at(-1)!);
+  if (marked !== undefined) marked.cache_control = { type: 'ephemeral' };
+  // A conversation opens with something said to the model, and closes with it: the API takes no reply of its own to go on from.
+  if (turns[0]?.role === 'assistant') turns.unshift({ role: 'user', content: [{ type: 'text', text: '[what was said before this is not shown]' }] });
+  if (turns.at(-1)?.role === 'assistant') turns.push({ role: 'user', content: [{ type: 'text', text: '[go on from where your reply above stops]' }] });
+  // The system prompt and the tools before it are the same in every request: cached on their own, apart from the conversation.
+  return { system: system === '' ? [] : [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }], messages: turns };
+}
+
+/** The reply from the content blocks; thinking blocks are left. */
+export function readMessagesReply(parsed: { content?: unknown; stop_reason?: unknown; usage?: unknown }): Reply {
+  const blocks = Array.isArray(parsed.content) ? parsed.content as Block[] : [];
+  const text = blocks.filter((b) => b.type === 'text' && typeof b.text === 'string').map((b) => b.text as string).join('');
+  const taken = new Set<string>();
+  const calls: ToolCall[] = blocks.filter((b) => b.type === 'tool_use').map((b, i) => {
+    let id = typeof b.id === 'string' && b.id !== '' ? b.id : `call_${i}`;
+    while (taken.has(id)) id = `${id}_${i}`;
+    taken.add(id);
+    return typeof b.name === 'string' ? { id, name: b.name, args: b.input ?? {} } : { id, name: 'unknown', args: b };
+  });
+  const cutOff = parsed.stop_reason === 'max_tokens';
+  // A refusal is said as a stopped reply is on the other wires: marked, and not continued.
+  const stopped = cutOff ? 'length' : parsed.stop_reason === 'refusal' ? 'refusal' : null;
+  const u = (typeof parsed.usage === 'object' && parsed.usage !== null ? parsed.usage : {}) as Record<string, unknown>;
+  const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+  // `input_tokens` is only what came after the last cache breakpoint; what was read from the cache and what was written to it are input as well.
+  const usage: Usage | undefined = typeof u.input_tokens === 'number' && typeof u.output_tokens === 'number'
+    ? { input: n(u.input_tokens) + n(u.cache_creation_input_tokens) + n(u.cache_read_input_tokens), output: n(u.output_tokens), cached: n(u.cache_read_input_tokens) }
+    : undefined;
+  return withExtras({
+    text: stopped !== null ? `${text}${text === '' ? '' : '\n'}${CUT_MARK} ${stopped}]` : text,
+    toolCalls: cutOff ? [] : calls, ...(cutOff ? { cutOff, partialCalls: calls } : {}),
+  }, usage, undefined);
+}
+
+export function messagesProvider(cfg: MessagesConfig): Provider {
+  const send = cfg.fetch ?? fetch;
+  const url = `${cfg.baseUrl.replace(/\/+$/, '')}/messages`;
+  const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  return async (messages, tools, options) => {
+    if (options?.signal?.aborted) throw cancelled();
+    const { system, messages: turns } = toMessagesInput(messages);
+    const body: Record<string, unknown> = { model: cfg.model, max_tokens: outputLimit(options) ?? MESSAGES_MAX_TOKENS, messages: turns };
+    if (system.length > 0) body.system = system;
+    if (tools.length > 0) body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = options?.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
+    let res: Response;
+    let text: string;
+    try {
+      res = await send(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': cfg.apiKey, 'anthropic-version': ANTHROPIC_VERSION, 'user-agent': userAgent() },
+        body: JSON.stringify(body),
+        signal,
+      });
+      options?.onFirstByte?.();
+      text = await res.text();
+    } catch (err) {
+      if (options?.signal?.aborted) throw cancelled();
+      if (signal.aborted) throw new ProviderError(`provider timed out after ${timeoutMs / 1000}s`, null);
+      throw new ProviderError(`provider could not be reached: ${err instanceof Error ? err.message : String(err)}`, null);
+    }
+    if (!res.ok) throw new ProviderError(`provider answered ${res.status}: ${text.slice(0, 2000)}`, res.status, text, retryAfterMs(res));
+    let parsed: { content?: unknown; stop_reason?: unknown; usage?: unknown } | null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new ProviderError(`provider reply is not JSON: ${text.slice(0, 2000)}`, res.status, text);
+    }
+    if (parsed === null || !Array.isArray(parsed.content)) throw new ProviderError(`provider reply has no content: ${text.slice(0, 2000)}`, res.status, text);
+    return readMessagesReply(parsed);
+  };
+}
+
 /**
  * The provider this environment describes. `TENERAL_PROVIDER` names an entry of the stem's table
  * (brain/providers.ts); unset or unknown, it is chat-completions with a key, as it always was.
@@ -576,6 +714,7 @@ export function connect(env: Record<string, string | undefined>, send?: typeof f
   };
   const entry = providerFor(env.TENERAL_PROVIDER);
   const model = need('TENERAL_MODEL');
+  if (entry.wire === 'messages') return timedProvider(messagesProvider({ baseUrl: need('TENERAL_BASE_URL'), apiKey: need('TENERAL_API_KEY'), model, fetch: send }));
   if (entry.wire === 'chat') return timedProvider(openAiProvider({
     baseUrl: need('TENERAL_BASE_URL'), apiKey: need('TENERAL_API_KEY'), model, fetch: send,
     limitField: entry.id === 'anthropic' ? 'max_tokens' : 'max_completion_tokens',

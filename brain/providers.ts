@@ -6,7 +6,7 @@ import { join } from 'node:path';
 // provider is a new entry here.
 
 /** `chat`: chat-completions. `responses`: the Responses API, streamed. */
-export type Wire = 'chat' | 'responses';
+export type Wire = 'chat' | 'responses' | 'messages';
 /** `key`: a key in `.env`. `chatgpt-signin`: the owner signs in at OpenAI; tokens are kept in the auth directory. */
 export type Auth = 'key' | 'chatgpt-signin';
 
@@ -88,10 +88,11 @@ export const PROVIDERS: readonly ProviderEntry[] = [
   {
     id: 'anthropic',
     name: 'Anthropic Console API key',
-    wire: 'chat',
+    // Anthropic's own Messages API: its chat-completions compatibility endpoint keeps no prompt cache.
+    wire: 'messages',
     auth: 'key',
     baseUrl: 'https://api.anthropic.com/v1',
-    models: ['claude-haiku-4-5-20251001'],
+    models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-haiku-4-5-20251001'],
     tools: 'flat',
     notes: ['Uses your Claude Console API balance, including any linked plan credits. No Claude Code sign-in required.'],
   },
@@ -146,7 +147,8 @@ export function planNotice(env: Record<string, string | undefined>): string | nu
  * model, so a name is matched whole and a snapshot not listed is not guessed at.
  */
 const ANTHROPIC_WINDOWS: Readonly<Record<string, number>> = {
-  // Claude Haiku 4.5: https://platform.claude.com/docs/en/about-claude/models/overview
+  // https://platform.claude.com/docs/en/about-claude/models/overview, as of 2026-11-03.
+  'claude-opus-5-5': 1_000_000, 'claude-sonnet-5-5': 1_000_000, 'claude-haiku-5-5': 1_000_000,
   'claude-haiku-4-5-20251001': 200_000,
 };
 

@@ -442,8 +442,9 @@ export async function setup(o: SetupOptions): Promise<number> {
       // --- which model ---
       const listed = await listModels(baseUrl, bearer, send, entry.id);
       // Prefer the known-window default if the key can use it, even below the display cutoff.
+      // Of the table's models, the first the key can use: each has a window that is known, so no ceiling is asked for.
       if (entry.id === 'anthropic') {
-        const at = listed.findIndex(m => m.id === entry.models[0]);
+        const at = entry.models.map((id) => listed.findIndex(m => m.id === id)).find((i) => i >= 0) ?? -1;
         if (at > 0) listed.unshift(...listed.splice(at, 1));
       }
       const offered = listed.length > 0 ? listed.slice(0, 30) : entry.models.map((id) => ({ id, label: '' }));
