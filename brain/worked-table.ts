@@ -221,7 +221,7 @@ export function workedFrom(ray: Ray, tallied: (type: string, since: number) => n
       if (inputs.length === 0) return null;
       const all = inputs.reduce((sum, n) => sum + n, 0);
       const last = ray.table(`(select {from: ${T('sent')} where: (and (>= ms ${from(since)}) (> window 0)) desc: seq take: 1 window: window})`);
-      return { n: inputs.length, input: median(inputs), window: col(last, 'window')[0] ?? 0, cached: all === 0 ? 0 : col(t, 'cached').reduce((sum, n) => sum + n, 0) / all };
+      return { totalInput: all, n: inputs.length, input: median(inputs), window: col(last, 'window')[0] ?? 0, cached: all === 0 ? 0 : col(t, 'cached').reduce((sum, n) => sum + n, 0) / all };
     },
     waits(since): Waits | null {
       const lines = one(ray, `(select {from: ${T('waits')} where: (>= ms ${from(since)}) n: (count seq)})`, 'n');

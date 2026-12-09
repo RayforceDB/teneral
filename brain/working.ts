@@ -89,7 +89,7 @@ export function aloneText(k: Workers, tools: string[]): string {
 /** One kind of thing that woke the agent in the stretch looked at: how often, the tokens its turns read, and how many of those turns ended with nothing said and nothing done. */
 export interface Woke { what: string; turns: number; input: number; quiet: number }
 
-/** Fewer wakes than this in a day say nothing of what wakes the agent. */
+/** Below this number of intervals, leave counts to the owner report. */
 const WAKES_MIN = 40;
 /** A kind of wake is remarked on when at least this many of it came and this share ended in nothing. */
 const QUIET_MIN = 8;
@@ -137,21 +137,17 @@ export function wokeOf(events: JournalEvent[], since: number): Woke[] {
 }
 
 /**
- * The same in words, with a decision asked for what stands out: a kind of wake that mostly ends in
- * nothing, and a kind other than the owner that took most of what was read. Empty when too little
- * woke it to judge by. A whole turn is read for every wake, so what wakes the agent is what it
- * spends, and nothing else showed it which of its wakes bought anything.
+ * Activity between stimuli, not a count of provider attempts.
  */
 export function wokeText(woke: Woke[]): string {
   const turns = woke.reduce((sum, w) => sum + w.turns, 0), input = woke.reduce((sum, w) => sum + w.input, 0);
-  if (turns < WAKES_MIN || input === 0) return '';
-  const share = (w: Woke): number => Math.round((100 * w.input) / input);
-  const rows = woke.slice(0, 6).map((w) => `${w.what} ${w.turns} ${w.turns === 1 ? 'time' : 'times'} (${share(w)}% of the tokens)`).join(', ');
+  if (turns < WAKES_MIN) return '';
+  const rows = woke.slice(0, 6).map((w) => `${w.what}: ${w.turns} (${w.quiet} quiet)`).join(', ');
   const empty = woke.filter((w) => w.turns >= QUIET_MIN && w.quiet / w.turns >= QUIET_SHARE && w.what !== 'your owner');
-  const heavy = woke.filter((w) => w.what !== 'your owner' && w.input / input >= HEAVY_SHARE);
+  const heavy = woke.filter((w) => w.what !== 'your owner' && input > 0 && w.input / input >= HEAVY_SHARE);
   const asked = [
-    ...empty.map((w) => `Of the ${w.turns} wakes by ${w.what}, ${w.quiet} ended with nothing said and nothing done: decide whether that should wake you at all, be gathered into one wake, or be seen without one, and record what you decide.`),
-    ...heavy.map((w) => `${w.what[0]!.toUpperCase()}${w.what.slice(1)} took ${share(w)}% of everything you read: look at what one such wake costs at its first request and at what it did, and decide whether fewer and longer turns, or an ending that tells you its result, would have done the same work for less; record what you decide.`),
+    ...empty.map((w) => `For ${w.what}, decide whether the quiet intervals warrant a change in how notices are grouped.`),
+    ...heavy.map((w) => `${Math.round(100 * w.input / input)}% of recorded assistant input tokens fell in intervals beginning with ${w.what}; review those intervals and decide whether to change how you work.`),
   ];
-  return `in the last day you were woken ${turns} times: ${rows}${asked.length === 0 ? '' : `. ${asked.join(' ')}`}`;
+  return `wake intervals in the last day: ${turns}. By starting stimulus: ${rows}. Wake intervals do not count provider attempts. Quiet means no recorded assistant tool call and no final non-quiet text.${asked.length === 0 ? '' : ` ${asked.join(' ')}`}`;
 }

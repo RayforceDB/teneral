@@ -85,7 +85,7 @@ test('mutations, requests and what the owner waited for are counted from the eve
   ];
   // An old journal's refusal for want of the owner's approval was no fault of a check.
   expect(changesOf(events, 0)).toEqual({ asked: 2, installed: 1, back: 0, offered: 1, refused: [{ gate: 'smoke', times: 1 }] });
-  expect(requestsOf([ev({ type: 'note', kind: 'budget.sent.v1', data: { input: 100, cached: 60, windowTokens: 1000 } }), ev({ type: 'note', kind: 'budget.sent.v1', data: { input: 300, cached: 60, windowTokens: 1000 } })], 0)).toEqual({ n: 2, input: 100, window: 1000, cached: 0.3 });
+  expect(requestsOf([ev({ type: 'note', kind: 'budget.sent.v1', data: { input: 100, cached: 60, windowTokens: 1000 } }), ev({ type: 'note', kind: 'budget.sent.v1', data: { input: 300, cached: 60, windowTokens: 1000 } })], 0)).toEqual({ totalInput: 400, n: 2, input: 100, window: 1000, cached: 0.3 });
   expect(requestsOf([], 0)).toBeNull();
   const t0 = at - 1_000_000;
   const timed = (more: object, plus: number): JournalEvent => ({ ...ev(more), ts: new Date(t0 + plus).toISOString() });
@@ -114,4 +114,23 @@ test('the questions it puts are counted by whom they are for, and an agent that 
   expect(m.agent({ others: 0, answered: 0, owner: 3, met: 2 }, { tools: [] })).toContain('you asked your owner 3 things and nobody else anything');
   expect(m.agent({ others: 0, answered: 0, owner: 0, met: 2 }, { tools: [] })).toContain('you asked nobody anything');
   expect(m.owner({ others: 2, answered: 1, owner: 1, met: 4 })).toBe('2 to others (1 answered), 1 to you, in 7 days');
+});
+
+test('quiet GitHub intervals and positive-input budget notes count different things', () => {
+  const github = () => ev({ type: 'stimulus', source: 'agent:github', text: 'notification' });
+  const sent = (data: object) => ev({ type: 'note', kind: 'budget.sent.v1', data });
+  for (const inputs of [[], [75], [75, 120, 10]]) {
+    const events = [github(), github(), sent({ input: 0 }), sent({}), ...inputs.map(input => sent({ input }))];
+    const all = measure(source(events));
+    expect(all.counted.woke).toEqual([{ what: 'github', turns: 2, quiet: 2, input: 0 }]);
+    const total = inputs.reduce((a, b) => a + b, 0);
+    expect(all.counted.requests).toMatchObject({ n: inputs.length, totalInput: total });
+    expect(ownerLines(all.counted).find(l => l.id === 'woke')!.text).toContain('github: 2 wake intervals (2 quiet)');
+    const text = ownerLines(all.counted).find(l => l.id === 'requests')!.text;
+    expect(text).toContain(`${inputs.length} request records with positive input usage, ${total} input tokens`);
+    expect(text).toContain('their number is unknown');
+    expect(text).toContain('not a billing total');
+  }
+  expect(ownerLines({ requests: { n: 3, input: 5000, window: 10000, cached: 0.5 } })[0]!.text)
+    .toBe('median 5k tokens of 10k (50%), 50% from cache, 3 requests');
 });

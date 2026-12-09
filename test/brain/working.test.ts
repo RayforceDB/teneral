@@ -126,12 +126,12 @@ test('what woke the agent in a day is counted by what it was, with what each cos
   expect(counted.map((w) => [w.what, w.turns, w.quiet])).toEqual([['your own work coming due', 30, 0], ['github', 12, 5], ['your owner', 1, 0], ['a job of yours ending', 1, 0]]);
   expect(counted[0]!.input).toBe(3_000_000);
   const said = wokeText(counted);
-  expect(said).toStartWith('in the last day you were woken 44 times: your own work coming due 30 times (95% of the tokens), github 12 times (4% of the tokens)');
+  expect(said).toStartWith('wake intervals in the last day: 44. By starting stimulus: your own work coming due: 30 (0 quiet), github: 12 (5 quiet)');
   // Five of twelve ended in nothing: asked whether that should wake it at all.
-  expect(said).toContain('Of the 12 wakes by github, 5 ended with nothing said and nothing done: decide whether');
+  expect(said).toContain('For github, decide whether');
   // One kind that is not the owner took most of what was read: asked what a wake of it buys.
-  expect(said).toContain('Your own work coming due took 95% of everything you read');
-  // Too few wakes to judge by: nothing is said.
+  expect(said).toContain('95% of recorded assistant input tokens fell in intervals beginning with your own work coming due');
+  // Too few wakes to judge by: report counts without a recommendation.
   expect(wokeText(counted.map((w) => ({ ...w, turns: 3 })))).toBe('');
 });
 

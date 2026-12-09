@@ -99,3 +99,24 @@ test.skipIf(library === null)('the database keeps how the agent worked in tables
   const end = Date.parse(events.at(-1)!.ts);
   expect(past.worked().waits(end - DAY)).toMatchObject({ lines: 4 });
 });
+
+test.skipIf(library === null)('persisted quiet intervals stay distinct from zero, one and several positive-input notes', () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'worked-units-')), 'journal.jsonl');
+  const open = () => storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
+  const events = [ev(T0, { type: 'stimulus', source: 'agent:github', text: 'notification' })];
+  writeFileSync(journal, JSON.stringify(events[0]) + '\n');
+  let past = open();
+  for (const [i, input] of [undefined, 0, 100, 25].entries()) {
+    const note = ev(T0 + i + 1, { type: 'note', kind: 'budget.sent.v1', data: { input } });
+    events.push(note);
+    appendFileSync(journal, JSON.stringify(note) + '\n');
+    past.persist();
+    past = open();
+    expect(past.worked().woke(0)).toEqual([{ what: 'github', turns: 1, quiet: 1, input: 0 }]);
+    expect(past.worked().requests(0)).toEqual(workedOf(events).requests(0));
+  }
+  for (const worked of [workedOf(events), past.worked()]) {
+    expect(worked.requests(T0 + 4)).toMatchObject({ n: 1, totalInput: 25 });
+    expect(worked.requests(T0 + 5)).toBeNull();
+  }
+});

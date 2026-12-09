@@ -1,5 +1,6 @@
 import type { JournalEvent } from './journal';
 import { DAY_MS } from './journal';
+import { tokenCount } from './idle';
 import type { Lesson } from './lessons';
 import type { Chosen, TalliedBy } from './store';
 import { stepWait, waiting } from './wait-receipts';
@@ -113,7 +114,7 @@ const woke: Measure<Woke[]> = {
   id: 'woke', what: 'what woke it in the last day',
   count: (src) => { const w = src.worked.woke(src.at - DAY_MS); return w.length === 0 ? null : w; },
   agent: (v) => wokeText(v),
-  owner: (v) => { const all = v.reduce((sum, w) => sum + w.input, 0); return v.slice(0, 4).map((w) => `${w.what} ${w.turns} (${percent(w.input, all)}%)`).join(', '); },
+  owner: (v) => v.slice(0, 4).map((w) => `${w.what}: ${w.turns} wake intervals (${w.quiet} quiet)`).join(', '),
 };
 
 // --- the same failure, again and again ---
@@ -204,36 +205,45 @@ const changes: Measure<Changes> = {
 
 // --- how much of its window a request uses, and how much of it was read before ---
 
-export interface Requests { n: number; input: number; window: number; cached: number }
+export interface Requests { totalInput: number; n: number; input: number; window: number; cached: number }
 export const SENT_NOTE = 'budget.sent.v1';
 
-/** The requests of the last day as the body noted each when it was sent: the median read, the window, and the share that the provider had read before. */
+/** Budget notes are written after replies; absent usage is written as zero. */
 export function requestsOf(events: JournalEvent[], since: number): Requests | null {
   const inputs: number[] = [];
   let window = 0, all = 0, cached = 0;
   for (const e of events) {
     if (e.type !== 'note' || e.kind !== SENT_NOTE || Date.parse(e.ts) < since) continue;
     const d = e.data as { input?: unknown; cached?: unknown; windowTokens?: unknown } | null;
-    if (typeof d !== 'object' || d === null || typeof d.input !== 'number' || d.input <= 0) continue;
-    inputs.push(d.input); all += d.input;
-    if (typeof d.cached === 'number') cached += Math.min(d.cached, d.input);
-    if (typeof d.windowTokens === 'number' && d.windowTokens > 0) window = d.windowTokens;
+    if (typeof d !== 'object' || d === null) continue;
+    const input = tokenCount(d.input);
+    if (input === 0) continue;
+    inputs.push(input); all += input;
+    cached += Math.min(tokenCount(d.cached), input);
+    window = tokenCount(d.windowTokens) || window;
   }
-  return inputs.length === 0 ? null : { n: inputs.length, input: median(inputs), window, cached: all === 0 ? 0 : cached / all };
+  return inputs.length === 0 ? null : { totalInput: all, n: inputs.length, input: median(inputs), window, cached: all === 0 ? 0 : cached / all };
+}
+
+function requestSummary(v: Requests): string {
+  return `last 24h: ${v.n} request records with positive input usage, ${v.totalInput} input tokens in total. Attempts without a budget note or positive usage are omitted; their number is unknown. Recorded input is not a billing total`;
 }
 
 const requests: Measure<Requests> = {
-  id: 'requests', what: 'how full a request is, and how much of it was read before',
-  count: (src) => src.worked.requests(src.at - DAY_MS),
+  id: 'requests', what: 'request records and recorded input tokens in the last day',
+  count: (src) => src.worked.requests(src.at - DAY_MS) ?? { totalInput: 0, n: 0, input: 0, window: 0, cached: 0 },
   agent: (v) => {
-    const use = v.window > 0 ? v.input / v.window : 1;
-    const parts: string[] = [];
     if (v.n < 50) return '';
-    if (use < 0.4) parts.push(`the median one read ${v.input} tokens of a window of ${v.window}, ${percent(v.input, v.window)}%: more than half of what you could hold in mind stood empty while episodes were told as memories and memories merged. Decide whether what sends them there is how full the request is or a share fixed in your code, and which it should be`);
-    if (v.cached < 0.6) parts.push(`${percent(v.cached, 1)}% of what you read your provider had read before; the rest was read anew at full cost. Find what changes near the front of a request between one and the next, and decide what is to hold still`);
-    return parts.length === 0 ? '' : `of your ${v.n} requests in the last day, ${parts.join('; and ')}`;
+    const parts: string[] = [];
+    if (v.window > 0 && v.input / v.window < 0.4) parts.push(`median input was ${v.input} tokens against a window of ${v.window}. Review when episodes become memories and decide whether the existing thresholds fit`);
+    if (v.cached < 0.6) parts.push(`${percent(v.cached, 1)}% of recorded input was cached. Review what changes near the front of a request and decide what should hold still`);
+    return parts.length === 0 ? '' : [requestSummary(v), ...parts].join('. ');
   },
-  owner: (v) => `median ${Math.round(v.input / 1000)}k tokens${v.window > 0 ? ` of ${Math.round(v.window / 1000)}k (${percent(v.input, v.window)}%)` : ''}, ${percent(v.cached, 1)}% from cache, ${v.n} requests`,
+  owner: (v) => {
+    const detail = `median ${Math.round(v.input / 1000)}k tokens${v.window > 0 ? ` of ${Math.round(v.window / 1000)}k (${percent(v.input, v.window)}%)` : ''}, ${percent(v.cached, 1)}% from cache`;
+    if (typeof v.totalInput !== 'number') return `${detail}, ${v.n} requests`; // Historical note without the sum.
+    return requestSummary(v) + (v.n > 0 ? `; ${detail}` : '');
+  },
 };
 
 // --- how long its owner waits for a word, and how often no word comes ---
