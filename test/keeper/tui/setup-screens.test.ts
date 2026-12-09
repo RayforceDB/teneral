@@ -246,9 +246,10 @@ test('a wrong key: the test fails with the provider\'s status and words, nothing
 
   const before = fake.seen.length;
   r.press('r');
-  await r.see('The test did not pass');
   for (let i = 0; i < 200 && fake.seen.length === before; i++) await Bun.sleep(5);
   expect(fake.seen.length).toBeGreaterThan(before);
+  // The retry request has arrived; wait for its failure menu before sending menu input.
+  await r.see('The test did not pass');
   r.press(DOWN + '\r');
   await r.see('Where the model comes from');
   r.press('2');
