@@ -44,7 +44,8 @@ import { kitCore, names } from './kit-core';
 import { primalOf, kitTool, kitsBehind } from './kit-tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
-import { JOB_KIND, endedJob, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
+import { JOB_KIND, endedJob, jobsNow, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
+import { GATHER_MS, gathered, together } from './gather';
 import { foregroundPrompt } from './prompt';
 import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce, enter, meet, supposeAll, whoLines } from './participants';
 import type { ChatMessage, Mode, Speaker } from './chat';
@@ -766,6 +767,24 @@ const STORE_WRITE_MS = 5 * 60_000;
 let storeWrittenAt = Date.now();
 /** How often a job the agent left running is looked at, while there is one: its end sends no signal of its own. */
 const JOB_LOOK_MS = 2000;
+// When an ending of the agent's own work (a job, a subagent) was first seen and not yet told: see body/gather.ts.
+let endingSince: number | undefined;
+/**
+ * The jobs and subagents that have ended, told as one wake, once nothing more of that work runs or the first of them
+ * has waited GATHER_MS; null while there is nothing to tell or it is being gathered. While endings are gathered, no
+ * other work of the agent's own is started either: it would be a turn of its own, with the endings right behind it.
+ */
+function endings(now: number): ReturnType<typeof together> {
+  const jobs = past.states('job', { state: 'running', gen }).map((row) => row.event);
+  const subs = past.states('subagent', { state: 'ended' }).map((row) => row.event);
+  const { ended, running } = jobsNow(jobs, gen);
+  if (ended === 0 && subs.length === 0) { endingSince = undefined; return null; }
+  endingSince ??= now;
+  const working = running > 0 || past.states('subagent', { state: 'running' }).length > 0 || past.states('subagent', { state: 'queued' }).length > 0;
+  if (!gathered(endingSince, now, working)) return null;
+  endingSince = undefined;
+  return together([endedJob(journal, gen, jobs), endedSubagent(journal, gen, subs)]);
+}
 const heart = new Heart({
   // What the heart reads for itself, asked of the past.
   asks: { owed: () => turnOwed(past, journal), owner: () => past.stands().owner, known: () => past.known(), pulse: (now) => ({ source: 'clock', text: `${clockText(new Date(now))} ${agendaByDay(now)}` }) },
@@ -803,7 +822,7 @@ const heart = new Heart({
     if (quitting) return null;
     const now = Date.now();
     // Each asks for what it reads: an interruption lies after the latest thing said, a job and a subagent are notes of their own, and work is what is known.
-    const own = heldByInterrupt(sinceSaid()) ? null : stoppedJobsTold() ?? endedJob(journal, gen, past.states('job', { state: 'running', gen }).map((row) => row.event)) ?? endedSubagent(journal, gen, past.states('subagent', { state: 'ended' }).map((row) => row.event)) ?? dueWorkOf(journal, gen, now, past.known()) ?? dueSchedule(journal, gen, now, past);
+    const own = heldByInterrupt(sinceSaid()) ? null : stoppedJobsTold() ?? endings(now) ?? (endingSince !== undefined ? null : dueWorkOf(journal, gen, now, past.known()) ?? dueSchedule(journal, gen, now, past));
     // And the species, heard from now and then: an offer it has moved past is retired, and the agent told.
     return own ?? staleOffers(now);
   },
@@ -813,7 +832,9 @@ const heart = new Heart({
     // And what it set itself to do again and again: the next time one comes round.
     const round = held ? undefined : scheduleDueAt(now, past);
     const job = !held && past.states('job', { state: 'running', gen }).length > 0;
-    return Math.min(offersLookAt - now, ...(due === undefined ? [] : [due - now]), ...(round === undefined ? [] : [Math.max(0, round - now)]), ...(job ? [JOB_LOOK_MS] : []));
+    // Endings being gathered are told when their time is up, whether or not anything else happens by then.
+    const gathering = held || endingSince === undefined ? [] : [Math.max(0, endingSince + GATHER_MS - now)];
+    return Math.min(offersLookAt - now, ...(due === undefined ? [] : [due - now]), ...(round === undefined ? [] : [Math.max(0, round - now)]), ...(job ? [JOB_LOOK_MS] : []), ...gathering);
   },
   // The clock: time of the agent's own, offered at rest when a tick is due and there is something to offer.
   tick: () => {
