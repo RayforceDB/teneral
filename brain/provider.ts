@@ -27,6 +27,11 @@ export interface ChatMessage {
    * turns it into its own image parts, below.
    */
   images?: Image[];
+  /**
+   * What the message is, where brain/memory.ts says so: a memory told before the conversation, or
+   * what the agent knows and means to do. Not a wire field: it says where a protocol may put it.
+   */
+  place?: 'memory' | 'known';
 }
 
 export interface ToolSpec {
@@ -83,6 +88,23 @@ function withExtras(reply: Reply, usage: Usage | undefined, reasoning: string | 
 const dataUrl = (image: Image): string => `data:${image.mime};base64,${image.data}`;
 const names = (images: Image[]): string => images.map((image) => image.name).join(', ');
 
+/**
+ * What the agent knows, put back before the conversation, after the memories, where it stood before #223.
+ * brain/memory.ts puts it last, and Anthropic's cache, told where to break (`toMessagesInput`), then
+ * reads all of the conversation before it. OpenAI's does not: on one individual's ChatGPT route the
+ * share of requests reusing more than 20k tokens fell from about half to 0 of 34, each reusing 9,472,
+ * with the request 94% the same as the one before. So the chat and Responses wires keep the old order.
+ */
+export function knownFirst(messages: ChatMessage[]): ChatMessage[] {
+  const known = messages.filter((m) => m.place === 'known');
+  if (known.length === 0) return messages;
+  const rest = messages.filter((m) => m.place !== 'known');
+  const lastMemory = rest.findLastIndex((m) => m.place === 'memory');
+  const at = lastMemory >= 0 ? lastMemory + 1 : rest.findIndex((m) => m.role !== 'system');
+  const where = at < 0 ? rest.length : at;
+  return [...rest.slice(0, where), ...known, ...rest.slice(where)];
+}
+
 /** Adjacent stimuli remain distinguishable, but endpoints see one user turn rather than a role sequence some reject. */
 function joinedStimuli(messages: ChatMessage[]): ChatMessage[] {
   const out: ChatMessage[] = [];
@@ -110,7 +132,7 @@ export function toChatMessages(messages: ChatMessage[]): unknown[] {
   };
   for (const m of joinedStimuli(messages)) {
     if (m.role !== 'tool') flush();
-    const { images, ...rest } = m;
+    const { images, place: _place, ...rest } = m;
     if (!images || images.length === 0) out.push(rest);
     else if (m.role === 'tool') {
       out.push(rest);
@@ -261,7 +283,7 @@ export function openAiProvider(cfg: ProviderConfig): Provider {
     // Cancelled before it began: nothing is sent.
     if (options?.signal?.aborted) throw cancelled();
     const limit = outputLimit(options);
-    const body: Record<string, unknown> = { model: cfg.model, messages: toChatMessages(messages) };
+    const body: Record<string, unknown> = { model: cfg.model, messages: toChatMessages(knownFirst(messages)) };
     if (limit !== undefined) body[cfg.limitField ?? 'max_completion_tokens'] = limit;
     if (tools.length > 0) body.tools = tools.map((t) => ({ type: 'function', function: t }));
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -476,7 +498,7 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
     if (options?.signal?.aborted) throw cancelled();
     const limit = outputLimit(options);
     const tell = (pulse: Omit<Pulse, 'at'> | null): void => { if (options?.mayPulse?.() !== false) say(pulse); };
-    const { instructions, input } = toResponsesInput(messages, cfg.namespace);
+    const { instructions, input } = toResponsesInput(knownFirst(messages), cfg.namespace);
     const body: Record<string, unknown> = { model: cfg.model, input, store: false, stream: true };
     if (limit !== undefined) body.max_output_tokens = limit;
     if (cfg.cacheKey) body.prompt_cache_key = cfg.cacheKey;

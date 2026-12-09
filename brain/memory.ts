@@ -537,8 +537,11 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   }
   // What the agent knows goes last, before a question put to it if there is one: everything before it stays as the provider saw it the time before.
   const shown = fitted.messages;
-  const tail = ask !== undefined && shown.length > 0 ? [...shown.slice(0, -1), ...knowing, shown.at(-1)!] : [...shown, ...knowing];
-  return [{ role: 'system', content: prompt }, ...head, ...gap, ...tail];
+  // Each is marked for what it is, so that a wire whose provider caches otherwise can put it back where that provider keeps it (brain/provider.ts).
+  const known = knowing.map((m): ChatMessage => ({ ...m, place: 'known' }));
+  const memories = head.map((m): ChatMessage => ({ ...m, place: 'memory' }));
+  const tail = ask !== undefined && shown.length > 0 ? [...shown.slice(0, -1), ...known, shown.at(-1)!] : [...shown, ...known];
+  return [{ role: 'system', content: prompt }, ...memories, ...gap, ...tail];
 }
 
 /**
