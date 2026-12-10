@@ -131,6 +131,13 @@ export function updateTool(o: UpdateOptions = {}): Tool {
       // before that was the rule would hold neither side's, which gate `species` refuses.
       const conflicted = lines(gitRun(dir, 'diff', '--name-only', '--diff-filter=U'));
       const taken: string[] = [];
+      // A step of git that fails in the middle leaves no merge half done: the workspace goes back to where it was.
+      const undo = (err: unknown): never => {
+        if (gitRun(dir, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD').code === 0) gitRun(dir, 'merge', '--abort');
+        else gitRun(dir, 'reset', '--hard', '--quiet', before);
+        throw new Error(`the update was taken back, and the workspace is as it was: ${reasonOf(err)}`);
+      };
+      try {
       for (const path of new Set([...conflicted, ...theirs])) {
         if (!isProtected(path)) continue;
         if (!conflicted.includes(path) && gitRun(dir, 'diff', '--quiet', head, '--', path).code === 0) continue;
@@ -151,6 +158,7 @@ export function updateTool(o: UpdateOptions = {}): Tool {
       }
       if (merging) must(dir, ...AS_AGENT, 'commit', '-q', '--no-verify', '--no-edit');
       else if (taken.length > 0) must(dir, ...AS_AGENT, 'commit', '-q', '--no-verify', '-m', `take ${species.name}'s files outside the body`);
+      } catch (err) { undo(err); }
 
       const came = lines(gitRun(dir, 'log', '--first-parent', '--no-decorate', '--format=%h %s', `${before}..${head}`));
       const both = ours.filter((path) => !isProtected(path) && theirs.includes(path));
