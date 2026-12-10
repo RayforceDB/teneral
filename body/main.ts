@@ -38,7 +38,7 @@ import { sleep } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
-import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, ownKitsOf, readInstalled, type Kits, type KitSensor } from './kits';
+import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, looseCode, ownKitsOf, readInstalled, type Kits, type KitSensor } from './kits';
 import { kitSettingsFile } from './kit-settings';
 import { kitCore, names } from './kit-core';
 import { primalOf, kitTool, kitsBehind } from './kit-tools';
@@ -677,6 +677,7 @@ async function rest(): Promise<boolean> {
       asked: past,
       species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind, own: s.own.length }); },
       kits: async () => kitsText(await kitsBehind(kitsDir, { primal })),
+      files: () => looseCode(workspace, dirname(dirname(kitsDir))),
     }).then((slept) => {
       const said = { remembered: 'formed a memory', merged: 'made several memories into one', reflected: 'looked over what it is doing', quarantined: 'no memory could be formed of one stretch; it stays in the journal as it happened' };
       if (slept === 'remembered' || slept === 'merged' || slept === 'reflected' || slept === 'quarantined') say(`[memory] ${said[slept]}`);

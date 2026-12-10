@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, sep } from 'node:path';
@@ -114,6 +115,40 @@ export const INSTALLED = '.installed.json';
  * species' one, where it writes, tests and commits kits of its own. A kit taken from there is its own work.
  */
 export const ownKitsOf = (kitsDir: string): string => join(dirname(dirname(kitsDir)), 'memory', 'kits');
+
+const CODE = /\.(?:js|cjs|mjs|ts|py|sh)$/;
+const NOT_LOOSE = new Set(['node_modules', '.git']);
+/** At most this many entries of a tree are read: past it, what lies further is not named. */
+const LOOSE_READ = 20_000;
+
+/**
+ * The files of code that lie loose in the workspace and in the memory beside it (`<root>/memory`),
+ * by path from the workspace and from the root, so that both begin with `memory/` where they lie
+ * in one: what the look at itself names when no skill and no kit holds them (brain/measures.ts).
+ * The body's own source is not loose, so of the workspace only the files git does not track are
+ * read; nor are the kits and the skills of the memory, nor what lies in `node_modules` and `.git`.
+ * A workspace git cannot list is passed over, not read whole.
+ */
+export function looseCode(workspace: string, root: string): string[] {
+  const found: string[] = [];
+  let read = 0;
+  const walk = (base: string, rel: string, skip: (path: string) => boolean): void => {
+    let entries;
+    try { entries = readdirSync(join(base, rel), { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (++read > LOOSE_READ) return;
+      const path = rel === '' ? e.name : `${rel}/${e.name}`;
+      if (e.isDirectory()) { if (!NOT_LOOSE.has(e.name) && !/^memory\/(kits|skills)$/.test(path)) walk(base, path, skip); }
+      else if (e.isFile() && CODE.test(e.name) && !skip(path)) found.push(path);
+    }
+  };
+  try {
+    const tracked = new Set(execFileSync('git', ['ls-files', '-z'], { cwd: workspace, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0'));
+    walk(workspace, '', (path) => tracked.has(path));
+  } catch { /* not a checkout git can read: nothing of it is named */ }
+  walk(root, 'memory', () => false);
+  return found;
+}
 
 export function readInstalled(dir: string): Record<string, Installed> {
   try {

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KIT_API, KIT_PROMPT_CAP, gitTreeOf, kitHash, kitsPrompt, loadKits, readInstalled, writeInstalled } from '../../body/kits';
+import { KIT_API, KIT_PROMPT_CAP, gitTreeOf, kitHash, kitsPrompt, loadKits, looseCode, readInstalled, writeInstalled } from '../../body/kits';
 import { kitTool, kitsBehind } from '../../body/kit-tools';
 import { kitsText } from '../../brain/agenda';
 import type { ToolContext } from '../../body/tools';
@@ -805,3 +805,15 @@ test('kit scaffold with no script makes a kit whose tool says it is not written 
   expect(tool!.spec.name).toBe('later');
   expect(await tool!.run({})).toContain('not written yet');
 }, 60_000);
+
+test('the code that lies loose is what git does not track in the workspace and what lies in the memory, past the kits and the skills', () => {
+  const root = mkdtempSync(join(tmpdir(), 'loose-'));
+  const workspace = join(root, '.teneral', 'candidate');
+  const file = (path: string) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, '1'); };
+  for (const p of ['body/main.ts', 'memory/coworking-v1/january.cjs', 'memory/notes.md', 'node_modules/x/index.js']) file(join(workspace, p));
+  for (const p of ['memory/event-dec26/make.cjs', 'memory/kits/sheet/index.ts', 'memory/skills/a/run.sh', 'memory/.git/hooks/pre-commit.sh']) file(join(root, p));
+  const git = (...args: string[]) => expect(Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: workspace }).exitCode).toBe(0);
+  git('init', '-q'); git('add', 'body/main.ts'); git('commit', '-qm', 'body');
+  expect(looseCode(workspace, root).sort()).toEqual(['memory/coworking-v1/january.cjs', 'memory/event-dec26/make.cjs']);
+  rmSync(root, { recursive: true, force: true });
+});
