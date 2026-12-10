@@ -16,6 +16,9 @@ import { saysNoImages, saysTooLong } from './retry';
 import { SHOWN_KIND } from './shown';
 import type { Tool, ToolContext } from '../body/tools';
 
+/** What keeping the conversation's cache warm between turns cost (brain/provider.ts). */
+export const WARM_KIND = 'cache.warm.v1';
+
 interface TurnInputs {
   journal: string;
   gen: string;
@@ -339,7 +342,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
       try {
         let timing: { durationMs: number; firstByteMs: number | null } | undefined;
-        reply = await d.provider(messages, specsNow(), { signal: d.signal, onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });
+        reply = await d.provider(messages, specsNow(), { signal: d.signal, keepWarm: usage => { appendEvent(d.journal, d.gen, { type: 'note', kind: WARM_KIND, data: { usage } }); }, onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });
         // What the provider charged, for the request-size chooser (body/adaptive-budget.ts).
         // Only when a chooser is in play: tests that don't pass `budget` keep the historical event sequence.
         if (d.budget !== undefined) {

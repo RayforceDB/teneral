@@ -7,7 +7,7 @@ import type { Tool } from '../../body/tools';
 import { appendEvent, readEvents } from '../../brain/journal';
 import { runTurn } from '../../brain/loop';
 import { journalPast } from '../../brain/past';
-import { connect, toMessagesInput, type ChatMessage } from '../../brain/provider';
+import { connect, messagesProvider, toMessagesInput, type ChatMessage } from '../../brain/provider';
 import { findProvider } from '../../brain/providers';
 
 // Unknown ids fall back to compatible: a passing turn alone would not prove registration.
@@ -150,4 +150,49 @@ test('the chat and Responses providers send what is known before the conversatio
   expect(sent[0]).toBe('S');
   expect(sent[1]!.indexOf('[memory] known')).toBe(0);
   expect(sent[1]!.indexOf('hello')).toBeGreaterThan(0);
+});
+
+test('after a reply the conversation is sent again with no output, so its cache outlives a pause between turns', async () => {
+  const usage = { input_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 900, output_tokens: 0 };
+  const fake = fakeMessages([
+    { content: [{ type: 'text', text: 'first' }], stop_reason: 'end_turn', usage: { ...usage, output_tokens: 3 } },
+    ...Array.from({ length: 20 }, () => ({ content: [], stop_reason: 'max_tokens', usage })),
+  ]);
+  const provider = messagesProvider({ baseUrl: 'https://api.anthropic.com/v1', apiKey: 'sk-fake-key', model: 'claude-sonnet-5-5', fetch: fake.send, warm: { everyMs: 15, forMs: 70 } });
+  const kept: unknown[] = [];
+  const said: ChatMessage[] = [{ role: 'system', content: 'S' }, { role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }, { role: 'user', content: 'c' }];
+  await provider(said, [], { keepWarm: u => kept.push(u) });
+  // Beside it, a glance neither stops the keeping nor is kept itself.
+  await provider([{ role: 'system', content: 'G' }, { role: 'user', content: 'g' }], []);
+  await Bun.sleep(150);
+  const pings = fake.seen.filter(r => r.body.max_tokens === 0);
+  expect(pings.length).toBeGreaterThanOrEqual(2);
+  expect(pings.length).toBeLessThanOrEqual(4);
+  expect(kept).toHaveLength(pings.length);
+  expect(kept[0]).toEqual({ input: 905, output: 0, cached: 900 });
+  for (const ping of pings) {
+    expect(ping.body.system).toEqual(fake.seen[0]!.body.system);
+    const turns = ping.body.messages as { content: Record<string, unknown>[] }[];
+    // The last message is cached as well, so it is not paid in full at each keeping.
+    expect(turns.at(-1)!.content.at(-1)).toMatchObject({ text: 'c', cache_control: { type: 'ephemeral' } });
+    expect(JSON.stringify(ping.body).match(/cache_control/g)).toHaveLength(3);
+  }
+  // The first request went out with its own two breakpoints only.
+  expect(JSON.stringify(fake.seen[0]!.body).match(/cache_control/g)).toHaveLength(2);
+});
+
+test('a new turn takes the keeping over, and a failed keeping stops it', async () => {
+  const usage = { input_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 900, output_tokens: 1 };
+  const fake = fakeMessages([
+    { content: [{ type: 'text', text: 'one' }], stop_reason: 'end_turn', usage },
+    { content: [{ type: 'text', text: 'two' }], stop_reason: 'end_turn', usage },
+  ]);
+  const provider = messagesProvider({ baseUrl: 'https://api.anthropic.com/v1', apiKey: 'sk-fake-key', model: 'claude-sonnet-5-5', fetch: fake.send, warm: { everyMs: 20, forMs: 1000 } });
+  await provider([{ role: 'user', content: 'first' }], [], { keepWarm: () => {} });
+  await provider([{ role: 'user', content: 'second' }], [], { keepWarm: () => {} });
+  await Bun.sleep(120);
+  // One keeping was sent, for the second turn; the fake had no reply for it, and nothing followed.
+  const pings = fake.seen.filter(r => r.body.max_tokens === 0);
+  expect(pings).toHaveLength(1);
+  expect(JSON.stringify(pings[0]!.body.messages)).toContain('second');
 });
