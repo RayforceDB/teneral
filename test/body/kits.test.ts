@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KIT_API, KIT_PROMPT_CAP, gitTreeOf, kitHash, kitsPrompt, loadKits, readInstalled, writeInstalled } from '../../body/kits';
+import { KIT_API, KIT_PROMPT_CAP, gitTreeOf, kitHash, kitsPrompt, loadKits, looseCode, readInstalled, writeInstalled } from '../../body/kits';
 import { kitTool, kitsBehind } from '../../body/kit-tools';
 import { kitsText } from '../../brain/agenda';
 import type { ToolContext } from '../../body/tools';
@@ -32,7 +32,7 @@ const TOOL = (name: string): string => `{ spec: { name: '${name}', description: 
 
 test('an agent with no kits directory, or an empty one, has no kits and is told nothing of them', async () => {
   const none = await loadKits(join(kitsDir(), 'absent'), env);
-  expect(none).toEqual({ loaded: [], problems: [] });
+  expect(none).toEqual({ loaded: [], problems: [], notes: [] });
   expect(kitsPrompt(none)).toBe('');
   expect(kitsPrompt(await loadKits(kitsDir(), env))).toBe('');
 });
@@ -147,8 +147,31 @@ test('the name of the kit being read is written down while its module loads', as
   // Read by a name that changes with its files, so a kit taken again is not the module read before.
   const files: string[] = [];
   await loadKits(dir, env, [], async (file) => { files.push(file); return {}; });
-  expect(files[0]).toMatch(/slow\/index\.ts\?[0-9a-f]{16}$/);
+  expect(files[0]).toMatch(/\.loaded\/slow-[0-9a-f]{16}\/index\.ts$/);
   expect(during).toBe('slow 1.0.0\n');
+});
+
+test('a kit taken again runs its new modules, not the ones the body already imported', async () => {
+  const dir = kitsDir();
+  const kit = put(dir, 'fresh', {}, `import { word } from './helper.ts';\nexport default { tools: [{ spec: { name: 'fresh_word', description: 'w', parameters: {} }, run: async () => word }] };\n`);
+  writeFileSync(join(kit, 'helper.ts'), "export const word = 'old';\n");
+  taken(dir, 'fresh');
+  const first = await loadKits(dir, env);
+  expect(await first.loaded[0]?.tools[0]?.run({}, {} as never)).toBe('old');
+  expect(first.loaded[0]?.dir).toBe(kit);
+  writeFileSync(join(kit, 'helper.ts'), "export const word = 'new';\n");
+  taken(dir, 'fresh');
+  // A copy made within the last minute may be another load's, and is kept: these were made long ago.
+  const aged = (): void => { const old = new Date(Date.now() - 120_000); for (const copy of readdirSync(join(dir, '.loaded'))) utimesSync(join(dir, '.loaded', copy), old, old); };
+  aged();
+  const second = await loadKits(dir, env);
+  expect(await second.loaded[0]?.tools[0]?.run({}, {} as never)).toBe('new');
+  // Only the copy the kit runs now is kept; a kit dropped leaves none.
+  expect(readdirSync(join(dir, '.loaded'))).toEqual([`fresh-${kitHash(kit).slice(0, 16)}`]);
+  rmSync(kit, { recursive: true });
+  aged();
+  await loadKits(dir, env);
+  expect(readdirSync(join(dir, '.loaded'))).toEqual([]);
 });
 
 /** A repository of kits, as the species publishes them: one directory a kit. */
@@ -215,8 +238,6 @@ test('the kit tool lists what the repository holds, finds by words, shows one, t
   expect(await kit.run({ action: 'list' }, ctx)).toContain('- browser 1.1.0 [yours at 1.0.0; `take` brings 1.1.0]');
   const replaced = await kit.run({ action: 'take', name: 'browser' }, ctx);
   expect(replaced).toContain('took, in place of 1.0.0, browser 1.1.0');
-  // A kit replaced while loaded may run on old imported modules: the take says so, and a first take does not.
-  expect(replaced).toContain('until your next restart');
   expect(existsSync(left)).toBe(false);
   expect((await loadKits(dir, env)).loaded[0]?.prompt).toBe('opens pages better');
 
@@ -224,7 +245,7 @@ test('the kit tool lists what the repository holds, finds by words, shows one, t
   expect(kit.run({ action: 'take', name: 'absent' }, ctx)).rejects.toThrow('has no kit named absent. It has: browser, clangd, future');
   expect(await kit.run({ action: 'drop', name: 'browser' }, ctx)).toBe('dropped browser. reread.');
   expect(existsSync(join(dir, 'browser'))).toBe(false);
-  expect(await loadKits(dir, env)).toEqual({ loaded: [], problems: [] });
+  expect(await loadKits(dir, env)).toEqual({ loaded: [], problems: [], notes: [] });
   expect(kit.run({ action: 'drop', name: 'browser' }, ctx)).rejects.toThrow('you have no kit named browser');
 });
 
@@ -675,4 +696,156 @@ test('an event a kit tells about one thing begins a turn only when that thing is
     // The kit is told of all four as delivered: the quiet one is not told again after a restart.
     expect(line.delivered().map((d) => d.text.split('\n')[0]).sort()).toEqual(['Toy event 1', 'Toy event 2', 'Toy event 3', 'Toy event 4']);
   } finally { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); }
+});
+
+/** An agent's root, with its kits beside the generations and its own kit repository in its memory, holding `kits`. */
+function ownRoot(kits: Record<string, Record<string, string>> | null): { dir: string; own: string } {
+  const root = mkdtempSync(join(tmpdir(), 'kits-own-'));
+  const dir = join(root, '.teneral', 'kits');
+  mkdirSync(dir, { recursive: true });
+  const own = join(root, 'memory', 'kits');
+  if (kits !== null) {
+    for (const [name, files] of Object.entries(kits)) {
+      put(own, name, { entry: 'index.ts' });
+      for (const [file, text] of Object.entries(files)) writeFileSync(join(own, name, file), text);
+    }
+    commit(own, 'mine');
+  }
+  return { dir, own };
+}
+
+test('an agent takes a kit from its own repository with no word from its owner, after its tests pass, and it loads', async () => {
+  const { dir, own } = ownRoot({ mine: {
+    'index.ts': `export default { tools: [${TOOL('mine_say')}] };`,
+    'index.test.ts': "import { expect, test } from 'bun:test';\nimport kit from './index';\ntest('it has a tool', () => { expect(kit.tools.length).toBe(1); });\n",
+  } });
+  const kit = kitTool(dir, { repository: kitRepo({ plain: 'export default {};' }) });
+  expect(kit.spec.description).toContain('`from: "own"` takes one, and no word from your owner is needed');
+  const clock = ctxOf('clock');
+  expect(await kit.run({ action: 'list', from: 'own' }, clock)).toContain('- mine 1.0.0: (it does not say what it is for)');
+  expect(await kit.run({ action: 'take', name: 'mine', from: 'own' }, clock)).toContain(`took mine 1.0.0 from ${own}`);
+  expect(readInstalled(dir).mine?.source).toBe(own);
+  const loaded = await loadKits(dir, env);
+  expect(loaded.problems).toEqual([]);
+  expect(loaded.loaded.map((k) => k.tools.map((t) => t.spec.name))).toEqual([['mine_say']]);
+  // Another place is still the owner's to name.
+  await expect(kit.run({ action: 'take', name: 'plain', from: 'https://elsewhere.example/kits' }, clock)).rejects.toThrow('only while your owner is the one asking');
+});
+
+test('a kit of its own whose tests fail is not taken, and the failure is said', async () => {
+  const { dir } = ownRoot({ mine: {
+    'index.ts': 'export default {};',
+    'index.test.ts': "import { expect, test } from 'bun:test';\ntest('it adds', () => { expect(1 + 1).toBe(3); });\n",
+  } });
+  writeInstalled(dir, { other: { version: '1.0.0', source: 'test', commit: 'c', sha256: 's' } });
+  const before = readFileSync(join(dir, '.installed.json'), 'utf8');
+  let asked = '';
+  const kit = kitTool(dir, { tests: async (at) => { asked = at; return { code: 1, out: 'index.test.ts:\n(fail) it adds [0.2ms]\n 0 pass\n 1 fail' }; } });
+  await expect(kit.run({ action: 'take', name: 'mine', from: 'own' }, ctxOf('clock'))).rejects.toThrow('mine was not taken: its tests fail. (fail) it adds');
+  expect(asked.endsWith('/mine')).toBe(true);
+  expect(readFileSync(join(dir, '.installed.json'), 'utf8')).toBe(before);
+  expect(existsSync(join(dir, 'mine'))).toBe(false);
+});
+
+test('an own kit stands in for a primal one: taken and loaded in its place, and the prompt says to go back once the change is merged', async () => {
+  const { dir, own } = ownRoot({ zulip: { 'index.ts': 'export default { prompt: "my zulip" };' } });
+  const primal = { commit: '0'.repeat(40), kits: ['zulip'], trees: { zulip: 'a'.repeat(40) } };
+  const kit = kitTool(dir, { repository: kitRepo({ plain: 'export default {};' }), primal });
+  expect(await kit.run({ action: 'take', name: 'zulip', from: 'own' }, ctxOf('clock'))).toContain(`took zulip 1.0.0 from ${own}`);
+  const kits = await loadKits(dir, env, [], undefined, undefined, primal.trees);
+  expect(kits.problems).toEqual([]);
+  expect(kits.loaded.map((k) => k.prompt)).toEqual(['my zulip']);
+  const said = kitsPrompt(kits);
+  expect(said).toContain('I run my own zulip in place of the one my species pins; once my change to it is merged, I take my species\' again');
+  expect(said.indexOf('I run my own zulip')).toBeGreaterThan(said.indexOf('**zulip 1.0.0**'));
+});
+
+test('an agent with no kit repository of its own is told how to begin one', async () => {
+  const { dir, own } = ownRoot(null);
+  const kit = kitTool(dir, {});
+  await expect(kit.run({ action: 'take', name: 'mine', from: 'own' }, ctxOf('clock'))).rejects.toThrow(`you have no kit repository of your own yet: it is ${own}`);
+  await expect(kit.run({ action: 'list', from: 'own' }, ctxOf('clock'))).rejects.toThrow('`kit scaffold <name>` begins one');
+});
+
+test('kit scaffold makes a kit of its own from a script, with its example as its test, and it is taken from there', async () => {
+  const { dir, own } = ownRoot(null);
+  const kit = kitTool(dir, {});
+  const clock = ctxOf('clock');
+  const said = await kit.run({ action: 'scaffold', name: 'month-sum', description: 'Adds two numbers', script: 'return args.a + args.b', example: { args: { a: 1, b: 2 }, returns: '3' } }, clock);
+  expect(said).toContain('month_sum');
+  expect(said).toContain('bun test');
+  expect(said).toContain('kit take month-sum from: "own"');
+  const manifest = JSON.parse(readFileSync(join(own, 'month-sum', 'kit.json'), 'utf8')) as Record<string, unknown>;
+  expect(manifest).toEqual({ name: 'month-sum', version: '0.1.0', api: KIT_API, entry: 'index.ts', private: true, description: 'Adds two numbers' });
+  expect(readFileSync(join(own, 'month-sum', 'index.ts'), 'utf8')).toContain('return args.a + args.b');
+  expect(readFileSync(join(own, 'month-sum', 'index.test.ts'), 'utf8')).toContain('.toBe("3")');
+  // Committed: nothing of it is left out of the repository.
+  expect(Bun.spawnSync(['git', 'status', '--porcelain'], { cwd: own }).stdout.toString()).toBe('');
+  expect(Bun.spawnSync(['git', 'ls-files'], { cwd: own }).stdout.toString().trim().split('\n').sort()).toEqual(['.gitignore', 'month-sum/index.test.ts', 'month-sum/index.ts', 'month-sum/kit.json']);
+
+  // Its own test runs for real when it is taken, and the tool it brings answers the example.
+  expect(await kit.run({ action: 'take', name: 'month-sum', from: 'own' }, clock)).toContain(`took month-sum 0.1.0 from ${own}`);
+  const loaded = await loadKits(dir, env);
+  expect(loaded.problems).toEqual([]);
+  const tool = loaded.loaded[0]!.tools[0]!;
+  expect(tool.spec.name).toBe('month_sum');
+  expect(tool.spec.parameters).toEqual({ type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } } });
+  expect(await tool.run({ a: 1, b: 2 }, clock)).toBe('3');
+
+  // A name that is there already, or no name a kit can have, is refused.
+  await expect(kit.run({ action: 'scaffold', name: 'month-sum', description: 'again' }, clock)).rejects.toThrow('month-sum is in your kit repository already');
+  await expect(kit.run({ action: 'scaffold', name: 'Month_Sum', description: 'd' }, clock)).rejects.toThrow('lowercase letters, digits and hyphens');
+  expect(kit.spec.description).toContain('`scaffold`');
+}, 60_000);
+
+test('kit scaffold with no script makes a kit whose tool says it is not written yet, and whose test passes', async () => {
+  const { dir, own } = ownRoot({ first: { 'index.ts': 'export default {};' } });
+  const kit = kitTool(dir, {});
+  await kit.run({ action: 'scaffold', name: 'later', description: 'Something to write' }, ctxOf('clock'));
+  const ran = Bun.spawnSync([process.execPath, 'test'], { cwd: join(own, 'later') });
+  expect(ran.exitCode).toBe(0);
+  const made = (await import(join(own, 'later', 'index.ts'))) as { default: (env: unknown) => { tools: { spec: { name: string }; run: (a: unknown) => Promise<string> }[] } };
+  const [tool] = made.default({ core: { call: async () => '' } }).tools;
+  expect(tool!.spec.name).toBe('later');
+  expect(await tool!.run({})).toContain('not written yet');
+}, 60_000);
+
+test('the code that lies loose is what git does not track in the workspace and what lies in the memory, past the kits and the skills', () => {
+  const root = mkdtempSync(join(tmpdir(), 'loose-'));
+  const workspace = join(root, '.teneral', 'candidate');
+  const file = (path: string) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, '1'); };
+  for (const p of ['body/main.ts', 'memory/coworking-v1/january.cjs', 'memory/notes.md', 'node_modules/x/index.js']) file(join(workspace, p));
+  for (const p of ['memory/event-dec26/make.cjs', 'memory/kits/sheet/index.ts', 'memory/skills/a/run.sh', 'memory/.git/hooks/pre-commit.sh']) file(join(root, p));
+  const git = (...args: string[]) => expect(Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: workspace }).exitCode).toBe(0);
+  git('init', '-q'); git('add', 'body/main.ts'); git('commit', '-qm', 'body');
+  expect(looseCode(workspace, root).sort()).toEqual(['memory/coworking-v1/january.cjs', 'memory/event-dec26/make.cjs']);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('a workspace with many files leaves the memory its own reading, and what is built or installed is not loose', () => {
+  const root = mkdtempSync(join(tmpdir(), 'loose-'));
+  const workspace = join(root, '.teneral', 'candidate');
+  const file = (path: string) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, '1'); };
+  for (let i = 0; i < 21_000; i++) file(join(workspace, 'heap', `f${i}.txt`));
+  for (const p of ['dist/app.js', '.venv/lib/x.py', 'venv/bin/a.py', 'build/a.js', 'out/a.js', 'target/a.sh', 'coverage/a.js', 'lib/site-packages/b.py', 'pkg/__pycache__/c.py', '.cache/d.ts', 'tools/keep.ts']) file(join(workspace, p));
+  file(join(root, 'memory/event-dec26/make.cjs'));
+  Bun.spawnSync(['git', 'init', '-q'], { cwd: workspace });
+  expect(looseCode(workspace, root)).toContain('memory/event-dec26/make.cjs');
+  rmSync(join(workspace, 'heap'), { recursive: true, force: true });
+  expect(looseCode(workspace, root).sort()).toEqual(['memory/event-dec26/make.cjs', 'tools/keep.ts']);
+  rmSync(root, { recursive: true, force: true });
+}, 60_000);
+
+test('a copy laid out a moment ago by another load is not taken away by this one', async () => {
+  const dir = kitsDir();
+  put(dir, 'here', {}, 'export default {};');
+  taken(dir, 'here');
+  // Another body loading at the same time: its copy being laid out, and a copy it has just put in place.
+  mkdirSync(join(dir, '.loaded', 'other-0123456789abcdef.part-1-x'), { recursive: true });
+  mkdirSync(join(dir, '.loaded', 'other-0123456789abcdef'), { recursive: true });
+  mkdirSync(join(dir, '.loaded', 'gone-0123456789abcdef'), { recursive: true });
+  const old = new Date(Date.now() - 120_000);
+  utimesSync(join(dir, '.loaded', 'gone-0123456789abcdef'), old, old);
+  await loadKits(dir, env);
+  expect(readdirSync(join(dir, '.loaded')).sort()).toEqual(['here-' + kitHash(join(dir, 'here')).slice(0, 16), 'other-0123456789abcdef', 'other-0123456789abcdef.part-1-x']);
 });

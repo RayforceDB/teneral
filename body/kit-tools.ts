@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fetchMissing, provideOrgans, type Organ } from '../immune/organs';
 import { fromOwner } from '../brain/owned';
 import { dropLeftUnfinished } from '../immune/whole';
-import { KIT_API, gitTreeOf, kitHash, readInstalled, writeInstalled } from './kits';
+import { KIT_API, gitTreeOf, kitHash, ownKitsOf, readInstalled, writeInstalled } from './kits';
 import type { Tool, ToolContext } from './tools';
+import { bashEnv, withCommands } from './path';
 
 // The `kit` tool: how an agent finds a kit, takes it and drops it (body/kits.ts says what a kit is).
 //
@@ -13,7 +14,9 @@ import type { Tool, ToolContext } from './tools';
 // `kit.json` and, when it has more to say, a README.md. Nothing is cloned to look: the tool fetches
 // the head of that repository into a store of its own beside the kits and reads from there.
 // A kit from anywhere else is taken only while the agent's owner is the one asking: a repository
-// named in a message or on a page is somebody's text, and what it holds would run in the body.
+// named in a message or on a page is somebody's text, and what it holds would run in the body. The
+// one other place that needs no word is the agent's own kit repository in its memory (`from: "own"`):
+// what is there is its own work, and a kit of it whose tests fail is not taken.
 
 /** Where the species publishes its kits. `TENERAL_KITS_REPOSITORY` names another, for a fork of the species. */
 export const KITS_REPOSITORY = 'https://github.com/RayforceDB/teneral-kits';
@@ -23,6 +26,114 @@ const NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const TAKE_PREFIX = '.take-';
 const TAKING = /^\.take-/;
 const SHOWN_CAP = 6000;
+/** The longest a kit's own tests may run before it is taken; past that they count as failed. */
+const TESTS_MS = 5 * 60_000;
+
+/** How a kit's tests are run: in its directory, with what they said and how they ended. */
+export type KitTests = (dir: string) => Promise<{ code: number; out: string }>;
+
+export const runTests: KitTests = async (dir) => {
+  // With what any command of the agent's is given and no more: the owner's keys are no kit's to read (body/path.ts).
+  const p = Bun.spawn([process.execPath, 'test'], { cwd: dir, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  const timer = setTimeout(() => p.kill('SIGKILL'), TESTS_MS);
+  try {
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { code, out: `${out}\n${err}` };
+  } finally { clearTimeout(timer); }
+};
+
+/** Whether a directory holds a test file anywhere in it, past what was installed for it. */
+function hasTests(dir: string): boolean {
+  return readdirSync(dir, { withFileTypes: true }).some((entry) => entry.isDirectory()
+    ? entry.name !== 'node_modules' && !entry.name.startsWith('.') && hasTests(join(dir, entry.name))
+    : entry.name.endsWith('.test.ts'));
+}
+
+/** What a kit of the agent's own starts from: its first tool, and how it is shown to work. */
+export interface Scaffold { name: string; description: string; script?: string; example?: { args: Record<string, unknown>; returns: string } }
+
+/**
+ * The files of a kit made by `kit scaffold`: its manifest, its one tool and that tool's test. They hold the name, the
+ * description, the script and the example given, and nothing else: the agent reads and edits them as its own code.
+ */
+export function scaffoldFiles(s: Scaffold): Record<string, string> {
+  const tool = s.name.replace(/-/g, '_');
+  const body = s.script?.trim() || `return ${JSON.stringify(`${tool} is not written yet.`)};`;
+  const properties = Object.fromEntries(Object.entries(s.example?.args ?? {}).map(([key, value]) => [key, { type: typeof value === 'number' || typeof value === 'boolean' ? typeof value : 'string' }]));
+  const index = [
+    `// ${s.name}: ${s.description.replace(/\s+/g, ' ')}`,
+    '//',
+    '// The script below runs as the body of an async function given `args` and `tools`. `await tools.NAME(args)` calls',
+    '// one of the agent\'s other tools; what the script returns is the answer, as text (anything else as JSON).',
+    '',
+    'interface Env { core: { call: (tool: string, args: unknown) => Promise<string> } }',
+    '',
+    'async function main(args: any, tools: any): Promise<unknown> {',
+    ...body.split('\n').map((line) => (line === '' ? '' : `  ${line}`)),
+    '}',
+    '',
+    'export default function (env: Env) {',
+    '  const tools = new Proxy({}, { get: (_, name) => (name === \'then\' ? undefined : (a: unknown) => env.core.call(String(name), a)) });',
+    '  return {',
+    '    tools: [{',
+    `      spec: { name: ${JSON.stringify(tool)}, description: ${JSON.stringify(s.description)}, parameters: { type: 'object', properties: ${JSON.stringify(properties)} } },`,
+    '      async run(args: unknown): Promise<string> {',
+    '        const out = await main(args ?? {}, tools);',
+    '        return typeof out === \'string\' ? out : out === undefined ? \'\' : JSON.stringify(out);',
+    '      },',
+    '    }],',
+    '  };',
+    '}',
+    '',
+  ].join('\n');
+  const asked = s.example?.args ?? {};
+  const expected = s.example?.returns ?? (s.script?.trim() ? undefined : `${tool} is not written yet.`);
+  const test = [
+    "import { expect, test } from 'bun:test';",
+    "import kit from './index';",
+    '',
+    '// No agent runs in a test: a call to another of its tools fails here, and a test that needs one gives its own core.',
+    "const core = { call: async (): Promise<string> => { throw new Error('no agent in a test'); } };",
+    '',
+    `test(${JSON.stringify(expected === undefined ? `${tool} is there` : `${tool} answers its example`)}, async () => {`,
+    '  const [tool] = kit({ core }).tools;',
+    ...(expected === undefined
+      ? [`  expect(tool.spec.name).toBe(${JSON.stringify(tool)});`]
+      : [`  expect(await tool.run(${JSON.stringify(asked)})).toBe(${JSON.stringify(expected)});`]),
+    '});',
+    '',
+  ].join('\n');
+  const manifest = { name: s.name, version: '0.1.0', api: KIT_API, entry: 'index.ts', private: true, description: s.description };
+  return { 'kit.json': `${JSON.stringify(manifest, null, 2)}\n`, 'index.ts': index, 'index.test.ts': test };
+}
+
+/** Makes a kit to start from in the agent's own kit repository, beginning the repository when there is none, and commits it. */
+async function scaffold(own: string, s: Scaffold): Promise<string> {
+  if (!NAME.test(s.name)) throw new Error(`${s.name || '(none given)'} is no name for a kit: lowercase letters, digits and hyphens, beginning with a letter, at most 40`);
+  if (s.description.trim() === '') throw new Error('say in `description` what the kit\'s tool does: it is what you read when you choose it');
+  if (existsSync(join(own, s.name))) throw new Error(`${s.name} is in your kit repository already (${own}): edit it there, or choose another name`);
+  if (!existsSync(join(own, '.git'))) {
+    mkdirSync(own, { recursive: true });
+    const made = await git(own, ['init', '-q']);
+    if (!made.ok) throw new Error(`your kit repository could not be begun at ${own}: ${made.err}`);
+    // What a kit installs for itself is not the kit: left out, it never makes the kit look changed or goes out with an offer.
+    writeFileSync(join(own, '.gitignore'), 'node_modules/\n');
+    // A body that has no one to sign commits as still commits its own work.
+    if (!(await git(own, ['config', 'user.email'])).ok) {
+      await git(own, ['config', 'user.name', 'teneral']);
+      await git(own, ['config', 'user.email', 'teneral@localhost']);
+    }
+  }
+  const at = join(own, s.name);
+  mkdirSync(at);
+  for (const [file, text] of Object.entries(scaffoldFiles(s))) writeFileSync(join(at, file), text);
+  const paths = existsSync(join(own, '.gitignore')) ? [s.name, '.gitignore'] : [s.name];
+  const added = await git(own, ['add', '--', ...paths]);
+  const done = added.ok ? await git(own, ['commit', '-q', '-m', `scaffold ${s.name}`, '--', ...paths]) : added;
+  if (!done.ok) throw new Error(`${s.name} was made in ${at} but not committed: ${done.err.slice(0, 300)}`);
+  const tool = s.name.replace(/-/g, '_');
+  return `made ${s.name} 0.1.0 in ${at} and committed it: kit.json, index.ts with the tool ${tool}, index.test.ts${s.example === undefined ? '' : ' with your example'}. Next: edit the files, run \`bun test\` in ${at}, commit there, then \`kit take ${s.name} from: "own"\`.`;
+}
 
 interface Listed { name: string; version: string; api: unknown; description: string; keywords: string[]; manifest: Record<string, unknown> }
 
@@ -155,10 +266,12 @@ export function primalOf(text: string | undefined | null): Primal | null {
   } catch { return null; }
 }
 
-export function kitTool(kitsDir: string, o: { repository?: string; changed?: () => Promise<string>; get?: typeof fetch; arch?: string; primal?: Primal | null } = {}): Tool {
+export function kitTool(kitsDir: string, o: { repository?: string; changed?: () => Promise<string>; get?: typeof fetch; arch?: string; primal?: Primal | null; tests?: KitTests } = {}): Tool {
   const primal = o.primal ?? null;
   const arch = o.arch ?? process.arch;
   const home = o.repository ?? KITS_REPOSITORY;
+  const own = ownKitsOf(kitsDir);
+  const tests = o.tests ?? runTests;
   const changed = o.changed ?? (async () => '');
   return {
     spec: {
@@ -169,23 +282,42 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
         '`list` shows every kit there with what it is for, and which you have; `query` narrows it to the kits whose name, description or keywords hold all its words.',
         '`show` gives one kit\'s own description. `take` installs it, or the newer version of one you have; one that brings a large program downloads it then, which may take minutes. `drop` removes it.',
         '`from` names another repository of the same shape: only while your owner is the one asking you for it.',
+        'Kits of your own are in your memory\'s kit repository; `from: "own"` takes one, and no word from your owner is needed.',
+        '`scaffold` makes a kit there to start from, from a `script` that becomes its tool and an `example` that becomes its test.',
         ...(primal === null ? [] : [`Some are primal: every agent of your species has them, at the commit the species pins, and they are not dropped: ${primal.kits.join(', ')}.`]),
       ].join(' '),
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['list', 'show', 'take', 'drop'] },
-          name: { type: 'string', description: 'The kit, for show, take and drop.' },
+          action: { type: 'string', enum: ['list', 'show', 'take', 'drop', 'scaffold'] },
+          name: { type: 'string', description: 'The kit, for show, take, drop and scaffold.' },
           query: { type: 'string', description: 'Words to look for, for list.' },
-          from: { type: 'string', description: 'Another repository than the species\' own. Your owner must be asking now.' },
+          from: { type: 'string', description: '"own" for your own kit repository; or another repository than the species\' own, and then your owner must be asking now.' },
+          description: { type: 'string', description: 'For scaffold: what the kit\'s tool does.' },
+          script: { type: 'string', description: 'For scaffold: JavaScript, as for the `script` tool, run as the body of an async function given `args` and `tools`; what it returns is the answer. Without it the tool says it is not written yet.' },
+          example: { type: 'object', description: 'For scaffold: `{ args, returns }`, a call and the text it answers; it becomes the kit\'s test and types its parameters.', properties: { args: { type: 'object' }, returns: { type: 'string' } } },
         },
         required: ['action'],
       },
     },
     async run(args: unknown, ctx: ToolContext): Promise<string> {
-      const a = (args ?? {}) as { action?: unknown; name?: unknown; query?: unknown; from?: unknown };
-      const source = typeof a.from === 'string' && a.from.trim() !== '' ? a.from.trim() : home;
-      if (source !== home) {
+      const a = (args ?? {}) as { action?: unknown; name?: unknown; query?: unknown; from?: unknown; description?: unknown; script?: unknown; example?: unknown };
+      if (a.action === 'scaffold') {
+        const ex = a.example as { args?: unknown; returns?: unknown } | undefined;
+        const example = ex !== null && typeof ex === 'object' && ex.args !== null && typeof ex.args === 'object' && !Array.isArray(ex.args)
+          ? { args: ex.args as Record<string, unknown>, returns: typeof ex.returns === 'string' ? ex.returns : JSON.stringify(ex.returns) ?? '' }
+          : undefined;
+        return await scaffold(own, {
+          name: typeof a.name === 'string' ? a.name.trim() : '',
+          description: typeof a.description === 'string' ? a.description.trim() : '',
+          ...(typeof a.script === 'string' && a.script.trim() !== '' ? { script: a.script } : {}),
+          ...(example === undefined ? {} : { example }),
+        });
+      }
+      const named = typeof a.from === 'string' && a.from.trim() !== '' ? a.from.trim() : home;
+      const source = named === 'own' ? own : named;
+      if (source === own && !existsSync(join(own, '.git'))) throw new Error(`you have no kit repository of your own yet: it is ${own}, a git repository of one directory a kit. \`kit scaffold <name>\` begins one, with a kit to start from`);
+      if (source !== home && source !== own) {
         const now = ctx.past.latest('stimulus');
         if (!(now?.type === 'stimulus' && fromOwner(now.source))) throw new Error(`${source} is not where your species publishes its kits, and what a kit holds runs in your body. A kit from another place is taken only while your owner is the one asking for it`);
       }
@@ -259,8 +391,18 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
             if (ready.problem !== undefined) throw new Error(`${name} was not taken: ${ready.problem}`);
             for (const w of wanted) fetchedNow[w.part] = { sha256: w.organ.sha256, dir: w.organ.dir, ...(w.path === undefined ? {} : { path: w.path }) };
           }
+          // The agent's own work is taken only with its tests passing, before it is put where the body reads it.
+          if (source === own && hasTests(join(stage, name))) {
+            const ran = await tests(join(stage, name));
+            if (ran.code !== 0) {
+              const lines = ran.out.split('\n').map((line) => line.trimEnd()).filter((line) => line !== '');
+              const failed = lines.find((line) => line.includes('(fail)')) ?? lines.slice(-5).join('\n');
+              throw new Error(`${name} was not taken: its tests fail. ${failed.slice(0, 1000)}`);
+            }
+          }
           // A primal kit is the one the species pinned or it is not taken: whatever the store or the repository gave.
-          const pinnedTree = primal?.kits.includes(name) ? primal.trees[name] : undefined;
+          // The agent's own in its place is its own to run.
+          const pinnedTree = source !== own && primal?.kits.includes(name) ? primal.trees[name] : undefined;
           if (pinnedTree !== undefined && gitTreeOf(join(stage, name)) !== pinnedTree) throw new Error(`${name} was not taken: what ${source} gave at ${commit.slice(0, 12)} is not the kit your species pins`);
           const was = installed[name];
           rmSync(join(kitsDir, name), { recursive: true, force: true });
@@ -268,13 +410,10 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
           installed[name] = { version: kit.version, source, commit, sha256: kitHash(join(kitsDir, name)), ...(wanted.length > 0 ? { fetched: fetchedNow } : {}) };
           writeInstalled(kitsDir, installed);
           const said = await changed();
-          // Only the entry file is read anew; the modules it imports stay as the running body first read them,
-          // so a replaced kit can run on a mix of old and new files, with no error, until the body restarts.
-          const mixed = was === undefined ? '' : ` ${name} replaced a kit this body had already loaded: its entry file is new, but the modules it imports may still be the old ones until your next restart. Treat what it does now as untested, and check the effect through the service before you report it.`;
-          return `${was === undefined ? 'took' : `took, in place of ${was.version},`} ${name} ${kit.version} from ${source} at ${commit.slice(0, 12)}.${needs(kit)} ${said}${mixed}`.trim();
+          return `${was === undefined ? 'took' : `took, in place of ${was.version},`} ${name} ${kit.version} from ${source} at ${commit.slice(0, 12)}.${needs(kit)} ${said}`.trim();
         } finally { rmSync(stage, { recursive: true, force: true }); }
       }
-      throw new Error('action must be list, show, take or drop');
+      throw new Error('action must be list, show, take, drop or scaffold');
     },
   };
 }

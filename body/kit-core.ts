@@ -3,7 +3,11 @@ import type { JournalEvent } from '../brain/journal';
 import { chat, type Chat, type ChatMessage, type ChatWords, type Mode, type Speaker } from './chat';
 import { MaybeSent, chatReply, register, unregister, type ChatService } from './chat-tools';
 import { KIT_SENSOR_NAMES, type Stimulus } from './sensors';
-import type { ToolContext } from './tools';
+import type { Tool, ToolContext } from './tools';
+import { appendEvent } from '../brain/journal';
+import { mended } from '../brain/loop';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { SCRIPT_CALLS, journaled } from './script';
 import type { Driver, Quota, TurnEnd, TurnSpec } from './driver';
 import { endedFromHere, promptOf, runLines, saysLimit, scribe, type Ran, type Scribe } from './driver-cli';
 import { program } from './path';
@@ -162,6 +166,20 @@ export interface KitCore {
   imageMaxBytes: number;
   /** A line of the body's own, as `[<kit>] ...`. One that says something failed is shown to the agent and its owner as a trouble. */
   say: (line: string) => void;
+  /**
+   * Calls a tool of the agent's other hands, by its name, and gives the text it returns; a tool that fails
+   * throws. A kit's tool may ask of the agent what a script it wrote may (`scripted`, body/tools.ts): what
+   * reads, or changes the workspace, and nothing that speaks to anyone or cannot be taken back. Neither
+   * `script` nor a tool of the same kit is called, so that nothing calls itself round. The call is the
+   * agent's own and is journaled under the tool's name, marked as made within the kit (`kit:<kit>`), so
+   * that its measures and its owner see it as they see what a script did. No kit's tool is called at all,
+   * the kit's own or another's, so that two kits cannot call each other round either.
+   *
+   * Made while a tool of the kit runs, the call is marked with that call (`kit:<kit>/<call>`), runs in
+   * its context and is stopped by what stops it, and a run of a kit's tool makes no more calls than a
+   * script may (SCRIPT_CALLS).
+   */
+  call: (tool: string, args: unknown) => Promise<string>;
 }
 
 /** What a kit told of that concerned nothing the agent holds: `{ source, about, text }`. Set down, and no turn began for it. */
@@ -213,8 +231,32 @@ export interface CoreDeps {
   species: () => { url: string; branch: string } | null;
   /** The generation of this body, under which a worker's journal is written. */
   gen: string;
+  /**
+   * The agent's tools as they are when a kit's tool calls one, the names of those that are this kit's own,
+   * the names of those that are any kit's, and the context they run in: null before there is one. None
+   * where a kit is read without a running agent.
+   */
+  hands?: (kit: string) => { tools: Tool[]; own: string[]; kits: string[]; ctx: ToolContext | null };
   /** Takes a kind of worker, with what a tier is for it. */
   worker: (driver: Driver, tiers?: Record<string, { model?: string; effort?: string }>) => () => void;
+}
+
+/** One run of a kit's tool, as the calls it makes through the core see it. */
+interface KitRun { kit: string; ctx: ToolContext; signal: AbortSignal | undefined; id: string | undefined; calls: number }
+
+/** The run of a kit's tool that is going on where the core is asked, if one is. */
+const kitRuns = new AsyncLocalStorage<KitRun>();
+
+/**
+ * A kit's tools as the agent holds them: each runs as itself, and what it calls through the core
+ * (`KitCore.call`) knows the run it was made in, with its context, its signal and its call.
+ */
+export function asKitTools(kit: string, tools: Tool[]): Tool[] {
+  return tools.map((tool) => {
+    const held: Tool = Object.create(tool) as Tool;
+    held.run = (args, ctx, signal, call) => kitRuns.run({ kit, ctx, signal, id: call?.id, calls: 0 }, () => tool.run(args, ctx, signal, call));
+    return held;
+  });
 }
 
 /** A stimulus as far as the service's own lines go: what the body added of who spoke is the agent's knowledge, and no kit's to read. */
@@ -247,6 +289,39 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
     imageMaxBytes: deps.imageMaxBytes,
     say: (line) => { deps.say(line.startsWith(`[${kit}] `) ? line : `[${kit}] ${line}`); },
     species: () => { try { return deps.species(); } catch { return null; } },
+    async call(name, args) {
+      const hands = deps.hands?.(kit);
+      // Asked from what one of this kit's tools started, the call belongs to that run; asked from elsewhere, as from a sensor, to none.
+      const store = kitRuns.getStore();
+      const run = store?.kit === kit ? store : undefined;
+      const ctx = run?.ctx ?? hands?.ctx ?? null;
+      if (hands === undefined || ctx === null) throw new Error(`${name} was not called: there is no running agent whose tools the kit ${kit} could call`);
+      const callable = hands.tools.filter((t) => t.scripted === true && t.spec.name !== 'script' && !hands.own.includes(t.spec.name) && !hands.kits.includes(t.spec.name));
+      const tool = callable.find((t) => t.spec.name === name);
+      if (tool === undefined) {
+        // Nothing began, and nothing is journaled: the kit is told, as a script is told of a tool it cannot call.
+        const why = name === 'script' || hands.tools.some((t) => t.spec.name === name)
+          ? `${name} cannot be called from a kit's tool${hands.own.includes(name) ? `: ${name} is of the kit ${kit} itself` : hands.kits.includes(name) ? `: ${name} is a kit's tool` : ''}`
+          : `unknown tool: ${name}`;
+        throw new Error(`${why}; a kit's tool can call: ${callable.map((t) => t.spec.name).join(', ') || 'nothing'}`);
+      }
+      if (run?.signal?.aborted === true) throw new Error(`${name} was not run: the tool that called it was stopped`);
+      if (run !== undefined && run.calls >= SCRIPT_CALLS) throw new Error(`${name} was not run: a kit's tool may make ${SCRIPT_CALLS} calls`);
+      if (run !== undefined) run.calls++;
+      const within = run?.id === undefined ? `kit:${kit}` : `kit:${kit}/${run.id}`;
+      const callId = `${within}/${run?.id === undefined ? crypto.randomUUID() : run.calls}`;
+      appendEvent(ctx.journal, ctx.gen, { type: 'tool.intent', callId, name, args: journaled(args), within });
+      let output: string, failed: { err: unknown } | null = null;
+      try {
+        output = String(await tool.run(mended(tool.spec.parameters, args), ctx, run?.signal, run?.id === undefined ? undefined : { id: run.id }));
+      } catch (err) {
+        failed = { err };
+        output = `error: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      appendEvent(ctx.journal, ctx.gen, { type: 'tool.result', callId, ok: failed === null, output: output.toWellFormed(), within });
+      if (failed !== null) throw failed.err;
+      return output;
+    },
     worker(spec) {
       if (works) throw new Error(`the kit ${kit} already brought its kind of worker`);
       if (typeof spec?.ready !== 'function' || typeof spec.turn !== 'function') throw new Error(`the kit ${kit} brings a worker without \`ready\` and \`turn\``);
@@ -353,5 +428,8 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
 /** The core of a kit read where there is no agent to bring anything to: a check, a test of the loader. */
 export function noCore(api: number): KitCore {
   const no = (): never => { throw new Error('this kit is read where there is no running agent: nothing can be brought to it here'); };
-  return { api, id: '', setting: () => undefined, profile: () => null, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {} };
+  return {
+    api, id: '', setting: () => undefined, profile: () => null, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {},
+    call: async (name) => { throw new Error(`${name} was not called: this kit is read where there is no running agent whose tools it could call`); },
+  };
 }

@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import type { JournalEvent } from './journal';
 import { DAY_MS } from './journal';
 import type { Lesson } from './lessons';
@@ -37,6 +38,10 @@ export interface Source {
   /** How often each tool was called since a time, and the notes of some kinds: asked of the past, which has them without a reading. */
   called(since: number): { name: string; n: number }[];
   notes(kinds: readonly string[]): JournalEvent[];
+  /** The moment of the last look ahead, in ms: what "since your last look" counts from. A day before `at` when there was none. */
+  looked?: number;
+  /** The files of code that lie loose in the workspace and in the memory, by path: none of the body's own source, of a kit or of a skill. */
+  files?: () => string[];
 }
 
 /**
@@ -385,7 +390,259 @@ const voice: Measure<Voice> = {
   owner: (v) => `${v.insides} of ${v.said} messages to people in a day spoke of its insides`,
 };
 
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, voice, spend] as unknown as readonly Measure<never>[];
+// --- what it does by hand that a kit of its own would hold ---
+//
+// Everything here is found in its own journal and its own files, never by kinds of work named in
+// advance: code it wrote again in turn after turn, programs it left lying in its workspace, skills
+// whose every use is the same run of calls, and programs it runs from a temporary place. Each is
+// told with what it is, and the agent decides what becomes of it (docs/plans/2026-12-10-own-kits-design.md).
+
+/** Of each kind of finding, at most this many are told. */
+const MECHANICS_TOLD = 3;
+/** Code alike is told from this many turns in which it was written. */
+const ALIKE_TURNS = 3;
+/** Two pieces of code are alike when this share of their runs of three words is common to both. */
+const ALIKE_SHARE = 0.5;
+/** Code shorter than this many words is a command, not a program: `git status` typed every day is not written again. */
+const ALIKE_WORDS = 20;
+/** At most this many pieces of code since the last look are compared. */
+const ALIKE_MOST = 3000;
+/** Of a long piece of code only this many of its runs of three words are compared: the same ones for the same code, those whose hashes are least. */
+const ALIKE_RUNS = 200;
+/** At most this many groups are kept at once: past it, the oldest written in one turn only is let go for the new one. */
+const ALIKE_GROUPS = 1000;
+/** A run of three words found in this many groups says nothing of which is alike, and no more groups are found by it. */
+const ALIKE_COMMON = 64;
+/** A use of a skill is told as mechanics when it took at least this many calls through tools. */
+const MECHANICS_CALLS = 5;
+/** How many of a skill's last uses are read. */
+const SKILL_USES = 3;
+/** Of a skill's showings and reports, at most this many of the last are read for its uses. */
+const SKILL_MARKS = 30;
+/** Calls that speak, keep the agent's own account or ask its past: none of them is the mechanics of a piece of work. */
+const NOT_MECHANICS = new Set(['work', 'done', 'intend', 'know', 'lesson', 'recall', 'events']);
+const CODE_TOOLS = ['bash', 'script'];
+const SKILL_KIND = 'skill.v1';
+const TEMP_ROOTS = [...new Set(['/tmp', '/var/tmp', tmpdir().replace(/\/+$/, '')])].filter((p) => p !== '');
+
+export interface Alike { code: string; turns: number }
+export interface Mechanic { skill: string; calls: number }
+export interface Equipment { program: string; place: string; turns: number }
+export interface Mechanics { alike: Alike[]; again: number; loose: string[]; loosen: number; skills: Mechanic[]; skilled: number; equipment: Equipment[]; brought: number }
+
+const codeOf = (e: JournalEvent): string => {
+  if (e.type !== 'tool.intent') return '';
+  const a = e.args as { command?: unknown; code?: unknown } | null;
+  const code = a?.command ?? a?.code;
+  return typeof code === 'string' ? code : '';
+};
+
+/** The calls of these tools since a time, each with the turn it was made in: a turn begins with something said to the agent. */
+function callsInTurns(src: Pick<Source, 'events'>, since: number, names: string[]): { e: JournalEvent; turn: string }[] {
+  const from = iso(since);
+  const said = src.events({ type: 'stimulus', since: from });
+  const calls = src.events({ type: 'tool.intent', since: from, sources: names });
+  const out: { e: JournalEvent; turn: string }[] = [];
+  let i = 0, turn = '';
+  for (const e of calls) {
+    while (i < said.length && said[i]!.ts <= e.ts) turn = said[i++]!.id;
+    out.push({ e, turn });
+  }
+  return out;
+}
+
+/** A cheap hash of a run of words (FNV-1a), by which the same runs of a long piece are always the ones kept. */
+const runHash = (run: string): number => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < run.length; i++) h = Math.imul(h ^ run.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+};
+
+/**
+ * The runs of three words of a piece of code, with what differs from one writing to the next taken
+ * out: numbers, hashes, long strings and temporary paths. Of a long piece, the `ALIKE_RUNS` runs
+ * whose hashes are least stand for it, so that two writings of the same code keep the same runs.
+ */
+function shinglesOf(code: string): Set<string> {
+  const plain = code
+    .replace(/(["'`])[^\s"'`]{40,}\1/g, '""')
+    .replace(new RegExp(`(?:${TEMP_ROOTS.map((r) => r.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|')})/[^\\s"'\`;|&)]*`, 'g'), '<tmp>')
+    .replace(/\b[0-9a-f]{7,}\b/gi, '#').replace(/\d+/g, '#');
+  const words = plain.match(/[A-Za-z_<][\w.<>-]*|[^\s\w]/g) ?? [];
+  const runs = new Set<string>();
+  if (words.length < ALIKE_WORDS) return runs;
+  for (let i = 0; i + 2 < words.length; i++) runs.add(`${words[i]} ${words[i + 1]} ${words[i + 2]}`);
+  if (runs.size <= ALIKE_RUNS) return runs;
+  return new Set([...runs].map((run) => ({ run, h: runHash(run) })).sort((a, b) => a.h - b.h).slice(0, ALIKE_RUNS).map((x) => x.run));
+}
+
+/**
+ * Code alike, written in several turns since a time: grouped by likeness to the first of each
+ * group, the group written in most turns first. A piece is held only to the groups it shares a run
+ * of words with, found by the runs, so that thousands of pieces each unlike the rest are read in a
+ * moment and not compared with each other.
+ */
+export function alikeOf(src: Pick<Source, 'events'>, since: number): Alike[] {
+  const groups: { runs: Set<string>; code: string; turns: Set<string>; gone: boolean }[] = [];
+  const byRun = new Map<string, number[]>();
+  let kept = 0, oldest = 0;
+  for (const { e, turn } of callsInTurns(src, since, CODE_TOOLS).slice(-ALIKE_MOST)) {
+    const code = codeOf(e);
+    const runs = shinglesOf(code);
+    if (runs.size === 0) continue;
+    const common = new Map<number, number>();
+    for (const run of runs) for (const g of byRun.get(run) ?? []) if (!groups[g]!.gone) common.set(g, (common.get(g) ?? 0) + 1);
+    let found = -1;
+    for (const [g, c] of common) if (c / (groups[g]!.runs.size + runs.size - c) >= ALIKE_SHARE && (found < 0 || g < found)) found = g;
+    if (found >= 0) { groups[found]!.turns.add(turn); continue; }
+    if (kept >= ALIKE_GROUPS) {
+      while (oldest < groups.length && (groups[oldest]!.gone || groups[oldest]!.turns.size > 1)) oldest += 1;
+      if (oldest >= groups.length) continue;
+      groups[oldest]!.gone = true;
+      kept -= 1;
+    }
+    const g = groups.push({ runs, code: code.replace(/\s+/g, ' ').trim().slice(0, 80), turns: new Set([turn]), gone: false }) - 1;
+    kept += 1;
+    for (const run of runs) {
+      const list = byRun.get(run) ?? [];
+      if (list.length < ALIKE_COMMON) { list.push(g); byRun.set(run, list); }
+    }
+  }
+  return groups.filter((g) => !g.gone && g.turns.size >= ALIKE_TURNS).map((g) => ({ code: g.code, turns: g.turns.size })).sort((a, b) => b.turns - a.turns);
+}
+
+/** The files of code that no skill names: a skill's package and its notes are searched for the path, with the `memory/` it begins with or without. */
+export function looseOf(files: string[], skills: JournalEvent[]): string[] {
+  const told = skills.map((e) => JSON.stringify(e.type === 'note' ? e.data : '')).join('\n');
+  return files.filter((f) => !/(^|\/)memory\/(kits|skills)\//.test(f) && !told.includes(f.replace(/^memory\//, '')));
+}
+
+/**
+ * The skills whose last uses each took many calls through tools, however long ago they were. A use
+ * is a turn in which the agent opened the skill or reported on it, by its hash: a skill only offered
+ * was not used. What is counted in the use are the calls made after the skill was first opened in
+ * that turn, to the next thing said to the agent, or, in a turn not yet answered, to the last thing
+ * it said itself; of them, those that read or wrote through tools.
+ */
+export function skillMechanicsOf(src: Pick<Source, 'events' | 'notes'>): Mechanic[] {
+  const named = new Map<string, string>();
+  for (const e of src.notes([SKILL_KIND])) {
+    if (e.type !== 'note') continue;
+    const d = e.data as { op?: unknown; id?: unknown; hash?: unknown } | null;
+    if (d?.op === 'register' && typeof d.id === 'string' && typeof d.hash === 'string') named.set(d.hash, d.id);
+  }
+  const bySkill = new Map<string, JournalEvent[]>();
+  for (const e of src.events({ type: 'tool.intent', sources: ['skill_show', 'skill_outcome'] })) {
+    const hash = e.type === 'tool.intent' ? (e.args as { hash?: unknown } | null)?.hash : undefined;
+    const skill = typeof hash === 'string' ? named.get(hash) : undefined;
+    if (skill !== undefined) bySkill.set(skill, [...(bySkill.get(skill) ?? []), e]);
+  }
+  const found: Mechanic[] = [];
+  for (const [skill, all] of bySkill) {
+    const marks = all.slice(-SKILL_MARKS);
+    const said = src.events({ type: 'stimulus', since: marks[0]!.ts });
+    // Each mark with the turn it is in, named by what ends the turn: the first of a turn begins its use.
+    const turns = new Map<string, { mark: JournalEvent; end: string | null }>();
+    for (const mark of marks) {
+      const next = said.find((e) => e.ts > mark.ts);
+      const key = next?.id ?? '';
+      if (!turns.has(key)) turns.set(key, { mark, end: next?.ts ?? null });
+    }
+    const uses = [...turns.values()].slice(-SKILL_USES).map(({ mark, end }) => {
+      const near = src.events({ types: ['tool.intent', 'assistant'], since: mark.ts, ...(end === null ? {} : { until: end }) });
+      const after = near.slice(near.findIndex((e) => e.id === mark.id) + 1);
+      const last = end === null ? after.findLastIndex((e) => e.type === 'assistant') : after.length;
+      return after.slice(0, Math.max(0, last)).filter((e) => e.type === 'tool.intent' && !NOT_MECHANICS.has(e.name) && !/^(chat|skill)_/.test(e.name)).length;
+    });
+    if (uses.length > 0 && uses.every((calls) => calls >= MECHANICS_CALLS)) found.push({ skill, calls: uses.at(-1)! });
+  }
+  return found.sort((a, b) => b.calls - a.calls);
+}
+
+/** The temporary place a path lies in: its first folder under a temporary root, or null for a path that is not in one. */
+const placeOf = (path: string): string | null => {
+  const root = TEMP_ROOTS.find((r) => path === r || path.startsWith(`${r}/`));
+  if (root === undefined) return null;
+  const first = path.slice(root.length + 1).split('/')[0] ?? '';
+  return first === '' ? root : `${root}/${first}`;
+};
+
+/**
+ * What a shell command runs from a temporary place, read from its text: a program whose path lies
+ * there, or one run with `PATH` or `LD_LIBRARY_PATH` set there. Variables set to such a place in
+ * the turn are followed (`R=/tmp/x; "$R/bin/run"`).
+ */
+export function fromTempOf(command: string, vars: Map<string, string>): { program: string; place: string }[] {
+  const out: { program: string; place: string }[] = [];
+  const expand = (word: string): string => word.replace(/^["']|["']$/g, '').replace(/\$\{?(\w+)\}?/g, (all, name: string) => vars.get(name) ?? all).replace(/["']/g, '');
+  for (const segment of command.split(/\n|;|&&|\|\||\||\$\(|\(|\)|`/)) {
+    const words = segment.trim().split(/\s+/).filter((w) => w !== '');
+    let i = 0, envPlace: string | null = null;
+    for (; i < words.length; i++) {
+      const set = /^(?:export\s+)?(\w+)=(.*)$/.exec(words[i]!);
+      if (set !== null) {
+        const value = expand(set[2]!);
+        vars.set(set[1]!, value);
+        if (set[1] === 'PATH' || set[1] === 'LD_LIBRARY_PATH') envPlace = value.split(':').map(placeOf).find((p) => p !== null) ?? envPlace;
+        continue;
+      }
+      if (['export', 'env', 'exec', 'nohup', 'time', 'sudo'].includes(words[i]!)) continue;
+      break;
+    }
+    const run = words[i];
+    if (run === undefined) continue;
+    const path = expand(run);
+    const place = placeOf(path) ?? envPlace;
+    if (place !== null) out.push({ program: path.split('/').at(-1) ?? path, place });
+  }
+  return out;
+}
+
+/** The programs run from a temporary place in more than one turn since a time, by the place. */
+export function equipmentOf(src: Pick<Source, 'events'>, since: number): Equipment[] {
+  const by = new Map<string, { program: string; place: string; turns: Set<string> }>();
+  let vars = new Map<string, string>(), last = '';
+  for (const { e, turn } of callsInTurns(src, since, ['bash'])) {
+    if (turn !== last) { vars = new Map(); last = turn; }
+    for (const { program, place } of fromTempOf(codeOf(e), vars)) {
+      const key = place.replace(/\.[A-Za-z0-9]{6,}$/, '');
+      const seen = by.get(key) ?? { program, place, turns: new Set<string>() };
+      seen.program = program;
+      seen.turns.add(turn);
+      by.set(key, seen);
+    }
+  }
+  return [...by.values()].filter((v) => v.turns.size >= 2).map((v) => ({ program: v.program, place: v.place, turns: v.turns.size })).sort((a, b) => b.turns - a.turns);
+}
+
+const mechanics: Measure<Mechanics> = {
+  id: 'mechanics', what: 'what it does by hand that a kit of its own would hold',
+  count: (src) => {
+    const since = src.looked ?? src.at - DAY_MS;
+    const alike = alikeOf(src, since), loose = looseOf(src.files?.() ?? [], src.notes([SKILL_KIND])), skills = skillMechanicsOf(src), equipment = equipmentOf(src, since);
+    if (alike.length + loose.length + skills.length + equipment.length === 0) return null;
+    return {
+      alike: alike.slice(0, MECHANICS_TOLD), again: alike.length, loose: loose.slice(0, MECHANICS_TOLD), loosen: loose.length,
+      skills: skills.slice(0, MECHANICS_TOLD), skilled: skills.length, equipment: equipment.slice(0, MECHANICS_TOLD), brought: equipment.length,
+    };
+  },
+  agent: (v) => {
+    const said = [
+      ...v.alike.map((a) => `code alike was written in ${a.turns} turns since your last look, as \`${a.code}\`: a tool of a kit of your own would hold it, or say why not`),
+      ...(v.loose.length === 0 ? [] : [v.loose.length === 1 ? `\`${v.loose[0]}\` is a program no skill and no kit holds` : `${v.loose.map((f) => `\`${f}\``).join(', ')}${v.loosen > v.loose.length ? ` and ${v.loosen - v.loose.length} more` : ''} are programs no skill and no kit holds`]),
+      ...v.skills.map((s) => `skill ${s.skill} took ${s.calls} calls the last time, the same mechanics each time: a tool of a kit of your own would hold it, and the skill would call it`),
+      ...v.equipment.map((q) => `you run \`${q.program}\` from ${q.place}, which a restart loses; it is equipment: a kit with \`fetch\` keeps it, and other agents would use it too`),
+    ];
+    if (said.length === 0) return '';
+    return [...said, 'decide each by work on your agenda, or by a reason you set down'].map((s, i) => (i === 0 ? s : `${s[0]!.toUpperCase()}${s.slice(1)}`)).join('. ');
+  },
+  owner: (v) => [
+    v.again > 0 ? `${v.again} pieces of code written again` : '', v.loosen > 0 ? `${v.loosen} loose programs` : '',
+    v.skilled > 0 ? `${v.skilled} skills of mechanics` : '', v.brought > 0 ? `${v.brought} programs run from temporary places` : '',
+  ].filter(Boolean).join(', '),
+};
+
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, voice, mechanics, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;

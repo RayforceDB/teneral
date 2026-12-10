@@ -338,6 +338,32 @@ test('an agent sets down a skill of its own: scaffolds it, fills it in, register
   expect(offerOf(skillState(readEvents(ctx.journal), ctx.journal), afresh, ['bash'], 'g2', new Set())?.hash).toBe(hash);
 });
 
+test('a skill may name a tool of a kit of the agent\'s own; when the kit is dropped the tool is said to be missing and the skill is passed over', async () => {
+  const { ctx } = context();
+  const kit: ToolContext = { ...ctx, toolNames: ['bash', 'month_sum'] };
+  const withKit = async (name: string, args: Record<string, unknown>): Promise<string> => String(await SKILL_TOOLS.find((t) => t.spec.name === name)!.run(args, kit));
+  releaseSkill(join(ctx.workspace, 'skills/tag-a-release'), (f) => { f.manifest.dependencies.tools = ['bash', 'month_sum']; });
+  const hash = /at ([0-9a-f]{64})/.exec(await withKit('skill', { action: 'register', path: 'skills/tag-a-release' }))![1]!;
+  expect(JSON.parse(await withKit('skill', { action: 'verify', hash })).status).toBe('pass');
+  expect(await withKit('skill', { action: 'enable', hash })).toContain('Enabled tag-a-release');
+  const said = 'please tag the release once the new version is ready';
+  expect(offerFor(kit, said)?.hash).toBe(hash);
+  expect(JSON.parse(await withKit('skill_search', { query: said })).skill?.hash).toBe(hash);
+  expect(JSON.parse(await withKit('skill', { action: 'list' })).packages[0]).not.toHaveProperty('missing');
+  expect(await withKit('skill_show', { hash })).toContain('Decide by the table');
+
+  // The kit is dropped: its tool is gone at the next start, and the skill that names it says so and is offered no more.
+  const next: ToolContext = { ...ctx, gen: 'g2', past: journalPast(ctx.journal) };
+  expect(keepVerified(next)).toBe(1);
+  const after = async (name: string, args: Record<string, unknown>): Promise<string> => String(await SKILL_TOOLS.find((t) => t.spec.name === name)!.run(args, next));
+  expect(JSON.parse(await after('skill', { action: 'list' })).packages[0]).toMatchObject({ hash, missing: ['month_sum'] });
+  await expect(after('skill_show', { hash })).rejects.toThrow('month_sum');
+  expect(offerFor(next, said)).toBeNull();
+  expect(JSON.parse(await after('skill_search', { query: said })).status).toBe('none');
+  // Verified again without it, it fails closed, every case.
+  expect(JSON.parse(await after('skill', { action: 'verify', hash })).status).toBe('fail');
+});
+
 real('how each skill is used is counted by the database as from the journal', async () => {
   const { ctx, tool } = context();
   releaseSkill(join(ctx.workspace, 'skills/tag-a-release'));

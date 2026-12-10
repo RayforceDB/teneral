@@ -16,7 +16,7 @@ function saveToken(auth: string, token: string): void {
 import { readEvents } from '../../brain/journal';
 import {
   SECTIONS, WAITING, approvePending, check, checkBranch, cleanReport, formatReport, goesOut, hubOf, install, main, outletOf, ownSecrets, ownerCommand, pending, publish, publishing, readReport, readWitness,
-  scan, settings, sign, slugOf, speciesHead, speciesRef, speciesUpdate, retireStale, retiredText, witness } from '../../species/offer';
+  scan, settings, sign, slugOf, speciesHead, speciesRef, speciesUpdate, retireStale, retiredText, witness, offerKit, kitsHubOf } from '../../species/offer';
 import { KEY_FILE, commitSigner, ensureKey, readKey, signCommits } from '../../species/offerkey';
 import * as github from '../../species/github';
 import { APPROVALS_DIR, APPROVAL_SUFFIX, approve, approved, tell, useApproval } from '../../keeper/owner';
@@ -1330,4 +1330,212 @@ test('the token the owner signed the agent in with at the GitHub kit\'s setup is
     expect(asked.stdout.toString()).toBe('gho_from_the_kit');
     expect(github.gitRemote(auth, auth, ['-c', 'alias.pw=!"$GIT_ASKPASS" Username', 'pw']).stdout.toString().trim()).toBe('x-access-token');
   } finally { rmSync(auth, { recursive: true, force: true }); }
+});
+
+// --- a kit of the agent's own, offered to the species' kit repository ---
+
+const KITS_SLUG = 'RayforceDB/teneral-kits';
+
+/** A kit as the agent keeps it in memory/kits: its manifest, one function and that function's test. */
+function kitOf(name: string, o: { version?: string; private?: boolean; say?: string } = {}): Record<string, string> {
+  return {
+    [`${name}/kit.json`]: `${JSON.stringify({ name, version: o.version ?? '0.1.0', api: 2, entry: 'index.ts', description: `says ${o.say ?? 'hello'}`, ...(o.private ? { private: true } : {}) }, null, 2)}\n`,
+    [`${name}/index.ts`]: `export const said = (who: string): string => \`${o.say ?? 'hello'}, \${who}\`;\n`,
+    [`${name}/index.test.ts`]: `import { expect, test } from 'bun:test';\nimport { said } from './index';\ntest('it says it', () => { expect(said('you')).toBe('${o.say ?? 'hello'}, you'); });\n`,
+  };
+}
+
+/** Writes a kit's files into the agent's kit repository and commits them, as the agent does before it takes or offers one. */
+function keep(own: string, files: Record<string, string>): void {
+  writeFiles(own, files);
+  commitAll(own, 'kept');
+}
+
+interface KitWorld { base: string; bare: string; hub: FakeHub; root: string; own: string }
+
+/**
+ * The species' kit repository on the stand-in, holding a kit `hello` already, and an install that
+ * keeps kits of its own. `TENERAL_FORK` names the species' fork, which is not the kits' one.
+ */
+async function kitWorld(): Promise<KitWorld> {
+  const base = mkdtempSync(join(tmpdir(), 'teneral-kit-offer-'));
+  const first = join(base, 'first');
+  mkdirSync(first);
+  git(first, 'init', '-q', '-b', 'main');
+  writeFiles(first, { 'README.md': '# Kits\n', ...kitOf('hello') });
+  commitAll(first, 'kits');
+  const bare = join(base, 'teneral-kits.git');
+  git(base, 'clone', '-q', '--bare', first, bare);
+  const hub = await startFakeHub(bare, KITS_SLUG, TOKEN);
+  hubs.push(hub);
+  const root = join(base, 'one');
+  mkdirSync(root);
+  git(root, 'init', '-q', '-b', 'main');
+  writeFiles(root, { '.gitignore': 'memory\n.teneral\n.env\n' });
+  commitAll(root, 'an install');
+  writeFileSync(join(root, '.env'), `TENERAL_KITS_REPOSITORY=${hub.git}\nTENERAL_KITS_REPO=${KITS_SLUG}\nTENERAL_GITHUB_API=${hub.api}\nTENERAL_FORK=alice/teneral\n`
+    + `TENERAL_KITS_FORK_URL=${hub.git.replace(/teneral-kits\.git$/, '')}alice/teneral-kits.git\n`);
+  saveToken(join(root, '.teneral', 'auth'), TOKEN);
+  const own = join(root, 'memory', 'kits');
+  mkdirSync(own, { recursive: true });
+  git(own, 'init', '-q', '-b', 'main');
+  git(own, 'config', 'user.name', 'one');
+  git(own, 'config', 'user.email', 'one@localhost');
+  return { base, bare, hub, root, own };
+}
+
+test('the kit repository is github.com\'s by default, and one elsewhere is named as owner/name', () => {
+  expect(kitsHubOf({})).toEqual({ url: `https://github.com/${KITS_SLUG}.git`, slug: KITS_SLUG, api: 'https://api.github.com' });
+  expect(() => kitsHubOf({ TENERAL_KITS_REPOSITORY: 'https://git.example.invalid/kits.git' })).toThrow(/TENERAL_KITS_REPO/);
+  expect(kitsHubOf({ TENERAL_KITS_REPOSITORY: 'https://git.example.invalid/kits.git', TENERAL_KITS_REPO: 'a/kits', TENERAL_GITHUB_API: 'https://git.example.invalid/api/' }))
+    .toEqual({ url: 'https://git.example.invalid/kits.git', slug: 'a/kits', api: 'https://git.example.invalid/api' });
+});
+
+t('a private kit is not offered, and the agent is told when it may take the flag away', async () => {
+  const w = await kitWorld();
+  keep(w.own, kitOf('greet', { private: true }));
+  const out = await offerKit(install(w.root), 'greet');
+  expect(out.status).toBe(1);
+  expect(out.text).toContain('greet is private');
+  expect(out.text).toContain('only if it holds nothing of your owner\'s');
+  const state = await w.hub.state();
+  expect(state.pushes).toEqual([]);
+  expect(state.seen).toEqual([]);
+});
+
+t('a kit with a file shaped like a token is not offered: the file and the kind are named, never the value', async () => {
+  const w = await kitWorld();
+  // Put together here, so that this file holds no string the scan would refuse.
+  const token = ['gh', 'p_', 'A'.repeat(36)].join('');
+  keep(w.own, { ...kitOf('greet'), 'greet/lib/client.ts': `export const auth = '${token}';\n` });
+  const out = await offerKit(install(w.root), 'greet');
+  expect(out.status).toBe(1);
+  expect(out.text).toContain('lib/client.ts: what looks like a GitHub token');
+  expect(out.text).not.toContain(token);
+  expect((await w.hub.state()).pushes).toEqual([]);
+});
+
+t('a general kit goes to the agent\'s fork of the kit repository on its head, its tests pass there, and a pull request is opened; run again, the open one is found', async () => {
+  const w = await kitWorld();
+  const i = install(w.root);
+  await w.hub.mode({ login: 'alice', push: false, forks: true });
+  keep(w.own, kitOf('greet', { version: '0.2.0' }));
+  // What was installed for the kit is never committed and never sent, and does not hold the offer back.
+  keep(w.own, { 'greet/node_modules/x/index.js': 'never sent\n' });
+  const target = `contrib/${i.id}/kit-greet`;
+
+  const out = await offerKit(i, 'greet');
+  expect(out.text).toContain(`Offered greet 0.2.0 as ${target}, in your fork alice/teneral-kits: https://github.invalid/${KITS_SLUG}/pull/1`);
+  expect(out.text).toEndWith('It is an offer now. A human reads it and decides; nothing here merges it.');
+  expect(out.status).toBe(0);
+  const forked = join(w.base, 'alice', 'teneral-kits.git');
+  const commit = git(forked, 'rev-parse', `refs/heads/${target}`);
+  // On the repository's head, with the kit as the agent keeps it and nothing else changed.
+  expect(git(forked, 'rev-parse', `${commit}^`)).toBe(git(w.bare, 'rev-parse', 'main'));
+  expect(git(forked, 'diff', '--name-only', `${commit}^`, commit).split('\n').sort()).toEqual(['greet/index.test.ts', 'greet/index.ts', 'greet/kit.json']);
+  expect(git(forked, 'log', '-1', '--format=%an <%ae>', commit)).toBe('one <one@localhost>');
+  expect(commitSigner(forked, commit)).toBe(readKey(i.auth)!.fingerprint);
+  const state = await w.hub.state();
+  // The kits' fork, not the species' one that TENERAL_FORK names.
+  expect(state.pushes).toEqual([{ user: 'x-access-token', path: '/git/alice/teneral-kits.git/git-receive-pack' }]);
+  expect(state.pulls).toHaveLength(1);
+  expect(state.pulls[0]).toMatchObject({ title: 'greet 0.2.0: says hello', head: { label: `alice:${target}` }, base: { ref: 'main' } });
+  expect(state.pulls[0]!.body).toContain('A new kit, `greet` 0.2.0.');
+  expect(state.pulls[0]!.body).toContain(`Offered by teneral individual \`${i.id}\``);
+  expect(state.pulls[0]!.body).toContain('Its tests pass there');
+  const events = readEvents(join(w.root, 'memory', 'journal.jsonl'));
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({ type: 'offer.published', commit, branch: target, url: `https://github.invalid/${KITS_SLUG}/pull/1`, kit: 'greet' });
+
+  const again = await offerKit(i, 'greet');
+  expect(again.status).toBe(0);
+  expect(again.text).toContain('already open');
+  expect((await w.hub.state()).pulls).toHaveLength(1);
+});
+
+t('a changed kit that is published already says which files changed against the published one', async () => {
+  const w = await kitWorld();
+  const i = install(w.root);
+  keep(w.own, { ...kitOf('hello', { version: '0.2.0', say: 'good day' }), 'hello/README.md': '# hello\n' });
+  const out = await offerKit(i, 'hello');
+  expect(out.status).toBe(0);
+  const pull = (await w.hub.state()).pulls[0]!;
+  expect(pull.title).toBe('hello 0.2.0: says good day');
+  expect(pull.body).toContain('A new version of `hello`, 0.2.0. Against the published kit: added `README.md`, changed `index.test.ts`, changed `index.ts`, changed `kit.json`.');
+  // An account that may push to the kit repository itself pushes there.
+  expect(gitRun(w.bare, 'rev-parse', '--verify', '--quiet', `refs/heads/contrib/${i.id}/kit-hello`).code).toBe(0);
+});
+
+t('a kit whose tests fail on the kit repository\'s head is not sent', async () => {
+  const w = await kitWorld();
+  keep(w.own, { ...kitOf('greet'), 'greet/index.test.ts': "import { expect, test } from 'bun:test';\ntest('fails', () => { expect(1).toBe(2); });\n" });
+  const out = await offerKit(install(w.root), 'greet');
+  expect(out.status).toBe(1);
+  expect(out.text).toContain('greet\'s tests fail');
+  expect((await w.hub.state()).pushes).toEqual([]);
+});
+
+t('a kit is not offered without a sign-in to GitHub, in the words publish uses', async () => {
+  const w = await kitWorld();
+  rmSync(join(w.root, '.teneral', 'auth'), { recursive: true, force: true });
+  keep(w.own, kitOf('greet'));
+  const out = await offerKit(install(w.root), 'greet');
+  expect(out.status).toBe(1);
+  expect(out.text).toBe('You are not signed in to GitHub here, so nothing can be sent. Publishing takes ' + github.ACCOUNT_NEEDS + '.');
+  // The same from the command line, whose help names the command.
+  const said: string[] = [];
+  expect(await main(['kit', 'greet'], w.root, (l) => said.push(l), (l) => said.push(l))).toBe(1);
+  expect(said).toEqual([out.text]);
+  expect(await main(['help'], w.root, (l) => said.push(l), (l) => said.push(l))).toBe(0);
+  expect(said[1]).toContain('kit <name>');
+  expect((await w.hub.state()).seen).toEqual([]);
+});
+
+t('a kit with changes that are not committed is not offered: what is offered is what was taken', async () => {
+  const w = await kitWorld();
+  keep(w.own, kitOf('greet'));
+  writeFiles(w.own, { 'greet/index.ts': 'export const said = (who: string): string => `hi, ${who}`;\n' });
+  const out = await offerKit(install(w.root), 'greet');
+  expect(out.status).toBe(1);
+  expect(out.text).toContain('Commit your kit first: what is offered is what you took');
+  expect(out.text).toContain('greet/index.ts');
+  // A file that was never committed holds it back the same.
+  git(w.own, 'checkout', '--', 'greet/index.ts');
+  writeFiles(w.own, { 'greet/extra.ts': 'export {};\n' });
+  expect((await offerKit(install(w.root), 'greet')).text).toContain('greet/extra.ts');
+  const state = await w.hub.state();
+  expect(state.pushes).toEqual([]);
+  expect(state.seen).toEqual([]);
+});
+
+t('what the kit repository ignores is not sent: the kit goes out as its commit holds it', async () => {
+  const w = await kitWorld();
+  const i = install(w.root);
+  keep(w.own, { '.gitignore': '*.local\n', ...kitOf('greet') });
+  writeFiles(w.own, { 'greet/notes.local': 'a note kept only here\n' });
+  const out = await offerKit(i, 'greet');
+  expect(out.status).toBe(0);
+  expect(git(w.bare, 'ls-tree', '-r', '--name-only', `refs/heads/contrib/${i.id}/kit-greet`, '--', 'greet').split('\n').sort()).toEqual(['greet/index.test.ts', 'greet/index.ts', 'greet/kit.json']);
+});
+
+t('a kit with a file over a megabyte is not offered, and the file is named', async () => {
+  const w = await kitWorld();
+  keep(w.own, { ...kitOf('greet'), 'greet/data/model.bin': 'x'.repeat(1024 * 1024 + 1) });
+  const out = await offerKit(install(w.root), 'greet');
+  expect(out.status).toBe(1);
+  expect(out.text).toContain('data/model.bin: over 1 MB');
+  expect(out.text).toContain('`fetch`');
+  expect((await w.hub.state()).pushes).toEqual([]);
+});
+
+t('a kit whose directory is a link is not offered', async () => {
+  const w = await kitWorld();
+  const elsewhere = join(w.base, 'elsewhere');
+  writeFiles(elsewhere, kitOf('greet'));
+  symlinkSync(join(elsewhere, 'greet'), join(w.own, 'greet'));
+  commitAll(w.own, 'a link');
+  const out = await offerKit(install(w.root), 'greet');
+  expect(out.status).toBe(1);
+  expect(out.text).toContain('is a link');
+  expect((await w.hub.state()).pushes).toEqual([]);
 });

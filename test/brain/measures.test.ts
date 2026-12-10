@@ -25,7 +25,7 @@ test('every measure says how it is counted, what the agent is told and asked, an
     ev({ type: 'tool.intent', callId: 'v2', name: 'chat_reply', args: { message: 'zulip:2', content: 'Принято: я на поколении 94e4965, species 425aee6 (#242).' } }),
     ...Array.from({ length: 6 }, (_, i) => [ev({ type: 'stimulus', source: 'terminal', text: 'Where is it?' }), ev({ type: 'note', kind: 'brain.shown.v1', data: { through: `e${n - 1}` } }), ev({ type: 'assistant', text: i < 3 ? '[teneral: no reply]' : 'Here.', toolCalls: [] })]).flat(),
   ];
-  const src = source(recent, { spend: { tokens: 200, cap: 250 } });
+  const src = source(recent, { spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'] });
   for (const m of MEASURES as unknown as Measure[]) {
     expect(m.what.length).toBeGreaterThan(8);
     const value = m.count(src);
@@ -131,3 +131,136 @@ test('what it says to people is counted for its insides, and it is asked to say 
   expect(m.owner(v)).toBe('2 of 5 messages to people in a day spoke of its insides');
   expect(m.agent({ said: 3, insides: 0, example: '' }, source([]))).toBe('');
 });
+
+// --- code written again, loose programs, skills that are mechanics, equipment brought by hand ---
+
+const mechanicsOf = () => (MEASURES as unknown as Measure[]).find((x) => x.id === 'mechanics')!;
+/** The last look ahead was taken this long before the look. */
+const LOOKED = 70_000_000;
+const said = (ago?: number): JournalEvent => ev({ type: 'stimulus', source: 'terminal', text: 'Make the report.' }, ago);
+const shell = (command: string, ago?: number): JournalEvent => ev({ type: 'tool.intent', callId: `b${n}`, name: 'bash', args: { command } }, ago);
+const noted = (recent: JournalEvent[]) => (kinds: readonly string[]) => recent.filter((e) => e.type === 'note' && kinds.includes(e.kind));
+
+test('code alike written in several turns since the last look is told as one piece, with how it begins', () => {
+  const code = (i: number) => `node -e "const rows = require('/tmp/rows-${i}.json'); for (const r of rows) { if (r.amount > ${i * 100}) console.log(r.name, r.amount, r.date); }" | sort | uniq -c | head -${20 + i}`;
+  const recent = [
+    // Before the last look: not counted.
+    said(80_000_000), shell(code(9), 79_000_000),
+    ...[1, 2, 3, 4].flatMap((i) => [said(), shell(code(i)), shell('ls')]),
+  ];
+  const m = mechanicsOf();
+  const src = source(recent, { notes: noted(recent), looked: at - LOOKED });
+  const v = m.count(src)!;
+  expect(v).not.toBeNull();
+  const told = m.agent(v, src);
+  expect(told).toContain(`code alike was written in 4 turns since your last look, as \`${code(1).slice(0, 80)}\`: a tool of a kit of your own would hold it, or say why not`);
+  expect(m.owner(v)).toBe('1 pieces of code written again');
+});
+
+test('a program in the workspace that no skill and no kit names is told as loose', () => {
+  const register = ev({ type: 'note', kind: 'skill.v1', data: { op: 'register', id: 'invoice', version: '1.0.0', hash: 'a'.repeat(64), package: { files: { 'instructions.md': 'Run `node memory/event-dec26/make.cjs` for the invoice.' } } } });
+  const recent = [register];
+  const m = mechanicsOf();
+  const src = source(recent, { notes: noted(recent), files: () => ['memory/coworking-v1/january.cjs', 'memory/event-dec26/make.cjs'] });
+  const v = m.count(src)!;
+  const told = m.agent(v, src);
+  expect(told).toContain('`memory/coworking-v1/january.cjs` is a program no skill and no kit holds');
+  expect(told).not.toContain('make.cjs');
+  expect(m.owner(v)).toBe('1 loose programs');
+});
+
+test('a skill whose last use took many calls through tools is told as mechanics, however long ago it was used', () => {
+  const hash = 'b'.repeat(64);
+  const register = ev({ type: 'note', kind: 'skill.v1', data: { op: 'register', id: 'monthly-summary', version: '1.0.0', hash, package: { files: {} } } }, 40 * 86_400_000);
+  const call = (name: string, ago: number) => ev({ type: 'tool.intent', callId: `k${n}`, name, args: {} }, ago);
+  const long = 30 * 86_400_000;
+  const recent = [
+    register,
+    said(long), ev({ type: 'note', kind: 'skill.offered.v1', data: { hash, id: 'monthly-summary', text: 'x' } }, long), ev({ type: 'tool.intent', callId: `k${n}`, name: 'skill_show', args: { hash } }, long),
+    ...['sheet', 'drive', 'sheet', 'sheet', 'chat_reply', 'drive', 'sheet', 'work', 'drive', 'sheet'].map((name) => call(name, long)),
+    call('skill_outcome', long),
+    // The next turn is not the use.
+    said(long - 3_600_000), call('sheet', long - 3_600_000), call('sheet', long - 3_600_000),
+  ];
+  const m = mechanicsOf();
+  const src = source(recent, { notes: noted(recent) });
+  const v = m.count(src)!;
+  expect(m.agent(v, src)).toContain('skill monthly-summary took 8 calls the last time, the same mechanics each time: a tool of a kit of your own would hold it, and the skill would call it');
+  expect(m.owner(v)).toBe('1 skills of mechanics');
+  // A use with few calls is no mechanics.
+  const few = [register, said(long), ev({ type: 'note', kind: 'skill.offered.v1', data: { hash, id: 'monthly-summary', text: 'x' } }, long), call('sheet', long), call('drive', long)];
+  expect(m.count(source(few, { notes: noted(few) }))).toBeNull();
+});
+
+test('a program run from a temporary place in two turns is told as equipment a restart loses', () => {
+  const run = 'R=/tmp/trixie-lo.X8gZk4r3; D=$R/opt/libreoffice/program; LD_LIBRARY_PATH=$R/usr/lib/x86_64-linux-gnu "$D/soffice" --headless --convert-to pdf out.docx';
+  const recent = [said(), shell(run), said(), shell(run), said(), shell('cat /tmp/notes.txt'), said(), shell('cat /tmp/notes.txt')];
+  const m = mechanicsOf();
+  const src = source(recent, { notes: noted(recent), looked: at - LOOKED });
+  const v = m.count(src)!;
+  expect(m.agent(v, src)).toContain('you run `soffice` from /tmp/trixie-lo.X8gZk4r3, which a restart loses; it is equipment: a kit with `fetch` keeps it, and other agents would use it too');
+  expect(m.owner(v)).toBe('1 programs run from temporary places');
+  // Once is not equipment.
+  const once = [said(), shell(run)];
+  expect(m.count(source(once, { notes: noted(once), looked: at - LOOKED }))).toBeNull();
+});
+
+test('with nothing of these, nothing is counted and nothing said', () => {
+  const recent = [said(), shell('git status'), said(), shell('git status'), said(), shell('git status'), said(), shell('git status')];
+  expect(mechanicsOf().count(source(recent, { notes: noted(recent), files: () => [] }))).toBeNull();
+});
+
+test('a skill only offered is not used, and the calls of its turns are not its mechanics', () => {
+  const hash = 'c'.repeat(64);
+  const register = ev({ type: 'note', kind: 'skill.v1', data: { op: 'register', id: 'tag-a-release', version: '1.0.0', hash, package: { files: {} } } }, 10 * 86_400_000);
+  const recent = [
+    register,
+    ...[5, 4, 3].flatMap((d) => [
+      said(d * 86_400_000), ev({ type: 'note', kind: 'skill.offered.v1', data: { hash, id: 'tag-a-release', text: 'x' } }, d * 86_400_000),
+      ...Array.from({ length: 9 }, (_, i) => shell(`ls ${i}`, d * 86_400_000)), ev({ type: 'assistant', text: 'Done.', toolCalls: [] }, d * 86_400_000),
+    ]),
+  ];
+  expect(mechanicsOf().count(source(recent, { notes: noted(recent), files: () => [] }))).toBeNull();
+});
+
+test('the calls of a use are those after the skill is shown, to the end of its turn, and no further', () => {
+  const hash = 'd'.repeat(64);
+  const register = ev({ type: 'note', kind: 'skill.v1', data: { op: 'register', id: 'month-close', version: '1.0.0', hash, package: { files: {} } } }, 10 * 86_400_000);
+  const call = (name: string, ago: number, args: object = {}) => ev({ type: 'tool.intent', callId: `m${n}`, name, args }, ago);
+  const day = 2 * 86_400_000;
+  // Calls before the skill is shown are of the turn and not of the use; the turn still open ends at what was last said in it.
+  const shown = [
+    register, said(day), ...Array.from({ length: 6 }, () => shell('ls', day)), call('skill_show', day, { hash }),
+    ...['sheet', 'drive', 'sheet', 'sheet', 'drive', 'sheet', 'drive', 'sheet'].map((name) => call(name, day)),
+    ev({ type: 'assistant', text: 'Closed.', toolCalls: [] }, day),
+  ];
+  const m = mechanicsOf();
+  const v = m.count(source(shown, { notes: noted(shown), files: () => [] }))!;
+  expect(v).not.toBeNull();
+  expect(m.agent(v, source([]))).toContain('skill month-close took 8 calls the last time');
+  // Shown, then two calls, then a day of other work with no word from anyone: no window of hours makes those the use.
+  const brief = [
+    register, said(day), call('skill_show', day, { hash }), call('sheet', day), call('drive', day), ev({ type: 'assistant', text: 'Closed.', toolCalls: [] }, day),
+    ...Array.from({ length: 9 }, () => shell('ls', day - 3_600_000)),
+  ];
+  expect(m.count(source(brief, { notes: noted(brief), files: () => [] }))).toBeNull();
+});
+
+test('code alike is found among thousands of pieces, quickly', () => {
+  // Numbers are taken out of code before it is compared, so what makes each piece its own is its words.
+  const word = (x: number) => Array.from({ length: 4 }, (_, k) => String.fromCharCode(97 + (Math.floor(x / 26 ** k) % 26))).join('');
+  const unique = (i: number) => `node -e "${Array.from({ length: 30 }, (_, k) => `${word(i * 30 + k)} = ${word((i * 7919 + k * 104_729) % 456_976)};`).join(' ')}"`;
+  const alike = (i: number) => `python3 - <<'PY'\nimport csv, sys\nrows = list(csv.reader(open('/tmp/in-${i}.csv')))\nfor r in rows:\n    if float(r[2]) > ${i}: print(r[0], r[1], r[2])\nPY`;
+  const recent: JournalEvent[] = [];
+  // As many as are read since the last look, the alike among them.
+  for (let i = 0; i < 2995; i++) {
+    if (i % 600 === 0) recent.push(said(), shell(alike(i)));
+    recent.push(shell(unique(i)));
+  }
+  const m = mechanicsOf();
+  const src = source(recent, { notes: noted(recent), looked: at - LOOKED, files: () => [] });
+  const t = performance.now();
+  const v = m.count(src) as { alike: { code: string; turns: number }[] } | null;
+  expect(performance.now() - t).toBeLessThan(2000);
+  expect(v?.alike.map((a) => a.turns)).toEqual([5]);
+}, 30_000);

@@ -111,6 +111,8 @@ export interface SleepDeps {
   species?: () => string;
   /** Which of the agent's kits are behind what is published, as the look at itself is told it (`kitsText` in brain/agenda.ts); '' when none is. */
   kits?: () => Promise<string>;
+  /** The files of code that lie loose in the workspace and the memory (`looseCode` in body/kits.ts), which the look at itself names when no skill and no kit holds them. */
+  files?: () => string[];
 }
 
 /** What one call did. `nothing`: nothing is waiting. `merged`: several memories were made into one. `reflected`: the agent looked over what it is doing (brain/agenda.ts). `woken`: something arrived first, and nothing was written. */

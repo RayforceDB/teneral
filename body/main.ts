@@ -38,9 +38,9 @@ import { sleep } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
-import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, readInstalled, type Kits, type KitSensor } from './kits';
+import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, looseCode, ownKitsOf, readInstalled, type Kits, type KitSensor } from './kits';
 import { kitSettingsFile } from './kit-settings';
-import { kitCore, names } from './kit-core';
+import { asKitTools, kitCore, names } from './kit-core';
 import { primalOf, kitTool, kitsBehind } from './kit-tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
@@ -170,7 +170,7 @@ let prompt = corePrompt.trimEnd();
 let kitSensors: (() => void)[] = [];
 /** Set once the sensors have somewhere to speak to; until then a kit's sensors wait. */
 let startKitSensors: ((sensors: KitSensor[]) => (() => void)[]) | null = null;
-let kitsNow: Kits = { loaded: [], problems: [] };
+let kitsNow: Kits = { loaded: [], problems: [], notes: [] };
 /** The tools' context, once there is one: it names the tools the agent has. */
 let toolsOf: ToolContext | null = null;
 const coreTools: Tool[] = [...TOOLS, ...SKILL_TOOLS, subagentTool(subagents)];
@@ -209,6 +209,8 @@ const coreOf = (kit: string) => {
     },
     auth: process.env.TENERAL_AUTH,
     gen, worker: (driver, tiers) => subagents.bring(driver, tiersFrom({ [driver.name]: tiers ?? {} })[driver.name]),
+    // The tools as they are when a kit's tool calls one: kits read anew have replaced theirs by then, and the context is made further down.
+    hands: (name) => ({ tools: allTools, own: kitsNow.loaded.find((loaded) => loaded.name === name)?.tools.map((tool) => tool.spec.name) ?? [], kits: kitsNow.loaded.flatMap((loaded) => loaded.tools.map((tool) => tool.spec.name)), ctx: toolsOf }),
   });
   // Once: a kit refused after it was loaded is taken away then, and not again when the kits are read anew.
   let disposed = false;
@@ -220,7 +222,8 @@ async function readKits(): Promise<string> {
   for (const dispose of kitDisposers.splice(0)) { try { dispose(); } catch { /* what it brought is left */ } }
   const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name), undefined, coreOf, primal?.trees ?? {});
   for (const problem of kits.problems) console.error(`[teneral] the kit ${problem.name} is not loaded: ${problem.why}`);
-  allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => kit.tools));
+  // Each as the kit's own: what it calls through its core runs in the turn's context and is stopped with it (body/kit-core.ts).
+  allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => asKitTools(kit.name, kit.tools)));
   const bins = kits.loaded.flatMap((kit) => kit.bins).join(':');
   if (bins === '') delete process.env.TENERAL_KIT_BINS; else process.env.TENERAL_KIT_BINS = bins;
   // A kit that brings programs has them told where its own answers lie (`TENERAL_KIT_<KIT>_SETTINGS`), and no other kit's:
@@ -243,8 +246,9 @@ async function readKits(): Promise<string> {
 }
 await readKits();
 // What every agent has is taken here with nobody asking, and nothing else is: one that is not here, or is here as another
-// commit had it than the one this generation pins. A kit that cannot be taken now is tried at the next start.
-const taking: { kit: string; why: string; without: string }[] = primal === null ? [] : primal.kits.filter((kit) => { if (readInstalled(kitsDir)[kit]?.commit !== primal.commit) return true; try { return gitTreeOf(join(kitsDir, kit)) !== primal.trees[kit]; } catch { return true; } })
+// commit had it than the one this generation pins. A kit that cannot be taken now is tried at the next start. One the
+// agent took from its own repository in place of the pinned one is left as it is: the kits' prompt reminds it to go back.
+const taking: { kit: string; why: string; without: string }[] = primal === null ? [] : primal.kits.filter((kit) => { if (readInstalled(kitsDir)[kit]?.source === ownKitsOf(kitsDir)) return false; if (readInstalled(kitsDir)[kit]?.commit !== primal.commit) return true; try { return gitTreeOf(join(kitsDir, kit)) !== primal.trees[kit]; } catch { return true; } })
   .map((kit) => ({ kit, why: `${kit} is primal, and is not here as your species pins it (${primal.commit.slice(0, 12)})`, without: 'you are without what every agent has' }));
 for (const { kit, why, without } of taking) {
   try { say(`[kits] ${why}; taking it. ${await coreTools.find((tool) => tool.spec.name === 'kit')!.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as ToolContext)}`); }
@@ -674,6 +678,7 @@ async function rest(): Promise<boolean> {
       asked: past,
       species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind, own: s.own.length }); },
       kits: async () => kitsText(await kitsBehind(kitsDir, { primal })),
+      files: () => looseCode(workspace, dirname(dirname(kitsDir))),
     }).then((slept) => {
       const said = { remembered: 'formed a memory', merged: 'made several memories into one', reflected: 'looked over what it is doing', quarantined: 'no memory could be formed of one stretch; it stays in the journal as it happened' };
       if (slept === 'remembered' || slept === 'merged' || slept === 'reflected' || slept === 'quarantined') say(`[memory] ${said[slept]}`);

@@ -378,6 +378,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       // Each measure asks for its own events over its own stretch of time, and the database chooses and counts them.
       events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(),
       called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
+      looked: Date.parse(asked.notes([REFLECTION_KIND]).at(-1)?.ts ?? '') || undefined, files: d.files,
     };
     // The species' measures, and the ones the agent set itself: counted in one pass, told the same way.
     list = [...MEASURES, ...ownList(asked.notes(MEASURE_NOTES))];

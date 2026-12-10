@@ -79,7 +79,11 @@ const manage: Tool = {
     if (op === 'list') return JSON.stringify({
       registry: ctx.skills ? 'rayforce' : 'journal',
       freshness: 'Verification is exact-hash and current-runtime evidence, not continuous monitoring of external assumptions.',
-      packages: [...state.packages.values()].map((s) => ({ id: s.manifest.id, version: s.manifest.version, hash: s.hash, enabled: state.enabled.get(s.manifest.id) === s.hash, revoked: state.disabled.has(s.hash) })),
+      packages: [...state.packages.values()].map((s) => {
+        // A tool it names that is not at hand now, as one of a kit that was dropped: said by name, for the skill is passed over until it is back.
+        const missing = s.manifest.dependencies.tools.filter((tool) => !ctx.toolNames.includes(tool));
+        return { id: s.manifest.id, version: s.manifest.version, hash: s.hash, enabled: state.enabled.get(s.manifest.id) === s.hash, revoked: state.disabled.has(s.hash), ...(missing.length > 0 ? { missing } : {}) };
+      }),
       verifications: state.verifications, outcomes: state.outcomes,
       // What became of each: how often it was offered at the start of a turn, opened, and with what outcome.
       use: skillUse(ctx).map((u) => {
@@ -153,9 +157,10 @@ const show: Tool = {
     const skill = find(ctx, args(raw).hash);
     const state = current(ctx);
     if (state.disabled.has(skill.hash) || state.enabled.get(skill.manifest.id) !== skill.hash) throw new Error('skill version is not enabled');
+    const missing = skill.manifest.dependencies.tools.filter((tool) => !ctx.toolNames.includes(tool));
+    if (missing.length > 0) throw new Error(`skill dependencies are unavailable: ${missing.join(', ')}`);
     const fp = fingerprint(ctx.toolNames, ctx.gen);
     if (latestVerification(state, skill.hash, fp)?.status !== 'pass') throw new Error('skill version lacks a current passing verification');
-    if (skill.manifest.dependencies.tools.some((tool) => !ctx.toolNames.includes(tool))) throw new Error('skill dependencies are unavailable');
     return showSkill(skill);
   },
 };
