@@ -108,6 +108,8 @@ test('when a message wakes the agent it is shown who is speaking and what it kno
     '- CI (parley:50, a bot, in no circle yet): you have not met them before',
   ]);
   expect(who).toContain('a lasting characteristic with `contact`, anything else with `know`, naming them');
+  // Keeping the owner's affairs leaves the agent a way on: it asks its owner itself, and never sends the stranger to ask.
+  expect(who).toContain('you ask your owner yourself and come back with it; the asking is yours, never theirs to carry');
   expect([...participants(readEvents(journal)).values()].map((p) => [p.name, p.bot, p.met])).toEqual([['Ann Lee', false, '#lobby'], ['CI', true, '#lobby']]);
   // Met already, and still nothing known: said as that.
   await c.take(said(3, { id: '50', name: 'CI' }, '@Mica build 82 failed', { bot: true, mentioned: true }));
