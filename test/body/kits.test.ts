@@ -781,7 +781,7 @@ test('kit scaffold makes a kit of its own from a script, with its example as its
   expect(readFileSync(join(own, 'month-sum', 'index.test.ts'), 'utf8')).toContain('.toBe("3")');
   // Committed: nothing of it is left out of the repository.
   expect(Bun.spawnSync(['git', 'status', '--porcelain'], { cwd: own }).stdout.toString()).toBe('');
-  expect(Bun.spawnSync(['git', 'ls-files'], { cwd: own }).stdout.toString().trim().split('\n').sort()).toEqual(['month-sum/index.test.ts', 'month-sum/index.ts', 'month-sum/kit.json']);
+  expect(Bun.spawnSync(['git', 'ls-files'], { cwd: own }).stdout.toString().trim().split('\n').sort()).toEqual(['.gitignore', 'month-sum/index.test.ts', 'month-sum/index.ts', 'month-sum/kit.json']);
 
   // Its own test runs for real when it is taken, and the tool it brings answers the example.
   expect(await kit.run({ action: 'take', name: 'month-sum', from: 'own' }, clock)).toContain(`took month-sum 0.1.0 from ${own}`);

@@ -116,6 +116,8 @@ async function scaffold(own: string, s: Scaffold): Promise<string> {
     mkdirSync(own, { recursive: true });
     const made = await git(own, ['init', '-q']);
     if (!made.ok) throw new Error(`your kit repository could not be begun at ${own}: ${made.err}`);
+    // What a kit installs for itself is not the kit: left out, it never makes the kit look changed or goes out with an offer.
+    writeFileSync(join(own, '.gitignore'), 'node_modules/\n');
     // A body that has no one to sign commits as still commits its own work.
     if (!(await git(own, ['config', 'user.email'])).ok) {
       await git(own, ['config', 'user.name', 'teneral']);
@@ -125,8 +127,9 @@ async function scaffold(own: string, s: Scaffold): Promise<string> {
   const at = join(own, s.name);
   mkdirSync(at);
   for (const [file, text] of Object.entries(scaffoldFiles(s))) writeFileSync(join(at, file), text);
-  const added = await git(own, ['add', '--', s.name]);
-  const done = added.ok ? await git(own, ['commit', '-q', '-m', `scaffold ${s.name}`, '--', s.name]) : added;
+  const paths = existsSync(join(own, '.gitignore')) ? [s.name, '.gitignore'] : [s.name];
+  const added = await git(own, ['add', '--', ...paths]);
+  const done = added.ok ? await git(own, ['commit', '-q', '-m', `scaffold ${s.name}`, '--', ...paths]) : added;
   if (!done.ok) throw new Error(`${s.name} was made in ${at} but not committed: ${done.err.slice(0, 300)}`);
   const tool = s.name.replace(/-/g, '_');
   return `made ${s.name} 0.1.0 in ${at} and committed it: kit.json, index.ts with the tool ${tool}, index.test.ts${s.example === undefined ? '' : ' with your example'}. Next: edit the files, run \`bun test\` in ${at}, commit there, then \`kit take ${s.name} from: "own"\`.`;
