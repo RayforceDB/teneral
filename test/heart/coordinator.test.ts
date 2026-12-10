@@ -68,6 +68,17 @@ test('a turn that did something is settled once; a tick, an interruption, a quie
   expect(look(asked, tool('bash'), tool('work'), said('Recorded.'))).toBe(false);
   // Stopped by the limit of rounds, it is asked whatever it recorded.
   expect(look(asked, tool('work'), tool('bash'), said('[round limit reached; waiting for the next stimulus]'))).toBe(true);
+  // A turn the agent ended itself, with a message sent with then: end, has said there is nothing left: it is not asked again.
+  const ending = (name: string, then?: string): EventBody[] => [
+    { type: 'assistant', text: '', toolCalls: [{ id: 'm', name, args: { content: 'Done.', ...(then === undefined ? {} : { then }) } }] },
+    { type: 'tool.intent', callId: 'm', name, args: { content: 'Done.', ...(then === undefined ? {} : { then }) } },
+  ];
+  const ownerAsks: EventBody = { type: 'stimulus', source: 'owner:zulip', text: 'and what about the model?' };
+  expect(look(ownerAsks, tool('bash'), ...ending('chat_reply', 'end'), said('[teneral: no reply]'))).toBe(false);
+  expect(look(ownerAsks, tool('bash'), ...ending('chat_send', 'end'), said('[teneral: no reply]'))).toBe(false);
+  // Without then: end, or when the turn went on after it to a reply of its own, it is settled as before.
+  expect(look(ownerAsks, tool('bash'), ...ending('chat_reply'), said('[teneral: no reply]'))).toBe(true);
+  expect(look(ownerAsks, ...ending('chat_reply', 'end'), tool('bash'), said('I also started the rebuild.'))).toBe(true);
 });
 
 test('a scheduled work turn preserves an already requested look without starting another', () => {
