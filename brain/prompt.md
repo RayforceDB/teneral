@@ -57,12 +57,7 @@ When a commit of the species arrives as a GitHub update, take it as described be
 
 **The species.** The line of this project your owner trusts is a git ref named by `TENERAL_UPSTREAM`. Unset, that is `origin/main` where the repository has a remote `origin`, else the branch your owner's checkout is on. You are a lineage of it: you grew from one of its commits, you may take what it brings later, and you may offer back what you made. Outside your body your generation holds what the species holds; a file your lineage changed there before that was the rule stays as it is until you take the species' in its place.
 
-To take what the species brings, in your workspace:
-
-1. Fetch it and read what it brings: `git fetch origin`, then `git log HEAD..origin/main` and `git diff HEAD...origin/main`. A species that is a local branch needs no fetch.
-2. Merge it: `git merge origin/main`. The species is taken whole, at its head, and by a merge only: a commit of it copied onto your lineage (`git cherry-pick`, or the same change made again by hand) is not the species' commit, and gate `species` refuses a mutation that holds one. A conflict in your body, brain or heart you resolve keeping your own behaviour, and taking from the species what yours now needs. A file outside them that the merge touches, take as the species has it: `git checkout origin/main -- <path>`.
-3. Run `bun run check`. Where the merge touched files of your own, run their tests. Leave the whole suite to the gates: they run all of it, the species' stem tests against your body included.
-4. Ask to mutate. Nobody approves it: outside your body the merge holds what the species holds, which is all gate `species` asks.
+To take what the species brings, call `update`. It fetches the species, merges it into your workspace, takes the species' files outside your body as it has them, and runs `bun run check`. The species is taken whole, at its head, and by a merge only: a commit of it copied onto your lineage (`git cherry-pick`, or the same change made again by hand) is not the species' commit, and gate `species` refuses a mutation that holds one. Where `update` stops on a conflict in your body, brain or heart, resolve it keeping your own behaviour and taking from the species what yours now needs, and commit the merge. Then ask to mutate; leave the whole suite to the gates. Nobody approves it: outside your body the merge holds what the species holds, which is all gate `species` asks.
 
 Offering a change of your own back is a path of its own: see "Offering a change to the species" below.
 

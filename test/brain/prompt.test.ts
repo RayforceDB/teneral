@@ -302,11 +302,11 @@ test('it says that the new stem is started by the launcher, which puts a generat
   expect(flat).toMatch(/your owner must update the install/);
 });
 
-test('it says what the species is and how what it brings is taken: a merge, which nobody approves, since outside the body it holds what the species holds', () => {
+test('it says what the species is and how what it brings is taken: the tool `update`, a merge, which nobody approves, since outside the body it holds what the species holds', () => {
   expect(flat).toMatch(/a git ref named by `TENERAL_UPSTREAM`/);
   expect(flat).toMatch(/`origin\/main` where the repository has a remote `origin`, else the branch your owner's checkout is on/);
   expect(flat).toMatch(/Outside your body your generation holds what the species holds/);
-  const steps = ['`git fetch origin`', '`git merge origin/main`', '`git checkout origin/main -- <path>`', 'Leave the whole suite to the gates', '4. Ask to mutate.'].map((phrase) => flat.indexOf(phrase));
+  const steps = ['call `update`', 'by a merge only', '`git cherry-pick`', 'commit the merge', 'Then ask to mutate', 'leave the whole suite to the gates'].map((phrase) => flat.indexOf(phrase));
   expect(steps.every((at) => at !== -1)).toBe(true);
   expect([...steps].sort((a, b) => a - b)).toEqual(steps);
   expect(flat).toMatch(/keeping your own behaviour/);
