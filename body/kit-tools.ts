@@ -6,6 +6,7 @@ import { fromOwner } from '../brain/owned';
 import { dropLeftUnfinished } from '../immune/whole';
 import { KIT_API, gitTreeOf, kitHash, ownKitsOf, readInstalled, writeInstalled } from './kits';
 import type { Tool, ToolContext } from './tools';
+import { bashEnv, withCommands } from './path';
 
 // The `kit` tool: how an agent finds a kit, takes it and drops it (body/kits.ts says what a kit is).
 //
@@ -32,7 +33,8 @@ const TESTS_MS = 5 * 60_000;
 export type KitTests = (dir: string) => Promise<{ code: number; out: string }>;
 
 const runTests: KitTests = async (dir) => {
-  const p = Bun.spawn([process.execPath, 'test'], { cwd: dir, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  // With what any command of the agent's is given and no more: the owner's keys are no kit's to read (body/path.ts).
+  const p = Bun.spawn([process.execPath, 'test'], { cwd: dir, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
   const timer = setTimeout(() => p.kill('SIGKILL'), TESTS_MS);
   try {
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
