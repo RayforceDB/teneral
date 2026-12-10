@@ -209,6 +209,8 @@ const coreOf = (kit: string) => {
     },
     auth: process.env.TENERAL_AUTH,
     gen, worker: (driver, tiers) => subagents.bring(driver, tiersFrom({ [driver.name]: tiers ?? {} })[driver.name]),
+    // The tools as they are when a kit's tool calls one: kits read anew have replaced theirs by then, and the context is made further down.
+    hands: (name) => ({ tools: allTools, own: kitsNow.loaded.find((loaded) => loaded.name === name)?.tools.map((tool) => tool.spec.name) ?? [], ctx: toolsOf }),
   });
   // Once: a kit refused after it was loaded is taken away then, and not again when the kits are read anew.
   let disposed = false;
