@@ -296,7 +296,7 @@ test('it says what the species is and how what it brings is taken: a merge, whic
   expect(flat).toMatch(/a git ref named by `TENERAL_UPSTREAM`/);
   expect(flat).toMatch(/`origin\/main` where the repository has a remote `origin`, else the branch your owner's checkout is on/);
   expect(flat).toMatch(/Outside your body your generation holds what the species holds/);
-  const steps = ['`git fetch origin`', '`git merge origin/main`', '`git checkout origin/main -- <path>`', 'Do not run the whole suite by hand', 'Ask to mutate, and tell your owner what the species brought'].map((phrase) => flat.indexOf(phrase));
+  const steps = ['`git fetch origin`', '`git merge origin/main`', '`git checkout origin/main -- <path>`', 'Leave the whole suite to the gates', 'Ask to mutate, and tell your owner what the species brought'].map((phrase) => flat.indexOf(phrase));
   expect(steps.every((at) => at !== -1)).toBe(true);
   expect([...steps].sort((a, b) => a - b)).toEqual(steps);
   expect(flat).toMatch(/keeping your own behaviour/);
