@@ -154,6 +154,12 @@ export interface ProviderCallOptions {
    */
   mayPulse?: () => boolean;
   onTiming?: (timing: RequestTiming) => void;
+  /**
+   * The request is the agent's own conversation, which its next turn goes on from: where the wire
+   * caches for minutes only (Messages), the provider keeps that cache warm for a while after the
+   * reply, and says what each keeping cost here. Requests beside it (a glance, a settle) leave it be.
+   */
+  keepWarm?: (usage: Usage) => void;
   /** Internal Responses-stream hook installed by timedProvider; called for the first body chunk. */
   onFirstByte?: () => void;
   /** A completed output-text fragment from a Responses stream. */
@@ -593,7 +599,20 @@ export interface MessagesConfig {
   model: string;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  /** How often the cache is kept warm after a reply, and for how long; for tests. */
+  warm?: { everyMs: number; forMs: number };
 }
+
+/**
+ * The Messages cache lives five minutes from the start of the last request that read it. An agent
+ * waits longer than that between turns (a clock tick, a reply from someone), and then its whole
+ * conversation is written to the cache again, at 1.25 times the input price. Sending the last
+ * request again with no output reads it instead, at 0.05 to 0.1 times: about every four and a half
+ * minutes, for forty minutes, which covers the gaps Morsel's journal shows between turns (8-10 Dec
+ * 2026: 44 of 57 gaps over five minutes were 15-40 minutes). A longer cache lifetime was measured
+ * too: writing everything at twice the price saved 5%, keeping warm 27%.
+ */
+const WARM = { everyMs: 270_000, forMs: 40 * 60_000 };
 
 /** The API version this code was written against: https://platform.claude.com/docs/en/api/versioning. */
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -680,8 +699,39 @@ export function messagesProvider(cfg: MessagesConfig): Provider {
   const send = cfg.fetch ?? fetch;
   const url = `${cfg.baseUrl.replace(/\/+$/, '')}/messages`;
   const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const warmEvery = cfg.warm ?? WARM;
+  let warming: ReturnType<typeof setTimeout> | undefined;
+  const stopWarming = (): void => { if (warming !== undefined) clearTimeout(warming); warming = undefined; };
+  /** Send `body` again with no output, so the cache it read stays; stop at the first failure, or once the time is past. */
+  const keepWarm = (body: Record<string, unknown>, from: number, until: number, said: (usage: Usage) => void): void => {
+    const at = Math.max(0, from + warmEvery.everyMs - Date.now());
+    if (from + warmEvery.everyMs > until) return;
+    warming = setTimeout(() => {
+      warming = undefined;
+      const started = Date.now();
+      void (async () => {
+        try {
+          const res = await send(url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-api-key': cfg.apiKey, 'anthropic-version': ANTHROPIC_VERSION, 'user-agent': userAgent() },
+            body: JSON.stringify({ ...body, max_tokens: 0 }),
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+          if (!res.ok) return;
+          const usage = readMessagesReply(await res.json() as { content?: unknown; usage?: unknown }).usage;
+          if (usage !== undefined) try { said(usage); } catch { /* telemetry only */ }
+          // A request sent meanwhile took the cache over: its own keeping is the one that goes on.
+          if (warming === undefined && current === body) keepWarm(body, started, until, said);
+        } catch { /* the next turn writes the cache again, as without keeping */ }
+      })();
+    }, at);
+    (warming as { unref?: () => void }).unref?.();
+  };
+  let current: Record<string, unknown> | undefined;
   return async (messages, tools, options) => {
     if (options?.signal?.aborted) throw cancelled();
+    const started = Date.now();
+    if (options?.keepWarm !== undefined) { stopWarming(); current = undefined; }
     const { system, messages: turns } = toMessagesInput(messages);
     const body: Record<string, unknown> = { model: cfg.model, max_tokens: outputLimit(options) ?? MESSAGES_MAX_TOKENS, messages: turns };
     if (system.length > 0) body.system = system;
@@ -712,6 +762,13 @@ export function messagesProvider(cfg: MessagesConfig): Provider {
       throw new ProviderError(`provider reply is not JSON: ${text.slice(0, 2000)}`, res.status, text);
     }
     if (parsed === null || !Array.isArray(parsed.content)) throw new ProviderError(`provider reply has no content: ${text.slice(0, 2000)}`, res.status, text);
+    if (options?.keepWarm !== undefined) {
+      // The request ends before the breakpoint on its last message: kept as it is, that message would be paid in full each time.
+      const last = turns.at(-1)?.content.at(-1);
+      if (last !== undefined && last.cache_control === undefined) last.cache_control = { type: 'ephemeral' };
+      current = body;
+      keepWarm(body, started, started + warmEvery.forMs, options.keepWarm);
+    }
     return readMessagesReply(parsed);
   };
 }
