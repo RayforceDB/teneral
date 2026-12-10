@@ -38,7 +38,7 @@ import { sleep } from '../brain/sleep';
 import { birth, composeSystem } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
-import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, readInstalled, type Kits, type KitSensor } from './kits';
+import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, ownKitsOf, readInstalled, type Kits, type KitSensor } from './kits';
 import { kitSettingsFile } from './kit-settings';
 import { kitCore, names } from './kit-core';
 import { primalOf, kitTool, kitsBehind } from './kit-tools';
@@ -170,7 +170,7 @@ let prompt = corePrompt.trimEnd();
 let kitSensors: (() => void)[] = [];
 /** Set once the sensors have somewhere to speak to; until then a kit's sensors wait. */
 let startKitSensors: ((sensors: KitSensor[]) => (() => void)[]) | null = null;
-let kitsNow: Kits = { loaded: [], problems: [] };
+let kitsNow: Kits = { loaded: [], problems: [], notes: [] };
 /** The tools' context, once there is one: it names the tools the agent has. */
 let toolsOf: ToolContext | null = null;
 const coreTools: Tool[] = [...TOOLS, ...SKILL_TOOLS, subagentTool(subagents)];
@@ -245,8 +245,9 @@ async function readKits(): Promise<string> {
 }
 await readKits();
 // What every agent has is taken here with nobody asking, and nothing else is: one that is not here, or is here as another
-// commit had it than the one this generation pins. A kit that cannot be taken now is tried at the next start.
-const taking: { kit: string; why: string; without: string }[] = primal === null ? [] : primal.kits.filter((kit) => { if (readInstalled(kitsDir)[kit]?.commit !== primal.commit) return true; try { return gitTreeOf(join(kitsDir, kit)) !== primal.trees[kit]; } catch { return true; } })
+// commit had it than the one this generation pins. A kit that cannot be taken now is tried at the next start. One the
+// agent took from its own repository in place of the pinned one is left as it is: the kits' prompt reminds it to go back.
+const taking: { kit: string; why: string; without: string }[] = primal === null ? [] : primal.kits.filter((kit) => { if (readInstalled(kitsDir)[kit]?.source === ownKitsOf(kitsDir)) return false; if (readInstalled(kitsDir)[kit]?.commit !== primal.commit) return true; try { return gitTreeOf(join(kitsDir, kit)) !== primal.trees[kit]; } catch { return true; } })
   .map((kit) => ({ kit, why: `${kit} is primal, and is not here as your species pins it (${primal.commit.slice(0, 12)})`, without: 'you are without what every agent has' }));
 for (const { kit, why, without } of taking) {
   try { say(`[kits] ${why}; taking it. ${await coreTools.find((tool) => tool.spec.name === 'kit')!.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as ToolContext)}`); }

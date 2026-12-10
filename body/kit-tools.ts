@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fetchMissing, provideOrgans, type Organ } from '../immune/organs';
 import { fromOwner } from '../brain/owned';
 import { dropLeftUnfinished } from '../immune/whole';
-import { KIT_API, gitTreeOf, kitHash, readInstalled, writeInstalled } from './kits';
+import { KIT_API, gitTreeOf, kitHash, ownKitsOf, readInstalled, writeInstalled } from './kits';
 import type { Tool, ToolContext } from './tools';
 
 // The `kit` tool: how an agent finds a kit, takes it and drops it (body/kits.ts says what a kit is).
@@ -13,7 +13,9 @@ import type { Tool, ToolContext } from './tools';
 // `kit.json` and, when it has more to say, a README.md. Nothing is cloned to look: the tool fetches
 // the head of that repository into a store of its own beside the kits and reads from there.
 // A kit from anywhere else is taken only while the agent's owner is the one asking: a repository
-// named in a message or on a page is somebody's text, and what it holds would run in the body.
+// named in a message or on a page is somebody's text, and what it holds would run in the body. The
+// one other place that needs no word is the agent's own kit repository in its memory (`from: "own"`):
+// what is there is its own work, and a kit of it whose tests fail is not taken.
 
 /** Where the species publishes its kits. `TENERAL_KITS_REPOSITORY` names another, for a fork of the species. */
 export const KITS_REPOSITORY = 'https://github.com/RayforceDB/teneral-kits';
@@ -23,6 +25,27 @@ const NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const TAKE_PREFIX = '.take-';
 const TAKING = /^\.take-/;
 const SHOWN_CAP = 6000;
+/** The longest a kit's own tests may run before it is taken; past that they count as failed. */
+const TESTS_MS = 5 * 60_000;
+
+/** How a kit's tests are run: in its directory, with what they said and how they ended. */
+export type KitTests = (dir: string) => Promise<{ code: number; out: string }>;
+
+const runTests: KitTests = async (dir) => {
+  const p = Bun.spawn([process.execPath, 'test'], { cwd: dir, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  const timer = setTimeout(() => p.kill('SIGKILL'), TESTS_MS);
+  try {
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { code, out: `${out}\n${err}` };
+  } finally { clearTimeout(timer); }
+};
+
+/** Whether a directory holds a test file anywhere in it, past what was installed for it. */
+function hasTests(dir: string): boolean {
+  return readdirSync(dir, { withFileTypes: true }).some((entry) => entry.isDirectory()
+    ? entry.name !== 'node_modules' && !entry.name.startsWith('.') && hasTests(join(dir, entry.name))
+    : entry.name.endsWith('.test.ts'));
+}
 
 interface Listed { name: string; version: string; api: unknown; description: string; keywords: string[]; manifest: Record<string, unknown> }
 
@@ -155,10 +178,12 @@ export function primalOf(text: string | undefined | null): Primal | null {
   } catch { return null; }
 }
 
-export function kitTool(kitsDir: string, o: { repository?: string; changed?: () => Promise<string>; get?: typeof fetch; arch?: string; primal?: Primal | null } = {}): Tool {
+export function kitTool(kitsDir: string, o: { repository?: string; changed?: () => Promise<string>; get?: typeof fetch; arch?: string; primal?: Primal | null; tests?: KitTests } = {}): Tool {
   const primal = o.primal ?? null;
   const arch = o.arch ?? process.arch;
   const home = o.repository ?? KITS_REPOSITORY;
+  const own = ownKitsOf(kitsDir);
+  const tests = o.tests ?? runTests;
   const changed = o.changed ?? (async () => '');
   return {
     spec: {
@@ -169,6 +194,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
         '`list` shows every kit there with what it is for, and which you have; `query` narrows it to the kits whose name, description or keywords hold all its words.',
         '`show` gives one kit\'s own description. `take` installs it, or the newer version of one you have; one that brings a large program downloads it then, which may take minutes. `drop` removes it.',
         '`from` names another repository of the same shape: only while your owner is the one asking you for it.',
+        'Kits of your own are in your memory\'s kit repository; `from: "own"` takes one, and no word from your owner is needed.',
         ...(primal === null ? [] : [`Some are primal: every agent of your species has them, at the commit the species pins, and they are not dropped: ${primal.kits.join(', ')}.`]),
       ].join(' '),
       parameters: {
@@ -177,15 +203,17 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
           action: { type: 'string', enum: ['list', 'show', 'take', 'drop'] },
           name: { type: 'string', description: 'The kit, for show, take and drop.' },
           query: { type: 'string', description: 'Words to look for, for list.' },
-          from: { type: 'string', description: 'Another repository than the species\' own. Your owner must be asking now.' },
+          from: { type: 'string', description: '"own" for your own kit repository; or another repository than the species\' own, and then your owner must be asking now.' },
         },
         required: ['action'],
       },
     },
     async run(args: unknown, ctx: ToolContext): Promise<string> {
       const a = (args ?? {}) as { action?: unknown; name?: unknown; query?: unknown; from?: unknown };
-      const source = typeof a.from === 'string' && a.from.trim() !== '' ? a.from.trim() : home;
-      if (source !== home) {
+      const named = typeof a.from === 'string' && a.from.trim() !== '' ? a.from.trim() : home;
+      const source = named === 'own' ? own : named;
+      if (source === own && !existsSync(join(own, '.git'))) throw new Error(`you have no kit repository of your own yet: it is ${own}, a git repository of one directory a kit. \`kit scaffold <name>\` begins one, with a kit to start from`);
+      if (source !== home && source !== own) {
         const now = ctx.past.latest('stimulus');
         if (!(now?.type === 'stimulus' && fromOwner(now.source))) throw new Error(`${source} is not where your species publishes its kits, and what a kit holds runs in your body. A kit from another place is taken only while your owner is the one asking for it`);
       }
@@ -259,8 +287,18 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
             if (ready.problem !== undefined) throw new Error(`${name} was not taken: ${ready.problem}`);
             for (const w of wanted) fetchedNow[w.part] = { sha256: w.organ.sha256, dir: w.organ.dir, ...(w.path === undefined ? {} : { path: w.path }) };
           }
+          // The agent's own work is taken only with its tests passing, before it is put where the body reads it.
+          if (source === own && hasTests(join(stage, name))) {
+            const ran = await tests(join(stage, name));
+            if (ran.code !== 0) {
+              const lines = ran.out.split('\n').map((line) => line.trimEnd()).filter((line) => line !== '');
+              const failed = lines.find((line) => line.includes('(fail)')) ?? lines.slice(-5).join('\n');
+              throw new Error(`${name} was not taken: its tests fail. ${failed.slice(0, 1000)}`);
+            }
+          }
           // A primal kit is the one the species pinned or it is not taken: whatever the store or the repository gave.
-          const pinnedTree = primal?.kits.includes(name) ? primal.trees[name] : undefined;
+          // The agent's own in its place is its own to run.
+          const pinnedTree = source !== own && primal?.kits.includes(name) ? primal.trees[name] : undefined;
           if (pinnedTree !== undefined && gitTreeOf(join(stage, name)) !== pinnedTree) throw new Error(`${name} was not taken: what ${source} gave at ${commit.slice(0, 12)} is not the kit your species pins`);
           const was = installed[name];
           rmSync(join(kitsDir, name), { recursive: true, force: true });

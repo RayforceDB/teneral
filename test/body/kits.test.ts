@@ -32,7 +32,7 @@ const TOOL = (name: string): string => `{ spec: { name: '${name}', description: 
 
 test('an agent with no kits directory, or an empty one, has no kits and is told nothing of them', async () => {
   const none = await loadKits(join(kitsDir(), 'absent'), env);
-  expect(none).toEqual({ loaded: [], problems: [] });
+  expect(none).toEqual({ loaded: [], problems: [], notes: [] });
   expect(kitsPrompt(none)).toBe('');
   expect(kitsPrompt(await loadKits(kitsDir(), env))).toBe('');
 });
@@ -241,7 +241,7 @@ test('the kit tool lists what the repository holds, finds by words, shows one, t
   expect(kit.run({ action: 'take', name: 'absent' }, ctx)).rejects.toThrow('has no kit named absent. It has: browser, clangd, future');
   expect(await kit.run({ action: 'drop', name: 'browser' }, ctx)).toBe('dropped browser. reread.');
   expect(existsSync(join(dir, 'browser'))).toBe(false);
-  expect(await loadKits(dir, env)).toEqual({ loaded: [], problems: [] });
+  expect(await loadKits(dir, env)).toEqual({ loaded: [], problems: [], notes: [] });
   expect(kit.run({ action: 'drop', name: 'browser' }, ctx)).rejects.toThrow('you have no kit named browser');
 });
 
@@ -692,4 +692,73 @@ test('an event a kit tells about one thing begins a turn only when that thing is
     // The kit is told of all four as delivered: the quiet one is not told again after a restart.
     expect(line.delivered().map((d) => d.text.split('\n')[0]).sort()).toEqual(['Toy event 1', 'Toy event 2', 'Toy event 3', 'Toy event 4']);
   } finally { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); }
+});
+
+/** An agent's root, with its kits beside the generations and its own kit repository in its memory, holding `kits`. */
+function ownRoot(kits: Record<string, Record<string, string>> | null): { dir: string; own: string } {
+  const root = mkdtempSync(join(tmpdir(), 'kits-own-'));
+  const dir = join(root, '.teneral', 'kits');
+  mkdirSync(dir, { recursive: true });
+  const own = join(root, 'memory', 'kits');
+  if (kits !== null) {
+    for (const [name, files] of Object.entries(kits)) {
+      put(own, name, { entry: 'index.ts' });
+      for (const [file, text] of Object.entries(files)) writeFileSync(join(own, name, file), text);
+    }
+    commit(own, 'mine');
+  }
+  return { dir, own };
+}
+
+test('an agent takes a kit from its own repository with no word from its owner, after its tests pass, and it loads', async () => {
+  const { dir, own } = ownRoot({ mine: {
+    'index.ts': `export default { tools: [${TOOL('mine_say')}] };`,
+    'index.test.ts': "import { expect, test } from 'bun:test';\nimport kit from './index';\ntest('it has a tool', () => { expect(kit.tools.length).toBe(1); });\n",
+  } });
+  const kit = kitTool(dir, { repository: kitRepo({ plain: 'export default {};' }) });
+  expect(kit.spec.description).toContain('`from: "own"` takes one, and no word from your owner is needed');
+  const clock = ctxOf('clock');
+  expect(await kit.run({ action: 'list', from: 'own' }, clock)).toContain('- mine 1.0.0: (it does not say what it is for)');
+  expect(await kit.run({ action: 'take', name: 'mine', from: 'own' }, clock)).toContain(`took mine 1.0.0 from ${own}`);
+  expect(readInstalled(dir).mine?.source).toBe(own);
+  const loaded = await loadKits(dir, env);
+  expect(loaded.problems).toEqual([]);
+  expect(loaded.loaded.map((k) => k.tools.map((t) => t.spec.name))).toEqual([['mine_say']]);
+  // Another place is still the owner's to name.
+  await expect(kit.run({ action: 'take', name: 'plain', from: 'https://elsewhere.example/kits' }, clock)).rejects.toThrow('only while your owner is the one asking');
+});
+
+test('a kit of its own whose tests fail is not taken, and the failure is said', async () => {
+  const { dir } = ownRoot({ mine: {
+    'index.ts': 'export default {};',
+    'index.test.ts': "import { expect, test } from 'bun:test';\ntest('it adds', () => { expect(1 + 1).toBe(3); });\n",
+  } });
+  writeInstalled(dir, { other: { version: '1.0.0', source: 'test', commit: 'c', sha256: 's' } });
+  const before = readFileSync(join(dir, '.installed.json'), 'utf8');
+  let asked = '';
+  const kit = kitTool(dir, { tests: async (at) => { asked = at; return { code: 1, out: 'index.test.ts:\n(fail) it adds [0.2ms]\n 0 pass\n 1 fail' }; } });
+  await expect(kit.run({ action: 'take', name: 'mine', from: 'own' }, ctxOf('clock'))).rejects.toThrow('mine was not taken: its tests fail. (fail) it adds');
+  expect(asked.endsWith('/mine')).toBe(true);
+  expect(readFileSync(join(dir, '.installed.json'), 'utf8')).toBe(before);
+  expect(existsSync(join(dir, 'mine'))).toBe(false);
+});
+
+test('an own kit stands in for a primal one: taken and loaded in its place, and the prompt says to go back once the change is merged', async () => {
+  const { dir, own } = ownRoot({ zulip: { 'index.ts': 'export default { prompt: "my zulip" };' } });
+  const primal = { commit: '0'.repeat(40), kits: ['zulip'], trees: { zulip: 'a'.repeat(40) } };
+  const kit = kitTool(dir, { repository: kitRepo({ plain: 'export default {};' }), primal });
+  expect(await kit.run({ action: 'take', name: 'zulip', from: 'own' }, ctxOf('clock'))).toContain(`took zulip 1.0.0 from ${own}`);
+  const kits = await loadKits(dir, env, [], undefined, undefined, primal.trees);
+  expect(kits.problems).toEqual([]);
+  expect(kits.loaded.map((k) => k.prompt)).toEqual(['my zulip']);
+  const said = kitsPrompt(kits);
+  expect(said).toContain('I run my own zulip in place of the one my species pins; once my change to it is merged, I take my species\' again');
+  expect(said.indexOf('I run my own zulip')).toBeGreaterThan(said.indexOf('**zulip 1.0.0**'));
+});
+
+test('an agent with no kit repository of its own is told how to begin one', async () => {
+  const { dir, own } = ownRoot(null);
+  const kit = kitTool(dir, {});
+  await expect(kit.run({ action: 'take', name: 'mine', from: 'own' }, ctxOf('clock'))).rejects.toThrow(`you have no kit repository of your own yet: it is ${own}`);
+  await expect(kit.run({ action: 'list', from: 'own' }, ctxOf('clock'))).rejects.toThrow('`kit scaffold <name>` begins one');
 });
