@@ -254,7 +254,7 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
     + 'Nothing that is already in your list above, in any words: what adds to one of them is a step of that one, taken when it is taken, and a line that names another\'s mark is not set down. Ground each in something you can point to above, a memory, a failure, a thing your owner said; one such is worth more than five that are not, and none is an honest answer.'
     + (own >= OWN_OPEN_MANY ? ` You already hold ${own} ideas of your own that are open: before adding to them, close under Done those that no longer matter.` : ''),
     ...(stale.length === 0 ? [] : [`These have waited ${STALE_DAYS} days or more with nothing recorded: ${stale.slice(0, LISTED_STALE).map((i) => i.mark).join(', ')}. `
-      + 'A list of things that only wait is no agenda. Of each, say under Done whether it is settled or given up; what still stands and needs your owner\'s word, put to them again under Ask, naming its mark.']),
+      + 'A list of things that only wait is no agenda. Of each, say under Done whether it is settled or given up; what still stands and needs your owner\'s word, put to them again under Ask, naming its mark there.']),
     ...(working === '' ? [] : [`How you work, counted from your journal: ${working} `
       + 'Each of these asks something of you, and a count you read and pass over mends nothing: answer each here, by a decision you record or by work you put on your agenda. '
       + 'Where the fault is in how you are made, the description of a tool, a word of your prompt, a share fixed in your code, mending it is work of your own and belongs on your agenda like any other.']),
@@ -567,10 +567,10 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
   return [
     ...(ended.length + added.length === 0 && worked === 0
       ? [`${unanswered === 1 ? 'A question of yours has' : `${unanswered} questions of yours have`} waited for your owner's word for a day or more. `
-        + `Put what waits to them again now, all of it together in one short message, by the way you judge they will see it, with the mark R${day} in it: without the mark it does not count as sent. `
-        + 'One line for each, with its mark, put so that it can be answered in a word; say which work of yours stands still for want of the answer. What waits:']
+        + `Put what waits to them again now, all of it together in one short message, by the way you judge they will see it, giving R${day} and the mark of each question in the call\'s marks when it goes by chat, never in the words (in a reply here, at its end): without R${day} it does not count as sent, and your owner reads none of your marks. `
+        + 'One line for each, in plain words, put so that it can be answered in a word; say which work of yours stands still for want of the answer. What waits:']
       : [`It is time to tell your owner what you have been doing on your own${last === '' ? '' : ` since ${last.slice(0, 16).replace('T', ' ')} UTC`}. `
-        + `Send them one short message now, by the way you judge they will see it, with the mark R${day} in it: without the mark it does not count as sent. `
+        + `Send them one short message now, by the way you judge they will see it, giving R${day}, and the mark of each question you put, in the call\'s marks when it goes by chat, never in the words (in a reply here, at its end): without R${day} it does not count as sent, and your owner reads none of your marks, numbers or hashes. `
         + 'Say what you did unasked and what came of it, what waits for their word, and what you mean to do next; a few lines, no more. What the journal shows of it:']),
     ...(ended.length > 0 ? ['Closed:', ...ended] : []),
     ...(added.length > 0 ? ['New ideas of your own:', ...added] : []),
@@ -681,7 +681,7 @@ export function offered(held: Known, now: number, idle = 0, report = ''): string
       const whom = i.unsure === true ? '[an idea, may I? for your owner] ' : `[for ${i.to ?? 'your owner'}] `;
       return `${i.mark} ${whom}${i.put ? `[asked ${(i.putAt ?? '').slice(0, 10)}, no answer yet: remind them] ` : '[not yet asked] '}${i.decision ? i.text : line(i.text)}${affected(i, held)}`;
     }),
-    'Put each to whom it is for, with its mark and short enough to answer in a line, by the way you judge they will see it soonest; which way that is, is yours to choose. '
+    'Put each to whom it is for, in plain words short enough to answer in a line, by the way you judge they will see it soonest; which way that is, is yours to choose. Its mark is for you and the agenda, not for them: sent by chat, its mark goes in the call\'s marks and never in the words; in a reply here, at the end of its line. '
     + 'What you say in your reply here your owner reads when they next come to you, and no one else does. A reminder is one line, not the case made again. '
     + 'Asking is all that is needed from you: do not wait for the answer before going on.\n',
   ].join('\n');

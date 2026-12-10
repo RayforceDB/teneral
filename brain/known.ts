@@ -388,7 +388,7 @@ export function knownText(held: Pick<Known, 'facts' | 'intentions'>, today: stri
   }
   if (asks.length > 0) {
     lines.push(`${mark} What waits for an answer, each with its mark: your questions, each for whoever you named, and ideas of your own you were not sure your owner allows. `
-      + 'Put each, with its mark, to whom it is for, where you judge they will see it. When the answer comes: `allowed` with your owner\'s own words for an idea they say yes to, `done` for a question answered or an idea refused.');
+      + 'Put each, in plain words, to whom it is for, where you judge they will see it; its mark is for you, not for them: sent by chat, its mark goes in the call\'s marks and never in the words; in a reply here, at the end of its line. When the answer comes: `allowed` with your owner\'s own words for an idea they say yes to, `done` for a question answered or an idea refused.');
     for (const i of asks) {
       const whom = i.unsure === true ? ' [an idea, may I? for your owner]' : ` [for ${i.to ?? 'your owner'}]`;
       lines.push(`${i.mark}${whom}${i.put ? ` [asked ${(i.putAt ?? '').slice(0, 10)}, no answer yet]` : ' [not yet asked]'} ${i.text}${affected(i, held)}`);

@@ -193,7 +193,7 @@ test('only a complete owner DM records the private question, once on replay', as
   const { ctx, sent } = parley({ limit: 8 });
   const args = waiting(ctx);
   await expect(chatSend.run({ ...args, user: 'other' }, ctx)).rejects.toThrow('verified owner');
-  await expect(chatSend.run({ ...args, content: args.question_mark }, ctx)).rejects.toThrow('privately');
+  await expect(chatSend.run({ ...args, content: args.question_mark }, ctx)).rejects.toThrow('only in marks');
   expect(sent).toEqual([]);
   await chatSend.run(args, ctx);
   expect(sent).toEqual(parts(args.content, 8).map(content => ({ to: { user: 'u7' }, content })));
@@ -203,6 +203,19 @@ test('only a complete owner DM records the private question, once on replay', as
   expect(receipts[0]).toMatchObject({ data: { receipt: `sent as ${sent.map((_, n) => `parley:${101 + n}`).join(", ")} (${sent.length} parts)` } });
   expect(toAsk(known(events), Date.parse(receipts[0]!.ts))).toEqual([]);
   expect(known([...events, ...receipts]).intentions[0]).toMatchObject({ put: true, puts: 1, putAt: receipts[0]!.ts });
+});
+
+test('the report puts several questions at once, and the owner reads none of the marks', async () => {
+  const { ctx, sent } = parley({ limit: 400 });
+  const first = waiting(ctx);
+  appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: INTENTION_KIND, data: { origin: 'ask', text: 'Which port?' } });
+  const second = known(readEvents(ctx.journal)).intentions.find(i => i.text === 'Which port?')!.mark;
+  const content = 'Today I moved the deploy. Two things wait for you: which address, and which port?';
+  await expect(chatSend.run({ service: 'parley', user: 'u7', content: `R20261110 ${content}`, marks: 'R20261110' }, ctx)).rejects.toThrow('only in marks');
+  await expect(chatSend.run({ service: 'parley', user: 'u7', content, marks: 'Inothing1' }, ctx)).rejects.toThrow('nor of your report');
+  await chatSend.run({ service: 'parley', user: 'u7', content, marks: `R20261110 ${first.question_mark} ${second}` }, ctx);
+  expect(sent.map(s => s.content)).toEqual([content]);
+  expect(known(readEvents(ctx.journal)).intentions.every(i => i.put)).toBe(true);
 });
 
 for (const outcome of ['error', 'partial', 'unknown', 'empty receipt']) {

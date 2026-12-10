@@ -391,6 +391,6 @@ export function enter(journal: string, gen: string, events: JournalEvent[], serv
   appendEvent(journal, gen, { type: 'note', kind: INTENTION_KIND, data: { text: ask.trim(), origin: 'ask' } satisfies IntentionData });
   return `${roster} ${supposed.length > 0 ? `Of those new to you, ${names(supposed)} ${supposed.length === 1 ? 'is' : 'are'} supposed ${likely} for now, as most there are. ` : ''}`
     + `${unknown.length > 0 ? `For ${names(unknown)} there is nothing to go on yet. ` : ''}`
-    + 'A question for your owner about them is set down and stands in what waits for an answer: put it to them once, with its mark, and record what they say with `contact` and their own words. '
+    + 'A question for your owner about them is set down and stands in what waits for an answer: put it to them once, in plain words with its mark in the call\'s marks, and record what they say with `contact` and their own words. '
     + 'Until then a supposed circle opens nothing, and with all of them you are helpful and ' + OWNER_WORD + '.';
 }
