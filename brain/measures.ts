@@ -407,16 +407,22 @@ const ALIKE_SHARE = 0.5;
 const ALIKE_WORDS = 20;
 /** At most this many pieces of code since the last look are compared. */
 const ALIKE_MOST = 3000;
+/** Of a long piece of code only this many of its runs of three words are compared: the same ones for the same code, those whose hashes are least. */
+const ALIKE_RUNS = 200;
+/** At most this many groups are kept at once: past it, the oldest written in one turn only is let go for the new one. */
+const ALIKE_GROUPS = 1000;
+/** A run of three words found in this many groups says nothing of which is alike, and no more groups are found by it. */
+const ALIKE_COMMON = 64;
 /** A use of a skill is told as mechanics when it took at least this many calls through tools. */
 const MECHANICS_CALLS = 5;
 /** How many of a skill's last uses are read. */
 const SKILL_USES = 3;
-/** A turn is looked for this long on each side of what marks a use of a skill. */
-const TURN_MOST = 6 * 3_600_000;
+/** Of a skill's showings and reports, at most this many of the last are read for its uses. */
+const SKILL_MARKS = 30;
 /** Calls that speak, keep the agent's own account or ask its past: none of them is the mechanics of a piece of work. */
 const NOT_MECHANICS = new Set(['work', 'done', 'intend', 'know', 'lesson', 'recall', 'events']);
 const CODE_TOOLS = ['bash', 'script'];
-const SKILL_KIND = 'skill.v1', OFFERED = 'skill.offered.v1';
+const SKILL_KIND = 'skill.v1';
 const TEMP_ROOTS = [...new Set(['/tmp', '/var/tmp', tmpdir().replace(/\/+$/, '')])].filter((p) => p !== '');
 
 export interface Alike { code: string; turns: number }
@@ -445,7 +451,18 @@ function callsInTurns(src: Pick<Source, 'events'>, since: number, names: string[
   return out;
 }
 
-/** The runs of three words of a piece of code, with what differs from one writing to the next taken out: numbers, hashes, long strings and temporary paths. */
+/** A cheap hash of a run of words (FNV-1a), by which the same runs of a long piece are always the ones kept. */
+const runHash = (run: string): number => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < run.length; i++) h = Math.imul(h ^ run.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+};
+
+/**
+ * The runs of three words of a piece of code, with what differs from one writing to the next taken
+ * out: numbers, hashes, long strings and temporary paths. Of a long piece, the `ALIKE_RUNS` runs
+ * whose hashes are least stand for it, so that two writings of the same code keep the same runs.
+ */
 function shinglesOf(code: string): Set<string> {
   const plain = code
     .replace(/(["'`])[^\s"'`]{40,}\1/g, '""')
@@ -455,22 +472,43 @@ function shinglesOf(code: string): Set<string> {
   const runs = new Set<string>();
   if (words.length < ALIKE_WORDS) return runs;
   for (let i = 0; i + 2 < words.length; i++) runs.add(`${words[i]} ${words[i + 1]} ${words[i + 2]}`);
-  return runs;
+  if (runs.size <= ALIKE_RUNS) return runs;
+  return new Set([...runs].map((run) => ({ run, h: runHash(run) })).sort((a, b) => a.h - b.h).slice(0, ALIKE_RUNS).map((x) => x.run));
 }
-const jaccard = (a: Set<string>, b: Set<string>): number => { let common = 0; for (const x of a) if (b.has(x)) common += 1; return common / (a.size + b.size - common); };
 
-/** Code alike, written in several turns since a time: grouped by likeness to the first of each group, the group written in most turns first. */
+/**
+ * Code alike, written in several turns since a time: grouped by likeness to the first of each
+ * group, the group written in most turns first. A piece is held only to the groups it shares a run
+ * of words with, found by the runs, so that thousands of pieces each unlike the rest are read in a
+ * moment and not compared with each other.
+ */
 export function alikeOf(src: Pick<Source, 'events'>, since: number): Alike[] {
-  const groups: { runs: Set<string>; code: string; turns: Set<string> }[] = [];
+  const groups: { runs: Set<string>; code: string; turns: Set<string>; gone: boolean }[] = [];
+  const byRun = new Map<string, number[]>();
+  let kept = 0, oldest = 0;
   for (const { e, turn } of callsInTurns(src, since, CODE_TOOLS).slice(-ALIKE_MOST)) {
     const code = codeOf(e);
     const runs = shinglesOf(code);
     if (runs.size === 0) continue;
-    const group = groups.find((g) => jaccard(g.runs, runs) >= ALIKE_SHARE);
-    if (group === undefined) groups.push({ runs, code: code.replace(/\s+/g, ' ').trim().slice(0, 80), turns: new Set([turn]) });
-    else group.turns.add(turn);
+    const common = new Map<number, number>();
+    for (const run of runs) for (const g of byRun.get(run) ?? []) if (!groups[g]!.gone) common.set(g, (common.get(g) ?? 0) + 1);
+    let found = -1;
+    for (const [g, c] of common) if (c / (groups[g]!.runs.size + runs.size - c) >= ALIKE_SHARE && (found < 0 || g < found)) found = g;
+    if (found >= 0) { groups[found]!.turns.add(turn); continue; }
+    if (kept >= ALIKE_GROUPS) {
+      while (oldest < groups.length && (groups[oldest]!.gone || groups[oldest]!.turns.size > 1)) oldest += 1;
+      if (oldest >= groups.length) continue;
+      groups[oldest]!.gone = true;
+      kept -= 1;
+    }
+    const g = groups.push({ runs, code: code.replace(/\s+/g, ' ').trim().slice(0, 80), turns: new Set([turn]), gone: false }) - 1;
+    kept += 1;
+    for (const run of runs) {
+      const list = byRun.get(run) ?? [];
+      if (list.length < ALIKE_COMMON) { list.push(g); byRun.set(run, list); }
+    }
   }
-  return groups.filter((g) => g.turns.size >= ALIKE_TURNS).map((g) => ({ code: g.code, turns: g.turns.size })).sort((a, b) => b.turns - a.turns);
+  return groups.filter((g) => !g.gone && g.turns.size >= ALIKE_TURNS).map((g) => ({ code: g.code, turns: g.turns.size })).sort((a, b) => b.turns - a.turns);
 }
 
 /** The files of code that no skill names: a skill's package and its notes are searched for the path, with the `memory/` it begins with or without. */
@@ -480,41 +518,43 @@ export function looseOf(files: string[], skills: JournalEvent[]): string[] {
 }
 
 /**
- * The skills whose last uses each took many calls through tools, however long ago they were. A
- * turn is a use of a skill when the skill was offered in it, or opened or reported on by its hash;
- * what is counted in the use are the calls of the turn that read or wrote through tools.
+ * The skills whose last uses each took many calls through tools, however long ago they were. A use
+ * is a turn in which the agent opened the skill or reported on it, by its hash: a skill only offered
+ * was not used. What is counted in the use are the calls made after the skill was first opened in
+ * that turn, to the next thing said to the agent, or, in a turn not yet answered, to the last thing
+ * it said itself; of them, those that read or wrote through tools.
  */
 export function skillMechanicsOf(src: Pick<Source, 'events' | 'notes'>): Mechanic[] {
   const named = new Map<string, string>();
-  const marks: { skill: string; ts: string }[] = [];
-  for (const e of src.notes([SKILL_KIND, OFFERED])) {
+  for (const e of src.notes([SKILL_KIND])) {
     if (e.type !== 'note') continue;
     const d = e.data as { op?: unknown; id?: unknown; hash?: unknown } | null;
-    if (typeof d?.id !== 'string') continue;
-    if (e.kind === SKILL_KIND && d.op === 'register' && typeof d.hash === 'string') named.set(d.hash, d.id);
-    if (e.kind === OFFERED) marks.push({ skill: d.id, ts: e.ts });
+    if (d?.op === 'register' && typeof d.id === 'string' && typeof d.hash === 'string') named.set(d.hash, d.id);
   }
+  const bySkill = new Map<string, JournalEvent[]>();
   for (const e of src.events({ type: 'tool.intent', sources: ['skill_show', 'skill_outcome'] })) {
     const hash = e.type === 'tool.intent' ? (e.args as { hash?: unknown } | null)?.hash : undefined;
     const skill = typeof hash === 'string' ? named.get(hash) : undefined;
-    if (skill !== undefined) marks.push({ skill, ts: e.ts });
+    if (skill !== undefined) bySkill.set(skill, [...(bySkill.get(skill) ?? []), e]);
   }
-  const bySkill = new Map<string, string[]>();
-  for (const m of marks) bySkill.set(m.skill, [...(bySkill.get(m.skill) ?? []), m.ts]);
   const found: Mechanic[] = [];
-  for (const [skill, times] of bySkill) {
-    const uses: { from: string; to: string; calls: number }[] = [];
-    for (const ts of times.sort().reverse()) {
-      if (uses.length >= SKILL_USES) break;
-      if (uses.some((u) => u.from <= ts && ts < u.to)) continue;
-      const t = Date.parse(ts);
-      const near = src.events({ types: ['stimulus', 'tool.intent'], since: iso(t - TURN_MOST), until: iso(t + TURN_MOST) });
-      const from = near.filter((e) => e.type === 'stimulus' && e.ts <= ts).at(-1)?.ts ?? iso(t - TURN_MOST);
-      const to = near.find((e) => e.type === 'stimulus' && e.ts > ts)?.ts ?? iso(t + TURN_MOST);
-      const calls = near.filter((e) => e.type === 'tool.intent' && e.ts >= from && e.ts < to && !NOT_MECHANICS.has(e.name) && !/^(chat|skill)_/.test(e.name)).length;
-      uses.push({ from, to, calls });
+  for (const [skill, all] of bySkill) {
+    const marks = all.slice(-SKILL_MARKS);
+    const said = src.events({ type: 'stimulus', since: marks[0]!.ts });
+    // Each mark with the turn it is in, named by what ends the turn: the first of a turn begins its use.
+    const turns = new Map<string, { mark: JournalEvent; end: string | null }>();
+    for (const mark of marks) {
+      const next = said.find((e) => e.ts > mark.ts);
+      const key = next?.id ?? '';
+      if (!turns.has(key)) turns.set(key, { mark, end: next?.ts ?? null });
     }
-    if (uses.length > 0 && uses.every((u) => u.calls >= MECHANICS_CALLS)) found.push({ skill, calls: uses[0]!.calls });
+    const uses = [...turns.values()].slice(-SKILL_USES).map(({ mark, end }) => {
+      const near = src.events({ types: ['tool.intent', 'assistant'], since: mark.ts, ...(end === null ? {} : { until: end }) });
+      const after = near.slice(near.findIndex((e) => e.id === mark.id) + 1);
+      const last = end === null ? after.findLastIndex((e) => e.type === 'assistant') : after.length;
+      return after.slice(0, Math.max(0, last)).filter((e) => e.type === 'tool.intent' && !NOT_MECHANICS.has(e.name) && !/^(chat|skill)_/.test(e.name)).length;
+    });
+    if (uses.length > 0 && uses.every((calls) => calls >= MECHANICS_CALLS)) found.push({ skill, calls: uses.at(-1)! });
   }
   return found.sort((a, b) => b.calls - a.calls);
 }

@@ -176,7 +176,7 @@ test('a skill whose last use took many calls through tools is told as mechanics,
   const long = 30 * 86_400_000;
   const recent = [
     register,
-    said(long), ev({ type: 'note', kind: 'skill.offered.v1', data: { hash, id: 'monthly-summary', text: 'x' } }, long), call('skill_show', long),
+    said(long), ev({ type: 'note', kind: 'skill.offered.v1', data: { hash, id: 'monthly-summary', text: 'x' } }, long), ev({ type: 'tool.intent', callId: `k${n}`, name: 'skill_show', args: { hash } }, long),
     ...['sheet', 'drive', 'sheet', 'sheet', 'chat_reply', 'drive', 'sheet', 'work', 'drive', 'sheet'].map((name) => call(name, long)),
     call('skill_outcome', long),
     // The next turn is not the use.
@@ -209,3 +209,58 @@ test('with nothing of these, nothing is counted and nothing said', () => {
   const recent = [said(), shell('git status'), said(), shell('git status'), said(), shell('git status'), said(), shell('git status')];
   expect(mechanicsOf().count(source(recent, { notes: noted(recent), files: () => [] }))).toBeNull();
 });
+
+test('a skill only offered is not used, and the calls of its turns are not its mechanics', () => {
+  const hash = 'c'.repeat(64);
+  const register = ev({ type: 'note', kind: 'skill.v1', data: { op: 'register', id: 'tag-a-release', version: '1.0.0', hash, package: { files: {} } } }, 10 * 86_400_000);
+  const recent = [
+    register,
+    ...[5, 4, 3].flatMap((d) => [
+      said(d * 86_400_000), ev({ type: 'note', kind: 'skill.offered.v1', data: { hash, id: 'tag-a-release', text: 'x' } }, d * 86_400_000),
+      ...Array.from({ length: 9 }, (_, i) => shell(`ls ${i}`, d * 86_400_000)), ev({ type: 'assistant', text: 'Done.', toolCalls: [] }, d * 86_400_000),
+    ]),
+  ];
+  expect(mechanicsOf().count(source(recent, { notes: noted(recent), files: () => [] }))).toBeNull();
+});
+
+test('the calls of a use are those after the skill is shown, to the end of its turn, and no further', () => {
+  const hash = 'd'.repeat(64);
+  const register = ev({ type: 'note', kind: 'skill.v1', data: { op: 'register', id: 'month-close', version: '1.0.0', hash, package: { files: {} } } }, 10 * 86_400_000);
+  const call = (name: string, ago: number, args: object = {}) => ev({ type: 'tool.intent', callId: `m${n}`, name, args }, ago);
+  const day = 2 * 86_400_000;
+  // Calls before the skill is shown are of the turn and not of the use; the turn still open ends at what was last said in it.
+  const shown = [
+    register, said(day), ...Array.from({ length: 6 }, () => shell('ls', day)), call('skill_show', day, { hash }),
+    ...['sheet', 'drive', 'sheet', 'sheet', 'drive', 'sheet', 'drive', 'sheet'].map((name) => call(name, day)),
+    ev({ type: 'assistant', text: 'Closed.', toolCalls: [] }, day),
+  ];
+  const m = mechanicsOf();
+  const v = m.count(source(shown, { notes: noted(shown), files: () => [] }))!;
+  expect(v).not.toBeNull();
+  expect(m.agent(v, source([]))).toContain('skill month-close took 8 calls the last time');
+  // Shown, then two calls, then a day of other work with no word from anyone: no window of hours makes those the use.
+  const brief = [
+    register, said(day), call('skill_show', day, { hash }), call('sheet', day), call('drive', day), ev({ type: 'assistant', text: 'Closed.', toolCalls: [] }, day),
+    ...Array.from({ length: 9 }, () => shell('ls', day - 3_600_000)),
+  ];
+  expect(m.count(source(brief, { notes: noted(brief), files: () => [] }))).toBeNull();
+});
+
+test('code alike is found among thousands of pieces, quickly', () => {
+  // Numbers are taken out of code before it is compared, so what makes each piece its own is its words.
+  const word = (x: number) => Array.from({ length: 4 }, (_, k) => String.fromCharCode(97 + (Math.floor(x / 26 ** k) % 26))).join('');
+  const unique = (i: number) => `node -e "${Array.from({ length: 30 }, (_, k) => `${word(i * 30 + k)} = ${word((i * 7919 + k * 104_729) % 456_976)};`).join(' ')}"`;
+  const alike = (i: number) => `python3 - <<'PY'\nimport csv, sys\nrows = list(csv.reader(open('/tmp/in-${i}.csv')))\nfor r in rows:\n    if float(r[2]) > ${i}: print(r[0], r[1], r[2])\nPY`;
+  const recent: JournalEvent[] = [];
+  // As many as are read since the last look, the alike among them.
+  for (let i = 0; i < 2995; i++) {
+    if (i % 600 === 0) recent.push(said(), shell(alike(i)));
+    recent.push(shell(unique(i)));
+  }
+  const m = mechanicsOf();
+  const src = source(recent, { notes: noted(recent), looked: at - LOOKED, files: () => [] });
+  const t = performance.now();
+  const v = m.count(src) as { alike: { code: string; turns: number }[] } | null;
+  expect(performance.now() - t).toBeLessThan(2000);
+  expect(v?.alike.map((a) => a.turns)).toEqual([5]);
+}, 30_000);
