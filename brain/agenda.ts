@@ -735,12 +735,12 @@ export function settleQuestion(cut = false): string {
     'Is what was asked finished, as the one who asked would judge it? If a step remains that you can take now, without anyone\'s word, name it under Next: you are woken at once to take it. '
     + 'When what was asked held more than one thing, or something to go on to afterwards ("finish this, then go back to that"), each is a commitment of its own: the later one is set down as well, under Next when it can begin now, and otherwise under Waiting with [after <mark>], the mark of what comes before it. You are then woken to take it when that one is closed, and it is not forgotten with it. '
     + 'If it waits for something, name that under Waiting. If something in your list above was settled in this turn, close it under Done.'
-    + (cut ? ' If you were still getting somewhere when you were stopped, the step you were on goes under Next; if you were going round in circles, say under Waiting what stops you, for your owner.' : ''),
+    + (cut ? ' If you were still getting somewhere when you were stopped, the step you were on goes under Next; if you were going round in circles, name under Next another way in, one you have not tried; under Waiting with [owner] only what your owner alone can give.' : ''),
     'Only what this turn began, promised or settled. To change something already in your list above, begin the line with its mark and do not set it down again in other words. '
     + 'Not a new idea, and not a thing to do merely because it could be done. Most turns leave nothing behind: then reply with the one word Nothing.',
     'Call no tool. Reply with these lists and nothing else, each only when there is something for it:',
     'Next:\n- <the commitment, in a sentence that can be understood on its own> => <the concrete step you take first>\n- I1a2b3c4 => <the next step of something already in your list>',
-    'Waiting:\n- [owner] <the commitment> => <what you need from your owner before you can go on>\n- [arrives] <the commitment> => <the message, review or notification it waits for>\n'
+    'Waiting:\n- [arrives] <the commitment> => <the message, review or notification it waits for>\n- [owner] <the commitment> => <what only your owner can give before you can go on>\n'
     + '- [45m] <the commitment> => <what you will go and look at then; m, h or d>\n- I1a2b3c4 [2h] => <the same, for something already in your list>\n'
     + '- [after I1a2b3c4] <the commitment that follows that one> => <its first step, taken when that one is closed>\n'
     + 'Use owner only for an action only your owner can take; repeat its wording for tasks sharing it. In the brackets: owner or arrives when you will be told, and nothing is to be looked at meanwhile; a time only when nothing will tell you and you must go and look; after and a mark when it follows something of your own.',

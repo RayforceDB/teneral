@@ -319,7 +319,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
       if (source === own && !existsSync(join(own, '.git'))) throw new Error(`you have no kit repository of your own yet: it is ${own}, a git repository of one directory a kit. \`kit scaffold <name>\` begins one, with a kit to start from`);
       if (source !== home && source !== own) {
         const now = ctx.past.latest('stimulus');
-        if (!(now?.type === 'stimulus' && fromOwner(now.source))) throw new Error(`${source} is not where your species publishes its kits, and what a kit holds runs in your body. A kit from another place is taken only while your owner is the one asking for it`);
+        if (!(now?.type === 'stimulus' && fromOwner(now.source))) throw new Error(`${source} is not where your species publishes its kits, and what a kit holds runs in your body. A kit from another place is taken only while your owner is the one asking for it: ask them for it, or build what you need as a kit of your own with \`scaffold\``);
       }
       mkdirSync(kitsDir, { recursive: true });
       const installed = readInstalled(kitsDir);
