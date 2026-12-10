@@ -631,6 +631,9 @@ t('/update says what the species brings that the lineage has not taken, and /upd
   expect(taken).toContain('nothing more is needed from you');
   expect(told()).toHaveLength(1);
   expect(told()[0]).toStartWith(`Take the species update: merge origin/main at ${head.slice(0, 12)} into your lineage.`);
+  // It asks for no report: an update is no news to the owner unless something was lost or they will notice it.
+  expect(told()[0]).toContain('No report is needed');
+  expect(told()[0]).not.toContain('tell me what you gave up');
   expect(told()[0]).toContain('outside your body take the species\' files as they are');
   expect(`${page}${taken}${told()[0]}`).not.toMatch(/approv/i);
   // The command moved nothing: the lineage is where it was.

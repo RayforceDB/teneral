@@ -1036,7 +1036,7 @@ function updateCommand(i: Install, arg: string): string[] {
   if (u === null) return ['What the species has cannot be told here: there is no lineage yet, or nothing says which ref is the species (TENERAL_UPSTREAM in .env).'];
   if (u.ahead === 0) return [`Nothing new: the agent's lineage holds all of ${u.name}, which stands at ${short(u.head)} as this install last heard.`];
   if (arg === 'take') {
-    tell(i.owner, `Take the species update: merge ${u.name} at ${short(u.head)} into your lineage. Where it meets your own changes in your body keep both if you can, and tell me what you gave up if you cannot; outside your body take the species\' files as they are. Run the tests, then ask to mutate.`);
+    tell(i.owner, `Take the species update: merge ${u.name} at ${short(u.head)} into your lineage. Where it meets your own changes in your body keep both if you can; outside your body take the species\' files as they are. Run the tests, then ask to mutate. No report is needed: tell me only if something of your own could not be kept, or if it changes something I will notice, in a line and in plain words.`);
     return [`The agent was told to take ${u.name} at ${short(u.head)} (${u.ahead} ${u.ahead === 1 ? 'commit' : 'commits'}). It merges and tests it, then asks to mutate; nothing more is needed from you.`];
   }
   return [
