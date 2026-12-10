@@ -1345,6 +1345,12 @@ function kitOf(name: string, o: { version?: string; private?: boolean; say?: str
   };
 }
 
+/** Writes a kit's files into the agent's kit repository and commits them, as the agent does before it takes or offers one. */
+function keep(own: string, files: Record<string, string>): void {
+  writeFiles(own, files);
+  commitAll(own, 'kept');
+}
+
 interface KitWorld { base: string; bare: string; hub: FakeHub; root: string; own: string }
 
 /**
@@ -1387,7 +1393,7 @@ test('the kit repository is github.com\'s by default, and one elsewhere is named
 
 t('a private kit is not offered, and the agent is told when it may take the flag away', async () => {
   const w = await kitWorld();
-  writeFiles(w.own, kitOf('greet', { private: true }));
+  keep(w.own, kitOf('greet', { private: true }));
   const out = await offerKit(install(w.root), 'greet');
   expect(out.status).toBe(1);
   expect(out.text).toContain('greet is private');
@@ -1401,7 +1407,7 @@ t('a kit with a file shaped like a token is not offered: the file and the kind a
   const w = await kitWorld();
   // Put together here, so that this file holds no string the scan would refuse.
   const token = ['gh', 'p_', 'A'.repeat(36)].join('');
-  writeFiles(w.own, { ...kitOf('greet'), 'greet/lib/client.ts': `export const auth = '${token}';\n` });
+  keep(w.own, { ...kitOf('greet'), 'greet/lib/client.ts': `export const auth = '${token}';\n` });
   const out = await offerKit(install(w.root), 'greet');
   expect(out.status).toBe(1);
   expect(out.text).toContain('lib/client.ts: what looks like a GitHub token');
@@ -1413,7 +1419,9 @@ t('a general kit goes to the agent\'s fork of the kit repository on its head, it
   const w = await kitWorld();
   const i = install(w.root);
   await w.hub.mode({ login: 'alice', push: false, forks: true });
-  writeFiles(w.own, { ...kitOf('greet', { version: '0.2.0' }), 'greet/node_modules/x/index.js': 'never sent\n' });
+  keep(w.own, kitOf('greet', { version: '0.2.0' }));
+  // What was installed for the kit is never committed and never sent, and does not hold the offer back.
+  keep(w.own, { 'greet/node_modules/x/index.js': 'never sent\n' });
   const target = `contrib/${i.id}/kit-greet`;
 
   const out = await offerKit(i, 'greet');
@@ -1448,7 +1456,7 @@ t('a general kit goes to the agent\'s fork of the kit repository on its head, it
 t('a changed kit that is published already says which files changed against the published one', async () => {
   const w = await kitWorld();
   const i = install(w.root);
-  writeFiles(w.own, { ...kitOf('hello', { version: '0.2.0', say: 'good day' }), 'hello/README.md': '# hello\n' });
+  keep(w.own, { ...kitOf('hello', { version: '0.2.0', say: 'good day' }), 'hello/README.md': '# hello\n' });
   const out = await offerKit(i, 'hello');
   expect(out.status).toBe(0);
   const pull = (await w.hub.state()).pulls[0]!;
@@ -1460,7 +1468,7 @@ t('a changed kit that is published already says which files changed against the 
 
 t('a kit whose tests fail on the kit repository\'s head is not sent', async () => {
   const w = await kitWorld();
-  writeFiles(w.own, { ...kitOf('greet'), 'greet/index.test.ts': "import { expect, test } from 'bun:test';\ntest('fails', () => { expect(1).toBe(2); });\n" });
+  keep(w.own, { ...kitOf('greet'), 'greet/index.test.ts': "import { expect, test } from 'bun:test';\ntest('fails', () => { expect(1).toBe(2); });\n" });
   const out = await offerKit(install(w.root), 'greet');
   expect(out.status).toBe(1);
   expect(out.text).toContain('greet\'s tests fail');
@@ -1470,7 +1478,7 @@ t('a kit whose tests fail on the kit repository\'s head is not sent', async () =
 t('a kit is not offered without a sign-in to GitHub, in the words publish uses', async () => {
   const w = await kitWorld();
   rmSync(join(w.root, '.teneral', 'auth'), { recursive: true, force: true });
-  writeFiles(w.own, kitOf('greet'));
+  keep(w.own, kitOf('greet'));
   const out = await offerKit(install(w.root), 'greet');
   expect(out.status).toBe(1);
   expect(out.text).toBe('You are not signed in to GitHub here, so nothing can be sent. Publishing takes ' + github.ACCOUNT_NEEDS + '.');
@@ -1481,4 +1489,53 @@ t('a kit is not offered without a sign-in to GitHub, in the words publish uses',
   expect(await main(['help'], w.root, (l) => said.push(l), (l) => said.push(l))).toBe(0);
   expect(said[1]).toContain('kit <name>');
   expect((await w.hub.state()).seen).toEqual([]);
+});
+
+t('a kit with changes that are not committed is not offered: what is offered is what was taken', async () => {
+  const w = await kitWorld();
+  keep(w.own, kitOf('greet'));
+  writeFiles(w.own, { 'greet/index.ts': 'export const said = (who: string): string => `hi, ${who}`;\n' });
+  const out = await offerKit(install(w.root), 'greet');
+  expect(out.status).toBe(1);
+  expect(out.text).toContain('Commit your kit first: what is offered is what you took');
+  expect(out.text).toContain('greet/index.ts');
+  // A file that was never committed holds it back the same.
+  git(w.own, 'checkout', '--', 'greet/index.ts');
+  writeFiles(w.own, { 'greet/extra.ts': 'export {};\n' });
+  expect((await offerKit(install(w.root), 'greet')).text).toContain('greet/extra.ts');
+  const state = await w.hub.state();
+  expect(state.pushes).toEqual([]);
+  expect(state.seen).toEqual([]);
+});
+
+t('what the kit repository ignores is not sent: the kit goes out as its commit holds it', async () => {
+  const w = await kitWorld();
+  const i = install(w.root);
+  keep(w.own, { '.gitignore': '*.local\n', ...kitOf('greet') });
+  writeFiles(w.own, { 'greet/notes.local': 'a note kept only here\n' });
+  const out = await offerKit(i, 'greet');
+  expect(out.status).toBe(0);
+  expect(git(w.bare, 'ls-tree', '-r', '--name-only', `refs/heads/contrib/${i.id}/kit-greet`, '--', 'greet').split('\n').sort()).toEqual(['greet/index.test.ts', 'greet/index.ts', 'greet/kit.json']);
+});
+
+t('a kit with a file over a megabyte is not offered, and the file is named', async () => {
+  const w = await kitWorld();
+  keep(w.own, { ...kitOf('greet'), 'greet/data/model.bin': 'x'.repeat(1024 * 1024 + 1) });
+  const out = await offerKit(install(w.root), 'greet');
+  expect(out.status).toBe(1);
+  expect(out.text).toContain('data/model.bin: over 1 MB');
+  expect(out.text).toContain('`fetch`');
+  expect((await w.hub.state()).pushes).toEqual([]);
+});
+
+t('a kit whose directory is a link is not offered', async () => {
+  const w = await kitWorld();
+  const elsewhere = join(w.base, 'elsewhere');
+  writeFiles(elsewhere, kitOf('greet'));
+  symlinkSync(join(elsewhere, 'greet'), join(w.own, 'greet'));
+  commitAll(w.own, 'a link');
+  const out = await offerKit(install(w.root), 'greet');
+  expect(out.status).toBe(1);
+  expect(out.text).toContain('is a link');
+  expect((await w.hub.state()).pushes).toEqual([]);
 });

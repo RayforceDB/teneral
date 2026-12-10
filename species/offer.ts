@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KITS_REPOSITORY, runTests, type KitTests } from '../body/kit-tools';
@@ -776,6 +776,9 @@ function kitFiles(dir: string, at = ''): { files: string[]; links: string[] } {
   return found;
 }
 
+/** The largest file a kit carries in itself. */
+const KIT_FILE_MAX = 1024 * 1024;
+
 /**
  * What in a kit must not go out: a file named the way an install keeps what is its own or a key, a
  * link (it would publish where it points), and a file that holds one of this install's own secrets
@@ -786,6 +789,8 @@ function kitLeaks(dir: string, secrets: readonly Secret[]): string[] {
   const found = links.map((path) => `${path}: a link, which would publish what it points to`);
   for (const path of files) {
     const name = path.split('/').at(-1)!;
+    // Not read: a thing that large is no source, and the kit names it in `fetch` to have it where it is taken.
+    if (statSync(join(dir, path)).size > KIT_FILE_MAX) { found.push(`${path}: over 1 MB, which a kit does not carry in its files; name it in the kit's \`fetch\`, from where it is fetched when the kit is taken`); continue; }
     if (path.split('/').some((s) => PRIVATE_ANYWHERE.some((p) => s.includes(p)) || (ENV_NAME.test(s) && s !== '.env.example'))) found.push(`${path}: named the way an install keeps what is its own`);
     else if (KEY_NAME.test(name)) found.push(`${path}: named the way key files and stored sign-ins are`);
     const what = inText(readFileSync(join(dir, path), 'utf8'), secrets);
@@ -805,7 +810,9 @@ export interface KitOfferOptions extends NetOptions {
  * a maintainer merges it or does not.
  *
  * A kit marked `"private": true` does not go out, nor one with a file that holds anything shaped
- * like a key or a token. Otherwise the kit repository's head is cloned, the kit's directory there
+ * like a key or a token, or a file over 1 MB. What goes out is the kit as the last commit of the agent's
+ * kit repository holds it, which is what `kit take` took and tested: a kit with changes not committed
+ * is not offered, and what that repository ignores never goes. Otherwise the kit repository's head is cloned, the kit's directory there
  * is replaced by the agent's, the kit's tests are run on that (as `kit take` runs them), and the
  * commit, signed with this individual's key, is pushed to `contrib/<individual>/kit-<name>` in the
  * agent's fork of the kit repository, from where a pull request is opened. Run again, the branch is
@@ -816,39 +823,57 @@ export interface KitOfferOptions extends NetOptions {
 export async function offerKit(i: Install, name: string, o: KitOfferOptions = {}): Promise<Outcome> {
   if (!goesOut(i.s)) return { status: 1, text: OFF };
   if (!KIT_NAME.test(name)) return { status: 1, text: `${name || '(none given)'} is no name for a kit: lowercase letters, digits and hyphens, beginning with a letter.` };
-  const dir = join(ownKitsOf(join(i.root, '.teneral', 'kits')), name);
-  let manifest: { name?: unknown; version?: unknown; description?: unknown; private?: unknown };
-  try {
-    manifest = JSON.parse(readFileSync(join(dir, 'kit.json'), 'utf8')) as typeof manifest;
-  } catch {
-    return { status: 1, text: `${name} is not a kit of your own: ${join(dir, 'kit.json')} is missing or is not JSON.` };
+  const own = ownKitsOf(join(i.root, '.teneral', 'kits'));
+  const kept = join(own, name);
+  const notOwn = `${name} is not a kit of your own: ${join(kept, 'kit.json')} is missing or is not JSON.`;
+  const link = `${name} is not offered: ${kept} is a link, and a kit of your own is a directory of your kit repository.`;
+  try { if (lstatSync(kept).isSymbolicLink()) return { status: 1, text: link }; } catch { return { status: 1, text: notOwn }; }
+  // What was installed for the kit is never committed and never sent, so it holds nothing back.
+  const status = run(['git', 'status', '--porcelain', '--', name, `:(exclude,glob)${name}/**/node_modules/**`], { cwd: own });
+  if (status.code !== 0) return { status: 1, text: `${name} is not offered: ${own} is not a git repository that could be read (${status.stderr.trim().slice(0, 300)}).` };
+  const changed = status.stdout.toString().split('\n').filter((line) => line.trim() !== '');
+  if (changed.length > 0) {
+    return { status: 1, text: `Commit your kit first: what is offered is what you took, the kit as the last commit of your kit repository holds it. Not committed in ${own}:\n${changed.slice(0, 20).map((line) => `  ${line}`).join('\n')}\nNothing was sent.` };
   }
-  if (manifest.private === true) {
-    return { status: 1, text: `${name} is private ("private": true in its kit.json), and nothing of it was sent. Take the flag away only if it holds nothing of your owner's: names, accounts, addresses, their data, the way they in particular work. Then commit and run this again.` };
-  }
-  const version = typeof manifest.version === 'string' ? manifest.version : '';
-  const description = typeof manifest.description === 'string' ? manifest.description.replace(/\s+/g, ' ').trim() : '';
-  if (manifest.name !== name || version === '' || description === '') {
-    return { status: 1, text: `${name}'s kit.json has to give its name as "${name}", a version and a description: the pull request is titled with them.` };
-  }
-  const leaks = kitLeaks(dir, ownSecrets(i.root));
-  if (leaks.length > 0) {
-    return { status: 1, text: `Nothing of ${name} was sent: what is below must not go out.\n${leaks.slice(0, 20).map((l) => `  ${l}`).join('\n')}\nTake it out of the kit (a key or a token is read at run time, from what the owner answered at the kit's setup), commit, and run this again.` };
-  }
-  if (!hasToken(i.auth)) return { status: 1, text: `You are not signed in to GitHub here, so nothing can be sent. Publishing takes ${ACCOUNT_NEEDS}.` };
-  let hub: Hub;
-  let out: Outlet;
-  try {
-    hub = kitsHubOf(i.s);
-    // The fork of the kit repository, not of the species: what names the species' fork says nothing of it.
-    out = await outletOf({ ...i, s: { ...i.s, TENERAL_FORK: undefined, TENERAL_FORK_URL: i.s.TENERAL_KITS_FORK_URL } }, hub, o.send);
-  } catch (err) {
-    return { status: 1, text: `Nothing was sent: ${reasonOf(err)}.` };
-  }
-  const key = ensureKey(i.auth, i.id);
-  const target = `contrib/${i.id}/kit-${name}`;
   const aside = mkdtempSync(join(tmpdir(), 'teneral-kit-offer-'));
   try {
+    // The kit as it is committed, and nothing the working directory holds besides: what is ignored there stays there.
+    const exported = join(aside, 'own');
+    mkdirSync(exported);
+    const archived = run(['git', 'archive', '--format=tar', '-o', join(aside, 'own.tar'), 'HEAD', '--', name], { cwd: own });
+    if (archived.code !== 0 || run(['tar', '-xf', join(aside, 'own.tar'), '-C', exported]).code !== 0) return { status: 1, text: notOwn };
+    const dir = join(exported, name);
+    try { if (lstatSync(dir).isSymbolicLink()) return { status: 1, text: link }; } catch { return { status: 1, text: notOwn }; }
+    let manifest: { name?: unknown; version?: unknown; description?: unknown; private?: unknown };
+    try {
+      manifest = JSON.parse(readFileSync(join(dir, 'kit.json'), 'utf8')) as typeof manifest;
+    } catch {
+      return { status: 1, text: notOwn };
+    }
+    if (manifest.private === true) {
+      return { status: 1, text: `${name} is private ("private": true in its kit.json), and nothing of it was sent. Take the flag away only if it holds nothing of your owner's: names, accounts, addresses, their data, the way they in particular work. Then commit and run this again.` };
+    }
+    const version = typeof manifest.version === 'string' ? manifest.version : '';
+    const description = typeof manifest.description === 'string' ? manifest.description.replace(/\s+/g, ' ').trim() : '';
+    if (manifest.name !== name || version === '' || description === '') {
+      return { status: 1, text: `${name}'s kit.json has to give its name as "${name}", a version and a description: the pull request is titled with them.` };
+    }
+    const leaks = kitLeaks(dir, ownSecrets(i.root));
+    if (leaks.length > 0) {
+      return { status: 1, text: `Nothing of ${name} was sent: what is below must not go out.\n${leaks.slice(0, 20).map((l) => `  ${l}`).join('\n')}\nTake it out of the kit (a key or a token is read at run time, from what the owner answered at the kit's setup), commit, and run this again.` };
+    }
+    if (!hasToken(i.auth)) return { status: 1, text: `You are not signed in to GitHub here, so nothing can be sent. Publishing takes ${ACCOUNT_NEEDS}.` };
+    let hub: Hub;
+    let out: Outlet;
+    try {
+      hub = kitsHubOf(i.s);
+      // The fork of the kit repository, not of the species: what names the species' fork says nothing of it.
+      out = await outletOf({ ...i, s: { ...i.s, TENERAL_FORK: undefined, TENERAL_FORK_URL: i.s.TENERAL_KITS_FORK_URL } }, hub, o.send);
+    } catch (err) {
+      return { status: 1, text: `Nothing was sent: ${reasonOf(err)}.` };
+    }
+    const key = ensureKey(i.auth, i.id);
+    const target = `contrib/${i.id}/kit-${name}`;
     const clone = join(aside, 'kits');
     o.progress?.(`Fetching the head of ${hub.slug}`);
     const cloned = gitRemote(aside, i.auth, ['clone', '--quiet', '--depth', '1', hub.url, clone]);
@@ -862,7 +887,7 @@ export async function offerKit(i: Install, name: string, o: KitOfferOptions = {}
     rmSync(at, { recursive: true, force: true });
     cpSync(dir, at, { recursive: true, filter: (from) => !/(^|\/)(\.git|node_modules)$/.test(from.slice(dir.length)) });
     // Who the agent is as it commits in its own kit repository; the scaffold gives a body with no one else the same.
-    const who = (field: string, fallback: string): string => run(['git', 'config', field], { cwd: dir }).stdout.toString().trim() || fallback;
+    const who = (field: string, fallback: string): string => run(['git', 'config', field], { cwd: own }).stdout.toString().trim() || fallback;
     git(clone, 'config', 'user.name', who('user.name', 'teneral'));
     git(clone, 'config', 'user.email', who('user.email', 'teneral@localhost'));
     git(clone, 'add', '-A', '--', name);
