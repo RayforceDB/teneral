@@ -67,6 +67,11 @@ export function afterTurn(state: HeartState, recent: JournalEvent[]): void {
   const cut = said.text === ROUND_LIMIT_REPLY;
   const calls = recent.flatMap(e => e.type === 'tool.intent' ? [e.name] : []);
   if (!cut && calls.some(name => AGENDA_TOOLS.has(name))) return;
+  // A turn the agent ended itself with a message sent with `then: end` (brain/loop.ts) said by that that nothing is
+  // left to do: asked again what it leaves behind, it would spend a whole request to say so a second time.
+  const lastAsked = recent.findLastIndex(e => e.type === 'assistant' && e.toolCalls.length > 0);
+  if (!cut && said.text.trim() === QUIET_REPLY && lastAsked >= 0 && recent.slice(lastAsked).some(e => e.type === 'tool.intent'
+    && (e.name === 'chat_reply' || e.name === 'chat_send') && (e.args as { then?: unknown } | null)?.then === 'end')) return;
   const owners = recent.some(e => e.type === 'stimulus' && fromOwner(e.source));
   // Nothing said leaves nothing behind, but for one case: a turn with the owner in a chat ends
   // so, its words having gone out by a tool, and what it began is as easily lost as any other's.
