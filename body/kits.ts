@@ -117,8 +117,9 @@ export const INSTALLED = '.installed.json';
 export const ownKitsOf = (kitsDir: string): string => join(dirname(dirname(kitsDir)), 'memory', 'kits');
 
 const CODE = /\.(?:js|cjs|mjs|ts|py|sh)$/;
-const NOT_LOOSE = new Set(['node_modules', '.git']);
-/** At most this many entries of a tree are read: past it, what lies further is not named. */
+/** Directories of what is built or installed, not written: their code is no program of the agent's. Directories whose names begin with a dot are passed over as well. */
+const NOT_LOOSE = new Set(['node_modules', 'dist', 'build', 'out', 'venv', 'site-packages', '__pycache__', 'target', 'coverage']);
+/** At most this many entries of each tree are read, the workspace's and the memory's apart: past it, what lies further in that tree is not named. */
 const LOOSE_READ = 20_000;
 
 /**
@@ -126,21 +127,26 @@ const LOOSE_READ = 20_000;
  * by path from the workspace and from the root, so that both begin with `memory/` where they lie
  * in one: what the look at itself names when no skill and no kit holds them (brain/measures.ts).
  * The body's own source is not loose, so of the workspace only the files git does not track are
- * read; nor are the kits and the skills of the memory, nor what lies in `node_modules` and `.git`.
- * A workspace git cannot list is passed over, not read whole.
+ * read; nor are the kits and the skills of the memory, nor what lies in hidden directories and in
+ * those of what is built or installed (`node_modules`, `dist`, `.venv` and their like). Each tree
+ * is read up to its own bound, so that a crowded workspace leaves the memory its reading. A
+ * workspace git cannot list is passed over, not read whole.
  */
 export function looseCode(workspace: string, root: string): string[] {
   const found: string[] = [];
-  let read = 0;
-  const walk = (base: string, rel: string, skip: (path: string) => boolean): void => {
-    let entries;
-    try { entries = readdirSync(join(base, rel), { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      if (++read > LOOSE_READ) return;
-      const path = rel === '' ? e.name : `${rel}/${e.name}`;
-      if (e.isDirectory()) { if (!NOT_LOOSE.has(e.name) && !/^memory\/(kits|skills)$/.test(path)) walk(base, path, skip); }
-      else if (e.isFile() && CODE.test(e.name) && !skip(path)) found.push(path);
-    }
+  const walk = (base: string, from: string, skip: (path: string) => boolean): void => {
+    let read = 0;
+    const into = (rel: string): void => {
+      let entries;
+      try { entries = readdirSync(join(base, rel), { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        if (++read > LOOSE_READ) return;
+        const path = rel === '' ? e.name : `${rel}/${e.name}`;
+        if (e.isDirectory()) { if (!e.name.startsWith('.') && !NOT_LOOSE.has(e.name) && !/^memory\/(kits|skills)$/.test(path)) into(path); }
+        else if (e.isFile() && CODE.test(e.name) && !skip(path)) found.push(path);
+      }
+    };
+    into(from);
   };
   try {
     const tracked = new Set(execFileSync('git', ['ls-files', '-z'], { cwd: workspace, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0'));
@@ -222,6 +228,10 @@ const LOADING = '.loading';
 // it read by its path, so a kit taken again and read from where it lies would run its new entry file over the modules
 // that file imports as they were first read; a version of its own path is read whole.
 const COPIES = '.loaded';
+/** What the name of a copy being laid out carries after the copy's own name. */
+const PART = '.part-';
+/** A copy younger than this may be another load's, and is not taken away. */
+const COPY_FRESH = 60_000;
 const BROKEN = '.broken.json';
 
 function readBroken(dir: string): Record<string, Broken> {
@@ -351,12 +361,17 @@ export async function loadKits(
         // Laid out beside and then put in place, so a copy that is there is a whole one.
         const where = join(dir, COPIES, `${name}-${record.sha256.slice(0, 16)}`);
         if (!existsSync(where)) {
-          const part = `${where}.part`;
+          // Named for this load alone: another body loading the same kit at the same time lays out its own.
+          const part = `${where}${PART}${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
           try {
-            rmSync(part, { recursive: true, force: true });
             cpSync(kitDir, part, { recursive: true });
-            renameSync(part, where);
+            try { renameSync(part, where); } catch (err) {
+              // Another load put the same copy in place first: it is the same files, and this one is not needed.
+              rmSync(part, { recursive: true, force: true });
+              if (!existsSync(where)) throw err;
+            }
           } catch (err) {
+            rmSync(part, { recursive: true, force: true });
             refuse(`it could not be laid out to be read: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}`);
             continue;
           }
@@ -383,9 +398,17 @@ export async function loadKits(
     if (mine) out.notes.push(`I run my own ${name} in place of the one my species pins; once my change to it is merged, I take my species' again (\`kit\` with \`take\`, name \`${name}\`), so that two copies do not drift apart.`);
   }
   // The copies no loaded kit was read from are of versions replaced, dropped or refused, and go: what was read from
-  // one is in memory already. The copy a loaded kit was read from stays, for what its modules import later.
+  // one is in memory already. The copy a loaded kit was read from stays, for what its modules import later. A copy
+  // being laid out, or one put in place within the last minute, may be another load's, which runs beside this one,
+  // and is left for a later pass.
   try {
-    for (const copy of readdirSync(join(dir, COPIES))) if (!used.has(copy)) rmSync(join(dir, COPIES, copy), { recursive: true, force: true });
+    const now = Date.now();
+    for (const copy of readdirSync(join(dir, COPIES))) {
+      if (used.has(copy) || copy.includes(PART)) continue;
+      const at = join(dir, COPIES, copy);
+      try { if (now - statSync(at).mtimeMs < COPY_FRESH) continue; } catch { continue; }
+      rmSync(at, { recursive: true, force: true });
+    }
   } catch { /* none yet */ }
   return out;
 }

@@ -161,11 +161,15 @@ test('a kit taken again runs its new modules, not the ones the body already impo
   expect(first.loaded[0]?.dir).toBe(kit);
   writeFileSync(join(kit, 'helper.ts'), "export const word = 'new';\n");
   taken(dir, 'fresh');
+  // A copy made within the last minute may be another load's, and is kept: these were made long ago.
+  const aged = (): void => { const old = new Date(Date.now() - 120_000); for (const copy of readdirSync(join(dir, '.loaded'))) utimesSync(join(dir, '.loaded', copy), old, old); };
+  aged();
   const second = await loadKits(dir, env);
   expect(await second.loaded[0]?.tools[0]?.run({}, {} as never)).toBe('new');
   // Only the copy the kit runs now is kept; a kit dropped leaves none.
   expect(readdirSync(join(dir, '.loaded'))).toEqual([`fresh-${kitHash(kit).slice(0, 16)}`]);
   rmSync(kit, { recursive: true });
+  aged();
   await loadKits(dir, env);
   expect(readdirSync(join(dir, '.loaded'))).toEqual([]);
 });
@@ -816,4 +820,32 @@ test('the code that lies loose is what git does not track in the workspace and w
   git('init', '-q'); git('add', 'body/main.ts'); git('commit', '-qm', 'body');
   expect(looseCode(workspace, root).sort()).toEqual(['memory/coworking-v1/january.cjs', 'memory/event-dec26/make.cjs']);
   rmSync(root, { recursive: true, force: true });
+});
+
+test('a workspace with many files leaves the memory its own reading, and what is built or installed is not loose', () => {
+  const root = mkdtempSync(join(tmpdir(), 'loose-'));
+  const workspace = join(root, '.teneral', 'candidate');
+  const file = (path: string) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, '1'); };
+  for (let i = 0; i < 21_000; i++) file(join(workspace, 'heap', `f${i}.txt`));
+  for (const p of ['dist/app.js', '.venv/lib/x.py', 'venv/bin/a.py', 'build/a.js', 'out/a.js', 'target/a.sh', 'coverage/a.js', 'lib/site-packages/b.py', 'pkg/__pycache__/c.py', '.cache/d.ts', 'tools/keep.ts']) file(join(workspace, p));
+  file(join(root, 'memory/event-dec26/make.cjs'));
+  Bun.spawnSync(['git', 'init', '-q'], { cwd: workspace });
+  expect(looseCode(workspace, root)).toContain('memory/event-dec26/make.cjs');
+  rmSync(join(workspace, 'heap'), { recursive: true, force: true });
+  expect(looseCode(workspace, root).sort()).toEqual(['memory/event-dec26/make.cjs', 'tools/keep.ts']);
+  rmSync(root, { recursive: true, force: true });
+}, 60_000);
+
+test('a copy laid out a moment ago by another load is not taken away by this one', async () => {
+  const dir = kitsDir();
+  put(dir, 'here', {}, 'export default {};');
+  taken(dir, 'here');
+  // Another body loading at the same time: its copy being laid out, and a copy it has just put in place.
+  mkdirSync(join(dir, '.loaded', 'other-0123456789abcdef.part-1-x'), { recursive: true });
+  mkdirSync(join(dir, '.loaded', 'other-0123456789abcdef'), { recursive: true });
+  mkdirSync(join(dir, '.loaded', 'gone-0123456789abcdef'), { recursive: true });
+  const old = new Date(Date.now() - 120_000);
+  utimesSync(join(dir, '.loaded', 'gone-0123456789abcdef'), old, old);
+  await loadKits(dir, env);
+  expect(readdirSync(join(dir, '.loaded')).sort()).toEqual(['here-' + kitHash(join(dir, 'here')).slice(0, 16), 'other-0123456789abcdef', 'other-0123456789abcdef.part-1-x']);
 });
