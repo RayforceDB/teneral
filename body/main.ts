@@ -42,6 +42,7 @@ import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, looseCode, ownKitsOf,
 import { kitSettingsFile } from './kit-settings';
 import { asKitTools, kitCore, names } from './kit-core';
 import { primalOf, kitTool, kitsBehind } from './kit-tools';
+import { updateTool } from './update-tool';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
 import { JOB_KIND, endedJob, jobsNow, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
@@ -177,6 +178,8 @@ const coreTools: Tool[] = [...TOOLS, ...SKILL_TOOLS, subagentTool(subagents)];
 // The kits every agent of the species has, as the stem read them from this generation's species/primal.json. A body started by nothing of the stem's has none.
 const primal = primalOf(process.env.TENERAL_PRIMAL);
 coreTools.push(kitTool(kitsDir, { ...(process.env.TENERAL_KITS_REPOSITORY ? { repository: process.env.TENERAL_KITS_REPOSITORY } : {}), changed: () => readKits(), primal }));
+// Taking what the species brings into the workspace (body/update-tool.ts): the agent's own, and no worker's or script's.
+coreTools.push(updateTool());
 // Always there, like any other tool: what a script may call is said by each tool itself (body/script.ts).
 // A kit's tools come after and are not a script's to call: nobody looks at each call of a script.
 const ownTools: Tool[] = [...coreTools, scriptTool(coreTools)];
