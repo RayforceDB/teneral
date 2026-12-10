@@ -82,6 +82,10 @@ pull request, and a maintainer merges it.
   no skill and no kit names); and skills that are mechanics (a skill whose uses take many alike
   calls each time, counted over its last uses however far apart, not over a span of days). The look shows what it found; the agent decides, by work on its agenda or by a
   reason it sets down.
+- Equipment brought by hand is found the same way: a program run from a temporary place in more
+  than one turn (as Kocia's LibreOffice in `/tmp`) is told as equipment that a restart loses, which a
+  kit with `fetch` keeps and other agents would use; the prompt's sentence says the same of programs
+  the agent fetched and set up itself.
 - Nothing is moved over by a command. Kocia's loose programs show up in her look at herself, and
   she moves them; that is also the test that the nudge works.
 - Not done: no ban on skills with mechanics, no automatic turning of repeats into tools, no quota.
