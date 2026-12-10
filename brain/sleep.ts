@@ -199,7 +199,7 @@ export function question(episode: Episode, events: JournalEvent[], chars: number
     ...(!lessons ? [] : [
       'Lessons:\n- <a few words naming what it is about>: <the lesson> => <the first words of the message above that shows it>\n'
       + 'A lesson is what this stretch taught you about how to act: something went wrong and you now see what would have avoided it, your owner corrected your judgement, '
-      + 'or you found that a way you usually go about things does not serve. Say it as what you will do next time, in a sentence that can be understood on its own. '
+      + 'you found that a way you usually go about things does not serve, or you learned how to be with someone: what they need to hear, how they like to be spoken to, what made them glad or lost them. Say it as what you will do next time, in a sentence that can be understood on its own. '
       + 'Not what is so (that is a fact), not the steps of a task (that is a procedure), and not something any careful worker already knows. '
       + 'A lesson is yours alone. Where what went wrong comes from how you are made, so that any other of your kind would have gone wrong the same way, the lesson is not the mending: say in it that your body needs mending, and mend it and offer the change when you can. '
       + 'After => copy exactly the first six words or so of the one message in this stretch that shows it. At most one, and most stretches give none. '

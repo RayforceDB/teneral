@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { chosenOf, talliedOf } from '../../brain/past';
-import { MEASURES, workedOf, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source } from '../../brain/measures';
+import { MEASURES, voiceOf, workedOf, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source } from '../../brain/measures';
 import type { JournalEvent } from '../../brain/journal';
 
 const at = Date.parse('2026-12-03T12:00:00Z');
@@ -20,6 +20,9 @@ test('every measure says how it is counted, what the agent is told and asked, an
     ...Array.from({ length: 4 }, () => [ev({ type: 'mutation.requested', commit: 'a' }), ev({ type: 'mutation.rejected', commit: 'a', gate: 'tests-body', output: 'x' })]).flat(),
     ...Array.from({ length: 60 }, () => ev({ type: 'note', kind: 'budget.sent.v1', data: { input: 80_000, cached: 30_000, windowTokens: 272_000 } })),
     ...Array.from({ length: 4 }, (_, i) => ev({ type: 'tool.intent', callId: `j${i}`, name: 'bash', args: { command: 'jq -c . "$TENERAL_JOURNAL" | tail -3' } })),
+    // Said to people: one in their words, one with its insides in it.
+    ev({ type: 'tool.intent', callId: 'v1', name: 'chat_reply', args: { message: 'zulip:1', content: 'Готово, теперь отвечаю сама.' } }),
+    ev({ type: 'tool.intent', callId: 'v2', name: 'chat_reply', args: { message: 'zulip:2', content: 'Принято: я на поколении 94e4965, species 425aee6 (#242).' } }),
     ...Array.from({ length: 6 }, (_, i) => [ev({ type: 'stimulus', source: 'terminal', text: 'Where is it?' }), ev({ type: 'note', kind: 'brain.shown.v1', data: { through: `e${n - 1}` } }), ev({ type: 'assistant', text: i < 3 ? '[teneral: no reply]' : 'Here.', toolCalls: [] })]).flat(),
   ];
   const src = source(recent, { spend: { tokens: 200, cap: 250 } });
@@ -114,4 +117,17 @@ test('the questions it puts are counted by whom they are for, and an agent that 
   expect(m.agent({ others: 0, answered: 0, owner: 3, met: 2 }, { tools: [] })).toContain('you asked your owner 3 things and nobody else anything');
   expect(m.agent({ others: 0, answered: 0, owner: 0, met: 2 }, { tools: [] })).toContain('you asked nobody anything');
   expect(m.owner({ others: 2, answered: 1, owner: 1, met: 4 })).toBe('2 to others (1 answered), 1 to you, in 7 days');
+});
+
+test('what it says to people is counted for its insides, and it is asked to say one again in their words', () => {
+  const said = (content: string, i: number) => ev({ type: 'tool.intent', callId: `s${i}`, name: 'chat_send', args: { service: 'zulip', user: '1', content } });
+  const plain = ['Готово, посмотри когда будет минутка.', 'Нашла, вот ссылка на договор.', 'Как прошла встреча?'];
+  const inside = ['Обновилась до 2296939, менялся brain/prompt.md.', 'Мутация прошла гейты.'];
+  const v = voiceOf(source([...plain, ...inside].map(said)), at - 86_400_000);
+  expect(v).toMatchObject({ said: 5, insides: 2 });
+  expect(v.example).toContain('2296939');
+  const m = (MEASURES as unknown as Measure[]).find((x) => x.id === 'voice')!;
+  expect(m.agent(v, source([]))).toContain('Say it again here as you would to that person');
+  expect(m.owner(v)).toBe('2 of 5 messages to people in a day spoke of its insides');
+  expect(m.agent({ said: 3, insides: 0, example: '' }, source([]))).toBe('');
 });

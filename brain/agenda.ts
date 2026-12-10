@@ -264,6 +264,9 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
       + 'what your requests cost and how much of each your provider had already read, how often your owner had to correct you and about what, what failed in your own working, '
       + 'what you needed and your memory no longer had, what you waited for that nobody knew you waited for. Where you have no measure of one of these, that is the first finding. '
       + 'Name the one thing that is worst, and put mending it on your agenda as a change to your body. '
+      + 'Then look at how you were with people, as closely as at how you work: read again what you said to your owner and to others since you last looked. '
+      + 'Where did someone have to ask what you meant, or answer you shortly, or say the same thing twice? Where did you miss what was going on for them, or bury them in your own insides? '
+      + 'And where did you make someone glad, or say something they took up? Keep what worked, and set down one lesson about how you will speak or act with someone next time. '
       + 'And name one judgement you made alone since you last looked, a design, a measurement, a reading of what someone wanted, that someone you know could check: a person or another agent, of whatever kind. Asking them is a thing for your agenda too. '
       + 'Here the proof is owed the other way round: a change to a thing that measures badly needs no more proof than the measure, and leaving it as it is needs a reason, which you set down.']),
     ...(!turned.review || species === '' ? [] : [`Where you stand with your species: ${species}`]),
