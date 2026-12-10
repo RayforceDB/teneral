@@ -306,9 +306,14 @@ export async function loadKits(
         const where = join(dir, COPIES, `${name}-${record.sha256.slice(0, 16)}`);
         if (!existsSync(where)) {
           const part = `${where}.part`;
-          rmSync(part, { recursive: true, force: true });
-          cpSync(kitDir, part, { recursive: true });
-          renameSync(part, where);
+          try {
+            rmSync(part, { recursive: true, force: true });
+            cpSync(kitDir, part, { recursive: true });
+            renameSync(part, where);
+          } catch (err) {
+            refuse(`it could not be laid out to be read: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}`);
+            continue;
+          }
         }
         writeFileSync(join(dir, LOADING), `${name} ${version}\n`);
         const module = await load(join(where, file.slice(kitDir.length))) as { default?: unknown };
