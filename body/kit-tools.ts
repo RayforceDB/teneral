@@ -268,10 +268,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
           installed[name] = { version: kit.version, source, commit, sha256: kitHash(join(kitsDir, name)), ...(wanted.length > 0 ? { fetched: fetchedNow } : {}) };
           writeInstalled(kitsDir, installed);
           const said = await changed();
-          // Only the entry file is read anew; the modules it imports stay as the running body first read them,
-          // so a replaced kit can run on a mix of old and new files, with no error, until the body restarts.
-          const mixed = was === undefined ? '' : ` ${name} replaced a kit this body had already loaded: its entry file is new, but the modules it imports may still be the old ones until your next restart. Treat what it does now as untested, and check the effect through the service before you report it.`;
-          return `${was === undefined ? 'took' : `took, in place of ${was.version},`} ${name} ${kit.version} from ${source} at ${commit.slice(0, 12)}.${needs(kit)} ${said}${mixed}`.trim();
+          return `${was === undefined ? 'took' : `took, in place of ${was.version},`} ${name} ${kit.version} from ${source} at ${commit.slice(0, 12)}.${needs(kit)} ${said}`.trim();
         } finally { rmSync(stage, { recursive: true, force: true }); }
       }
       throw new Error('action must be list, show, take or drop');

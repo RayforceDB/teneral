@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, normalize, sep } from 'node:path';
 import { noCore, type KitCore } from './kit-core';
 import type { Tool } from './tools';
@@ -175,6 +175,10 @@ export function kitPrograms(dir: string): { bins: string[]; vars: Record<string,
 }
 
 const LOADING = '.loading';
+// Where each version of a kit is read from: a copy of its directory named by its files. The runtime keeps every module
+// it read by its path, so a kit taken again and read from where it lies would run its new entry file over the modules
+// that file imports as they were first read; a version of its own path is read whole.
+const COPIES = '.loaded';
 const BROKEN = '.broken.json';
 
 function readBroken(dir: string): Record<string, Broken> {
@@ -236,6 +240,7 @@ export async function loadKits(
     rmSync(join(dir, LOADING), { force: true });
   }
 
+  const used = new Set<string>();
   for (const name of names) {
     const kitDir = join(dir, name);
     const refuse = (why: string): void => { out.problems.push({ name, why }); };
@@ -297,8 +302,16 @@ export async function loadKits(
       const file = inside(kitDir, entry);
       if (file === null || !existsSync(file)) { refuse('its `entry` is not a file inside it'); continue; }
       try {
+        // Laid out beside and then put in place, so a copy that is there is a whole one.
+        const where = join(dir, COPIES, `${name}-${record.sha256.slice(0, 16)}`);
+        if (!existsSync(where)) {
+          const part = `${where}.part`;
+          rmSync(part, { recursive: true, force: true });
+          cpSync(kitDir, part, { recursive: true });
+          renameSync(part, where);
+        }
         writeFileSync(join(dir, LOADING), `${name} ${version}\n`);
-        const module = await load(`${file}?${record.sha256.slice(0, 16)}`) as { default?: unknown };
+        const module = await load(join(where, file.slice(kitDir.length))) as { default?: unknown };
         const given = module?.default;
         const own = coreOf(name);
         brought = own.dispose;
@@ -314,8 +327,14 @@ export async function loadKits(
     }
     const prompt = [words, (kit.prompt ?? '').trim()].filter((part) => part !== '').join('\n\n');
     if (prompt.length > KIT_PROMPT_CAP) { brought?.(); refuse(`its prompt is ${prompt.length} characters, and at most ${KIT_PROMPT_CAP} are said in every request`); continue; }
+    if (entry !== undefined) used.add(`${name}-${record.sha256.slice(0, 16)}`);
     out.loaded.push({ name, version, dir: kitDir, tools: kit.tools ?? [], sensors: kit.sensors ?? [], prompt, bins: [...(binDir === null ? [] : [binDir]), ...paths], vars });
   }
+  // The copies no loaded kit was read from are of versions replaced, dropped or refused, and go: what was read from
+  // one is in memory already. The copy a loaded kit was read from stays, for what its modules import later.
+  try {
+    for (const copy of readdirSync(join(dir, COPIES))) if (!used.has(copy)) rmSync(join(dir, COPIES, copy), { recursive: true, force: true });
+  } catch { /* none yet */ }
   return out;
 }
 

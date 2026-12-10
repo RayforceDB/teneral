@@ -147,8 +147,27 @@ test('the name of the kit being read is written down while its module loads', as
   // Read by a name that changes with its files, so a kit taken again is not the module read before.
   const files: string[] = [];
   await loadKits(dir, env, [], async (file) => { files.push(file); return {}; });
-  expect(files[0]).toMatch(/slow\/index\.ts\?[0-9a-f]{16}$/);
+  expect(files[0]).toMatch(/\.loaded\/slow-[0-9a-f]{16}\/index\.ts$/);
   expect(during).toBe('slow 1.0.0\n');
+});
+
+test('a kit taken again runs its new modules, not the ones the body already imported', async () => {
+  const dir = kitsDir();
+  const kit = put(dir, 'fresh', {}, `import { word } from './helper.ts';\nexport default { tools: [{ spec: { name: 'fresh_word', description: 'w', parameters: {} }, run: async () => word }] };\n`);
+  writeFileSync(join(kit, 'helper.ts'), "export const word = 'old';\n");
+  taken(dir, 'fresh');
+  const first = await loadKits(dir, env);
+  expect(await first.loaded[0]?.tools[0]?.run({}, {} as never)).toBe('old');
+  expect(first.loaded[0]?.dir).toBe(kit);
+  writeFileSync(join(kit, 'helper.ts'), "export const word = 'new';\n");
+  taken(dir, 'fresh');
+  const second = await loadKits(dir, env);
+  expect(await second.loaded[0]?.tools[0]?.run({}, {} as never)).toBe('new');
+  // Only the copy the kit runs now is kept; a kit dropped leaves none.
+  expect(readdirSync(join(dir, '.loaded'))).toEqual([`fresh-${kitHash(kit).slice(0, 16)}`]);
+  rmSync(kit, { recursive: true });
+  await loadKits(dir, env);
+  expect(readdirSync(join(dir, '.loaded'))).toEqual([]);
 });
 
 /** A repository of kits, as the species publishes them: one directory a kit. */
@@ -215,8 +234,6 @@ test('the kit tool lists what the repository holds, finds by words, shows one, t
   expect(await kit.run({ action: 'list' }, ctx)).toContain('- browser 1.1.0 [yours at 1.0.0; `take` brings 1.1.0]');
   const replaced = await kit.run({ action: 'take', name: 'browser' }, ctx);
   expect(replaced).toContain('took, in place of 1.0.0, browser 1.1.0');
-  // A kit replaced while loaded may run on old imported modules: the take says so, and a first take does not.
-  expect(replaced).toContain('until your next restart');
   expect(existsSync(left)).toBe(false);
   expect((await loadKits(dir, env)).loaded[0]?.prompt).toBe('opens pages better');
 
