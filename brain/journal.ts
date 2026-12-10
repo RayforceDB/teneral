@@ -69,7 +69,7 @@ export type StemEvent =
   | { type: 'generation.rolledback'; commit: string; to: string; reason: string }
   // What this individual sent out to the species (species/offer.ts): a commit offered as a pull request,
   // and a witness report posted on somebody's. A record for the owner; neither wakes the body nor is a reply.
-  | { type: 'offer.published'; commit: string; branch: string; url: string }
+  | { type: 'offer.published'; commit: string; branch: string; url: string; /** For a kit offered to the species' kit repository: its name. */ kit?: string }
   | { type: 'offer.witnessed'; commit: string; pr: number; ok: boolean; url: string };
 
 /** What a note's `kind` may be: a short name the body chooses, such as `memory.fact` or `lesson.v2`. */

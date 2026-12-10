@@ -32,7 +32,7 @@ const TESTS_MS = 5 * 60_000;
 /** How a kit's tests are run: in its directory, with what they said and how they ended. */
 export type KitTests = (dir: string) => Promise<{ code: number; out: string }>;
 
-const runTests: KitTests = async (dir) => {
+export const runTests: KitTests = async (dir) => {
   // With what any command of the agent's is given and no more: the owner's keys are no kit's to read (body/path.ts).
   const p = Bun.spawn([process.execPath, 'test'], { cwd: dir, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
   const timer = setTimeout(() => p.kill('SIGKILL'), TESTS_MS);

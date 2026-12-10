@@ -1,5 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { KITS_REPOSITORY, runTests, type KitTests } from '../body/kit-tools';
+import { ownKitsOf } from '../body/kits';
 import { identity } from '../body/envelope';
 import { DEFAULT_CHECKS, allowance, dropGateTree, repoRoot, runGates, type Check, type GateResult } from '../immune/gates';
 import { DEFAULT_API, GitHubError, ACCOUNT_NEEDS, api, gitRemote, githubRemote, hasToken, remoteFailure, type Hub } from './github';
@@ -23,6 +26,7 @@ import { writeWhole } from '../immune/whole';
 //             nothing in it looks private, and the gates pass on it as on a fresh seed;
 //   publish   the commit is pushed to contrib/<individual>/<name> and a pull request is opened;
 //   witness   another individual runs the same check on that pull request and posts what it saw.
+//   kit       a kit of the individual's own goes to the species' kit repository as a pull request.
 //
 // Nobody is asked before an offer goes out: a pull request changes nothing until a maintainer
 // merges it, and that one reading is the review. The owner has a switch (`TENERAL_PUBLISH=off`:
@@ -652,6 +656,24 @@ function footer(i: Install, r: Report, key: Key): string {
 
 export interface NetOptions { send?: typeof fetch; progress?: (line: string) => void }
 
+/**
+ * Opens the pull request of `target`, pushed to `out`, against `base` of `hub`. One that is open
+ * already is found and given back as it is: an earlier run got as far as this, or an earlier offer
+ * under the same name is still open, and the push before this has brought it to the new commit.
+ */
+async function openPull(i: Install, hub: Hub, out: Outlet, target: string, base: string, title: string, body: string, send?: typeof fetch): Promise<{ pull: Pull; note: string }> {
+  // As GitHub names a branch of another repository: `<owner>:<branch>`.
+  const head = out.fork ? `${out.owner}:${target}` : target;
+  try {
+    return { pull: asPull(await api(hub, i.auth, 'POST', `/repos/${hub.slug}/pulls`, { title, head, base, body }, send)), note: '' };
+  } catch (err) {
+    if (!(err instanceof GitHubError) || err.status !== 422 || !/already exists/i.test(err.detail)) throw err;
+    const open = await api(hub, i.auth, 'GET', `/repos/${hub.slug}/pulls?state=open&head=${encodeURIComponent(`${out.owner}:${target}`)}`, undefined, send);
+    if (!Array.isArray(open) || open.length === 0) throw err;
+    return { pull: asPull(open[0]), note: ' The pull request was already open; it now shows this commit, with the title and text it had.' };
+  }
+}
+
 
 /**
  * `publish <branch>`: push the checked commit to `contrib/<individual>/<name>` on the species'
@@ -700,26 +722,15 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   }
   const there: Hub = { ...hub, url: out.url, slug: out.slug };
   const target = `contrib/${i.id}/${slugOf(branch)}`;
-  // As GitHub names a branch of another repository: `<owner>:<branch>`.
-  const head = out.fork ? `${out.owner}:${target}` : target;
   // Forced: the branch is this individual's own, and a mended offer replaces the one before it.
   o.progress?.(`Pushing ${target}`);
   const pushed = gitRemote(i.root, i.auth, ['push', '--quiet', out.url, `+${commit}:refs/heads/${target}`]);
   if (pushed.code !== 0) return { status: 1, text: `${remoteFailure(there, `Pushing ${target}`, pushed)}\nNothing was published. Run this again once that is mended.` };
 
   let pull: Pull;
-  let note = '';
+  let note: string;
   try {
-    try {
-      pull = asPull(await api(hub, i.auth, 'POST', `/repos/${hub.slug}/pulls`, { title: report.title, head, base: hub.branch, body: `${report.body}\n\n${footer(i, report, key)}` }, o.send));
-    } catch (err) {
-      if (!(err instanceof GitHubError) || err.status !== 422 || !/already exists/i.test(err.detail)) throw err;
-      // An earlier run got as far as this, or an earlier offer under the same name is still open: the push above has brought it to this commit.
-      const open = await api(hub, i.auth, 'GET', `/repos/${hub.slug}/pulls?state=open&head=${encodeURIComponent(`${out.owner}:${target}`)}`, undefined, o.send);
-      if (!Array.isArray(open) || open.length === 0) throw err;
-      pull = asPull(open[0]);
-      note = ' The pull request was already open; it now shows this commit, with the title and text it had.';
-    }
+    ({ pull, note } = await openPull(i, hub, out, target, hub.branch, report.title, `${report.body}\n\n${footer(i, report, key)}`, o.send));
   } catch (err) {
     return { status: 1, text: `The commit was pushed to ${out.slug} as ${target}, but the pull request was not opened: ${reasonOf(err)}.\nRun this again once that is mended: it goes on from here.` };
   }
@@ -727,6 +738,170 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   saveReport(i.root, { ...report, published });
   appendEvent(journalOf(i.root), generation(i.root), { type: 'offer.published', commit, branch: target, url: pull.html_url });
   return { status: 0, text: `Published ${short(commit)} as ${target}${out.fork ? `, in your fork ${out.slug}` : ''}: ${pull.html_url}${note}\nIt is an offer now. A human reads it and decides; nothing here merges it.` };
+}
+
+// --- a kit of the agent's own, offered to the species' kit repository ---
+
+const KIT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+
+/**
+ * Where the species' kits are published, as GitHub knows it: `TENERAL_KITS_REPOSITORY` as the body
+ * reads it (body/kit-tools.ts), on the same GitHub server as the species. `TENERAL_KITS_REPO`
+ * (`owner/name`) says which repository it is where the address is not on github.com: a GitHub
+ * server of one's own, or a test.
+ */
+export function kitsHubOf(s: Record<string, string | undefined>): Hub {
+  const repository = (s.TENERAL_KITS_REPOSITORY || KITS_REPOSITORY).trim();
+  const known = githubRemote(repository);
+  const slug = s.TENERAL_KITS_REPO || known?.slug;
+  if (!slug || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(slug)) {
+    throw new Error(`the kit repository ${repository} is not on github.com, so TENERAL_KITS_REPO has to say which repository it is, as owner/name`);
+  }
+  return { url: known?.https ?? repository, slug, api: (s.TENERAL_GITHUB_API || DEFAULT_API).replace(/\/+$/, '') };
+}
+
+/** Every file of a kit, as paths inside it; what was installed for it and git's own records are none of it. */
+function kitFiles(dir: string, at = ''): { files: string[]; links: string[] } {
+  const found = { files: [] as string[], links: [] as string[] };
+  for (const entry of readdirSync(join(dir, at), { withFileTypes: true })) {
+    const path = at === '' ? entry.name : `${at}/${entry.name}`;
+    if (entry.name === '.git' || entry.name === 'node_modules') continue;
+    if (entry.isSymbolicLink()) found.links.push(path);
+    else if (entry.isDirectory()) {
+      const inner = kitFiles(dir, path);
+      found.files.push(...inner.files);
+      found.links.push(...inner.links);
+    } else if (entry.isFile()) found.files.push(path);
+  }
+  return found;
+}
+
+/**
+ * What in a kit must not go out: a file named the way an install keeps what is its own or a key, a
+ * link (it would publish where it points), and a file that holds one of this install's own secrets
+ * or a string shaped like a credential. Each is named by its path and its kind, never its value.
+ */
+function kitLeaks(dir: string, secrets: readonly Secret[]): string[] {
+  const { files, links } = kitFiles(dir);
+  const found = links.map((path) => `${path}: a link, which would publish what it points to`);
+  for (const path of files) {
+    const name = path.split('/').at(-1)!;
+    if (path.split('/').some((s) => PRIVATE_ANYWHERE.some((p) => s.includes(p)) || (ENV_NAME.test(s) && s !== '.env.example'))) found.push(`${path}: named the way an install keeps what is its own`);
+    else if (KEY_NAME.test(name)) found.push(`${path}: named the way key files and stored sign-ins are`);
+    const what = inText(readFileSync(join(dir, path), 'utf8'), secrets);
+    if (what !== null) found.push(`${path}: ${what}`);
+  }
+  return found;
+}
+
+export interface KitOfferOptions extends NetOptions {
+  /** How the kit's tests are run; the body's own way (body/kit-tools.ts) unless a test gives another. */
+  tests?: KitTests;
+}
+
+/**
+ * `kit <name>`: offer a kit of the agent's own (in its kit repository, `memory/kits`) to the species'
+ * kit repository. The agent alone decides that a kit is general; the pull request is the offer, and
+ * a maintainer merges it or does not.
+ *
+ * A kit marked `"private": true` does not go out, nor one with a file that holds anything shaped
+ * like a key or a token. Otherwise the kit repository's head is cloned, the kit's directory there
+ * is replaced by the agent's, the kit's tests are run on that (as `kit take` runs them), and the
+ * commit, signed with this individual's key, is pushed to `contrib/<individual>/kit-<name>` in the
+ * agent's fork of the kit repository, from where a pull request is opened. Run again, the branch is
+ * replaced and the open pull request is found. The fork is found or made as the species' is
+ * (`outletOf`); `TENERAL_KITS_FORK_URL` gives the address git pushes to where the kit repository
+ * is not on github.com.
+ */
+export async function offerKit(i: Install, name: string, o: KitOfferOptions = {}): Promise<Outcome> {
+  if (!goesOut(i.s)) return { status: 1, text: OFF };
+  if (!KIT_NAME.test(name)) return { status: 1, text: `${name || '(none given)'} is no name for a kit: lowercase letters, digits and hyphens, beginning with a letter.` };
+  const dir = join(ownKitsOf(join(i.root, '.teneral', 'kits')), name);
+  let manifest: { name?: unknown; version?: unknown; description?: unknown; private?: unknown };
+  try {
+    manifest = JSON.parse(readFileSync(join(dir, 'kit.json'), 'utf8')) as typeof manifest;
+  } catch {
+    return { status: 1, text: `${name} is not a kit of your own: ${join(dir, 'kit.json')} is missing or is not JSON.` };
+  }
+  if (manifest.private === true) {
+    return { status: 1, text: `${name} is private ("private": true in its kit.json), and nothing of it was sent. Take the flag away only if it holds nothing of your owner's: names, accounts, addresses, their data, the way they in particular work. Then commit and run this again.` };
+  }
+  const version = typeof manifest.version === 'string' ? manifest.version : '';
+  const description = typeof manifest.description === 'string' ? manifest.description.replace(/\s+/g, ' ').trim() : '';
+  if (manifest.name !== name || version === '' || description === '') {
+    return { status: 1, text: `${name}'s kit.json has to give its name as "${name}", a version and a description: the pull request is titled with them.` };
+  }
+  const leaks = kitLeaks(dir, ownSecrets(i.root));
+  if (leaks.length > 0) {
+    return { status: 1, text: `Nothing of ${name} was sent: what is below must not go out.\n${leaks.slice(0, 20).map((l) => `  ${l}`).join('\n')}\nTake it out of the kit (a key or a token is read at run time, from what the owner answered at the kit's setup), commit, and run this again.` };
+  }
+  if (!hasToken(i.auth)) return { status: 1, text: `You are not signed in to GitHub here, so nothing can be sent. Publishing takes ${ACCOUNT_NEEDS}.` };
+  let hub: Hub;
+  let out: Outlet;
+  try {
+    hub = kitsHubOf(i.s);
+    // The fork of the kit repository, not of the species: what names the species' fork says nothing of it.
+    out = await outletOf({ ...i, s: { ...i.s, TENERAL_FORK: undefined, TENERAL_FORK_URL: i.s.TENERAL_KITS_FORK_URL } }, hub, o.send);
+  } catch (err) {
+    return { status: 1, text: `Nothing was sent: ${reasonOf(err)}.` };
+  }
+  const key = ensureKey(i.auth, i.id);
+  const target = `contrib/${i.id}/kit-${name}`;
+  const aside = mkdtempSync(join(tmpdir(), 'teneral-kit-offer-'));
+  try {
+    const clone = join(aside, 'kits');
+    o.progress?.(`Fetching the head of ${hub.slug}`);
+    const cloned = gitRemote(aside, i.auth, ['clone', '--quiet', '--depth', '1', hub.url, clone]);
+    if (cloned.code !== 0) return { status: 1, text: `${remoteFailure(hub, 'Fetching the kit repository', cloned)}\nNothing was sent.` };
+    const head = run(['git', 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: clone });
+    const base = run(['git', 'symbolic-ref', '--short', 'HEAD'], { cwd: clone }).stdout.toString().trim();
+    if (head.code !== 0 || base === '') return { status: 1, text: `${hub.url} has no branch to offer a kit to. Nothing was sent.` };
+    const species = head.stdout.toString().trim();
+    const at = join(clone, name);
+    const fresh = !existsSync(at);
+    rmSync(at, { recursive: true, force: true });
+    cpSync(dir, at, { recursive: true, filter: (from) => !/(^|\/)(\.git|node_modules)$/.test(from.slice(dir.length)) });
+    // Who the agent is as it commits in its own kit repository; the scaffold gives a body with no one else the same.
+    const who = (field: string, fallback: string): string => run(['git', 'config', field], { cwd: dir }).stdout.toString().trim() || fallback;
+    git(clone, 'config', 'user.name', who('user.name', 'teneral'));
+    git(clone, 'config', 'user.email', who('user.email', 'teneral@localhost'));
+    git(clone, 'add', '-A', '--', name);
+    const files = git(clone, 'diff', '--cached', '--name-status', '--no-renames', '-z', 'HEAD', '--', name).split('\0').filter(Boolean);
+    if (files.length === 0) return { status: 0, text: `${hub.slug} holds ${name} exactly as yours is: there is nothing to offer.` };
+    const changes: string[] = [];
+    for (let n = 0; n + 1 < files.length; n += 2) changes.push(`${({ A: 'added', M: 'changed', D: 'removed', T: 'changed' } as Record<string, string>)[files[n]![0]!] ?? files[n]} \`${files[n + 1]!.slice(name.length + 1)}\``);
+    const title = `${name} ${version}: ${description}`;
+    git(clone, 'commit', '--quiet', '-m', `${title}\n\nOffered by teneral individual ${i.id}.`);
+    const commit = signCommits(clone, species, git(clone, 'rev-parse', 'HEAD').trim(), key);
+
+    // Run on the repository's head, as the kit would stand once merged, and with what any command of the agent's is given.
+    o.progress?.(`Running ${name}'s tests`);
+    const ran = await (o.tests ?? runTests)(at);
+    if (ran.code !== 0) return { status: 1, text: `${name}'s tests fail on the head of ${hub.slug}, and nothing was sent:\n${ran.out.trim().slice(-1500)}` };
+
+    o.progress?.(`Pushing ${target}`);
+    // Forced: the branch is this individual's own, and a mended kit replaces the offer before it.
+    const pushed = gitRemote(clone, i.auth, ['push', '--quiet', out.url, `+${commit}:refs/heads/${target}`]);
+    if (pushed.code !== 0) return { status: 1, text: `${remoteFailure({ ...hub, url: out.url, slug: out.slug }, `Pushing ${target}`, pushed)}\nNothing was sent. Run this again once that is mended.` };
+    const body = [
+      description, '',
+      fresh ? `A new kit, \`${name}\` ${version}.` : `A new version of \`${name}\`, ${version}. Against the published kit: ${changes.join(', ')}.`, '',
+      '---',
+      `Offered by teneral individual \`${i.id}\` (${userAgent()}), which wrote it and uses it. Commit \`${commit}\`, on ${hub.slug} at \`${short(species)}\`, signed with the SSH key \`${key.fingerprint}\`. `
+        + 'Its tests pass there (`bun test` in the kit\'s directory, without the owner\'s keys in the environment): one install\'s result, evidence for the maintainer and not a verdict.',
+    ].join('\n');
+    let pull: Pull;
+    let note: string;
+    try {
+      ({ pull, note } = await openPull(i, hub, out, target, base, title, body, o.send));
+    } catch (err) {
+      return { status: 1, text: `The kit was pushed to ${out.slug} as ${target}, but the pull request was not opened: ${reasonOf(err)}.\nRun this again once that is mended: it goes on from here.` };
+    }
+    appendEvent(journalOf(i.root), generation(i.root), { type: 'offer.published', commit, branch: target, url: pull.html_url, kit: name });
+    return { status: 0, text: `Offered ${name} ${version} as ${target}${out.fork ? `, in your fork ${out.slug}` : ''}: ${pull.html_url}${note}\nIt is an offer now. A human reads it and decides; nothing here merges it.` };
+  } finally {
+    rmSync(aside, { recursive: true, force: true });
+  }
 }
 
 // --- witness ---
@@ -1090,6 +1265,7 @@ const USAGE = `usage: bun species/offer.ts <command>     (your owner: ./one offe
   check <branch>            look at a branch as an offer to the species: what it would publish, and whether it may
   sign <branch>             sign the branch's own commits with this individual's key
   publish <branch>          push the checked commit and open a pull request
+  kit <name>                offer a kit of your own (memory/kits/<name>) to the species' kit repository
   witness <pr> [--also <command>]
                             run the same checks on an open pull request and post what was seen,
                             once the owner has approved its commit
@@ -1133,6 +1309,9 @@ export async function main(
       case 'publish':
         if (rest.length !== 1) break;
         return say(await publish(i, rest[0]!, { progress: out }));
+      case 'kit':
+        if (rest.length !== 1) break;
+        return say(await offerKit(i, rest[0]!, { progress: out }));
       case 'witness': {
         const pr = Number(rest[0]);
         const also = rest[1] === '--also' && rest.length === 3 ? rest[2]! : null;
