@@ -232,6 +232,8 @@ const COPIES = '.loaded';
 const PART = '.part-';
 /** A copy younger than this may be another load's, and is not taken away. */
 const COPY_FRESH = 60_000;
+/** A copy being laid out for longer than this was left by a load that ended before it was done. */
+const PART_LEFT = 3_600_000;
 const BROKEN = '.broken.json';
 
 function readBroken(dir: string): Record<string, Broken> {
@@ -404,9 +406,10 @@ export async function loadKits(
   try {
     const now = Date.now();
     for (const copy of readdirSync(join(dir, COPIES))) {
-      if (used.has(copy) || copy.includes(PART)) continue;
+      if (used.has(copy)) continue;
       const at = join(dir, COPIES, copy);
-      try { if (now - statSync(at).mtimeMs < COPY_FRESH) continue; } catch { continue; }
+      // A copy half laid out is another load's while it is being made; one an hour old was left by a load that died.
+      try { if (now - statSync(at).mtimeMs < (copy.includes(PART) ? PART_LEFT : COPY_FRESH)) continue; } catch { continue; }
       rmSync(at, { recursive: true, force: true });
     }
   } catch { /* none yet */ }
