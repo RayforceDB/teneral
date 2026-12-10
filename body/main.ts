@@ -40,7 +40,7 @@ import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, looseCode, ownKitsOf, readInstalled, type Kits, type KitSensor } from './kits';
 import { kitSettingsFile } from './kit-settings';
-import { kitCore, names } from './kit-core';
+import { asKitTools, kitCore, names } from './kit-core';
 import { primalOf, kitTool, kitsBehind } from './kit-tools';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
@@ -210,7 +210,7 @@ const coreOf = (kit: string) => {
     auth: process.env.TENERAL_AUTH,
     gen, worker: (driver, tiers) => subagents.bring(driver, tiersFrom({ [driver.name]: tiers ?? {} })[driver.name]),
     // The tools as they are when a kit's tool calls one: kits read anew have replaced theirs by then, and the context is made further down.
-    hands: (name) => ({ tools: allTools, own: kitsNow.loaded.find((loaded) => loaded.name === name)?.tools.map((tool) => tool.spec.name) ?? [], ctx: toolsOf }),
+    hands: (name) => ({ tools: allTools, own: kitsNow.loaded.find((loaded) => loaded.name === name)?.tools.map((tool) => tool.spec.name) ?? [], kits: kitsNow.loaded.flatMap((loaded) => loaded.tools.map((tool) => tool.spec.name)), ctx: toolsOf }),
   });
   // Once: a kit refused after it was loaded is taken away then, and not again when the kits are read anew.
   let disposed = false;
@@ -222,7 +222,8 @@ async function readKits(): Promise<string> {
   for (const dispose of kitDisposers.splice(0)) { try { dispose(); } catch { /* what it brought is left */ } }
   const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name), undefined, coreOf, primal?.trees ?? {});
   for (const problem of kits.problems) console.error(`[teneral] the kit ${problem.name} is not loaded: ${problem.why}`);
-  allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => kit.tools));
+  // Each as the kit's own: what it calls through its core runs in the turn's context and is stopped with it (body/kit-core.ts).
+  allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => asKitTools(kit.name, kit.tools)));
   const bins = kits.loaded.flatMap((kit) => kit.bins).join(':');
   if (bins === '') delete process.env.TENERAL_KIT_BINS; else process.env.TENERAL_KIT_BINS = bins;
   // A kit that brings programs has them told where its own answers lie (`TENERAL_KIT_<KIT>_SETTINGS`), and no other kit's:

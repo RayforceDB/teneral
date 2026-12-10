@@ -50,16 +50,16 @@ function hasTests(dir: string): boolean {
 }
 
 /** What a kit of the agent's own starts from: its first tool, and how it is shown to work. */
-interface Scaffold { name: string; description: string; script?: string; example?: { args: Record<string, unknown>; returns: string } }
+export interface Scaffold { name: string; description: string; script?: string; example?: { args: Record<string, unknown>; returns: string } }
 
 /**
  * The files of a kit made by `kit scaffold`: its manifest, its one tool and that tool's test. They hold the name, the
  * description, the script and the example given, and nothing else: the agent reads and edits them as its own code.
  */
-function scaffoldFiles(s: Scaffold): Record<string, string> {
+export function scaffoldFiles(s: Scaffold): Record<string, string> {
   const tool = s.name.replace(/-/g, '_');
   const body = s.script?.trim() || `return ${JSON.stringify(`${tool} is not written yet.`)};`;
-  const properties = Object.fromEntries(Object.entries(s.example?.args ?? {}).map(([key, value]) => [key, { type: typeof value === 'number' ? 'number' : 'string' }]));
+  const properties = Object.fromEntries(Object.entries(s.example?.args ?? {}).map(([key, value]) => [key, { type: typeof value === 'number' || typeof value === 'boolean' ? typeof value : 'string' }]));
   const index = [
     `// ${s.name}: ${s.description.replace(/\s+/g, ' ')}`,
     '//',
