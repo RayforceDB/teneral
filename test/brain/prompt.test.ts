@@ -7,9 +7,16 @@ const core = readFileSync(join(import.meta.dir, '..', '..', 'brain', 'prompt.md'
 const manual = readFileSync(join(import.meta.dir, '..', '..', 'brain', 'manual.md'), 'utf8');
 const prompt = `${core}\n\n${manual}`;
 
+test('it asks the agent to speak as itself, about what matters to the person, with an example of a report that should not be sent', () => {
+  expect(core).toContain('## How you speak');
+  expect(core).toMatch(/in your own voice, the one your soul describes/);
+  expect(core).toMatch(/Your insides, commits, generations, files, gates, ids and what you did not check, are for your commits and offers/);
+  expect(core).toContain('Обновилась: теперь технические вопросы о себе решаю сама');
+});
+
 test('what is sent with every request is the prompt alone, kept small, and it sends the agent to the manual before it changes itself', () => {
   // Measured 2026-12-10: 81,316 characters before the manual was split off, about 17% of every request.
-  expect(core.length).toBeLessThan(56_000);
+  expect(core.length).toBeLessThan(58_000);
   expect(core).toContain("Read in `brain/manual.md` what the change touches");
   expect(core).not.toContain('**Organs.**');
   expect(manual).toStartWith('# How you are made');
@@ -296,12 +303,14 @@ test('it says what the species is and how what it brings is taken: a merge, whic
   expect(flat).toMatch(/a git ref named by `TENERAL_UPSTREAM`/);
   expect(flat).toMatch(/`origin\/main` where the repository has a remote `origin`, else the branch your owner's checkout is on/);
   expect(flat).toMatch(/Outside your body your generation holds what the species holds/);
-  const steps = ['`git fetch origin`', '`git merge origin/main`', '`git checkout origin/main -- <path>`', 'Leave the whole suite to the gates', 'Ask to mutate, and tell your owner what the species brought'].map((phrase) => flat.indexOf(phrase));
+  const steps = ['`git fetch origin`', '`git merge origin/main`', '`git checkout origin/main -- <path>`', 'Leave the whole suite to the gates', '4. Ask to mutate.'].map((phrase) => flat.indexOf(phrase));
   expect(steps.every((at) => at !== -1)).toBe(true);
   expect([...steps].sort((a, b) => a - b)).toEqual(steps);
   expect(flat).toMatch(/keeping your own behaviour/);
   expect(flat).toMatch(/Nobody approves it: outside your body the merge holds what the species holds, which is all gate `species` asks/);
-  expect(flat).toMatch(/When a commit of the species arrives as a GitHub update, do not leave it as unacted activity/);
+  expect(flat).toMatch(/When a commit of the species arrives as a GitHub update, take it as described below/);
+  // Told to the owner only when it changes something they will notice: an update is no news by itself.
+  expect(flat).toMatch(/Tell your owner about it when it changes something they will notice/);
   expect(flat).toMatch(/Offering a change of your own back is a path of its own/);
 });
 
@@ -335,7 +344,8 @@ test('what is in every request whatever is said is watched: no one tool says too
   // And the whole is not more than a twentieth over what it was when last looked at. When this fails, look at what was
   // added and whether it is needed in every request; then set down the size as it is now, and say in the commit what grew.
   // 2026-12-10: the prompt went from 81,316 to about 53,400 characters, what is needed only to change oneself moved to brain/manual.md.
-  const SEEN = { prompt: 53_500, tools: 33_400 };
+  // 2026-12-10, later: a section on how the agent speaks, with an example, added about 1.4k.
+  const SEEN = { prompt: 56_000, tools: 33_400 };
   const SLACK = 1.05;
   expect(core.length).toBeLessThanOrEqual(Math.floor(SEEN.prompt * SLACK));
   expect(JSON.stringify(TOOLS.map((tool) => tool.spec)).length).toBeLessThanOrEqual(Math.floor(SEEN.tools * SLACK));
