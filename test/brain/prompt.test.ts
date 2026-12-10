@@ -18,6 +18,9 @@ test('what is sent with every request is the prompt alone, kept small, and it se
   // Measured 2026-12-10: 81,316 characters before the manual was split off, about 17% of every request.
   expect(core.length).toBeLessThan(58_000);
   expect(core).toContain("Read in `brain/manual.md` what the change touches");
+  // The sign for a tool of one's own, and not a list of kinds a model would take for a limit.
+  expect(core).toContain('whose result you could write down before you see the data');
+  expect(manual).toContain('## Kits of your own');
   expect(core).not.toContain('**Organs.**');
   expect(manual).toStartWith('# How you are made');
 });
@@ -345,6 +348,7 @@ test('what is in every request whatever is said is watched: no one tool says too
   // added and whether it is needed in every request; then set down the size as it is now, and say in the commit what grew.
   // 2026-12-10: the prompt went from 81,316 to about 53,400 characters, what is needed only to change oneself moved to brain/manual.md.
   // 2026-12-10, later: a section on how the agent speaks, with an example, added about 1.4k.
+  // 2026-12-10, evening: the sign for a tool of a kit of one's own and for equipment, about 0.5k.
   const SEEN = { prompt: 56_000, tools: 33_400 };
   const SLACK = 1.05;
   expect(core.length).toBeLessThanOrEqual(Math.floor(SEEN.prompt * SLACK));
