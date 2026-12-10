@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fetchMissing, provideOrgans, type Organ } from '../immune/organs';
 import { fromOwner } from '../brain/owned';
@@ -47,6 +47,89 @@ function hasTests(dir: string): boolean {
   return readdirSync(dir, { withFileTypes: true }).some((entry) => entry.isDirectory()
     ? entry.name !== 'node_modules' && !entry.name.startsWith('.') && hasTests(join(dir, entry.name))
     : entry.name.endsWith('.test.ts'));
+}
+
+/** What a kit of the agent's own starts from: its first tool, and how it is shown to work. */
+interface Scaffold { name: string; description: string; script?: string; example?: { args: Record<string, unknown>; returns: string } }
+
+/**
+ * The files of a kit made by `kit scaffold`: its manifest, its one tool and that tool's test. They hold the name, the
+ * description, the script and the example given, and nothing else: the agent reads and edits them as its own code.
+ */
+function scaffoldFiles(s: Scaffold): Record<string, string> {
+  const tool = s.name.replace(/-/g, '_');
+  const body = s.script?.trim() || `return ${JSON.stringify(`${tool} is not written yet.`)};`;
+  const properties = Object.fromEntries(Object.entries(s.example?.args ?? {}).map(([key, value]) => [key, { type: typeof value === 'number' ? 'number' : 'string' }]));
+  const index = [
+    `// ${s.name}: ${s.description.replace(/\s+/g, ' ')}`,
+    '//',
+    '// The script below runs as the body of an async function given `args` and `tools`. `await tools.NAME(args)` calls',
+    '// one of the agent\'s other tools; what the script returns is the answer, as text (anything else as JSON).',
+    '',
+    'interface Env { core: { call: (tool: string, args: unknown) => Promise<string> } }',
+    '',
+    'async function main(args: any, tools: any): Promise<unknown> {',
+    ...body.split('\n').map((line) => (line === '' ? '' : `  ${line}`)),
+    '}',
+    '',
+    'export default function (env: Env) {',
+    '  const tools = new Proxy({}, { get: (_, name) => (name === \'then\' ? undefined : (a: unknown) => env.core.call(String(name), a)) });',
+    '  return {',
+    '    tools: [{',
+    `      spec: { name: ${JSON.stringify(tool)}, description: ${JSON.stringify(s.description)}, parameters: { type: 'object', properties: ${JSON.stringify(properties)} } },`,
+    '      async run(args: unknown): Promise<string> {',
+    '        const out = await main(args ?? {}, tools);',
+    '        return typeof out === \'string\' ? out : out === undefined ? \'\' : JSON.stringify(out);',
+    '      },',
+    '    }],',
+    '  };',
+    '}',
+    '',
+  ].join('\n');
+  const asked = s.example?.args ?? {};
+  const expected = s.example?.returns ?? (s.script?.trim() ? undefined : `${tool} is not written yet.`);
+  const test = [
+    "import { expect, test } from 'bun:test';",
+    "import kit from './index';",
+    '',
+    '// No agent runs in a test: a call to another of its tools fails here, and a test that needs one gives its own core.',
+    "const core = { call: async (): Promise<string> => { throw new Error('no agent in a test'); } };",
+    '',
+    `test(${JSON.stringify(expected === undefined ? `${tool} is there` : `${tool} answers its example`)}, async () => {`,
+    '  const [tool] = kit({ core }).tools;',
+    ...(expected === undefined
+      ? [`  expect(tool.spec.name).toBe(${JSON.stringify(tool)});`]
+      : [`  expect(await tool.run(${JSON.stringify(asked)})).toBe(${JSON.stringify(expected)});`]),
+    '});',
+    '',
+  ].join('\n');
+  const manifest = { name: s.name, version: '0.1.0', api: KIT_API, entry: 'index.ts', private: true, description: s.description };
+  return { 'kit.json': `${JSON.stringify(manifest, null, 2)}\n`, 'index.ts': index, 'index.test.ts': test };
+}
+
+/** Makes a kit to start from in the agent's own kit repository, beginning the repository when there is none, and commits it. */
+async function scaffold(own: string, s: Scaffold): Promise<string> {
+  if (!NAME.test(s.name)) throw new Error(`${s.name || '(none given)'} is no name for a kit: lowercase letters, digits and hyphens, beginning with a letter, at most 40`);
+  if (s.description.trim() === '') throw new Error('say in `description` what the kit\'s tool does: it is what you read when you choose it');
+  if (existsSync(join(own, s.name))) throw new Error(`${s.name} is in your kit repository already (${own}): edit it there, or choose another name`);
+  if (!existsSync(join(own, '.git'))) {
+    mkdirSync(own, { recursive: true });
+    const made = await git(own, ['init', '-q']);
+    if (!made.ok) throw new Error(`your kit repository could not be begun at ${own}: ${made.err}`);
+    // A body that has no one to sign commits as still commits its own work.
+    if (!(await git(own, ['config', 'user.email'])).ok) {
+      await git(own, ['config', 'user.name', 'teneral']);
+      await git(own, ['config', 'user.email', 'teneral@localhost']);
+    }
+  }
+  const at = join(own, s.name);
+  mkdirSync(at);
+  for (const [file, text] of Object.entries(scaffoldFiles(s))) writeFileSync(join(at, file), text);
+  const added = await git(own, ['add', '--', s.name]);
+  const done = added.ok ? await git(own, ['commit', '-q', '-m', `scaffold ${s.name}`, '--', s.name]) : added;
+  if (!done.ok) throw new Error(`${s.name} was made in ${at} but not committed: ${done.err.slice(0, 300)}`);
+  const tool = s.name.replace(/-/g, '_');
+  return `made ${s.name} 0.1.0 in ${at} and committed it: kit.json, index.ts with the tool ${tool}, index.test.ts${s.example === undefined ? '' : ' with your example'}. Next: edit the files, run \`bun test\` in ${at}, commit there, then \`kit take ${s.name} from: "own"\`.`;
 }
 
 interface Listed { name: string; version: string; api: unknown; description: string; keywords: string[]; manifest: Record<string, unknown> }
@@ -197,21 +280,37 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
         '`show` gives one kit\'s own description. `take` installs it, or the newer version of one you have; one that brings a large program downloads it then, which may take minutes. `drop` removes it.',
         '`from` names another repository of the same shape: only while your owner is the one asking you for it.',
         'Kits of your own are in your memory\'s kit repository; `from: "own"` takes one, and no word from your owner is needed.',
+        '`scaffold` makes a kit there to start from, from a `script` that becomes its tool and an `example` that becomes its test.',
         ...(primal === null ? [] : [`Some are primal: every agent of your species has them, at the commit the species pins, and they are not dropped: ${primal.kits.join(', ')}.`]),
       ].join(' '),
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['list', 'show', 'take', 'drop'] },
-          name: { type: 'string', description: 'The kit, for show, take and drop.' },
+          action: { type: 'string', enum: ['list', 'show', 'take', 'drop', 'scaffold'] },
+          name: { type: 'string', description: 'The kit, for show, take, drop and scaffold.' },
           query: { type: 'string', description: 'Words to look for, for list.' },
           from: { type: 'string', description: '"own" for your own kit repository; or another repository than the species\' own, and then your owner must be asking now.' },
+          description: { type: 'string', description: 'For scaffold: what the kit\'s tool does.' },
+          script: { type: 'string', description: 'For scaffold: JavaScript, as for the `script` tool, run as the body of an async function given `args` and `tools`; what it returns is the answer. Without it the tool says it is not written yet.' },
+          example: { type: 'object', description: 'For scaffold: `{ args, returns }`, a call and the text it answers; it becomes the kit\'s test and types its parameters.', properties: { args: { type: 'object' }, returns: { type: 'string' } } },
         },
         required: ['action'],
       },
     },
     async run(args: unknown, ctx: ToolContext): Promise<string> {
-      const a = (args ?? {}) as { action?: unknown; name?: unknown; query?: unknown; from?: unknown };
+      const a = (args ?? {}) as { action?: unknown; name?: unknown; query?: unknown; from?: unknown; description?: unknown; script?: unknown; example?: unknown };
+      if (a.action === 'scaffold') {
+        const ex = a.example as { args?: unknown; returns?: unknown } | undefined;
+        const example = ex !== null && typeof ex === 'object' && ex.args !== null && typeof ex.args === 'object' && !Array.isArray(ex.args)
+          ? { args: ex.args as Record<string, unknown>, returns: typeof ex.returns === 'string' ? ex.returns : JSON.stringify(ex.returns) ?? '' }
+          : undefined;
+        return await scaffold(own, {
+          name: typeof a.name === 'string' ? a.name.trim() : '',
+          description: typeof a.description === 'string' ? a.description.trim() : '',
+          ...(typeof a.script === 'string' && a.script.trim() !== '' ? { script: a.script } : {}),
+          ...(example === undefined ? {} : { example }),
+        });
+      }
       const named = typeof a.from === 'string' && a.from.trim() !== '' ? a.from.trim() : home;
       const source = named === 'own' ? own : named;
       if (source === own && !existsSync(join(own, '.git'))) throw new Error(`you have no kit repository of your own yet: it is ${own}, a git repository of one directory a kit. \`kit scaffold <name>\` begins one, with a kit to start from`);
@@ -311,7 +410,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
           return `${was === undefined ? 'took' : `took, in place of ${was.version},`} ${name} ${kit.version} from ${source} at ${commit.slice(0, 12)}.${needs(kit)} ${said}`.trim();
         } finally { rmSync(stage, { recursive: true, force: true }); }
       }
-      throw new Error('action must be list, show, take or drop');
+      throw new Error('action must be list, show, take, drop or scaffold');
     },
   };
 }

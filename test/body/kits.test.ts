@@ -762,3 +762,46 @@ test('an agent with no kit repository of its own is told how to begin one', asyn
   await expect(kit.run({ action: 'take', name: 'mine', from: 'own' }, ctxOf('clock'))).rejects.toThrow(`you have no kit repository of your own yet: it is ${own}`);
   await expect(kit.run({ action: 'list', from: 'own' }, ctxOf('clock'))).rejects.toThrow('`kit scaffold <name>` begins one');
 });
+
+test('kit scaffold makes a kit of its own from a script, with its example as its test, and it is taken from there', async () => {
+  const { dir, own } = ownRoot(null);
+  const kit = kitTool(dir, {});
+  const clock = ctxOf('clock');
+  const said = await kit.run({ action: 'scaffold', name: 'month-sum', description: 'Adds two numbers', script: 'return args.a + args.b', example: { args: { a: 1, b: 2 }, returns: '3' } }, clock);
+  expect(said).toContain('month_sum');
+  expect(said).toContain('bun test');
+  expect(said).toContain('kit take month-sum from: "own"');
+  const manifest = JSON.parse(readFileSync(join(own, 'month-sum', 'kit.json'), 'utf8')) as Record<string, unknown>;
+  expect(manifest).toEqual({ name: 'month-sum', version: '0.1.0', api: KIT_API, entry: 'index.ts', private: true, description: 'Adds two numbers' });
+  expect(readFileSync(join(own, 'month-sum', 'index.ts'), 'utf8')).toContain('return args.a + args.b');
+  expect(readFileSync(join(own, 'month-sum', 'index.test.ts'), 'utf8')).toContain('.toBe("3")');
+  // Committed: nothing of it is left out of the repository.
+  expect(Bun.spawnSync(['git', 'status', '--porcelain'], { cwd: own }).stdout.toString()).toBe('');
+  expect(Bun.spawnSync(['git', 'ls-files'], { cwd: own }).stdout.toString().trim().split('\n').sort()).toEqual(['month-sum/index.test.ts', 'month-sum/index.ts', 'month-sum/kit.json']);
+
+  // Its own test runs for real when it is taken, and the tool it brings answers the example.
+  expect(await kit.run({ action: 'take', name: 'month-sum', from: 'own' }, clock)).toContain(`took month-sum 0.1.0 from ${own}`);
+  const loaded = await loadKits(dir, env);
+  expect(loaded.problems).toEqual([]);
+  const tool = loaded.loaded[0]!.tools[0]!;
+  expect(tool.spec.name).toBe('month_sum');
+  expect(tool.spec.parameters).toEqual({ type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } } });
+  expect(await tool.run({ a: 1, b: 2 }, clock)).toBe('3');
+
+  // A name that is there already, or no name a kit can have, is refused.
+  await expect(kit.run({ action: 'scaffold', name: 'month-sum', description: 'again' }, clock)).rejects.toThrow('month-sum is in your kit repository already');
+  await expect(kit.run({ action: 'scaffold', name: 'Month_Sum', description: 'd' }, clock)).rejects.toThrow('lowercase letters, digits and hyphens');
+  expect(kit.spec.description).toContain('`scaffold`');
+}, 60_000);
+
+test('kit scaffold with no script makes a kit whose tool says it is not written yet, and whose test passes', async () => {
+  const { dir, own } = ownRoot({ first: { 'index.ts': 'export default {};' } });
+  const kit = kitTool(dir, {});
+  await kit.run({ action: 'scaffold', name: 'later', description: 'Something to write' }, ctxOf('clock'));
+  const ran = Bun.spawnSync([process.execPath, 'test'], { cwd: join(own, 'later') });
+  expect(ran.exitCode).toBe(0);
+  const made = (await import(join(own, 'later', 'index.ts'))) as { default: (env: unknown) => { tools: { spec: { name: string }; run: (a: unknown) => Promise<string> }[] } };
+  const [tool] = made.default({ core: { call: async () => '' } }).tools;
+  expect(tool!.spec.name).toBe('later');
+  expect(await tool!.run({})).toContain('not written yet');
+}, 60_000);
