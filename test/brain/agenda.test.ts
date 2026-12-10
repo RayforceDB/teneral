@@ -124,6 +124,18 @@ test('nothing set down is lost: every line in form is kept, and with many open t
   expect(known(readEvents(s.journal)).intentions).toHaveLength(8);
 });
 
+test('looking ahead sends to the owner only what speaks for them, and a line about an open commitment is not set down as another', async () => {
+  const open = intention('Measure what the memory share costs in cache reads', { origin: 'own' });
+  const mark = known([open]).intentions[0]!.mark;
+  const q = reflectQuestion(known([open]));
+  expect(q).toContain('is yours to carry out');
+  expect(q).not.toContain('sure you may do');
+  expect(q).not.toContain('no permission');
+  const s = setup([...life(REFLECT_EVERY), open], [answer(`Agenda:\n- [] Decide the size of the memory share (${mark}) and replay the boundary\n- [] Group duplicate notices about the same commit`)]);
+  expect(await sleep(s.deps)).toBe('reflected');
+  expect(known(readEvents(s.journal)).intentions.map((i) => i.text)).toEqual(['Measure what the memory share costs in cache reads', 'Group duplicate notices about the same commit']);
+});
+
 test('an idea the agent is not sure it may do waits for its owner: it is put to them, and their own words allow it', async () => {
   const s = setup(life(REFLECT_EVERY), [answer('Unsure:\n- Write to the hosting company about the failing deploys\nAsk:\n- [Ivan, in the deploy chat] Which region does the failing deploy run in?')]);
   expect(await sleep(s.deps)).toBe('reflected');
@@ -189,6 +201,10 @@ test('the agenda is taken in order: what is due, what was taken on, the agent\'s
   expect(tick.indexOf('old server')).toBeLessThan(tick.indexOf('Your agenda'));
   expect(tick.slice(tick.indexOf('Your agenda'))).not.toContain('old server');
   expect(tick).toContain('one thing in a tick');
+  // An idea of its own about itself is the agent's to carry out: nothing in the tick sends it to wait for a permission.
+  expect(tick).toContain('is yours to carry out');
+  expect(tick).not.toContain('within what your owner has allowed');
+  expect(tick).not.toContain('asked about');
   expect(offered(known([]), NOW)).toContain('Nothing is on your agenda');
   const shown = knownText(held, '2026-11-10', '[memory]')!;
   expect(shown).toContain('[your own idea] My own idea to tidy the logs');
@@ -497,9 +513,14 @@ test('what waits is offered when its time has come and at no other moment; what 
   expect(over).toContain('Publish the offer once approved');
   expect(over).toContain('it is the question that waits');
   expect(over).not.toContain('The time you set to look again');
-  // Offered once, it has a time, and comes round again only after it.
+  // Offered once, it still waits for an arrival: no time is set, and the note of the look is the day it stands from again.
   const looked = lookedAt(known([arrival]).intentions[0]!.work!, old + DAY);
-  expect(looked.checkAt).toBeGreaterThan(old + DAY);
+  expect(looked).not.toHaveProperty('checkAt');
+  expect(looked.attempts).toBe(1);
+  const mark = { ...ev({ type: 'note', kind: WORK_KIND, data: { intention: arrival.id, work: looked } }), ts: new Date(old + DAY).toISOString() } as JournalEvent;
+  const relooked = known([arrival, mark]);
+  expect(followUps(relooked, old + DAY + 30 * 60_000)).toEqual([]);
+  expect(followUps(relooked, old + 2 * DAY).map((i) => i.text)).toEqual(['Publish the offer once approved']);
   expect(knownText(held, '2026-11-20', '[memory]')).toContain('[waiting, until what it waits for arrives; for: The owner\'s approval.]');
   expect(knownText(held, '2026-11-20', '[memory]')).toContain(`[waiting, to look again ${new Date(at + 30 * 60_000).toISOString().slice(0, 16).replace('T', ' ')} UTC; for: Look at the build page.]`);
 });
