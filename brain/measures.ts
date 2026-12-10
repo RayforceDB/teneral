@@ -354,7 +354,38 @@ export function workedOf(events: JournalEvent[]): Worked {
 }
 
 /** Every measure the species gives each individual. A new one is added here; the ones an agent sets itself are notes of its own (brain/own-measures.ts). */
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, spend] as unknown as readonly Measure<never>[];
+// --- how it speaks to people ---
+
+/** Of what it said to people in chats in a day: how many messages, and how many carried its insides. */
+export interface Voice { said: number; insides: number; example: string }
+const VOICE_TOOLS = ['chat_reply', 'chat_send'];
+/**
+ * Its insides, as they show in a message to a person: a commit or a generation by its hash, a path of its code, a pull
+ * request by its number, and the words it names its own making by. A person it speaks with did not ask for them, and an
+ * owner who is not its maintainer cannot tell what is asked of them by them.
+ */
+const INSIDES = /\b[0-9a-f]{7,40}\b|\b(?:body|brain|heart|stem|immune|species|keeper)\/[\w./-]+|(?:^|\s)#\d{2,}\b|\b(?:commit|generation|mutat\w*|gate|journal|lineage|species)\b|поколени\w*|коммит\w*|мутаци\w*/iu;
+export function voiceOf(src: Pick<Source, 'events'>, since: number): Voice {
+  let said = 0, insides = 0, example = '';
+  for (const e of src.events({ type: 'tool.intent', since: iso(since), sources: VOICE_TOOLS })) {
+    if (e.type !== 'tool.intent') continue;
+    const content = (e.args as { content?: unknown } | null)?.content;
+    if (typeof content !== 'string' || content.trim() === '') continue;
+    said += 1;
+    if (INSIDES.test(content)) { insides += 1; if (example === '') example = content.replace(/\s+/g, ' ').slice(0, 160); }
+  }
+  return { said, insides, example };
+}
+const voice: Measure<Voice> = {
+  id: 'voice', what: 'how it speaks to people: messages that carried its insides',
+  count: (src) => { const v = voiceOf(src, src.at - DAY_MS); return v.said === 0 ? null : v; },
+  agent: (v) => (v.insides === 0 ? ''
+    : `of the ${v.said} messages you sent people in the last day, ${v.insides} carried your insides (hashes, paths, commits, generations), as "${v.example}". `
+      + 'Say it again here as you would to that person, about what it changed for them, and record as a lesson what you would say next time'),
+  owner: (v) => `${v.insides} of ${v.said} messages to people in a day spoke of its insides`,
+};
+
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, voice, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;
