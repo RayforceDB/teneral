@@ -2,7 +2,18 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const prompt = readFileSync(join(import.meta.dir, '..', '..', 'brain', 'prompt.md'), 'utf8');
+// What the agent is told: the prompt sent with every request, and the manual it reads before it changes itself.
+const core = readFileSync(join(import.meta.dir, '..', '..', 'brain', 'prompt.md'), 'utf8');
+const manual = readFileSync(join(import.meta.dir, '..', '..', 'brain', 'manual.md'), 'utf8');
+const prompt = `${core}\n\n${manual}`;
+
+test('what is sent with every request is the prompt alone, kept small, and it sends the agent to the manual before it changes itself', () => {
+  // Measured 2026-12-10: 81,316 characters before the manual was split off, about 17% of every request.
+  expect(core.length).toBeLessThan(56_000);
+  expect(core).toContain("Read in `brain/manual.md` what the change touches");
+  expect(core).not.toContain('**Organs.**');
+  expect(manual).toStartWith('# How you are made');
+});
 
 test('the prompt says how to start something in the background, since a job that holds the output of bash loses what it prints', () => {
   expect(prompt).toContain('>/dev/null 2>&1 &');
@@ -215,7 +226,7 @@ test('it describes look, and says what is journaled with a reply and that it is 
 });
 
 test('it says the smoke run is made as the configured provider, with a key and without the sign-in', () => {
-  expect(flat).toMatch(/The stub speaks both wire protocols, and the run is made as the provider your owner configured/);
+  expect(flat).toMatch(/The stub speaks every wire protocol, and the run is made as the provider your owner configured/);
   expect(flat).toMatch(/`TENERAL_AUTH` is not set in that run/);
   expect(flat).toMatch(/must use that key at `TENERAL_BASE_URL` and never look for a sign-in/);
 });
@@ -323,8 +334,9 @@ test('what is in every request whatever is said is watched: no one tool says too
   expect(TOOLS.filter((tool) => JSON.stringify(tool.spec).length > TOOL_MAX).map((tool) => tool.spec.name)).toEqual([]);
   // And the whole is not more than a twentieth over what it was when last looked at. When this fails, look at what was
   // added and whether it is needed in every request; then set down the size as it is now, and say in the commit what grew.
-  const SEEN = { prompt: 79_000, tools: 33_400 };
+  // 2026-12-10: the prompt went from 81,316 to about 53,400 characters, what is needed only to change oneself moved to brain/manual.md.
+  const SEEN = { prompt: 53_500, tools: 33_400 };
   const SLACK = 1.05;
-  expect(prompt.length).toBeLessThanOrEqual(Math.floor(SEEN.prompt * SLACK));
+  expect(core.length).toBeLessThanOrEqual(Math.floor(SEEN.prompt * SLACK));
   expect(JSON.stringify(TOOLS.map((tool) => tool.spec)).length).toBeLessThanOrEqual(Math.floor(SEEN.tools * SLACK));
 });
