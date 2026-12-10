@@ -77,10 +77,10 @@ pull request, and a maintainer merges it.
 - In the prompt, one sentence with the sign, in the paragraph on where what it learns belongs; no
   list of kinds and no examples.
 - In the daily look at itself, a measure from its own journal, beside those it has:
-  code it wrote again (similar `bash` and `script` in different turns, grouped by likeness of the
+  code it wrote again since its last look (similar `bash` and `script` in different turns, grouped by likeness of the
   code, not by the names of calls); loose programs (files of code in its workspace and memory that
   no skill and no kit names); and skills that are mechanics (a skill whose uses take many alike
-  calls each time). The look shows what it found; the agent decides, by work on its agenda or by a
+  calls each time, counted over its last uses however far apart, not over a span of days). The look shows what it found; the agent decides, by work on its agenda or by a
   reason it sets down.
 - Nothing is moved over by a command. Kocia's loose programs show up in her look at herself, and
   she moves them; that is also the test that the nudge works.
