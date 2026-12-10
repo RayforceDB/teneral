@@ -343,7 +343,7 @@ test('once a day, when there is something to tell, a tick asks for one message t
   const closed = ev({ type: 'note', kind: 'memory.intention.done.v1', data: { intention: idea.id, how: 'it retries now' } });
   const events = [idea, unsure, ...work, closed];
   const ask = reportAsk(events, NOW);
-  expect(ask).toContain('with the mark R20261110 in it');
+  expect(ask).toContain('giving R20261110');
   expect(ask).toContain('- done: Make the deploy retry by itself');
   expect(ask).toContain('Waiting for their word:');
   expect(ask).toContain('Steps of work in time of your own: 1.');
@@ -357,12 +357,15 @@ test('once a day, when there is something to tell, a tick asks for one message t
   // Nothing was counted as told by that: a day on it is asked again, of the same things.
   expect(reportAsk([...events, ...unmarked], NOW + DAY + 60_000)).toContain('- done: Make the deploy retry by itself');
   // A tick whose turn has not come to an end yet has not been asked: should the body die there, the next tick asks.
-  expect(reportAsk([...events, tick], NOW + 1_800_000)).toContain('with the mark R20261110 in it');
+  expect(reportAsk([...events, tick], NOW + 1_800_000)).toContain('giving R20261110');
   // Sent, by whatever way: not asked again until a day has passed and there is something new.
   clock = NOW;
   const sent = ev({ type: 'assistant', text: '', toolCalls: [{ id: 'm', name: 'zulip_reply', args: { text: 'R20261110 Today I made the deploy retry by itself.' } }] });
   expect(reportAsk([...events, sent], NOW + 3_600_000)).toBe('');
   expect(reportAsk([...events, sent], NOW + 2 * DAY)).toBe('');
+  // The mark given beside the words, where the owner does not read it, counts the same.
+  const beside = ev({ type: 'assistant', text: '', toolCalls: [{ id: 'b', name: 'chat_send', args: { content: 'Today I made the deploy retry by itself.', marks: 'R20261110' } }] });
+  expect(reportAsk([...events, beside], NOW + 3_600_000)).toBe('');
   const more = [ev({ type: 'stimulus', source: 'clock', text: 'tick' }, DAY), ev({ type: 'assistant', text: '', toolCalls: [{ id: 'd', name: 'bash', args: {} }] })];
   // An unattributed bash call alone is not initiative to report; a new idea of the agent's own is.
   const fresh = intention('Check the deploy retry once a week', { origin: 'own' });

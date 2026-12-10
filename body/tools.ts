@@ -679,7 +679,7 @@ const intend: Tool = {
       properties: {
         text: { type: 'string', description: 'What is to be done, and for whom' },
         due: { type: 'string', description: 'The day it is due, as YYYY-MM-DD, if a day was named' },
-        origin: { type: 'string', enum: ['taken', 'own', 'unsure', 'ask'], description: 'taken: you took it on for your owner or someone else (the default). own: your own idea, that nobody asked for and that you are sure you may do. unsure: your own idea that you are not sure your owner allows; it waits for their word, and you ask them. ask: a question, for your owner or for anyone else who can answer it' },
+        origin: { type: 'string', enum: ['taken', 'own', 'unsure', 'ask'], description: 'taken: you took it on for your owner or someone else (the default). own: your own idea, that nobody asked for; whatever touches your own work, body, memory or tools is own. unsure: your own idea that would speak for your owner, reach people they did not ask you to reach, or spend their money beyond the work in hand; you ask them, and go on with the rest meanwhile. ask: a question, for your owner or for anyone else who can answer it' },
         to: { type: 'string', description: 'For a question: whom it is for and where you will reach them, in your own words, such as a person and the chat they are in, or the people of a channel. Leave out when it is for your owner' },
       },
       required: ['text'],
@@ -703,7 +703,7 @@ const intend: Tool = {
       const whom = (mine.to ?? '').toLowerCase();
       const of = whom === '' ? [] : ctx.past.known().facts.filter((f) => f.about !== undefined && f.about.length >= 3 && whom.includes(f.about.toLowerCase()));
       const told = of.length === 0 ? '' : `\nWhat you know of people of that name, each with who it is about where that was said (a name alone may be several people):\n${of.slice(-8).map((f) => `${f.mark} [${f.source}] (about ${f.about}${f.who === undefined ? ', by name only' : `, ${f.who}`}) ${f.text}`).join('\n')}`;
-      return `Kept as ${mine.mark}. It waits for an answer: put it, with its mark, to ${mine.unsure === true ? 'your owner' : mine.to ?? 'your owner'}, where you judge they will see it.${told}`;
+      return `Kept as ${mine.mark}. It waits for an answer: put it in plain words to ${mine.unsure === true ? 'your owner' : mine.to ?? 'your owner'}, where you judge they will see it; sent by chat, its mark goes in the call's marks and never in the words.${told}`;
     }
     return `Taken on as ${mine.mark}${due === undefined ? '' : `, due ${due}`}. It stays in front of you until you call done for it.`;
   },

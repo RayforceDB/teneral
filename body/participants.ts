@@ -33,6 +33,8 @@ export interface Participant {
   met?: string;
 }
 
+/** What the agent does when a stranger asks what only the owner may tell: it keeps the owner's affairs, and the asking is its own. */
+const OWNER_WORD = 'tell nothing of your owner\'s affairs on your own word: when an answer needs your owner\'s word, you ask your owner yourself and come back with it; the asking is yours, never theirs to carry';
 const keyOf = (p: Pick<Participant, 'service' | 'id'>): string => `${p.service}:${p.id}`;
 
 /** Everyone the journal holds, by service and id, as last recorded. */
@@ -342,7 +344,7 @@ export function whoLines(events: JournalEvent[], speakers: Participant[], fresh:
   });
   return `${WHO_SPEAKS}\n` + rows.join('\n')
     + '\nWhen one of them says who they are, what they work on or answer for, or how they want to be dealt with, set it down: a lasting characteristic with `contact`, anything else with `know`, naming them with who they are, as above: Name (service:id). It is here the next time they speak. '
-    + 'When you come to think one of them is the same person as an account you know elsewhere, do not treat them as one: `contact` with `same_as` and no words sets down what you suppose and the question for your owner. A circle is your owner\'s to give; how far you go with someone follows the circle they are in, and with someone in none you are helpful and say nothing of your owner\'s affairs.';
+    + 'When you come to think one of them is the same person as an account you know elsewhere, do not treat them as one: `contact` with `same_as` and no words sets down what you suppose and the question for your owner. A circle is your owner\'s to give; how far you go with someone follows the circle they are in, and with someone in none you are helpful and ' + OWNER_WORD + '.';
 }
 
 /** How many members of a place are named when the agent first hears from it; the rest are counted. */
@@ -389,6 +391,6 @@ export function enter(journal: string, gen: string, events: JournalEvent[], serv
   appendEvent(journal, gen, { type: 'note', kind: INTENTION_KIND, data: { text: ask.trim(), origin: 'ask' } satisfies IntentionData });
   return `${roster} ${supposed.length > 0 ? `Of those new to you, ${names(supposed)} ${supposed.length === 1 ? 'is' : 'are'} supposed ${likely} for now, as most there are. ` : ''}`
     + `${unknown.length > 0 ? `For ${names(unknown)} there is nothing to go on yet. ` : ''}`
-    + 'A question for your owner about them is set down and stands in what waits for an answer: put it to them once, with its mark, and record what they say with `contact` and their own words. '
-    + 'Until then a supposed circle opens nothing, and with all of them you are helpful and say nothing of your owner\'s affairs.';
+    + 'A question for your owner about them is set down and stands in what waits for an answer: put it to them once, in plain words with its mark in the call\'s marks, and record what they say with `contact` and their own words. '
+    + 'Until then a supposed circle opens nothing, and with all of them you are helpful and ' + OWNER_WORD + '.';
 }

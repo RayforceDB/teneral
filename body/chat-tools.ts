@@ -1,5 +1,6 @@
 import { routeFor } from './private-route';
 import { QUESTION_SENT_KIND } from '../brain/known';
+import { REPORT_MARK } from '../brain/idle';
 import { readsState } from '../brain/states-table';
 import type { Past } from '../brain/past';
 import { appendEvent, type JournalEvent } from '../brain/journal';
@@ -471,7 +472,7 @@ export const chatSend: Tool = {
         channel: { type: 'string', description: 'The channel, by its name or id' },
         thread: { type: 'string', description: 'With channel: the topic or thread' },
         user: { type: 'string', description: 'Instead of channel: the id of the person to write to' },
-        question_mark: { type: 'string', description: 'For a verified owner DM that puts a waiting question to them: its mark, given here and never in content, so the question counts as asked. content is sent as you wrote it: ask in your own words and your owner\'s language, and say what waits on the answer.' },
+        marks: { type: 'string', description: 'For a verified owner DM: the marks this message answers to, given here and never in content, separated by spaces: the mark of each waiting question it puts to them, so the question counts as asked, and the report\'s mark when it is your report. Your owner reads none of your marks: content is sent as you wrote it, in your own words and your owner\'s language, saying what waits on each answer.' },
         content: { type: 'string' },
         choices: { type: 'array', items: { type: 'string' }, description: 'As in chat_reply' },
         file: { type: 'string', description: 'As in chat_reply' },
@@ -488,19 +489,26 @@ export const chatSend: Tool = {
     const past = ctx.past;
     const selected = selectedAccount(ctx);
     if (selected && (selected.service !== service || selected.user !== user)) throw new Error('send to the selected account only');
-    const mark = text(args, 'question_mark');
+    // `question_mark` is the older name of `marks`, still taken from a call written for it.
+    const given = (text(args, 'marks') ?? text(args, 'question_mark') ?? '').split(/[\s,]+/).filter((m) => m !== '');
     const draft = (args as Record<string, unknown>).content as string;
     const outgoing = draft;
-    let intention: string | undefined;
-    if (mark !== undefined) {
-      if (!user || !ctx.isOwner?.(service.name, user)) throw new Error('question_mark requires a verified owner DM');
+    const intentions: string[] = [];
+    if (given.length > 0) {
+      if (!user || !ctx.isOwner?.(service.name, user)) throw new Error('marks require a verified owner DM');
+      const shown = given.filter((m) => typeof draft === 'string' && draft.includes(m));
+      if (shown.length > 0) throw new Error(`${shown.join(', ')} stands in content: your owner reads none of your marks, so give them only in marks and say it in words`);
       const held = past.known();
-      const matches = held.intentions.filter(i => i.mark === mark && i.waits && !i.ended);
-      if (matches.length !== 1 || typeof draft !== 'string' || draft.includes(mark)) throw new Error('give one waiting question_mark privately, not in content');
-      // What is sent is what the agent wrote. The agenda's own wording of the question and of the work that waits on it
-      // is a note to itself, in whatever language it keeps notes in: put in place of the message, it reached the owner
-      // as lines they had never been told the sense of.
-      intention = matches[0]!.id;
+      for (const mark of given) {
+        // The report's own mark only says this message is the report: the agenda reads it in the call.
+        if (REPORT_MARK.test(mark) && /^R\d{8}$/.test(mark)) continue;
+        const matches = held.intentions.filter(i => i.mark === mark && i.waits && !i.ended);
+        if (matches.length !== 1) throw new Error(`${mark} is not the mark of one question waiting for an answer, nor of your report`);
+        // What is sent is what the agent wrote. The agenda's own wording of the question and of the work that waits on it
+        // is a note to itself, in whatever language it keeps notes in: put in place of the message, it reached the owner
+        // as lines they had never been told the sense of.
+        intentions.push(matches[0]!.id);
+      }
     }
     // Whom it has met, the contacts and what was heard are notes, asked of the past.
     const events = ctx.past.notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND, DIRECT_KIND]);
@@ -531,9 +539,9 @@ export const chatSend: Tool = {
     const more = carried(service, args, content);
     const sent = await deliver(service, content, (part, last) => service.send!(ctx, to, part, signal, last ? more : undefined));
     replied(service.name);
-    if (intention) {
+    if (intentions.length > 0) {
       try {
-        appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: QUESTION_SENT_KIND, data: { intention, receipt: sent } });
+        for (const intention of intentions) appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: QUESTION_SENT_KIND, data: { intention, receipt: sent } });
       } catch {
         return `Message ${sent}. Agenda receipt not recorded; do not resend.`;
       }
