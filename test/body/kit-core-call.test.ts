@@ -82,12 +82,13 @@ test('a call made while a kit\'s tool runs is marked with that call, runs under 
   expect(seen.length).toBe(1);
 });
 
+// Some four hundred calls, each journaled: under a full run beside the other files this takes longer than the default five seconds.
 test('a kit\'s tool makes as many calls as a script may, and each run of it has its own', async () => {
   const { core } = setup([echo]);
   const [go] = asKitTools('toy', [caller(core, 'echo')]);
   expect((await go!.run({ times: SCRIPT_CALLS }, setup([]).ctx)).split(',').length).toBe(SCRIPT_CALLS);
   await expect(go!.run({ times: SCRIPT_CALLS + 1 }, setup([]).ctx)).rejects.toThrow(`echo was not run: a kit's tool may make ${SCRIPT_CALLS} calls`);
-});
+}, 30_000);
 
 test('a kit\'s tool never calls another kit\'s, so that no two kits call each other round', async () => {
   const other: Tool = { spec: { name: 'other_go', description: '', parameters: {} }, scripted: true, async run() { return 'went'; } };

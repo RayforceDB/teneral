@@ -32,6 +32,8 @@ interface TurnInputs {
   onDelta?: (delta: string) => void;
   /** Called with a tool's name just before it runs. */
   onTool?: (name: string) => void;
+  /** When the agent is next woken by itself, as far as is known: the provider keeps its cache warm until then (brain/provider.ts). */
+  nextWake?: () => number | undefined;
   maxRounds?: number;
   /** Told how many bytes each reading of what the journal gained during the turn took: none of them is the journal again from its start. */
   onJournalRead?: (bytes: number) => void;
@@ -342,7 +344,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
       try {
         let timing: { durationMs: number; firstByteMs: number | null } | undefined;
-        reply = await d.provider(messages, specsNow(), { signal: d.signal, keepWarm: usage => { appendEvent(d.journal, d.gen, { type: 'note', kind: WARM_KIND, data: { usage } }); }, onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });
+        reply = await d.provider(messages, specsNow(), { signal: d.signal, keepWarm: usage => { appendEvent(d.journal, d.gen, { type: 'note', kind: WARM_KIND, data: { usage } }); }, ...(d.nextWake === undefined ? {} : { nextWake: d.nextWake }), onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });
         // What the provider charged, for the request-size chooser (body/adaptive-budget.ts).
         // Only when a chooser is in play: tests that don't pass `budget` keep the historical event sequence.
         if (d.budget !== undefined) {

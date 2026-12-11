@@ -160,6 +160,11 @@ export interface ProviderCallOptions {
    * reply, and says what each keeping cost here. Requests beside it (a glance, a settle) leave it be.
    */
   keepWarm?: (usage: Usage) => void;
+  /**
+   * When the agent is next woken by itself, as far as is known: the cache is kept warm until then when that is near
+   * enough for keeping to cost less than writing the cache again, and otherwise for the usual while.
+   */
+  nextWake?: () => number | undefined;
   /** Internal Responses-stream hook installed by timedProvider; called for the first body chunk. */
   onFirstByte?: () => void;
   /** A completed output-text fragment from a Responses stream. */
@@ -599,8 +604,8 @@ export interface MessagesConfig {
   model: string;
   fetch?: typeof fetch;
   timeoutMs?: number;
-  /** How often the cache is kept warm after a reply, and for how long; for tests. */
-  warm?: { everyMs: number; forMs: number };
+  /** How often the cache is kept warm after a reply, for how long, and for how long at most to reach a known next wake; for tests. */
+  warm?: { everyMs: number; forMs: number; reachMs?: number };
 }
 
 /**
@@ -611,8 +616,13 @@ export interface MessagesConfig {
  * minutes, for forty minutes, which covers the gaps Morsel's journal shows between turns (8-10 Dec
  * 2026: 44 of 57 gaps over five minutes were 15-40 minutes). A longer cache lifetime was measured
  * too: writing everything at twice the price saved 5%, keeping warm 27%.
+ * When the agent's next wake of its own is known and comes later, the keeping goes on until it: a keeping
+ * reads at a tenth of the price of reading anew and a fortieth of writing, so some twenty-five keepings,
+ * close to two hours, cost what one writing does. On 11 Dec 2026 Morsel's hourly night ticks each wrote
+ * everything anew, for $0.33 an hour where half-hourly ones, kept warm throughout, cost $0.14-0.25.
  */
-const WARM = { everyMs: 270_000, forMs: 40 * 60_000 };
+const REACH_MS = 100 * 60_000;
+const WARM = { everyMs: 270_000, forMs: 40 * 60_000, reachMs: REACH_MS };
 
 /** The API version this code was written against: https://platform.claude.com/docs/en/api/versioning. */
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -767,7 +777,11 @@ export function messagesProvider(cfg: MessagesConfig): Provider {
       const last = turns.at(-1)?.content.at(-1);
       if (last !== undefined && last.cache_control === undefined) last.cache_control = { type: 'ephemeral' };
       current = body;
-      keepWarm(body, started, started + warmEvery.forMs, options.keepWarm);
+      let wake: number | undefined;
+      try { wake = options.nextWake?.(); } catch { wake = undefined; }
+      // A minute past the wake, so the turn it begins still finds the cache.
+      const reach = wake !== undefined && wake > started && wake - started <= (warmEvery.reachMs ?? REACH_MS) ? wake + 60_000 : 0;
+      keepWarm(body, started, Math.max(started + warmEvery.forMs, reach), options.keepWarm);
     }
     return readMessagesReply(parsed);
   };

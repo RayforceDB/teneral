@@ -571,7 +571,8 @@ export function reportAsk(events: JournalEvent[], now: number, everyMs = DAY_MS,
         + 'One line for each, in plain words, put so that it can be answered in a word; say which work of yours stands still for want of the answer. What waits:']
       : [`It is time to tell your owner what you have been doing on your own${last === '' ? '' : ` since ${last.slice(0, 16).replace('T', ' ')} UTC`}. `
         + `Send them one short message now, by the way you judge they will see it, giving R${day}, and the mark of each question you put, in the call\'s marks when it goes by chat, never in the words (in a reply here, at its end): without R${day} it does not count as sent, and your owner reads none of your marks, numbers or hashes. `
-        + 'Say what you did unasked and what came of it, what waits for their word, and what you mean to do next; a few lines, no more. What the journal shows of it:']),
+        + `Say what you did unasked and what came of it, ${waiting.length > 0 ? 'what waits for their word, ' : ''}and what you mean to do next; a few lines, no more. `
+        + 'Say only what holds something: a line that nothing is needed from them, or that nothing changed, tells them nothing and is left out. What the journal shows of it:']),
     ...(ended.length > 0 ? ['Closed:', ...ended] : []),
     ...(added.length > 0 ? ['New ideas of your own:', ...added] : []),
     ...(waiting.length > 0 ? ['Waiting for their word:', ...waiting] : []),
@@ -651,7 +652,16 @@ export function worthATick(held: Known, now: number, report = ''): boolean {
  */
 export function tickDueOf(idle: number, clock: string, now: number, intervalMs: number): boolean {
   if (idle < PASSED_TICKS) return true;
-  return clock === '' || now - Date.parse(clock) >= intervalMs * 2 ** Math.min(Math.floor(idle / PASSED_TICKS), 4) - 1000;
+  return clock === '' || now - Date.parse(clock) >= tickGapOf(idle, intervalMs) - 1000;
+}
+
+/** How long after the last tick the next may come: the clock's interval, longer the more ticks in a row came to nothing. */
+const tickGapOf = (idle: number, intervalMs: number): number => idle < PASSED_TICKS ? intervalMs : intervalMs * 2 ** Math.min(Math.floor(idle / PASSED_TICKS), 4);
+
+/** When the next tick may come, from the last one (`clock`) or from `startedAt`: undefined with no clock. What `tickDueOf` allows, as a time. */
+export function tickDueAt(idle: number, clock: string, startedAt: number, intervalMs: number): number | undefined {
+  if (!(intervalMs > 0)) return undefined;
+  return Math.max(startedAt, clock === '' ? 0 : Date.parse(clock)) + tickGapOf(idle, intervalMs);
 }
 
 /**

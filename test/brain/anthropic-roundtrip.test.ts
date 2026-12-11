@@ -181,6 +181,25 @@ test('after a reply the conversation is sent again with no output, so its cache 
   expect(JSON.stringify(fake.seen[0]!.body).match(/cache_control/g)).toHaveLength(2);
 });
 
+test('the keeping reaches a next wake that is near, and not one that is far', async () => {
+  const usage = { input_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 900, output_tokens: 0 };
+  const pings = async (wake: number): Promise<number> => {
+    const fake = fakeMessages([
+      { content: [{ type: 'text', text: 'first' }], stop_reason: 'end_turn', usage: { ...usage, output_tokens: 3 } },
+      ...Array.from({ length: 40 }, () => ({ content: [], stop_reason: 'max_tokens', usage })),
+    ]);
+    // The wake is a minute out in real time: the keeping goes a minute past it, so here the pings stop at the sleep's end, not at forMs.
+    const provider = messagesProvider({ baseUrl: 'https://api.anthropic.com/v1', apiKey: 'sk-fake-key', model: 'claude-sonnet-5-5', fetch: fake.send, warm: { everyMs: 15, forMs: 40, reachMs: wake } });
+    await provider([{ role: 'user', content: 'a' }], [], { keepWarm: () => {}, nextWake: () => Date.now() + 60_000 });
+    await Bun.sleep(200);
+    return fake.seen.filter(r => r.body.max_tokens === 0).length;
+  };
+  // Within reach: kept past forMs, for as long as the test waits.
+  expect(await pings(120_000)).toBeGreaterThanOrEqual(6);
+  // Beyond reach: kept for forMs only, as with no wake known.
+  expect(await pings(30_000)).toBeLessThanOrEqual(3);
+});
+
 test('a new turn takes the keeping over, and a failed keeping stops it', async () => {
   const usage = { input_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 900, output_tokens: 1 };
   const fake = fakeMessages([
