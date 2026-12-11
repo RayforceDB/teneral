@@ -95,7 +95,7 @@ export interface HeartAsks {
 
 export interface HeartDeps {
   asks: HeartAsks;
-  /** No idle work while the individual has not written its first soul and met its owner. */
+  /** Whether the individual has written its soul; otherwise a due tick may finish its introduction. */
   born: () => boolean;
   emit: (s: Stimulus) => void;
   /** Settles the turn that has just ended (brain/agenda.ts). */
@@ -203,9 +203,18 @@ export class Heart {
 
   async next(): Promise<Beat> {
     if (this.owed()) return 'turn';
-    // An empty soul means the birth dialogue is still under way. Do not replace it with
-    // reflection, agenda discovery or autonomous work, even when this heart was already asked.
-    if (!this.d.born()) { this.state = { look: false, pulse: false }; return 'wait'; }
+    // Before the soul is written the heart keeps nothing of its own going: no settling of the meeting's turns, no agenda, no glance.
+    // What the agent waits for still arrives, and a meeting the owner left does not wait for ever: at rest the clock asks it to go on alone.
+    if (!this.d.born()) {
+      this.state = { look: false, pulse: false };
+      try {
+        const come = this.d.arrived?.() ?? null;
+        if (come !== null) { this.d.emit(come); return 'wake'; }
+        const tick = this.restIn() === 0 ? this.d.tick?.() ?? null : null;
+        if (tick !== null) { this.d.emit(tick); return 'pulse'; }
+      } catch (error) { this.d.onError(error); }
+      return 'wait';
+    }
     if (this.state.pulse) {
       // The owner asked for the agenda by hand: that is not held back for rest.
       this.state.pulse = false;

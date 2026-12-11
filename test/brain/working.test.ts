@@ -61,29 +61,26 @@ test('which of its tools the agent never calls is counted once there are calls e
   const held = known([]);
   expect(reflectQuestion(held, '', NOW)).not.toContain('How you work');
   const asked = reflectQuestion(held, '', NOW, 'You hold no lesson.');
-  expect(asked).toContain('How you work, counted from your journal: You hold no lesson. Of these, take the one that costs you most');
+  expect(asked).toContain('How you work, counted from your journal: You hold no lesson.');
   expect(asked).toContain('mending it is work of your own');
 });
 
-test('the look ahead turns to the agent itself when it is asked to, and how others solve the worst of it is part of that look', () => {
-  const at = Date.parse('2026-12-10T12:00:00.000Z');
+test('the look ahead asks about the agent itself every time, and turns to it before all else when a measure is bad', () => {
   const held = known([]);
-  const plain = reflectQuestion(held, '', at);
+  const plain = reflectQuestion(held);
+  // With no measure bad the look still asks it of what it has just lived, and owes nothing: neither clamped to a bad number nor owed to the day.
+  expect(plain).toContain('where did how you are made stand in your way, or could serve you better?');
+  expect(plain).toContain('where nothing did, leave it out');
   expect(plain).not.toContain('begins with yourself');
-  expect(plain).not.toContain('others have met it before you');
-  const both = reflectQuestion(held, '', at, '', { review: true });
+  const review = reflectQuestion(held, '', NOW, '', { review: true });
+  expect(review).toContain('This look begins with yourself, before your other ideas');
+  expect(review).toContain('others have met it before you: while you mend it, look how they solve it');
+  expect(review).not.toContain('where nothing did, leave it out');
   // A thing that measures badly is changed on the measure, and leaving it is what needs the reason.
-  expect(both).toContain('leaving it as it is needs a reason');
-  expect(both).toContain('Where you have no measure of one of these, that is the first finding.');
-  // Before the worst thing is mended, how others solve it is found, and a worker of its own is not someone else.
-  expect(both).toContain('not a slip of your own, others have met it before you: while you mend it, look how they solve it');
-  // Nobody to ask and nothing found is an answer: no reading for its own sake.
-  expect(both).toContain('Not finding is an answer: nothing is read or asked for its own sake.');
-  expect(both).toContain('A worker of your own is not someone else');
-  // What is learned elsewhere is taken for what it does here, and its source is no reason given in public.
-  expect(both).toContain('names where an idea came from as its reason');
+  expect(review).toContain('leaving it as it is needs a reason');
+  // Nothing in it weighs cost or says that nothing is owed.
+  for (const q of [plain, review]) expect(q).not.toMatch(/\b(cost|budget|owe)\b/);
 });
-
 
 test('an agent that did nearly all of its work alone is told so and asked for two decisions; one that gave work away is not', () => {
   const tools = ['bash', 'subagent'];

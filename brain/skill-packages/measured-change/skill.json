@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "measured-change",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "capability": "memory.change.measurement",
   "precedence": 100,
   "runner": "decision-table.v1",
@@ -37,8 +37,8 @@
       { "when": { "compared": "other-data" }, "then": "not-comparable" },
       { "when": { "path": "assumed" }, "then": "check-what-ran" },
       { "when": { "told": "told-the-answer" }, "then": "measures-the-mechanism" },
-      { "when": { "moved": "worse" }, "then": "do-not-keep" },
-      { "when": { "elsewhere": "worse" }, "then": "do-not-keep" },
+      { "when": { "moved": "worse" }, "then": "assess-tradeoff" },
+      { "when": { "elsewhere": "worse" }, "then": "assess-tradeoff" },
       { "when": { "elsewhere": "not-looked" }, "then": "look-for-harm" },
       { "when": { "moved": "same" }, "then": "say-it-changes-nothing" }
     ],

@@ -425,7 +425,7 @@ test('a stretch of talk is not asked for a procedure, nor is one whose body know
 });
 
 
-test('a stretch may teach a lesson: it is set down as a proposal of that stretch, shown to a later conversation after the code has changed, and with lessons off nothing is asked', async () => {
+test('a stretch may teach a lesson: it is set down as a proposal of that stretch, shown to a later conversation without requiring a code change, and with lessons off nothing is asked', async () => {
   const { first, second, events } = twoEpisodes();
   const LESSON = `${MEMORY}\n\nLessons:\n- sending mail: Send a test message to myself before telling my owner that the mail works. => It is set up and\n- a second one: This line is over the one a stretch may give and is left out. => please set up`;
   expect(question({ id: 'e', from: 0, to: 2, first: 'a', last: 'b', start: first[0]!.ts, end: first[1]!.ts, chars: 100, why: 'gap' } as Parameters<typeof question>[0], first, 600)).not.toContain('Lessons:');
@@ -436,8 +436,8 @@ test('a stretch may teach a lesson: it is set down as a proposal of that stretch
   expect(notes.map((e) => (e as { data: unknown }).data)).toEqual([{ text: 'Send a test message to myself before telling my owner that the mail works.', topic: 'sending mail', evidence: [first[1]!.id], conversation: first[0]!.id, version: 1, by: 'sleep' }]);
   const held = lessons(readEvents(s.journal));
   expect(held.map((l) => `${l.conversation} ${l.proposedGen} ${l.accepted === undefined}`)).toEqual([`${first[0]!.id} g2 true`]);
-  // The generation that formed the memory cannot keep it, and is not shown it; the next one is (the notes are written at the hour of the test).
-  expect(lessonText(readEvents(s.journal))).toBeNull();
+  // A later conversation may assess the lesson even in the same generation.
+  expect(lessonText(readEvents(s.journal))).toContain('Send a test message to myself');
   const next = [...readEvents(s.journal), ev({ type: 'stimulus', source: 'terminal', text: 'good morning' }, LONG)].map((e, i, all) => (i === all.length - 1 ? { ...e, gen: 'g3', ts: new Date(Date.now() + 60_000).toISOString() } : e));
   expect(lessonText(next)).toContain('Send a test message to myself');
   expect(second.length).toBe(2);

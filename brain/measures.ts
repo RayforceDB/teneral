@@ -75,9 +75,8 @@ const spendText = (v: Spend) => `own work in the last 24h: ${v.tokens} tokens; d
 const spend: Measure<Spend> = {
   id: 'spend', what: 'rolling own-time spend',
   count: src => src.spend ?? null,
-  // cap - floor(cap/4) is the first integer at 75%, without multiplying a safe integer cap.
-  agent: v => v.cap === null || v.tokens < v.cap - Math.floor(v.cap / 4) ? ''
-    : `${spendText(v)}. Decide which of your own work should wait`,
+  // The owner's own figure: past the cap no tick comes, and nothing is asked of the agent about it.
+  agent: () => '',
   owner: spendText,
 };
 

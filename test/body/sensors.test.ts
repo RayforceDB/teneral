@@ -336,20 +336,18 @@ function life() {
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-test('the clock is silent until the soul holds a file: before that the agent is being born and waits for its owner', async () => {
+test('an unfinished introduction can receive a clock wake without soul files, and unanswered ticks do not pile up', async () => {
   const l = life();
   const stop = l.start();
-  await wait(50);
-  expect(l.got).toEqual([]);
-  // A directory with only the owner's peers list is still no soul.
-  mkdirSync(l.soul, { recursive: true });
-  writeFileSync(join(l.soul, 'peers.json'), '{}');
-  await wait(50);
-  expect(l.got).toEqual([]);
-  l.born();
-  await wait(50);
-  stop();
-  expect(l.got.length).toBe(1);
+  try {
+    await wait(50);
+    expect(l.got).toHaveLength(1);
+    await wait(50);
+    expect(l.got).toHaveLength(1);
+    l.reply();
+    await wait(50);
+    expect(l.got).toHaveLength(2);
+  } finally { stop(); }
 });
 
 test('ticks do not pile up: while the newest stimulus is a tick with no finished reply after it, there is no other', async () => {

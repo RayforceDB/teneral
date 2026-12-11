@@ -170,7 +170,7 @@ test('a fresh individual waits for its first dialogue instead of starting idle w
   let reflected = 0;
   const heart = new Heart({ asks: asksOf(journal), born: () => false, emit: () => { throw new Error('no agenda before birth'); }, settle: async () => { reflected++; }, remember: async () => { throw new Error('no memory work before birth'); }, onError: () => {} });
   appendEvent(journal, 'g', { type: 'stimulus', source: 'birth', text: 'Hello.' });
-  heart.requestPulse(); heart.completed(lastTurn(readEvents(journal)));
+  heart.completed(lastTurn(readEvents(journal)));
   expect(await heart.next()).toBe('turn');
   appendEvent(journal, 'g', { type: 'assistant', text: 'Hello. What may I call you?', toolCalls: [] });
   expect(await heart.next()).toBe('wait');
@@ -203,7 +203,7 @@ test('what the agent waits for is told when it has come: after the turn is settl
   expect(order).toEqual(['settle', 'ask', 'ask']);
 });
 
-test('nothing is looked for before birth, and a failure to look is reported and waits', async () => {
+test('failure to look for arriving work is reported even before soul files exist', async () => {
   const journal = setup();
   const unborn = new Heart(deps(journal, { born: () => false, arrived: () => { throw new Error('not before birth'); } }));
   expect(await unborn.next()).toBe('wait');
@@ -296,5 +296,44 @@ test('while the heart does its own work it goes on looking: what the agent waits
   expect(asked).toBe(3);
   await Bun.sleep(40);
   expect(asks).toBe(asked);
+  expect(await heart.next()).toBe('turn');
+});
+
+
+test('an abandoned introduction resumes on a due clock at rest, respecting its eligibility check', async () => {
+  const journal = setup();
+  let now = Date.now();
+  let allowed = true;
+  appendEvent(journal, 'g', { type: 'stimulus', source: 'terminal', text: 'Hello' });
+  appendEvent(journal, 'g', { type: 'assistant', text: 'Hello, I can choose a name.', toolCalls: [] });
+  const heart = new Heart(deps(journal, {
+    born: () => false, now: () => now, restMs: 600_000,
+    tick: () => allowed ? { source: 'clock', text: 'Finish your introduction and begin.' } : null,
+  }));
+  expect(await heart.next()).toBe('wait');
+  now += 600_001;
+  allowed = false; // e.g. budget exhausted or the owner interrupted
+  expect(await heart.next()).toBe('wait');
+  allowed = true;
+  expect(await heart.next()).toBe('pulse');
+  expect(await heart.next()).toBe('turn');
+  expect(readEvents(journal).at(-1)).toMatchObject({ type: 'stimulus', source: 'clock' });
+});
+
+
+test('work begun for the owner continues before the introduction is complete', async () => {
+  const journal = setup();
+  appendEvent(journal, 'g', { type: 'stimulus', source: 'terminal', text: 'Start the build.' });
+  appendEvent(journal, 'g', { type: 'tool.intent', callId: 'b', name: 'bash', args: {} });
+  appendEvent(journal, 'g', { type: 'assistant', text: 'The build is running.', toolCalls: [] });
+  let settled = 0;
+  const heart = new Heart(deps(journal, {
+    born: () => false, restMs: 600_000, settle: async () => { settled++; },
+    arrived: () => ({ source: 'work', text: 'The build finished.' }),
+  }));
+  heart.completed(lastTurn(readEvents(journal)));
+  // The meeting's turns are not settled before the soul is written, and what the agent waits for still arrives.
+  expect(await heart.next()).toBe('wake');
+  expect(settled).toBe(0);
   expect(await heart.next()).toBe('turn');
 });

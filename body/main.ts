@@ -35,13 +35,13 @@ import { OVER_KIND, TROUBLE_KIND, ender, teller } from '../brain/trouble';
 import { REMINDED_KIND, chooseReminder, lately, lookedBy } from '../brain/reminded';
 import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
 import { sleep } from '../brain/sleep';
-import { birth, composeSystem } from '../brain/soul';
+import { birth, composeSystem, loadSoul } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, looseCode, ownKitsOf, readInstalled, type Kits, type KitSensor } from './kits';
 import { kitSettingsFile } from './kit-settings';
 import { asKitTools, kitCore, names } from './kit-core';
-import { primalOf, kitTool, kitsBehind } from './kit-tools';
+import { KITS_REPOSITORY, primalOf, kitTool, kitsBehind } from './kit-tools';
 import { updateTool } from './update-tool';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
@@ -143,7 +143,7 @@ const soulDir = env('TENERAL_SOUL');
 // Talk that addressed nobody is glanced at before it costs a turn, unless the owner turned that off; on another model when one is named.
 const GLANCE = process.env.TENERAL_GLANCE !== '0';
 const glanceProvider = process.env.TENERAL_GLANCE_MODEL?.trim() ? connect({ ...process.env, TENERAL_MODEL: process.env.TENERAL_GLANCE_MODEL.trim() }) : provider;
-const soulHead = (): string => { try { return readFileSync(join(soulDir, 'identity.md'), 'utf8'); } catch { return ''; } };
+const soulHead = (): string => { for (const name of ['SOUL.md', 'identity.md']) { try { return readFileSync(join(soulDir, name), 'utf8'); } catch { /* the next one */ } } return ''; };
 const inboxDir = env('TENERAL_INBOX');
 const ownerDir = env('TENERAL_OWNER');
 // The owner's accounts in every chat service: what they typed in their terminal, and what they paired (body/pairing.ts).
@@ -685,7 +685,8 @@ async function rest(): Promise<boolean> {
       append: (bodies) => { if (working) formed.push(bodies); else appendEvents(journal, gen, bodies); },
       asked: past,
       species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind, own: s.own.length }); },
-      kits: async () => kitsText(await kitsBehind(kitsDir, { primal })),
+      // A kit taken from another place, before kits came only from the species and the agent itself, cannot be taken again: it is not told as behind.
+      kits: async () => kitsText((await kitsBehind(kitsDir, { primal })).filter((k) => k.source === (process.env.TENERAL_KITS_REPOSITORY ?? KITS_REPOSITORY) || k.source === ownKitsOf(kitsDir))),
       files: () => looseCode(workspace, dirname(dirname(kitsDir))),
     }).then((slept) => {
       const said = { remembered: 'formed a memory', merged: 'made several memories into one', reflected: 'looked over what it is doing', quarantined: 'no memory could be formed of one stretch; it stays in the journal as it happened' };
@@ -762,11 +763,19 @@ function mayTick(now: number): boolean {
   // Time of its own is time at rest: no tick while the owner is in conversation, none when the
   // agenda holds nothing that can be acted on now, and fewer when the last ones came to nothing.
   const stands = past.stands();
-  return restInOf(stands.owner, now, restMs) === 0 && tickDueOf(stands.idle, stands.clock, now, heartbeatMs)
-    && worthATick(past.known(), now, report(now));
+  if (restInOf(stands.owner, now, restMs) !== 0 || !tickDueOf(stands.idle, stands.clock, now, heartbeatMs)) return false;
+  if (loadSoul(soulDir).trim() !== '') return worthATick(past.known(), now, report(now));
+  // A meeting left unfinished: the owner may have typed nothing yet, so their silence is counted from the last word said by either side,
+  // and the agent is asked to go on alone a few times, not for ever.
+  const lastWord = Math.max(...[past.latest('stimulus'), past.latest('assistant')].map((e) => Date.parse(e?.ts ?? '') || startedAt));
+  return introTicks < INTRO_TICKS && now - lastWord >= restMs;
 }
+/** How many times a body asks an agent whose owner left the first meeting to write its soul and begin. */
+const INTRO_TICKS = 3;
+let introTicks = 0;
 /** What a tick offers; what waits and is offered for a look is not offered again before a wait that doubles. */
 function tickAgenda(now: number): string {
+  if (loadSoul(soulDir).trim() === '') { introTicks += 1; return 'Your introduction is unfinished and your owner is away. Write SOUL.md and OWNER.md from what you know, leaving unknown details open, and choose a first useful step. You can revise them together later.'; }
   const text = agendaNow(now);
   const shown = shownToLook(followUps(past.known(), now));
   for (const item of [...shown.untimed, ...shown.waiting]) {
@@ -802,7 +811,7 @@ function endings(now: number): ReturnType<typeof together> {
 const heart = new Heart({
   // What the heart reads for itself, asked of the past.
   asks: { owed: () => turnOwed(past, journal), owner: () => past.stands().owner, known: () => past.known(), pulse: (now) => ({ source: 'clock', text: `${clockText(new Date(now))} ${agendaByDay(now)}` }) },
-  born: () => clockMayTick(sinceSaid(), soulDir),
+  born: () => loadSoul(soulDir).trim() !== '',
   emit,
   overheard: () => GLANCE && (past.states('overheard', { state: 'waiting' }).length > 0 || past.states('overheard', { state: 'ignored' }).length > 0),
   glance: async () => {

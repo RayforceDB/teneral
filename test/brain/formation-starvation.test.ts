@@ -160,12 +160,22 @@ for (const store of [false, true]) for (const merge of [false, true]) {
       const stop = new AbortController();
       expect(await f.run('abort', async () => { stop.abort(); return { text: answer, toolCalls: [] }; }, stop.signal)).toBe('woken');
       await expect(f.run('outage', async () => { throw new Error('test outage'); })).rejects.toThrow('test outage');
-      expect(await f.run('cut', async () => ({ text: answer, cutOff: true, toolCalls: [] }))).toBe('reflected');
+      let tightBudget = 0;
+      expect(await f.run('cut', async messages => {
+        // Fit the ordinary question exactly; the evidence appendix must not fit,
+        // regardless of changes to the reflection prompt's wording or length.
+        if (tightBudget === 0) {
+          const evidenceAt = messages.at(-1)!.content!.indexOf('Formation skipped');
+          expect(evidenceAt).toBeGreaterThan(0);
+          tightBudget = messages[0]!.content!.length + evidenceAt;
+        }
+        return { text: answer, cutOff: true, toolCalls: [] };
+      })).toBe('reflected');
       due();
       expect(await f.run('tight', async messages => {
         expect(messages.at(-1)?.content).not.toContain('Formation skipped');
         return { text: answer, toolCalls: [] };
-      }, undefined, 'first', 1800)).toBe('reflected');
+      }, undefined, 'first', tightBudget)).toBe('reflected');
       await look(2, 'Nothing\nFormation: leave - ' + 'x'.repeat(161));
     }
     await look(2, 'Nothing');
