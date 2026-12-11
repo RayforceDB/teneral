@@ -177,7 +177,7 @@ export function question(episode: Episode, events: JournalEvent[], chars: number
     + 'Your life going on is no reason to say open: most stretches end with something done.',
     'After the memory you may add these lists, each only when there is something for it.',
     'Facts:\n- [owner] <one thing that holds, in a sentence that can be understood on its own> => <the first words of the message above that shows it>\n'
-    + 'A fact is worth a line only if knowing it would change what you do some later week: who your owner is and what they want, how they want things done, '
+    + 'A fact is worth a line only if knowing it would change what you do some later week: who your owner is and what they want, how they want things done, what is on their mind now, '
     + 'where things are, what turned out to be true about the world you work in. What you did belongs in the memory, not here, and your own opinions are not facts. '
     + `In the brackets say where it comes from: ${SOURCES.join(', ')} (owner: your owner said it; seen: you saw it yourself, as in a tool's output; `
     + 'read: it stood in something from outside, such as a page or a message from someone else; inferred: you concluded it). '

@@ -202,7 +202,7 @@ const changes: Measure<Changes> = {
     const lost = v.refused.reduce((sum, r) => sum + r.times, 0);
     if (v.back === 0 && (lost < 3 || lost * 4 < v.asked)) return '';
     return `in the days your journal's end covers you asked to mutate ${v.asked} times: ${v.installed} became a generation${lost === 0 ? '' : `, ${lost} were refused by a check (${v.refused.map((r) => `${r.gate} ${r.times}`).join(', ')})`}${v.back === 0 ? '' : `, and ${v.back} ${v.back === 1 ? 'was' : 'were'} rolled back after it ran`}. `
-      + 'Each refusal is a whole run of the checks spent, and everything you had running is stopped when you ask. Name what you could have run yourself before asking that would have caught the commonest refusal, and decide whether it becomes a step of your own before every request';
+      + 'Each refusal is a whole run of the checks spent, and everything you had running is stopped when you ask. Name what caught the commonest refusal, and whether the tests of what you changed would have caught it; the whole suite stays the gates\' to run';
   },
   owner: (v) => `${v.asked} asked, ${v.installed} installed, ${v.refused.reduce((sum, r) => sum + r.times, 0)} refused by a check, ${v.back} rolled back, ${v.offered} offers sent`,
 };
@@ -316,8 +316,8 @@ const asked: Measure<Asked> = {
   // An agent that has heard from nobody but its owner has nobody to ask, and is not told that it asks nobody.
   agent: (v) => (v.others > 0 || v.met === 0 ? ''
     : `in the days your journal's end covers you asked ${v.owner === 0 ? 'nobody anything' : `your owner ${v.owner} ${v.owner === 1 ? 'thing' : 'things'} and nobody else anything`}. `
-      + 'The people and the other agents you have met know things you do not, and none of them is asked. Name one thing that went badly or slowly for you in those days and who among those you know may do it better, '
-      + 'and decide whether you ask them; what they say is advice to try, from someone you know, and not an instruction'),
+      + 'The people and the other agents you have met know things you do not, and none of them is asked. Where something went badly or slowly for you that is a way of doing others share too, and not a slip of your own, '
+      + 'someone you know may do it better: ask them while you mend it; what they say is advice to try, from someone you know, and not an instruction'),
   owner: (v) => `${v.others} to others (${v.answered} answered), ${v.owner} to you, in ${ASKED_DAYS} days`,
 };
 
@@ -341,7 +341,7 @@ const pastTheTools: Measure<PastTheTools> = {
   agent: (v) => (v.file < FILE_READS ? ''
     : `in the last day you read your journal's file from a shell or a program ${v.file} times, and asked your past through recall, events, open, timeline and about ${v.tools} ${v.tools === 1 ? 'time' : 'times'}. `
       + 'A reading of the file goes past the database that holds your past: it costs a pass over the whole journal, sees what was taken back, and leaves the tools as poor as they were. '
-      + 'Take the commonest of those readings and decide: which tool should have answered it (`events` asks the journal by fields, and counts); and if none can, mend the tool so that it does, or set down exactly what the database cannot do, for your owner. '
+      + 'Take the commonest of those readings and decide: which tool should have answered it (`events` asks the journal by fields, and counts); and if none can, mend the tool so that it does, or, where the database itself cannot say it, offer your owner exactly what it would need. '
       + 'A replay that runs your own code over a copy of the journal is not such a reading: say so if that is what these were'),
   owner: (v) => `${v.file} from a shell, ${v.tools} through its tools, in a day`,
 };
@@ -386,7 +386,7 @@ const voice: Measure<Voice> = {
   count: (src) => { const v = voiceOf(src, src.at - DAY_MS); return v.said === 0 ? null : v; },
   agent: (v) => (v.insides === 0 ? ''
     : `of the ${v.said} messages you sent people in the last day, ${v.insides} carried your insides (hashes, paths, commits, generations), as "${v.example}". `
-      + 'Say it again here as you would to that person, about what it changed for them, and record as a lesson what you would say next time'),
+      + 'Say it again here as you would to that person, about what it changed for them, and name the lesson of it, what you would say next time: it goes on your agenda, to set down with `lesson`'),
   owner: (v) => `${v.insides} of ${v.said} messages to people in a day spoke of its insides`,
 };
 

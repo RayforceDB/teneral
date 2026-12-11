@@ -145,7 +145,7 @@ export function dueWorkOf(journal: string, gen: string, now: number, held: Known
   }
   if (item.work.attempts >= 3) {
     progress(journal, gen, item, { ...item.work, status: 'waiting' });
-    return { source: 'work', text: `Task ${item.mark} paused after three resumptions without a recorded next-step change. It was taken up three times and its next step stayed the same, so taking it up again as it stands would spend a fourth turn the same way. Say what blocks it, or record a different next step. Task: ${item.text}` };
+    return { source: 'work', text: `Task ${item.mark} paused after three resumptions without a recorded next-step change. It was taken up three times and its next step stayed the same, so taking it up again as it stands would spend a fourth turn the same way. Name another way in, one you have not tried, and record it as the next step; or say what it waits for, when it waits. Task: ${item.text}` };
   }
   // Journal first: a crash may spend an attempt, but cannot create an unbounded wake loop.
   progress(journal, gen, item, { ...item.work, attempts: item.work.attempts + 1, resumeAt: now + 60_000 });

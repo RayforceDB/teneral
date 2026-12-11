@@ -82,8 +82,8 @@ export function aloneText(k: Workers, tools: string[]): string {
   const kinds = [k.readers > 0 ? `${k.readers} only to read` : '', k.other > 0 ? `${k.other} of another kind` : ''].filter((part) => part !== '').join(', ');
   return `in the last ${WORKERS_DAYS} days you made ${k.calls} tool calls yourself and started ${k.started === 0 ? 'no worker' : `${k.started} ${k.started === 1 ? 'worker' : 'workers'}${kinds === '' ? '' : ` (${kinds})`}`}. `
     + 'Look back over those days for two things. Parts you did one after another that did not depend on each other: they could have gone side by side. '
-    + 'And judgements that stood on your word alone: a change offered that nobody else reviewed, a measurement reported or a setting recommended that nobody else read, a question researched by the one who already had an answer in mind. '
-    + 'For each of the two, name the last case and decide what a worker takes next time; record the decision as a lesson or a commitment, or say why working alone was right there';
+    + 'And a change offered to the species that nobody else reviewed. '
+    + 'For each of the two, name the last case and say what a worker would take next time, or why working alone was right there';
 }
 
 /** One kind of thing that woke the agent in the stretch looked at: how often, the tokens its turns read, and how many of those turns ended with nothing said and nothing done. */

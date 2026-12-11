@@ -329,7 +329,7 @@ test('a fact long neither set down nor seen to hold again is shown with a word o
   const today = day(90).slice(0, 10);
   const lines = (events: JournalEvent[]): string => knownText(known(events), today, '[memory]')!;
   // Ninety days old, never looked at again: still shown, and said to be old. The one of ten days ago is not.
-  expect(lines([old, fresh])).toContain(`${known([old]).facts[0]!.mark} [owner] [last seen to hold 2026-01-01: check before you rely on it] The staging host is alpha`);
+  expect(lines([old, fresh])).toContain(`${known([old]).facts[0]!.mark} [owner] [last seen to hold 2026-01-01: it may be out of date; where it decides something, see whether it still holds] The staging host is alpha`);
   expect(lines([old, fresh])).toContain(`${known([fresh]).facts[0]!.mark} [owner] Reports go out on Fridays`);
   // Seen to hold a week ago: known to hold as of then, and shown plainly.
   const seen: JournalEvent = { v: 1, id: 'c1', ts: day(83), gen: 'g1', type: 'note', kind: CONFIRMED_KIND, data: { fact: 'fact-old', episode: 'e9' } } as JournalEvent;

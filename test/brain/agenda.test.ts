@@ -146,10 +146,10 @@ test('an idea the agent is not sure it may do waits for its owner: it is put to 
   expect(agenda(held, '2026-11-10')).toEqual([]);
   const tick = offered(held, NOW);
   expect(tick).toContain('First, what waits for an answer and is to be put now:');
-  expect(tick).toContain(`${idea.mark} [an idea, may I? for your owner] [not yet asked] Write to the hosting company`);
+  expect(tick).toContain(`${idea.mark} [an offer for your owner] [not yet asked] Write to the hosting company`);
   expect(tick).toContain('[for Ivan, in the deploy chat] [not yet asked] Which region');
   expect(tick).toContain('yours to choose');
-  expect(knownText(held, '2026-11-10', '[memory]')).toContain(`${idea.mark} [an idea, may I? for your owner] [not yet asked] Write to the hosting company`);
+  expect(knownText(held, '2026-11-10', '[memory]')).toContain(`${idea.mark} [an offer for your owner] [not yet asked] Write to the hosting company`);
 
   // Once the agent has said it, with its mark, it is asked; the tick does not ask for it again.
   const asked = ev({ type: 'assistant', text: `A question for you (${idea.mark}): may I write to the hosting company about the deploys?`, toolCalls: [] });
@@ -228,7 +228,7 @@ test('initiative is counted from the journal: what came of the agent\'s own idea
   const m = initiative(events);
   // An idea the owner allowed is one of its own that is open; what was taken on for someone is no part of the count.
   expect(m).toMatchObject({ own: { done: 1, dropped: 1, open: 2, undone: 0 }, asked: { yes: 1, no: 1, waiting: 0 }, questions: { answered: 1, waiting: 0 } });
-  expect(initiativeText(m)).toBe('of your own ideas 1 were done, 1 given up, 2 are open; of the ideas you asked your owner about, 1 got a yes, 1 a no, 0 wait; of your questions 1 were answered, 0 wait');
+  expect(initiativeText(m)).toBe('of your own ideas 1 were done, 1 given up, 2 are open; of the offers you made your owner, 1 were taken up, 1 declined, 0 wait; of your questions 1 were answered, 0 wait');
   expect(initiativeText(initiative([]))).toBe('');
 });
 

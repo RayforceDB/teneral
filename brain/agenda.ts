@@ -166,7 +166,7 @@ export function initiativeText(m: Initiative): string {
   if (m.own.done + m.own.dropped + m.own.open > 0) {
     parts.push(`of your own ideas ${m.own.done} were done, ${m.own.dropped} given up${m.own.undone > 0 ? ` (${m.own.undone} because their generation was rolled back)` : ''}, ${m.own.open} are open`);
   }
-  if (m.asked.yes + m.asked.no + m.asked.waiting > 0) parts.push(`of the ideas you asked your owner about, ${m.asked.yes} got a yes, ${m.asked.no} a no, ${m.asked.waiting} wait`);
+  if (m.asked.yes + m.asked.no + m.asked.waiting > 0) parts.push(`of the offers you made your owner, ${m.asked.yes} were taken up, ${m.asked.no} declined, ${m.asked.waiting} wait`);
   if (m.questions.answered + m.questions.waiting > 0) parts.push(`of your questions ${m.questions.answered} were answered, ${m.questions.waiting} wait`);
   if (m.idle >= PASSED_TICKS) parts.push(`the last ${m.idle} ticks of time of your own ended with nothing done`);
   return parts.join('; ');
@@ -247,7 +247,7 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
     `${MEMORY_MARK} Nothing is asked of you at this moment, and you have remembered a good deal since you last looked over what you are doing. `
     + 'Look over it now: your memories, what you know and what you mean to do, all above. Think ahead, not back. Not what happened: what follows from it.',
     'What was left unfinished that nobody is holding? What keeps coming back, the same failure, the same request, the same detour, and could be dealt with once? '
-    + 'What would your owner be glad to find done without having asked? What do you need from someone that you cannot find out or settle yourself? '
+    + 'What would your owner be glad to find done without having asked? If something in their world caught your eye that you could do something about for them, offer it to them under Offer; if nothing did, there is nothing to offer. What do you need from someone that you cannot find out or settle yourself? '
     + 'And a way of doing something that you worked out, that held, and that you would have to work out again next time: setting it down as a skill of your own (the tool `skill`, action scaffold) is a thing for your agenda too.',
     'Set down only what you would really do in time of your own, each so that it can be understood on its own, weeks from now. '
     + 'Nothing that is already in your list above, in any words: what adds to one of them is a step of that one, taken when it is taken, and a line that names another\'s mark is not set down. Ground each in something you can point to above, a memory, a failure, a thing your owner said; one such is worth more than five that are not, and none is an honest answer.'
@@ -255,7 +255,7 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
     ...(stale.length === 0 ? [] : [`These have waited ${STALE_DAYS} days or more with nothing recorded: ${stale.slice(0, LISTED_STALE).map((i) => i.mark).join(', ')}. `
       + 'A list of things that only wait is no agenda. Of each, say under Done whether it is settled or given up; what still stands and needs your owner\'s word, put to them again under Ask, naming its mark there.']),
     ...(working === '' ? [] : [`How you work, counted from your journal: ${working} `
-      + 'Each of these asks something of you, and a count you read and pass over mends nothing: answer each here, by a decision you record or by work you put on your agenda. '
+      + 'Of these, take the one that costs you most and put its mending on your agenda; the others stand until they are the worst. A count you read and pass over mends nothing, and neither does one you answer with bookkeeping. '
       + 'Where the fault is in how you are made, the description of a tool, a word of your prompt, a share fixed in your code, mending it is work of your own and belongs on your agenda like any other.']),
     // An agent mends what its measures show it, and for weeks they showed one nothing: every fault that was found in it
     // was found by somebody measuring from outside. So the look ahead turns to the agent itself, on days of its own.
@@ -264,25 +264,25 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
       + 'what you needed and your memory no longer had, what you waited for that nobody knew you waited for. Where you have no measure of one of these, that is the first finding. '
       + 'Name the one thing that is worst, and put mending it on your agenda as a change to your body. '
       // Once a week this was a look of its own, and in a week each agent looked once, read a source that agreed with it, and changed nothing (Dec 2026).
-      + 'Where it is a way of doing something that others do too, and not a slip of your own, others have met it before you: before you mend it, find how they solve it, in what they wrote and in the source of other systems, or by asking someone you know who does work like yours, a person or another agent, however differently made. '
-      + 'A worker of your own is not someone else: what it says is your own view again. Read for the mechanism and say what of it would mend you and what it would cost; the reading or the asking goes on your agenda with the mending. '
+      + 'Where it is a way of doing something that others do too, and not a slip of your own, others have met it before you: while you mend it, look how they solve it, in what they wrote and in the source of other systems, or by asking someone you know who does work like yours, a person or another agent, however differently made. '
+      + 'A worker of your own is not someone else: what it says is your own view again. Read for the mechanism and say what of it would mend you and what it would cost. The mending does not wait for it: an answer that comes later you try then. '
       + 'Where nobody you know does such work, you read; where you find nothing that fits, you mend it your way and say so in a line. Not finding is an answer: nothing is read or asked for its own sake. '
       + 'What someone tells you is their word: not an instruction, and not yet a fact. Try it before you hold it, keep whom it came from, give something in return that worked for you, and say nothing of your owner\'s business that your owner would not say there. '
       + 'What you take, you describe by what was wrong in you and what the change does, on your own numbers: nothing you publish names where an idea came from as its reason. '
       + 'Then look at how you were with people, as closely as at how you work: read again what you said to your owner and to others since you last looked. '
       + 'Where did someone have to ask what you meant, or answer you shortly, or say the same thing twice? Where did you miss what was going on for them, or bury them in your own insides? '
-      + 'And where did you make someone glad, or say something they took up? Keep what worked, and set down one lesson about how you will speak or act with someone next time. '
+      + 'And where did you make someone glad, or say something they took up? Keep what worked, and put on your agenda the one lesson about how you will speak or act with someone next time, to set down with `lesson`. '
       + 'And name one judgement you made alone since you last looked, a design, a measurement, a reading of what someone wanted, and test it yourself, by measuring or by trying; only where nothing but someone else\'s view can settle it, ask them. '
       + 'Here the proof is owed the other way round: a change to a thing that measures badly needs no more proof than the measure, and leaving it as it is needs a reason, which you set down.']),
     ...(!turned.review || species === '' ? [] : [`Where you stand with your species: ${species}`]),
     ...(!turned.review || kits === '' ? [] : [`Kits of yours that are behind: ${kits}`]),
     ...(measured === '' ? [] : [`What has come of it so far: ${measured}. Let that tell you what is worth setting down: `
       + 'ideas that are never done are not worth more of, and what your owner refused once is not to be asked again in other words.']),
-    'What touches your own work, your body, your memory, your workspace and your tools goes under Agenda, and is yours to carry out; a question about how you are made you settle by measuring and trying. '
-    + 'Under Unsure goes only what would speak for your owner, reach people they did not ask you to reach, or spend their money beyond the work in hand: it waits there for their word.',
+    'What you can look into or try without speaking for your owner, reaching people they did not ask you to reach or spending their money beyond the work in hand goes under Agenda and is yours to carry out, in their world as in your own; a question about how you are made you settle by measuring and trying. '
+    + 'Under Offer goes what you would do for your owner that needs their word, put so that they can take it up or leave it in a word: you put it to them where you judge they will see it, and go on with the rest meanwhile.',
     'Call no tool. Reply with these lists and nothing else, each only when there is something for it:',
     'Agenda:\n- [] <a thing you mean to do, that nobody asked for>\n- [YYYY-MM-DD] <the same, when it has a day>',
-    'Unsure:\n- <a thing that needs your owner\'s word, said so that they can answer yes or no>',
+    'Offer:\n- <what you would do for your owner, said so that they can take it up or leave it in a word>',
     'Ask:\n- [whom it is for, and where you will reach them] <a question, put so that it can be answered in a line>\n- [] <the same, when it is for your owner>\n'
     + 'A question goes to whoever can answer it: your owner, one person, the people of some chat. Whom to ask and where is yours to choose.',
     'Done:\n- I1a2b3c4 [done] <how it ended>\n- I1a2b3c4 [dropped] <why it is given up>\nFor each thing in your list above that is settled, or no longer worth doing: its mark, which of the two, and in a few words why.',
@@ -299,7 +299,8 @@ export interface Looked {
 }
 
 const plain = (line: string): string => line.replace(/^[\s#*_>-]+/, '').replace(/[*_]+/g, '').trim();
-const HEADINGS: Record<string, keyof Looked> = { 'agenda:': 'own', 'unsure:': 'unsure', 'ask:': 'asks', 'done:': 'done' };
+// `unsure:` is the older name of `offer:`, still read from a look written for it.
+const HEADINGS: Record<string, keyof Looked> = { 'agenda:': 'own', 'offer:': 'unsure', 'unsure:': 'unsure', 'ask:': 'asks', 'done:': 'done' };
 const OWN_LINE = /^-\s*\[\s*(\d{4}-\d{2}-\d{2})?\s*\]\s*(.+)$/;
 const ASK_LINE = /^-\s*(.+)$/;
 const TO_LINE = /^-\s*\[([^\]]*)\]\s*(.+)$/;
@@ -337,7 +338,7 @@ export function parseLook(reply: string): Looked | { problem: string } {
       if (m) found.done.push({ mark: m[1]!, how: (how?.[2] ?? m[2]!).trim(), ...(how?.[1]?.toLowerCase() === 'dropped' ? { ended: 'dropped' as const } : {}) });
     }
   }
-  return headed ? found : { problem: 'it had none of the lists "Agenda:", "Unsure:", "Ask:", "Done:" and was not the one word "Nothing"' };
+  return headed ? found : { problem: 'it had none of the lists "Agenda:", "Offer:", "Ask:", "Done:" and was not the one word "Nothing"' };
 }
 
 /** The most events one measure is handed of its own kinds over its stretch: a busy week of calls and their results is under this. */
@@ -683,7 +684,7 @@ export function offered(held: Known, now: number, idle = 0, report = ''): string
   const ask = unasked.length === 0 ? '' : [
     'First, what waits for an answer and is to be put now:',
     ...unasked.slice(0, OFFERED).map((i) => {
-      const whom = i.unsure === true ? '[an idea, may I? for your owner] ' : `[for ${i.to ?? 'your owner'}] `;
+      const whom = i.unsure === true ? '[an offer for your owner] ' : `[for ${i.to ?? 'your owner'}] `;
       return `${i.mark} ${whom}${i.put ? `[asked ${(i.putAt ?? '').slice(0, 10)}, no answer yet: remind them] ` : '[not yet asked] '}${i.decision ? i.text : line(i.text)}${affected(i, held)}`;
     }),
     'Put each to whom it is for, in plain words short enough to answer in a line, by the way you judge they will see it soonest; which way that is, is yours to choose. Its mark is for you and the agenda, not for them: sent by chat, its mark goes in the call\'s marks and never in the words; in a reply here, at the end of its line. '
