@@ -1091,3 +1091,33 @@ test('what arrived while the message went out is not left unseen: the turn goes 
   expect(s.seen).toHaveLength(2);
   expect(JSON.stringify(s.seen[1])).toContain('one more thing');
 });
+
+test('a call that failed is not run again unchanged, and the same answer twice running is said to be the same', async () => {
+  let ran = 0;
+  const patch: Tool = { spec: { name: 'patch', description: '', parameters: {} }, async run(args) {
+    ran++;
+    if ((args as { avatar?: string }).avatar === 'big.png') throw new Error('Expected a local workspace PNG of at most 1,000,000 bytes');
+    return 'patched';
+  } };
+  const count: Tool = { spec: { name: 'count', description: '', parameters: {} }, async run() { return '1'; } };
+  const call = (id: string, name: string, args: Record<string, unknown>) => ({ id, name, args });
+  const s = setup([
+    { text: '', toolCalls: [call('a', 'patch', { avatar: 'big.png' })] },
+    { text: '', toolCalls: [call('b', 'patch', { avatar: 'big.png' })] },
+    { text: '', toolCalls: [call('c', 'patch', { avatar: 'small.png' })] },
+    { text: '', toolCalls: [call('d', 'count', { has: 'x' })] },
+    { text: '', toolCalls: [call('e', 'count', { has: 'x' })] },
+    { text: 'Done.', toolCalls: [] },
+  ], [patch, count]);
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'set the avatar' });
+  expect(await runTurn(s.deps)).toBe('done');
+  // Run for the first and for the changed one; the unchanged repeat is answered without running.
+  expect(ran).toBe(2);
+  const results = readEvents(s.journal).filter(e => e.type === 'tool.result').map(e => e.type === 'tool.result' ? e.output : '');
+  expect(results[0]).toBe('error: Expected a local workspace PNG of at most 1,000,000 bytes');
+  expect(results[1]).toStartWith('error: not run: it is the call that just failed, with the same arguments');
+  expect(results[1]).toContain('Expected a local workspace PNG of at most 1,000,000 bytes. Change what that names, or take another way');
+  expect(results[2]).toBe('patched');
+  expect(results[3]).toBe('1');
+  expect(results[4]).toBe('1\n[The same call as the one just before, and the same answer: asking again gives nothing new.]');
+});

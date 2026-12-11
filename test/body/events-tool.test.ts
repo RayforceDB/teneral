@@ -31,11 +31,11 @@ test('the agent asks its journal by fields: rows with the fields it names, the n
   expect(await run(ctx, { type: 'note', source: 'body.trouble.v1' })).toBe(`${trouble.ts.slice(0, 19).replace('T', ' ')}  ${trouble.id}  note\n    kind: body.trouble.v1\n    data: {"where":"memory","text":"the store was closed"}`);
   expect((await run(ctx, { type: 'tool.intent', oldest: true, limit: 1, fields: ['name', 'args.command'] })).split('\n').slice(1)).toEqual(['    name: bash', '    args.command: jq . "$TENERAL_JOURNAL"']);
   // Counted.
-  expect(await run(ctx, { type: 'tool.intent', source: ['bash'], has: ['TENERAL_JOURNAL', 'journal.jsonl'], count: 'all' })).toBe('2');
+  expect(await run(ctx, { type: 'tool.intent', source: ['bash'], has: ['TENERAL_JOURNAL', 'journal.jsonl'], count: 'all' })).toBe('2 counted. To see the events themselves, leave count out.');
   expect(await run(ctx, { type: 'tool.intent', count: 'source' })).toBe('      3  bash\n      1  recall');
   expect(await run(ctx, { count: 'type' })).toBe('      4  tool.intent\n      1  note\n      1  stimulus');
-  expect(await run(ctx, { since: '1h', count: 'all' })).toBe('6');
-  expect(await run(ctx, { until: '1h', count: 'all' })).toBe('0');
+  expect(await run(ctx, { since: '1h', count: 'all' })).toBe('6 counted. To see the events themselves, leave count out.');
+  expect(await run(ctx, { until: '1h', count: 'all' })).toBe('0 counted. To see the events themselves, leave count out.');
   expect(await run(ctx, { has: ['never said'] })).toBe('None.');
   // What is not understood is said, in words that can be acted on.
   await expect(run(ctx, { type: 'everything' })).rejects.toThrow(/type must be one of/);

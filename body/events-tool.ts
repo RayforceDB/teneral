@@ -96,7 +96,8 @@ export const eventsTool: Tool = {
     if (by !== null) {
       if (by !== 'all' && !BY.includes(by as TalliedBy)) throw new Error('count is one of: all, type, source, day');
       const rows = past.tallied(q, by === 'all' ? null : by as TalliedBy);
-      if (by === 'all') return String(rows[0]?.n ?? 0);
+      // Counted, it says it is a count: a bare number, read as the events asked for, was asked for again and again.
+      if (by === 'all') return `${rows[0]?.n ?? 0} counted. To see the events themselves, leave count out.`;
       return rows.length === 0 ? 'None.' : rows.map((row) => `${String(row.n).padStart(7)}  ${row.key === '' ? '(none)' : row.key}`).join('\n');
     }
     const limit = a.limit === undefined || a.limit === null || a.limit === 0 ? ROWS : a.limit;

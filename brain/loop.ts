@@ -273,6 +273,10 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   const handed = d.ctx.mutationCommit !== null;
   let refusedRounds = 0;
   let previousRefusal: string | undefined;
+  // The call before this one in the turn, by its name and arguments, and what came of it. A model that gets an answer it
+  // cannot use asks the same again: Morsel sent one profile change, refused for the same reason, 28 times running (8 Dec 2026),
+  // and asked its journal for the same count seven times (11 Dec). Run again unchanged, a failed call fails the same way.
+  let lastCall: { key: string; ok: boolean; output: string } | undefined;
   for (let round = 0; round < (d.maxRounds ?? 50); round++) {
     if (d.signal?.aborted) return interrupted();
     // A sensor may have journaled a stimulus while a tool ran; read only that new suffix.
@@ -484,7 +488,10 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       let ok = true;
       let output: string;
       const wait = d.signal && leftBehind(d.signal, d.abandonMs ?? ABANDON_MS);
+      const key = `${call.name}\n${JSON.stringify(call.args)}`;
+      const again = lastCall?.key === key ? lastCall : undefined;
       try {
+        if (again !== undefined && !again.ok) throw new Error(`not run: it is the call that just failed, with the same arguments, and it would fail the same way: ${again.output.replace(/^error: /, '').split('\n')[0]!.slice(0, 300)}. Change what that names, or take another way`);
         const tool = d.tools.find((t) => t.spec.name === call.name);
         if (!tool) throw new Error(`unknown tool: ${call.name}`);
         // The tools are the agent's to rewrite; whatever one returns, the journal holds text.
@@ -504,6 +511,10 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
         if (err instanceof ToolRefusal) {
           refusal = JSON.stringify([call.name, err.message]);
           if (previousRefusal === refusal) stopped = 'Stopped after two consecutive refusals from ' + call.name + ': ' + err.message;
+        } else if (again !== undefined && !again.ok && previousRefusal !== undefined) {
+          // The unchanged repeat of a refusal is the second refusal, though it was not run: the turn stops as it would have.
+          refusal = previousRefusal;
+          stopped = 'Stopped after two consecutive refusals from ' + call.name + ': ' + (JSON.parse(previousRefusal) as [string, string])[1];
         }
         ok = false;
         output = `error: ${err instanceof Error ? err.message : String(err)}`;
@@ -511,6 +522,8 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
         wait?.stop();
       }
       previousRefusal = refusal;
+      if (ok && again !== undefined && again.output === output) output += '\n[The same call as the one just before, and the same answer: asking again gives nothing new.]';
+      lastCall = { key, ok, output };
       // Interrupted while it ran: the result says so first, whatever the tool made of being stopped.
       if (d.signal?.aborted) {
         ok = false;
