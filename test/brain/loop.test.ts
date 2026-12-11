@@ -516,8 +516,8 @@ test('a request refused because of its image is asked once more with a note in i
   expect(seen[1]![1]).toEqual({ role: 'user', content: `what is this?\n[image not shown: the model or the route in use does not take images: ${'5'.repeat(64)}.png]` });
   // The round after the tool call does not try the image again.
   expect(seen[2]![1]).toEqual(seen[1]![1]!);
-  // Journaled as any turn is: the refusal left no trace, and nothing is owed.
-  expect(readEvents(s.journal).map((e) => e.type)).toEqual(['stimulus', 'note', 'assistant', 'tool.intent', 'tool.result', 'note', 'assistant']);
+  // Journaled as any turn is: each attempt left its boundary, and nothing is owed.
+  expect(readEvents(s.journal).map((e) => e.type)).toEqual(['stimulus', 'note', 'note', 'assistant', 'tool.intent', 'tool.result', 'note', 'assistant']);
   expect(owes(standing(readEvents(s.journal)))).toBe(false);
 });
 
@@ -562,7 +562,10 @@ test('a refusal that stays after the images are gone is passed on, and one about
   const s = withImage(async () => { calls += 1; throw always; });
   await expect(runTurn(s.deps)).rejects.toBe(always);
   expect(calls).toBe(2);
-  expect(readEvents(s.journal).map((e) => e.type)).toEqual(['stimulus', 'note']);
+  const [stimulus, first, retry] = readEvents(s.journal);
+  const pastReads = { store: 0, journal: 3 };
+  expect(first).toMatchObject({ kind: "brain.shown.v1", data: { through: stimulus!.id, attempt: 0, pastReads } });
+  expect(retry).toMatchObject({ kind: "brain.shown.v1", data: { through: stimulus!.id, attempt: 1, retryOf: first!.id, pastReads } });
 
   const plain = setup([]);
   let asked = 0;

@@ -509,3 +509,40 @@ real('how the conversation stands, what the time of its own cost and what a repo
   const last = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false).stands();
   expect(last.report).toBeGreaterThan(40);
 }, 120_000);
+
+real('discarded store frame still increments the logical read counters', async () => {
+  const { guarded } = await import('../../brain/past');
+  const { RayError } = await import('../../brain/ray');
+  const all = life(2, 0), journal = join(mkdtempSync(join(tmpdir(), 'frame-source-')), 'journal.jsonl');
+  writeFileSync(journal, all.map(line).join(''));
+  // Lesson assembly makes the direct table query that simulates the disconnect.
+  const prior = process.env.TENERAL_LESSONS;
+  process.env.TENERAL_LESSONS = '1';
+  try {
+  const expected = requestFrom(journalPast(journal), all, 'S', 12000, undefined);
+  const db = ray(), base = storePast(journal, db, openStore(db, journal, undefined, projections()), false);
+  let discarded = false, fault = false;
+  const served = new Proxy(base, { get(target,key: keyof typeof base) {
+    if (key === 'ray') return new Proxy(db, {get(r,k: keyof typeof db) {if(k==='table') return () => {fault=true;throw new RayError('io','synthetic disconnect')};return r[k]}});
+    if (key === 'standingFrom') return (...args: Parameters<typeof base.standingFrom>) => {discarded=true;return base.standingFrom(...args).map(e => e.type==='stimulus'?{...e,text:'discarded-store-only'}:e)};
+    return target[key];
+  }});
+  const p = guarded({served,server:{alive:()=>true,stop() {}} as never,build:'test'},async()=>{throw Error('unexpected restart')},journal,()=>{},1000);
+  const reads: import("../../brain/frame").FrameSources={store:0,journal:0};
+  try {const actual=requestFrom(p,all,'S',12000,undefined,{},reads); expect(discarded && fault).toBe(true); expect(p.by).toBe('journal');expect(actual).toEqual(expected);expect(JSON.stringify(actual)).not.toContain('discarded-store-only');expect(reads.store).toBeGreaterThan(reads.boundary!.store + reads.retained!.store);expect(reads.journal).toBeGreaterThan(0);expect(reads.retained).toEqual({store:0,journal:2});expect(reads.boundary).toEqual({store:1,journal:0});}finally{p.close()}
+  } finally {
+    if (prior === undefined) delete process.env.TENERAL_LESSONS; else process.env.TENERAL_LESSONS = prior;
+  }
+});
+
+real('a retained store frame can use a journal tail without rebuilding', async () => {
+  const { guarded } = await import('../../brain/past');
+  const all=life(2,0), journal=join(mkdtempSync(join(tmpdir(),'mixed-frame-')),'journal.jsonl');
+  writeFileSync(journal,all.map(line).join(''));
+  const db=ray(), base=storePast(journal,db,openStore(db,journal,undefined,projections()),false);
+  const served=new Proxy(base,{get(target,key:keyof typeof base){if(key==='standingFrom')return ()=>{throw Error('one unavailable tail')};return target[key]}});
+  const p=guarded({served,server:{alive:()=>true,stop(){}} as never,build:'test'},async()=>{throw Error('unexpected restart')},journal,()=>{},1000);
+  try {const reads: import('../../brain/frame').FrameSources={store:0,journal:0}; const actual=requestFrom(p,all,'S',12000,undefined,{},reads);
+    expect(p.by).toBe('store');expect(reads.retained?.store).toBeGreaterThan(0);expect(reads.retained?.journal).toBe(1);expect(reads.boundary).toEqual({store:1,journal:0});expect(JSON.stringify(actual)).toContain('and now?');
+  } finally {p.close()}
+});

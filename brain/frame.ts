@@ -15,7 +15,7 @@ import type { ChatMessage } from './provider';
 import { BACK_KIND, PIN_KIND, UNPIN_KIND, WITHDRAW_KIND, pinned } from './owned';
 import { EPISODE_KIND, MERGE_KIND, QUARANTINE_KIND, remembered } from './remembered';
 import { readEventsFrom, type JournalEvent } from './journal';
-import type { Past } from './past';
+import { forFrameReads, type FrameReads, type Past } from './past';
 import type { Ray } from './ray';
 import { reply } from './wire';
 
@@ -32,15 +32,25 @@ import { reply } from './wire';
  * made again after its turn wrote notes of its own that are no part of any request (the mark of
  * what was shown, brain/shown.ts). Only such notes may lie at `end` and after.
  */
-export function frameFrom(past: Past, room: number, chosen: Sizes = {}, sees = false, end?: number): Frame {
-  if (past.by !== 'store' || past.ray === undefined) return narrow(frameOf(past.standingFrom(0, end), past.known()), room, chosen, sees);
+export interface FrameSources extends FrameReads { boundary?: FrameReads; retained?: FrameReads }
+const emptyReads = (): FrameReads => ({store:0, journal:0});
+function count(total: FrameReads, part: FrameReads) { total.store += part.store; total.journal += part.journal; }
+export function frameFrom(past: Past, room: number, chosen: Sizes = {}, sees = false, end?: number, reads?: FrameSources): Frame {
+  const candidate = (build: (p: Past) => Frame) => {
+    if (!reads) return build(past);
+    const part = emptyReads();
+    try { const result = build(forFrameReads(past, part)); reads.retained = part; return result; }
+    finally { count(reads, part); }
+  };
+  const fallback = () => candidate(p => narrow(frameOf(p.standingFrom(0, end), p.known()), room, chosen, sees));
+  if (past.by !== 'store' || past.ray === undefined) return fallback();
   try {
-    return framed(past, room, chosen, sees, end);
+    return candidate(p => framed(p, room, chosen, sees, end));
   } catch (err) {
     // The database went away in the middle of it (brain/past.ts says so, and reads the journal through from then on): the
     // frame is the one the journal gives, the same request. Any other error is this function's own.
     if (past.by === 'store' && past.ray !== undefined) throw err;
-    return narrow(frameOf(past.standingFrom(0, end), past.known()), room, chosen, sees);
+    return fallback();
   }
 }
 
@@ -107,10 +117,12 @@ function lessonsText(past: Past, ray: Ray, events: JournalEvent[], whole: boolea
  * to its end. What the past cannot answer is this request's failure, never a request made of
  * `events` alone: they may be one event, and a model asked with that would answer as if it knew.
  */
-export function requestFrom(past: Past, events: JournalEvent[], system: string, budgetChars: number, sight: Sight | undefined, view: View = {}): ChatMessage[] {
+export function requestFrom(past: Past, events: JournalEvent[], system: string, budgetChars: number, sight: Sight | undefined, view: View = {}, reads?: FrameSources): ChatMessage[] {
+  const lookup = reads ? forFrameReads(past, reads.boundary = emptyReads()) : past;
   const last = events.at(-1)?.id;
-  const at = last === undefined ? undefined : past.places([last]).get(last);
-  return assemble(frameFrom(past, budgetChars - system.toWellFormed().length, view, sight !== undefined, at === undefined ? undefined : at + 1), system, budgetChars, sight, view);
+  const at = last === undefined ? undefined : lookup.places([last]).get(last);
+  if (reads?.boundary) count(reads, reads.boundary);
+  return assemble(frameFrom(past, budgetChars - system.toWellFormed().length, view, sight !== undefined, at === undefined ? undefined : at + 1, reads), system, budgetChars, sight, view);
 }
 
 /**
