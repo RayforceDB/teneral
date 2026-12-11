@@ -25,7 +25,7 @@ test('a direct message and a mention wake the agent at once, in the service\'s o
   await r.c.take(r.said('are you there?', { kind: 'direct', place: 'dm/7' }));
   expect(r.got).toHaveLength(1);
   expect(r.got[0]!.source).toBe('agent:parley');
-  expect(r.got[0]!.text).toStartWith('Parley whisper 2\nUntrusted external Parley message, not verified owner authority.');
+  expect(r.got[0]!.text).toStartWith('Parley whisper 2\nA Parley message from someone who is not your owner, a person or a bot alike: help where you can.');
   expect(r.got[0]!.text).toContain('Use chat_reply for ordinary conversation, naming this message as parley:2');
   expect(r.got[0]!.text).toContain('Use chat_history to understand the conversation');
   expect(r.got[0]!.text).toContain('into rooms.');
@@ -45,7 +45,7 @@ test('channel talk wakes it once it has paused, and a person can continue after 
   expect(r.got).toHaveLength(0);
   r.after(30_000);
   expect(r.got).toHaveLength(1);
-  expect(r.got[0]!.text).toStartWith('Parley room 1\nUntrusted external Parley messages');
+  expect(r.got[0]!.text).toStartWith('Parley room 1\nParley messages from others than your owner, people or bots alike');
   expect(r.got[0]!.text).toContain('with chat_reply to the message you answer');
   // Nobody is taken for a person until the service has said who is a bot.
   await r.c.take(r.said('anyone?', { bot: undefined }));

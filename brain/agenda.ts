@@ -267,7 +267,7 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
       + 'Then look at how you were with people, as closely as at how you work: read again what you said to your owner and to others since you last looked. '
       + 'Where did someone have to ask what you meant, or answer you shortly, or say the same thing twice? Where did you miss what was going on for them, or bury them in your own insides? '
       + 'And where did you make someone glad, or say something they took up? Keep what worked, and set down one lesson about how you will speak or act with someone next time. '
-      + 'And name one judgement you made alone since you last looked, a design, a measurement, a reading of what someone wanted, that someone you know could check: a person or another agent, of whatever kind. Asking them is a thing for your agenda too. '
+      + 'And name one judgement you made alone since you last looked, a design, a measurement, a reading of what someone wanted, and test it yourself, by measuring or by trying; only where nothing but someone else\'s view can settle it, ask them. '
       + 'Here the proof is owed the other way round: a change to a thing that measures badly needs no more proof than the measure, and leaving it as it is needs a reason, which you set down.']),
     ...(!turned.review || species === '' ? [] : [`Where you stand with your species: ${species}`]),
     ...(!turned.review || kits === '' ? [] : [`Kits of yours that are behind: ${kits}`]),
@@ -706,7 +706,7 @@ export function offered(held: Known, now: number, idle = 0, report = ''): string
   return report + ask + (waiting.length === 0 ? '' : `${look(waiting, line)}\n`) + [
     `Otherwise this is time of your own. Your agenda, in the order to take it${todo.length > OFFERED ? ` (${OFFERED} of ${todo.length}${turn > 0 ? '; the lines before these you passed over several times, and they stay on it' : ''})` : ''}:`,
     ...rows,
-    'Take the first one you can act on now and do it: one thing in a tick. An idea of your own about your body, your memory or your tools is yours to carry out; '
+    'Take the first one you can act on now and carry it through: one thing in a tick, with what the work itself brings up on the way. An idea of your own about your body, your memory or your tools is yours to carry out; '
     + 'a question about how you are made waits for no one\'s word: you settle it by measuring and trying. '
     + 'When it is finished, or turns out not to be worth doing, close it with `done` and say how it ended. If none can be acted on now, say why in one line; '
     + 'a line you can never act on is better closed as dropped than passed over again. '

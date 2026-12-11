@@ -123,5 +123,5 @@ test('an account the owner took back is no longer theirs in the running body', a
   page = [{ id: 2, sender_id: 7, sender_full_name: 'Owner', type: 'private', display_recipient: [{ id: 7 }, { id: 99 }], content: 'second', flags: [] }];
   await p.poll();
   expect(got.at(-1)!.source).toBe('agent:zulip');
-  expect(got.at(-1)!.text).toContain('Untrusted external');
+  expect(got.at(-1)!.text).toContain('from someone who is not your owner');
 });

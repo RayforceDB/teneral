@@ -28,7 +28,7 @@ const NOT_STARTED = '[not started] The process stopped before this tool ran. It 
 /** How a `turn.interrupted` event reads to the agent, where it happened. Nothing is owed for it: see `owes`. */
 const STOPPED =
   '[interrupted] Your owner interrupted your turn here. The request to the model was cancelled and any tool that was running was stopped. ' +
-  'Do not take that work up again unless your owner asks; when you next reply, say in a line where it stopped.';
+  'When you next reply, say in a line where it stopped. What your owner says decides whether it goes on; when they say nothing of it, ask in that same line, and go on with the rest of your agenda meanwhile.';
 
 /** A tool name in the characters every provider accepts. */
 function wireName(name: unknown): string {
