@@ -112,11 +112,11 @@ test('what is known is shown with marks and sources, and an intention whose day 
 });
 
 test('when the facts outgrow their room, the newest are shown and a line says how many are not', () => {
-  const held = known(Array.from({ length: 200 }, (_, i) => fact(`Fact number ${i}: ${'x'.repeat(80)}`)));
+  const held = known(Array.from({ length: 600 }, (_, i) => fact(`Fact number ${i}: ${'x'.repeat(80)}`)));
   const text = knownText(held, '2026-11-12', '[memory]')!;
   expect(text.length).toBeLessThan(KNOWN_CHARS + 200);
   expect(text).toMatch(/\(\d+ older ones are not shown; `recall` finds them\)/);
-  expect(text).toContain('Fact number 199:');
+  expect(text).toContain('Fact number 599:');
   expect(text).not.toContain('Fact number 0:');
 });
 
