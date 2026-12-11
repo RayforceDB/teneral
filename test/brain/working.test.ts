@@ -65,21 +65,27 @@ test('which of its tools the agent never calls is counted once there are calls e
   expect(asked).toContain('mending it is work of your own');
 });
 
-test('the look ahead turns to the agent itself once a day and outward once a week, by when it last did', () => {
+test('the look ahead turns to the agent itself once a day, and how others solve the worst of it is part of that look', () => {
   const note = (what: string, ts: string): JournalEvent => ({ type: 'note', kind: SELF_KIND, data: { what }, v: 1, id: `${what}-${ts}`, ts, gen: 'g1' }) as JournalEvent;
   const at = Date.parse('2026-12-10T12:00:00.000Z');
-  // Never asked: both are due.
-  expect(turnsDue([], at)).toEqual({ review: true, outward: true });
-  expect(turnsDue([note('review', '2026-12-10T02:00:00.000Z'), note('outward', '2026-12-05T12:00:00.000Z')], at)).toEqual({ review: false, outward: false });
-  expect(turnsDue([note('review', '2026-12-09T11:00:00.000Z'), note('outward', '2026-12-03T11:00:00.000Z')], at)).toEqual({ review: true, outward: true });
+  // Never asked: it is due.
+  expect(turnsDue([], at)).toEqual({ review: true });
+  expect(turnsDue([note('review', '2026-12-10T02:00:00.000Z')], at)).toEqual({ review: false });
+  // A weekly look outward from before is no look at itself.
+  expect(turnsDue([note('review', '2026-12-09T11:00:00.000Z'), note('outward', '2026-12-10T11:00:00.000Z')], at)).toEqual({ review: true });
   const held = known([]);
   const plain = reflectQuestion(held, '', at);
   expect(plain).not.toContain('begins with yourself');
-  expect(plain).not.toContain('look outward');
-  const both = reflectQuestion(held, '', at, '', { review: true, outward: true });
+  expect(plain).not.toContain('others have met it before you');
+  const both = reflectQuestion(held, '', at, '', { review: true });
   // A thing that measures badly is changed on the measure, and leaving it is what needs the reason.
   expect(both).toContain('leaving it as it is needs a reason');
   expect(both).toContain('Where you have no measure of one of these, that is the first finding.');
+  // Before the worst thing is mended, how others solve it is found, and a worker of its own is not someone else.
+  expect(both).toContain('not a slip of your own, others have met it before you: before you mend it, find how they solve it');
+  // Nobody to ask and nothing found is an answer: no reading for its own sake.
+  expect(both).toContain('Not finding is an answer: nothing is read or asked for its own sake.');
+  expect(both).toContain('A worker of your own is not someone else');
   // What is learned elsewhere is taken for what it does here, and its source is no reason given in public.
   expect(both).toContain('names where an idea came from as its reason');
 });
@@ -144,12 +150,12 @@ test('on the day the look turns to the agent itself it is told where it stands w
   expect(both).toContain('1 file of your body, brain and heart holds changes of your own that origin/main does not have');
   expect(both).toContain('one that would serve any individual you offer');
   const at = Date.parse('2026-06-01T12:00:00.000Z');
-  expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, both)).toContain(`Where you stand with your species: ${both}`);
+  expect(reflectQuestion(held, '', at, '', { review: true }, both)).toContain(`Where you stand with your species: ${both}`);
   // Not on a look that does not turn to the agent itself, and not when there is nothing to say.
-  expect(reflectQuestion(held, '', at, '', { review: false, outward: false }, both)).not.toContain('Where you stand with your species');
-  expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, none)).not.toContain('Where you stand with your species');
+  expect(reflectQuestion(held, '', at, '', { review: false }, both)).not.toContain('Where you stand with your species');
+  expect(reflectQuestion(held, '', at, '', { review: true }, none)).not.toContain('Where you stand with your species');
   // The same day, and the same way, it is told which of its kits are behind what is published.
-  expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, none, 'zulip (…).')).toContain('Kits of yours that are behind: zulip (…).');
-  expect(reflectQuestion(held, '', at, '', { review: false, outward: false }, none, 'zulip (…).')).not.toContain('Kits of yours');
-  expect(reflectQuestion(held, '', at, '', { review: true, outward: false }, none, '')).not.toContain('Kits of yours');
+  expect(reflectQuestion(held, '', at, '', { review: true }, none, 'zulip (…).')).toContain('Kits of yours that are behind: zulip (…).');
+  expect(reflectQuestion(held, '', at, '', { review: false }, none, 'zulip (…).')).not.toContain('Kits of yours');
+  expect(reflectQuestion(held, '', at, '', { review: true }, none, '')).not.toContain('Kits of yours');
 });
