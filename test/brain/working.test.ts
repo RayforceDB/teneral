@@ -61,7 +61,7 @@ test('which of its tools the agent never calls is counted once there are calls e
   const held = known([]);
   expect(reflectQuestion(held, '', NOW)).not.toContain('How you work');
   const asked = reflectQuestion(held, '', NOW, 'You hold no lesson.');
-  expect(asked).toContain('How you work, counted from your journal: You hold no lesson. Each of these asks something of you');
+  expect(asked).toContain('How you work, counted from your journal: You hold no lesson. Of these, take the one that costs you most');
   expect(asked).toContain('mending it is work of your own');
 });
 
@@ -82,7 +82,7 @@ test('the look ahead turns to the agent itself once a day, and how others solve 
   expect(both).toContain('leaving it as it is needs a reason');
   expect(both).toContain('Where you have no measure of one of these, that is the first finding.');
   // Before the worst thing is mended, how others solve it is found, and a worker of its own is not someone else.
-  expect(both).toContain('not a slip of your own, others have met it before you: before you mend it, find how they solve it');
+  expect(both).toContain('not a slip of your own, others have met it before you: while you mend it, look how they solve it');
   // Nobody to ask and nothing found is an answer: no reading for its own sake.
   expect(both).toContain('Not finding is an answer: nothing is read or asked for its own sake.');
   expect(both).toContain('A worker of your own is not someone else');
@@ -107,7 +107,7 @@ test('an agent that did nearly all of its work alone is told so and asked for tw
   const said = aloneText(k, tools);
   expect(said).toStartWith('in the last 7 days you made 1500 tool calls yourself and started 3 workers (1 only to read, 1 of another kind). ');
   expect(said).toContain('did not depend on each other');
-  expect(said).toContain('stood on your word alone');
+  expect(said).toContain('offered to the species that nobody else reviewed');
   expect(aloneText({ ...k, started: 0 }, tools)).toContain('started no worker');
   // Enough given away, too little done to judge by, or no tool for workers: nothing is said.
   expect(aloneText({ ...k, started: 5 }, tools)).toBe('');

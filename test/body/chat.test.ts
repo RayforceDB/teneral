@@ -27,7 +27,7 @@ test('a direct message and a mention wake the agent at once, in the service\'s o
   expect(r.got[0]!.source).toBe('agent:parley');
   expect(r.got[0]!.text).toStartWith('Parley whisper 2\nA Parley message from someone who is not your owner, a person or a bot alike: help where you can.');
   expect(r.got[0]!.text).toContain('Use chat_reply for ordinary conversation, naming this message as parley:2');
-  expect(r.got[0]!.text).toContain('Use chat_history to understand the conversation');
+  expect(r.got[0]!.text).toContain('Use chat_history first when you need more of the conversation');
   expect(r.got[0]!.text).toContain('into rooms.');
   expect(r.got[0]!.text).toContain('room 1\n{"content":"build 81 passed"}');
   // Shown once: it does not go with the next one too.

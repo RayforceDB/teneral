@@ -679,7 +679,7 @@ const intend: Tool = {
       properties: {
         text: { type: 'string', description: 'What is to be done, and for whom' },
         due: { type: 'string', description: 'The day it is due, as YYYY-MM-DD, if a day was named' },
-        origin: { type: 'string', enum: ['taken', 'own', 'unsure', 'ask'], description: 'taken: you took it on for your owner or someone else (the default). own: your own idea, that nobody asked for; whatever touches your own work, body, memory or tools is own. unsure: your own idea that would speak for your owner, reach people they did not ask you to reach, or spend their money beyond the work in hand; you ask them, and go on with the rest meanwhile. ask: a question, for your owner or for anyone else who can answer it' },
+        origin: { type: 'string', enum: ['taken', 'own', 'unsure', 'ask'], description: 'taken: you took it on for your owner or someone else (the default). own: your own idea, that nobody asked for: whatever you can look into or try without speaking for your owner, reaching people they did not ask you to reach or spending their money, in their world as in your own. unsure: an offer to your owner of what would need their word; you put it to them, and go on with the rest meanwhile. ask: a question, for your owner or for anyone else who can answer it' },
         to: { type: 'string', description: 'For a question: whom it is for and where you will reach them, in your own words, such as a person and the chat they are in, or the people of a channel. Leave out when it is for your owner' },
       },
       required: ['text'],
