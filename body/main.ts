@@ -26,7 +26,7 @@ import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ow
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { REFLECTION_KIND, followUps, shownToLook, lookDueAt, lookedAt, offered, reportAsk, settle, kitsText, standingText, tickDueOf, worthATick } from '../brain/agenda';
+import { REFLECTION_KIND, followUps, shownToLook, lookDueAt, lookedAt, offered, reportAsk, settle, kitsText, standingText, tickDueAt, tickDueOf, worthATick } from '../brain/agenda';
 import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -614,6 +614,8 @@ async function turn(): Promise<{ error: unknown } | null> {
       // Once the owner has said something in the middle of such a turn, what follows is said to them and is printed like any reply.
       onDelta: (t) => { if (!quietTick || ownerArrived !== ownerBefore) console.log(t); },
       onTool: (name) => say(`[tool] ${name}`),
+      // The next tick, later the more ticks in a row came to nothing: the cache is kept warm until it when it is near.
+      nextWake: () => { const s = past.stands(); return tickDueAt(s.idle, s.clock, startedAt, heartbeatMs); },
       // The chat adapter shows composition only for the exact stimulus that warrants it.
       onTyping: genericTyping,
       signal: current.signal,

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, STALE_DAYS, followUps, idleTicks, tickDueOf, lookDueAt, initiativeText, lookedAt, offered, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion, worthATick } from '../../brain/agenda';
+import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, STALE_DAYS, followUps, idleTicks, tickDueAt, tickDueOf, lookDueAt, initiativeText, lookedAt, offered, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion, worthATick } from '../../brain/agenda';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { ALLOWED_KIND, DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, known, knownText, ownerSaid } from '../../brain/known';
@@ -597,4 +597,16 @@ test('questions put to the owner that have had no answer for a day are told agai
   expect(reportAsk([...events, told, answered, also], NOW + DAY + 120_000)).toBe('');
   // And a tick is worth giving for it, where an agent with nothing ready would otherwise be given none.
   expect(worthATick(known(events), NOW, ask)).toBe(true);
+});
+
+test('the next tick is known as a time: the interval, longer the more ticks in a row came to nothing', () => {
+  const at = Date.parse('2026-12-11T05:15:00Z');
+  const clock = new Date(at).toISOString();
+  expect(tickDueAt(0, clock, 0, 30 * 60_000)).toBe(at + 30 * 60_000);
+  expect(tickDueAt(PASSED_TICKS, clock, 0, 30 * 60_000)).toBe(at + 60 * 60_000);
+  expect(tickDueAt(99, clock, 0, 30 * 60_000)).toBe(at + 16 * 30 * 60_000);
+  expect(tickDueAt(0, '', at, 30 * 60_000)).toBe(at + 30 * 60_000);
+  expect(tickDueAt(0, clock, 0, 0)).toBeUndefined();
+  // What tickDueOf allows a second before it.
+  expect(tickDueOf(PASSED_TICKS, clock, tickDueAt(PASSED_TICKS, clock, 0, 30 * 60_000)! - 1000, 30 * 60_000)).toBe(true);
 });
