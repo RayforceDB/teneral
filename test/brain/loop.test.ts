@@ -1102,8 +1102,8 @@ test('a call that failed is not run again unchanged, and the same answer twice r
   const count: Tool = { spec: { name: 'count', description: '', parameters: {} }, async run() { return '1'; } };
   const call = (id: string, name: string, args: Record<string, unknown>) => ({ id, name, args });
   const s = setup([
-    { text: '', toolCalls: [call('a', 'patch', { avatar: 'big.png' })] },
-    { text: '', toolCalls: [call('b', 'patch', { avatar: 'big.png' })] },
+    { text: '', toolCalls: [call('a', 'patch', { avatar: 'big.png', note: 'x' })] },
+    { text: '', toolCalls: [call('b', 'patch', { note: 'x', avatar: 'big.png' })] },
     { text: '', toolCalls: [call('c', 'patch', { avatar: 'small.png' })] },
     { text: '', toolCalls: [call('d', 'count', { has: 'x' })] },
     { text: '', toolCalls: [call('e', 'count', { has: 'x' })] },

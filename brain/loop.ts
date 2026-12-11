@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { requestBudget } from './budget';
 import { ToolRefusal } from './tool-refusal';
 import { QUESTION_MAX, QUESTION_MIN, REMINDED_KIND, saidIn, type Reminder, OFFERED_KIND, type Offer } from './reminded';
@@ -276,7 +277,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // The call before this one in the turn, by its name and arguments, and what came of it. A model that gets an answer it
   // cannot use asks the same again: Morsel sent one profile change, refused for the same reason, 28 times running (8 Dec 2026),
   // and asked its journal for the same count seven times (11 Dec). Run again unchanged, a failed call fails the same way.
-  let lastCall: { key: string; ok: boolean; output: string } | undefined;
+  let lastCall: { name: string; args: unknown; ok: boolean; output: string } | undefined;
   for (let round = 0; round < (d.maxRounds ?? 50); round++) {
     if (d.signal?.aborted) return interrupted();
     // A sensor may have journaled a stimulus while a tool ran; read only that new suffix.
@@ -488,8 +489,9 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       let ok = true;
       let output: string;
       const wait = d.signal && leftBehind(d.signal, d.abandonMs ?? ABANDON_MS);
-      const key = `${call.name}\n${JSON.stringify(call.args)}`;
-      const again = lastCall?.key === key ? lastCall : undefined;
+      // Snapshot before the tool runs; JSON object member order does not change a call.
+      const args = structuredClone(call.args);
+      const again = lastCall?.name === call.name && isDeepStrictEqual(lastCall.args, args) ? lastCall : undefined;
       try {
         if (again !== undefined && !again.ok) throw new Error(`not run: it is the call that just failed, with the same arguments, and it would fail the same way: ${again.output.replace(/^error: /, '').split('\n')[0]!.slice(0, 300)}. Change what that names, or take another way`);
         const tool = d.tools.find((t) => t.spec.name === call.name);
@@ -523,7 +525,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
       previousRefusal = refusal;
       if (ok && again !== undefined && again.output === output) output += '\n[The same call as the one just before, and the same answer: asking again gives nothing new.]';
-      lastCall = { key, ok, output };
+      lastCall = { name: call.name, args, ok, output };
       // Interrupted while it ran: the result says so first, whatever the tool made of being stopped.
       if (d.signal?.aborted) {
         ok = false;
