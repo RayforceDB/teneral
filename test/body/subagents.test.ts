@@ -453,6 +453,9 @@ test('a worker cut off by a new generation leaves what it had changed on its bra
   expect(r.report).toStartWith('The first half is written.');
   expect(r.report).toContain('What it had changed by then is on its branch');
   expect(git(l.workspace, 'show', 'subagent/half:half.txt').trim()).toBe('half of the fix');
+  expect(l.body().recover()).toEqual({ resumed: [], closed: [] });
+  expect(endedSubagent(l.journal, 'g1', readEvents(l.journal))?.text).toContain('subagent/half');
+  expect(endedSubagent(l.journal, 'g1', readEvents(l.journal))).toBeNull();
   // One that had changed nothing is closed with its words alone, as before.
   const idle = join(l.root, 'subagents', 'idle-00000000');
   spawnSync('git', ['clone', '--quiet', l.workspace, join(idle, 'work')]);
