@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, STALE_DAYS, followUps, idleTicks, tickDueAt, tickDueOf, lookDueAt, initiativeText, lookedAt, offered, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion, worthATick } from '../../brain/agenda';
+import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion, worthATick } from '../../brain/agenda';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { ALLOWED_KIND, DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, known, knownText, ownerSaid } from '../../brain/known';
@@ -53,12 +53,9 @@ test('the agent looks ahead only once enough has been remembered since it last d
   expect(reflectionDue(events)).toBe(true);
   const looked = ev({ type: 'note', kind: REFLECTION_KIND, data: {} });
   expect(reflectionDue([...events, looked], clock)).toBe(false);
-  // A day after the last look another is due, whatever happened or did not: an agent with an empty agenda that nobody writes to still has time of its own.
-  expect(reflectionDue([...events, looked], Date.parse(looked.ts) + DAY - 1000)).toBe(false);
-  expect(reflectionDue([...events, looked], Date.parse(looked.ts) + DAY)).toBe(true);
-  expect(lookDueAt(looked.ts)).toBe(Date.parse(looked.ts) + DAY);
-  // One that never looked is not sent to by the clock: its first look comes of what it lives through.
-  expect(lookDueAt(undefined)).toBeUndefined();
+  // Not by the passing of time alone: a day or a week after the last look, with nothing lived since, none is due.
+  expect(reflectionDue([...events, looked], Date.parse(looked.ts) + DAY)).toBe(false);
+  expect(reflectionDue([...events, looked], Date.parse(looked.ts) + 7 * DAY)).toBe(false);
 });
 
 test('an idle agenda with no own ideas gets a bounded look ahead, and a fresh look is not repeated', () => {
@@ -159,18 +156,10 @@ test('an idea the agent is not sure it may do waits for its owner: it is put to 
   const at = Date.parse(asked.ts);
   expect(offered(held, at + 3_600_000)).not.toContain('Write to the hosting company');
   expect(knownText(held, '2026-11-10', '[memory]')).toContain(`[asked ${asked.ts.slice(0, 10)}, no answer yet] Write to the hosting company`);
-  // With no answer for a day it is put again; then after three more, then seven; after that it is asked no more and stays where the owner sees it.
-  expect(offered(held, at + REMIND_DAYS[0]! * DAY)).toContain('no answer yet: remind them] Write to the hosting company');
-  const mention = (after: number) => ev({ type: 'note', kind: 'memory.question.sent.v1', data: { intention: idea.id, receipt: 'fixture-confirmed' } }, after);
-  const second = mention(DAY);
-  const twice = known([...events, second]);
-  expect(offered(twice, Date.parse(second.ts) + 2 * DAY)).not.toContain('Write to the hosting company');
-  expect(offered(twice, Date.parse(second.ts) + 3 * DAY)).toContain('remind them] Write to the hosting company');
-  const [third, fourth] = [mention(3 * DAY), mention(7 * DAY)];
-  const done = known([...events, second, third, fourth]);
-  expect(done.intentions.find((i) => i.id === idea.id)).toMatchObject({ puts: 4, waits: true });
-  expect(offered(done, Date.parse(fourth.ts) + 60 * DAY)).not.toContain('Write to the hosting company');
-  expect(knownText(done, '2026-12-30', '[memory]')).toContain('Write to the hosting company');
+  // Nothing of the agent's stands still for it: it is not put again on a schedule, and stays where the owner sees it.
+  expect(offered(held, at + REMIND_DAYS[0]! * DAY)).not.toContain('Write to the hosting company');
+  expect(offered(held, at + 30 * DAY)).not.toContain('Write to the hosting company');
+  expect(knownText(held, '2026-12-30', '[memory]')).toContain('Write to the hosting company');
 
   // A yes counts only in words the owner said after the idea was set down, by whatever sensor vouches for them.
   const yes = ev({ type: 'stimulus', source: 'owner:chat', text: 'Yes, write to them, but copy me in.' }) as JournalEvent & { type: 'stimulus' };
@@ -555,15 +544,9 @@ test('there is no tick with nothing to act on, and ticks that come to nothing co
   expect(due(events, last() + HALF, HALF)).toBe(true);
 });
 
-test('looking ahead names what has only waited for days, to be closed or asked about', () => {
-  const at = Date.parse('2026-11-20T10:00:00.000Z');
+test('looking ahead does not name what has only waited for days: a thing is closed when it is settled, not when days have passed', () => {
   const fresh = intention('Wait for the review', { work: { status: 'waiting', next: 'The review.', attempts: 0, resumeAt: 0 } });
-  const mark = known([fresh]).intentions[0]!.mark;
-  expect(reflectQuestion(known([fresh]), '', Date.parse(fresh.ts) + DAY)).not.toContain('have waited');
-  const asked = reflectQuestion(known([fresh]), '', Date.parse(fresh.ts) + STALE_DAYS * DAY);
-  expect(asked).toContain(`These have waited ${STALE_DAYS} days or more with nothing recorded: ${mark}.`);
-  expect(asked).toContain('A list of things that only wait is no agenda');
-  expect(at).toBeGreaterThan(0);
+  expect(reflectQuestion(known([fresh]), '', Date.parse(fresh.ts) + 10 * DAY)).not.toContain('have waited');
   expect(DONE_KIND).not.toBe(WORK_KIND);
 });
 
@@ -609,4 +592,17 @@ test('the next tick is known as a time: the interval, longer the more ticks in a
   expect(tickDueAt(0, clock, 0, 0)).toBeUndefined();
   // What tickDueOf allows a second before it.
   expect(tickDueOf(PASSED_TICKS, clock, tickDueAt(PASSED_TICKS, clock, 0, 30 * 60_000)! - 1000, 30 * 60_000)).toBe(true);
+});
+
+test('a question the agent\'s own work stands still for is put again while it does; one nothing waits on is put once', () => {
+  const ask = intention('Which colour for the sample?', { origin: 'ask', decision: 'd-colour' });
+  const task = intention('Print the sample');
+  const blocked = ev({ type: 'note', kind: WORK_KIND, data: { intention: task.id, work: { status: 'waiting', next: 'print it', attempts: 0, resumeAt: 0, ownerDecision: 'd-colour' } } });
+  const lone = intention('Do you like the new logo?', { origin: 'ask' });
+  const put = (i: JournalEvent) => ev({ type: 'note', kind: 'memory.question.sent.v1', data: { intention: i.id, receipt: 'fixture' } });
+  const events = [ask, task, blocked, lone, put(ask), put(lone)];
+  const at = Date.parse(events.at(-1)!.ts);
+  const due = offered(known(events), at + REMIND_DAYS[0]! * DAY);
+  expect(due).toContain('Which colour for the sample?');
+  expect(due).not.toContain('Do you like the new logo?');
 });

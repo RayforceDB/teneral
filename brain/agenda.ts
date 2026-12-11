@@ -62,28 +62,14 @@ export function ownerDecisions(d: Pick<SleepDeps, 'journal' | 'gen' | 'append'>,
 export const REFLECTION_KIND = 'memory.reflection.v1';
 /** The agent looks over what it is doing once this many memories of episodes have been formed since it last did. */
 export const REFLECT_EVERY = 6;
-/** A commitment that has waited this many days with nothing recorded is named when the agent looks ahead. */
-export const STALE_DAYS = 2;
 /**
  * That the look ahead turned to the agent itself: `{ what }`, `review` for the look at its own
  * working, how others solve the worst of it included. It is what the next one is timed by, and what
  * the owner can see was asked. A journal from before holds `outward` too, for a look of its own once a week.
  */
 export const SELF_KIND = 'agenda.self.v1';
-/** Days between two looks at its own working. */
-export const REVIEW_DAYS = 1;
 export interface Turned { review: boolean }
 
-/** Whether the look at itself is due at `now`, by when it was last asked: `notes` are those of `SELF_KIND`. One never asked is due. */
-export function turnsDue(notes: JournalEvent[], now: number): Turned {
-  const last = (what: string): number => {
-    let at = -Infinity;
-    for (const e of notes) if (e.type === 'note' && e.kind === SELF_KIND && (e.data as { what?: unknown } | null)?.what === what) at = Math.max(at, Date.parse(e.ts) || -Infinity);
-    return at;
-  };
-  return { review: now - last('review') >= REVIEW_DAYS * DAY_MS };
-}
-const LISTED_STALE = 8;
 /** The most lines of one list that a look may set down: a longer list is not a list of what matters. */
 const LIST_MAX = 12;
 /** With this many of its own already open, the agent is told so, and asked to close what no longer matters before adding. */
@@ -97,11 +83,16 @@ const OFFERED_CHARS = 240;
  */
 export const REMIND_DAYS = [1, 3, 7];
 
-/** What waits for an answer and is to be put now: never asked, or asked long enough ago with no answer. */
+/**
+ * What waits for an answer and is to be put now: never asked, or asked long enough ago with no answer while work of the
+ * agent's stands still for it. A question nothing waits on is put once, and then stays where the owner sees it: asked
+ * again on a schedule, it was a reminder owed to the clock.
+ */
 export function toAsk(held: Known, now: number): Intention[] {
   return held.intentions.filter((i) => {
     if (!i.waits) return false;
     if (!i.put) return true;
+    if (affected(i, held) === '') return false;
     const days = REMIND_DAYS[i.puts - 1];
     return days !== undefined && now - Date.parse(i.putAt ?? '') >= days * DAY_MS;
   });
@@ -176,22 +167,8 @@ export function initiativeText(m: Initiative): string {
 export { SUBAGENT_KIND };
 
 /**
- * A look ahead is due once this many days have passed since the last, whatever happened or did not. Without it an
- * agent whose agenda is empty and to whom nobody writes is given no time of its own at all: no tick comes for an
- * empty agenda, no memory is formed of a day in which nothing happened, and the look at itself that is to come once
- * a day never comes. It costs one request a day of an agent that does nothing else.
- */
-export const LOOK_DAYS = 1;
-
-/** When the next look ahead is due by the passing of time alone: a day after the last. Undefined for one that never looked: its first comes of what it lives through. */
-export function lookDueAt(lastLook: string | undefined): number | undefined {
-  const at = lastLook === undefined ? NaN : Date.parse(lastLook);
-  return Number.isFinite(at) ? at + LOOK_DAYS * DAY_MS : undefined;
-}
-
-/**
- * Whether it is time to look ahead: enough memories, an idle agenda with no own idea to carry it, or a day
- * since the last look. From the notes of the looks ahead and of the memories (`REFLECTION_KIND`, the kind of a
+ * Whether it is time to look ahead: enough memories, or an idle agenda with no own idea to carry it. Not the passing
+ * of time alone: a look every day, whatever happened, was a request a day of an agent to which nothing had happened. From the notes of the looks ahead and of the memories (`REFLECTION_KIND`, the kind of a
  * memory of an episode; other events among them are passed over), what is known, and the idle
  * ticks in a row since a time, asked for only when it is needed.
  */
@@ -208,8 +185,6 @@ export function reflectionDueOf(notes: JournalEvent[], held: Known, idleSince: (
     if (e.kind === EPISODE_KIND && (e.data as { outcome?: unknown } | null)?.outcome !== 'quiet') since += 1;
   }
   if (since >= REFLECT_EVERY) return true;
-  const byTime = lookDueAt(last === '' ? undefined : last);
-  if (byTime !== undefined && now >= byTime) return true;
   if (held.intentions.some((i) => i.origin === 'own' && !i.waits)) return false;
   // Only idle ticks since the last look can make another one due. That look itself, or a reflection
   // reached through new memories, is a fresh boundary: three new idle ticks are needed, not a loop.
@@ -242,7 +217,6 @@ export function kitsText(behind: { name: string; yours: string; published: strin
 /** What the agent is asked, after everything a turn would show it. */
 export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false }, species = '', kits = ''): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
-  const stale = held.intentions.filter((i) => !i.waits && i.work?.status === 'waiting' && !i.work.ownerDecision && now - Date.parse(i.work.at ?? i.at) >= STALE_DAYS * DAY_MS);
   return [
     `${MEMORY_MARK} Nothing is asked of you at this moment, and you have remembered a good deal since you last looked over what you are doing. `
     + 'Look over it now: your memories, what you know and what you mean to do, all above. Think ahead, not back. Not what happened: what follows from it.',
@@ -252,8 +226,6 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
     'Set down only what you would really do in time of your own, each so that it can be understood on its own, weeks from now. '
     + 'Nothing that is already in your list above, in any words: what adds to one of them is a step of that one, taken when it is taken, and a line that names another\'s mark is not set down. Ground each in something you can point to above, a memory, a failure, a thing your owner said; one such is worth more than five that are not, and none is an honest answer.'
     + (own >= OWN_OPEN_MANY ? ` You already hold ${own} ideas of your own that are open: before adding to them, close under Done those that no longer matter.` : ''),
-    ...(stale.length === 0 ? [] : [`These have waited ${STALE_DAYS} days or more with nothing recorded: ${stale.slice(0, LISTED_STALE).map((i) => i.mark).join(', ')}. `
-      + 'A list of things that only wait is no agenda. Of each, say under Done whether it is settled or given up; what still stands and needs your owner\'s word, put to them again under Ask, naming its mark there.']),
     ...(working === '' ? [] : [`How you work, counted from your journal: ${working} `
       + 'Of these, take the one that costs you most and put its mending on your agenda; the others stand until they are the worst. A count you read and pass over mends nothing, and neither does one you answer with bookkeeping. '
       + 'Where the fault is in how you are made, the description of a tool, a word of your prompt, a share fixed in your code, mending it is work of your own and belongs on your agenda like any other.']),
@@ -391,9 +363,9 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   } catch (err) {
     console.error(`[memory] the agent's own measures were not held to account: ${err instanceof Error ? err.message : String(err)}`);
   }
-  // Whether this look turns to the agent itself: timed by when it last did, which the journal says.
-  let turned: Turned = { review: false };
-  try { turned = turnsDue(asked.notes([SELF_KIND]), at); } catch { /* it is asked another day */ }
+  // Whether this look turns to the agent itself: when one of its measures stands past where it is bad, not once a day.
+  // Every day, with nothing bad, it asked for the worst thing to be mended all the same, and something was.
+  const turned: Turned = { review: all.text.trim() !== '' };
   let evidence = formation?.skipped ? formation.evidence : undefined;
   // What the kinds of worker this body has say of their plans: none of them, and nothing is read or said of it.
   let quotas: ReturnType<NonNullable<SleepDeps['quotas']>> = [];
