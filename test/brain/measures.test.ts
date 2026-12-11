@@ -10,7 +10,7 @@ const ev = (more: object, ago = 3_600_000): JournalEvent => ({ id: `e${n++}`, v:
 const call = (name: string, ok: boolean, output: string): JournalEvent[] => { const callId = `c${n}`; return [ev({ type: 'tool.intent', callId, name, args: {} }), ev({ type: 'tool.result', callId, ok, output })]; };
 const source = (recent: JournalEvent[], more: Partial<Source> = {}): Source => ({ at, events: (q) => chosenOf(recent, q, false, Infinity), tallied: (q, by) => talliedOf(recent, q, by), worked: workedOf(recent), tools: ['bash', 'subagent', 'lesson', 'script'], lessons: [], called: () => [{ name: 'bash', n: 400 }], notes: () => [], ...more });
 
-test('every measure says how it is counted, what the agent is told and asked, and what the owner is shown', () => {
+test('every measure supplies its evidence and displays it without requiring a prescribed action', () => {
   const ids = (MEASURES as unknown as Measure[]).map((m) => m.id);
   expect(new Set(ids).size).toBe(ids.length);
   // A journal in which each of them has something to say.
@@ -31,9 +31,10 @@ test('every measure says how it is counted, what the agent is told and asked, an
     const value = m.count(src);
     // Each can be counted from this journal, speaks to the agent of it, asks a decision, and has a line for the owner.
     expect([m.id, value === null]).toEqual([m.id, false]);
+    // Spend is the owner's own figure: counted and shown to them, with nothing said to the agent.
+    if (m.id === 'spend') { expect(m.agent(value, src)).toBe(''); expect(m.owner(value).length > 0).toBe(true); continue; }
     const told = m.agent(value, src);
     expect([m.id, told.length > 40]).toEqual([m.id, true]);
-    expect([m.id, /\b(decide|record|mend|name|say which|let the rest go)\b/i.test(told)]).toEqual([m.id, true]);
     expect([m.id, m.owner(value).length > 0]).toEqual([m.id, true]);
   }
   // What the agent is told and what the owner is shown are of the same counts.
@@ -47,16 +48,13 @@ test('every measure says how it is counted, what the agent is told and asked, an
   expect(ownerLines(null)).toEqual([]);
 });
 
-test('spend is recorded for the owner; only the last quarter of a cap asks for a decision', () => {
-  for (const [tokens, cap, asks] of [
-    [123, null, false], [1, 101, false], [75, 101, false], [76, 101, true],
-    [75, 100, true], [100, 100, true], [101, 100, true], [0, 0, true],
-  ] as const) {
+test('spend is recorded for the owner, and nothing is asked of the agent about it, however near the cap', () => {
+  for (const [tokens, cap] of [[123, null], [1, 101], [76, 101], [100, 100], [101, 100], [0, 0]] as const) {
     const all = measure(source([], { spend: { tokens, cap } }));
     const line = `own work in the last 24h: ${tokens} tokens; daily cap: ${cap ?? 'unset'}`;
     expect(ownerLines(all.counted).find(m => m.id === 'spend')?.text).toBe(line);
-    expect(all.text.toLowerCase().includes(line)).toBe(asks);
-    expect(all.text.includes('Decide which of your own work should wait')).toBe(asks);
+    expect(all.text).not.toContain('own work in the last 24h');
+    expect(all.text).not.toContain('should wait');
   }
 });
 

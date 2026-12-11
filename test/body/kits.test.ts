@@ -277,17 +277,17 @@ test('the kits that are behind what their repository publishes are told by what 
   expect(kitsText([])).toBe('');
 });
 
-test('a kit from another place than the species\' repository is taken only while the owner is asking', async () => {
+test('kits come from the species\' repository or the agent\'s own: another address is not taken, and the way in through its own repository is said', async () => {
   const home = kitRepo({ plain: 'export default {};' });
   const other = kitRepo({ theirs: 'export default {};' });
   const dir = kitsDir();
   const kit = kitTool(dir, { repository: home });
-  expect(kit.run({ action: 'take', name: 'theirs', from: other }, ctxOf('agent:zulip'))).rejects.toThrow('only while your owner is the one asking');
-  expect(kit.run({ action: 'list', from: other }, ctxOf('github'))).rejects.toThrow('only while your owner is the one asking');
+  for (const from of ['terminal', 'clock', 'agent:zulip']) {
+    await expect(kit.run({ action: 'take', name: 'theirs', from: other }, ctxOf(from))).rejects.toThrow('copy it into your own repository, read it, and take it from there');
+  }
+  await expect(kit.run({ action: 'list', from: other }, ctxOf('terminal'))).rejects.toThrow('where your species publishes them');
   expect(existsSync(join(dir, 'theirs'))).toBe(false);
-  expect(await kit.run({ action: 'take', name: 'theirs', from: other }, ctxOf('terminal'))).toContain(`took theirs 1.0.0 from ${other}`);
-  // It stays on the list of what is the agent's, with where it came from.
-  expect(await kit.run({ action: 'list' }, ctxOf('agent:zulip'))).toContain(`- theirs 1.0.0 [yours, from ${other}]`);
+  expect(await kit.run({ action: 'take', name: 'plain' }, ctxOf('clock'))).toContain('took plain 1.0.0');
 });
 
 test('a repository that cannot be reached now is read as it was at the last fetch, and that is said', async () => {
@@ -728,8 +728,6 @@ test('an agent takes a kit from its own repository with no word from its owner, 
   const loaded = await loadKits(dir, env);
   expect(loaded.problems).toEqual([]);
   expect(loaded.loaded.map((k) => k.tools.map((t) => t.spec.name))).toEqual([['mine_say']]);
-  // Another place is still the owner's to name.
-  await expect(kit.run({ action: 'take', name: 'plain', from: 'https://elsewhere.example/kits' }, clock)).rejects.toThrow('only while your owner is the one asking');
 });
 
 test('a kit of its own whose tests fail is not taken, and the failure is said', async () => {

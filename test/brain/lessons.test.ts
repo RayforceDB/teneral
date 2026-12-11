@@ -5,7 +5,7 @@ import { episodes } from '../../brain/episodes';
 import { buildMessages } from '../../brain/memory';
 import { lessons, lessonText, LESSON_KIND, LESSON_ACCEPT_KIND } from '../../brain/lessons';
 import { TOOLS, type ToolContext } from '../../body/tools';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { journalPast } from '../../brain/past';
@@ -33,9 +33,9 @@ test('a proposal is local and provenance-linked, never automatically permanent',
   expect(lessons(events)).toHaveLength(1);
   expect(lessonText(events)).toContain('local to');
   expect(lessonText(events)).toContain(source.id);
-  // A later conversation in the same generation cannot accept it, and is not shown it.
+  // A later conversation sees the proposal without a code change.
   const same = [...events, ev({ type: 'stimulus', source: 'terminal', text: 'something else entirely' }, at(600))];
-  expect(lessonText(same)).toBeNull();
+  expect(lessonText(same)).toContain('action accept');
   // A later conversation in another generation is the one that can: it is shown the proposal, with how to keep it, until it runs out.
   const later = [...events, ev({ type: 'generation.promoted', commit: 'b', previous: 'a' }, at(600), 'g2'), ev({ type: 'stimulus', source: 'terminal', text: 'something else entirely' }, at(601), 'g2')];
   const shown = lessonText(later)!;
@@ -139,7 +139,7 @@ test('a lesson is proposed with a topic and its text alone, and kept by its mark
     const mark = proposed.match(/L\w+/)![0];
     const note = readEvents(f.ctx.journal).at(-1)!;
     expect(note).toMatchObject({ type: 'note', kind: LESSON_KIND, data: { conversation: source.id, evidence: [source.id], version: 1 } });
-    await expect(f.tool.run({ action: 'accept', lesson: mark }, f.ctx)).rejects.toThrow('generation');
+    await expect(f.tool.run({ action: 'accept', lesson: mark }, f.ctx)).rejects.toThrow('later, separate conversation');
     f.add({ type: 'assistant', text: 'Noted.', toolCalls: [] });
     f.add({ type: 'generation.promoted', commit: 'b', previous: 'a' }, 'g2');
     f.add({ type: 'stimulus', source: 'terminal', text: 'another day, another report' }, 'g2');
@@ -188,4 +188,23 @@ test('the lessons a turn is shown are chosen by what was said, and stay the same
   // And what the steps before it were about still counts: the turn begins where the work stood.
   const after = [...rounds[2]!, ev({ type: 'assistant', text: 'tidied', toolCalls: [] }, at(2003), 'g2'), ev({ type: 'stimulus', source: 'terminal', text: 'go on' }, at(2004), 'g2')];
   expect(lessonText(after)).toContain('Abort a running foreground turn');
+});
+
+
+test('the lesson tool accepts evidence from a later conversation without any mutation', async () => {
+  const f = await fixture();
+  try {
+    f.add({ type: 'stimulus', source: 'terminal', text: 'Check the figures before sending.' });
+    const result = await f.tool.run({ action: 'propose', topic: 'reports', text: 'Compare figures with their source.' }, f.ctx);
+    const mark = result.match(/L\w+/)![0];
+    f.add({ type: 'assistant', text: 'Noted.', toolCalls: [] });
+    const earlier = readEvents(f.ctx.journal).map(e => ({ ...e, ts: new Date(Date.parse(e.ts) - 12 * 3_600_000).toISOString() }));
+    writeFileSync(f.ctx.journal, earlier.map(e => JSON.stringify(e) + '\n').join(''));
+    f.add({ type: 'stimulus', source: 'terminal', text: 'Checking the source caught a wrong figure again.' });
+    f.ctx.past = journalPast(f.ctx.journal);
+    expect(lessonText(readEvents(f.ctx.journal))).toContain(mark);
+    expect(await f.tool.run({ action: 'accept', lesson: mark }, f.ctx)).toContain('Accepted');
+    expect(lessons(readEvents(f.ctx.journal))[0]!.accepted?.gen).toBe('g1');
+    expect(readEvents(f.ctx.journal).some(e => e.type === 'generation.promoted')).toBe(false);
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });

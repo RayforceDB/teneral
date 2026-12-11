@@ -126,7 +126,7 @@ export const schedule: Tool = {
     name: 'schedule',
     description:
       'Set yourself something to do again and again, at a time in UTC; you are woken with your own words when it comes round, so say in them what to do and whom to give it to. '
-      + 'With no arguments: what you have going. With `end` and a mark: it stops. Each is a turn paid for every time it comes round, so set one where the turn is worth it. What you may do when it wakes you is what you may do at any time.',
+      + 'With no arguments: what you have going. With `end` and a mark: it stops. What you may do when it wakes you is what you may do at any time.',
     parameters: {
       type: 'object',
       properties: {

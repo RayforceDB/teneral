@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fetchMissing, provideOrgans, type Organ } from '../immune/organs';
-import { fromOwner } from '../brain/owned';
 import { dropLeftUnfinished } from '../immune/whole';
 import { KIT_API, gitTreeOf, kitHash, ownKitsOf, readInstalled, writeInstalled } from './kits';
 import type { Tool, ToolContext } from './tools';
@@ -13,10 +12,9 @@ import { bashEnv, withCommands } from './path';
 // Kits are published in one place, the species' kit repository: one directory a kit, each with its
 // `kit.json` and, when it has more to say, a README.md. Nothing is cloned to look: the tool fetches
 // the head of that repository into a store of its own beside the kits and reads from there.
-// A kit from anywhere else is taken only while the agent's owner is the one asking: a repository
-// named in a message or on a page is somebody's text, and what it holds would run in the body. The
-// one other place that needs no word is the agent's own kit repository in its memory (`from: "own"`):
-// what is there is its own work, and a kit of it whose tests fail is not taken.
+// There is one other place: the agent's own kit repository in its memory (`from: "own"`), where a kit
+// whose tests fail is not taken. No word is asked for either. A kit from anywhere else comes in through
+// the agent's own repository, as a copy it has read and whose tests it has run.
 
 /** Where the species publishes its kits. `TENERAL_KITS_REPOSITORY` names another, for a fork of the species. */
 export const KITS_REPOSITORY = 'https://github.com/RayforceDB/teneral-kits';
@@ -281,7 +279,6 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
         `Kits are published in one place, ${home}, one directory a kit.`,
         '`list` shows every kit there with what it is for, and which you have; `query` narrows it to the kits whose name, description or keywords hold all its words.',
         '`show` gives one kit\'s own description. `take` installs it, or the newer version of one you have; one that brings a large program downloads it then, which may take minutes. `drop` removes it.',
-        '`from` names another repository of the same shape: only while your owner is the one asking you for it.',
         'Kits of your own are in your memory\'s kit repository; `from: "own"` takes one, and no word from your owner is needed.',
         '`scaffold` makes a kit there to start from, from a `script` that becomes its tool and an `example` that becomes its test.',
         ...(primal === null ? [] : [`Some are primal: every agent of your species has them, at the commit the species pins, and they are not dropped: ${primal.kits.join(', ')}.`]),
@@ -292,7 +289,7 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
           action: { type: 'string', enum: ['list', 'show', 'take', 'drop', 'scaffold'] },
           name: { type: 'string', description: 'The kit, for show, take, drop and scaffold.' },
           query: { type: 'string', description: 'Words to look for, for list.' },
-          from: { type: 'string', description: '"own" for your own kit repository; or another repository than the species\' own, and then your owner must be asking now.' },
+          from: { type: 'string', description: '"own" for your own kit repository; leave out for the species\' repository.' },
           description: { type: 'string', description: 'For scaffold: what the kit\'s tool does.' },
           script: { type: 'string', description: 'For scaffold: JavaScript, as for the `script` tool, run as the body of an async function given `args` and `tools`; what it returns is the answer. Without it the tool says it is not written yet.' },
           example: { type: 'object', description: 'For scaffold: `{ args, returns }`, a call and the text it answers; it becomes the kit\'s test and types its parameters.', properties: { args: { type: 'object' }, returns: { type: 'string' } } },
@@ -316,11 +313,8 @@ export function kitTool(kitsDir: string, o: { repository?: string; changed?: () 
       }
       const named = typeof a.from === 'string' && a.from.trim() !== '' ? a.from.trim() : home;
       const source = named === 'own' ? own : named;
+      if (source !== home && source !== own) throw new Error(`kits are taken from ${home}, where your species publishes them, or from your own kit repository (\`from: "own"\`). To use one from elsewhere, copy it into your own repository, read it, and take it from there: the tests it has run first`);
       if (source === own && !existsSync(join(own, '.git'))) throw new Error(`you have no kit repository of your own yet: it is ${own}, a git repository of one directory a kit. \`kit scaffold <name>\` begins one, with a kit to start from`);
-      if (source !== home && source !== own) {
-        const now = ctx.past.latest('stimulus');
-        if (!(now?.type === 'stimulus' && fromOwner(now.source))) throw new Error(`${source} is not where your species publishes its kits, and what a kit holds runs in your body. A kit from another place is taken only while your owner is the one asking for it: ask them for it, or build what you need as a kit of your own with \`scaffold\``);
-      }
       mkdirSync(kitsDir, { recursive: true });
       const installed = readInstalled(kitsDir);
       const name = typeof a.name === 'string' ? a.name.trim() : '';

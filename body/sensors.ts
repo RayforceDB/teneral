@@ -70,13 +70,11 @@ export const TIMER_MAX_MS = 2 ** 31 - 1;
 const NO_AGENDA = 'Otherwise, if something is worth doing now, do it; if not, say so in one line.';
 
 /**
- * Whether a tick may be given now. Not before the soul holds a file: until then the agent is in the
- * middle of being born and is waiting for its owner, not for time of its own. And not while the
+ * Whether a tick may be given now. An unfinished introduction may resume at rest even without soul files. Not while the
  * newest stimulus is a tick it has not finished answering: a night without the provider leaves one
  * tick to answer, not one for every interval.
  */
-export function clockMayTick(events: JournalEvent[], soulDir: string): boolean {
-  if (!existsSync(soulDir) || !readdirSync(soulDir).some((name) => name.endsWith('.md'))) return false;
+export function clockMayTick(events: JournalEvent[], _soulDir: string): boolean {
   const newest = events.findLastIndex((e) => e.type === 'stimulus');
   const e = events[newest];
   if (e?.type !== 'stimulus' || e.source !== 'clock') return true;

@@ -31,9 +31,9 @@ const asked = library ? openPast(journal, library, s => { if (s.includes('instea
 const before = decisions().length;
 const pending = ['first', 'next', 'withdraw'].includes(phase);
 const cap = phase === 'cap' ? 150 : 250;
-let prompt;
+let prompt, outcome;
 try {
-  await reflect({
+  outcome = await reflect({
     quotas: () => quotas,
     ownTokensDay: cap, budgetChars: 200_000, journal, gen: 'g', asked, specs: [], system: () => 'synthetic',
     provider: async messages => {
@@ -44,18 +44,26 @@ try {
 } finally {
   asked.close();
 }
+if (phase === 'cap') {
+  // Reaching the spending cap must suppress the model call, while the quota
+  // choice already recorded remains available after restart.
+  assert.equal(outcome, 'nothing');
+  assert.equal(prompt, undefined);
+  assert.equal(decisions().length, before);
+  assert.equal(decisions().at(-1).data.choice, 'offline');
+  process.exit(0);
+}
 assert.equal(prompt.includes('Add one line: Quota choice:'), pending, phase);
 assert.equal(decisions().length, before + Number(pending));
 if (['absent', 'unconfigured', 'db', 'dbNear'].includes(phase)) assert(!prompt.includes('Kimi worker quota:'), phase);
 if (['available', 'unavailable', 'stale'].includes(phase)) assert(prompt.includes(`Kimi worker quota: ${phase}.`));
 if (['available', 'unavailable', 'stale', 'first'].includes(phase)) assert(!prompt.includes('Each of these asks something of you'));
-if (phase === 'cap') assert(prompt.includes('Recorded choice: offline.'));
-if (['absent', 'db', 'dbNear', 'cap'].includes(phase)) {
-  const tokens = ['cap', 'dbNear'].includes(phase) ? 200 : 100;
+if (['absent', 'db', 'dbNear'].includes(phase)) {
+  const tokens = phase === 'dbNear' ? 200 : 100;
   const line = `own work in the last 24h: ${tokens} tokens; daily cap: ${cap}`;
-  const asks = phase === 'cap' || phase === 'dbNear';
-  assert.equal(prompt.toLowerCase().includes(line), asks);
-  assert.equal(prompt.includes('Decide which of your own work should wait'), asks);
+  // Spend is the owner's figure: counted and shown to them, never put to the agent, however near the cap.
+  assert(!prompt.toLowerCase().includes(line), phase);
+  assert(!prompt.includes('Decide which of your own work should wait'), phase);
   const events = readEvents(journal);
   assert.deepEqual(events.findLast(e => e.kind === 'working.counted.v1').data.spend, { tokens, cap });
   assert(memoryCommand(journalPast(journal), '', now, () => 200_000).lines.some(s => s.includes(line)));

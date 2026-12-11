@@ -125,7 +125,7 @@ test('looking ahead sends to the owner only what speaks for them, and a line abo
   const open = intention('Measure what the memory share costs in cache reads', { origin: 'own' });
   const mark = known([open]).intentions[0]!.mark;
   const q = reflectQuestion(known([open]));
-  expect(q).toContain('is yours to carry out');
+  expect(q).toContain('Agenda is for what you carry out yourself');
   expect(q).not.toContain('sure you may do');
   expect(q).not.toContain('no permission');
   const s = setup([...life(REFLECT_EVERY), open], [answer(`Agenda:\n- [] Decide the size of the memory share (${mark}) and replay the boundary\n- [] Group duplicate notices about the same commit`)]);
@@ -189,7 +189,8 @@ test('the agenda is taken in order: what is due, what was taken on, the agent\'s
   // The question is put first, as something to ask, and is no line of the agenda itself.
   expect(tick.indexOf('old server')).toBeLessThan(tick.indexOf('Your agenda'));
   expect(tick.slice(tick.indexOf('Your agenda'))).not.toContain('old server');
-  expect(tick).toContain('one thing in a tick');
+  expect(tick).toContain('when it is done and another can be acted on, go on to it');
+  expect(tick).not.toContain('one thing in a tick');
   // An idea of its own about itself is the agent's to carry out: nothing in the tick sends it to wait for a permission.
   expect(tick).toContain('is yours to carry out');
   expect(tick).not.toContain('within what your owner has allowed');
@@ -477,7 +478,7 @@ test('what waits is offered when its time has come and at no other moment; what 
   const held = known([timed, arrival]);
   expect(followUps(held, at)).toEqual([]);
   expect(worthATick(held, at)).toBe(false);
-  expect(offered(held, at)).toContain('Answer exactly [teneral: no reply]: do not go looking for something to do.');
+  expect(offered(held, at)).toContain('Answer exactly [teneral: no reply], or, when you have an idea of your own worth doing, set it down with `intend` and begin.');
   expect(offered(held, at)).not.toContain('Publish the offer');
 
   expect(followUps(held, at + 30 * 60_000).map((i) => i.text)).toEqual(['Check the nightly build']);
@@ -606,3 +607,4 @@ test('a question the agent\'s own work stands still for is put again while it do
   expect(due).toContain('Which colour for the sample?');
   expect(due).not.toContain('Do you like the new logo?');
 });
+

@@ -2,7 +2,7 @@ import type { JournalEvent } from './journal';
 import { ruleStart, ruleStep, slimOf, type RuleState } from './episodes';
 
 // A lesson is a hypothesis from one conversation, not a new owner rule. Only a later
-// conversation, running a different generation, can make it permanent. The journal remains the
+// conversation can accept it; changing code is unrelated to the quality of a lesson. The journal remains the
 // store; expiry and the single switch affect both reading and writing.
 //
 // A proposal comes from the agent while it lives a conversation (the `lesson` tool), or from the
@@ -105,7 +105,7 @@ export function lessonsOf(records: LessonRecord[], placeOf: (id: string) => numb
       });
     } else if (e.kind === LESSON_ACCEPT_KIND && typeof d.lesson === 'string') {
       const lesson = held.get(d.lesson);
-      if (!lesson || lesson.accepted || d.basedOn !== lesson.version || e.gen === lesson.proposedGen) continue;
+      if (!lesson || lesson.accepted || d.basedOn !== lesson.version) continue;
       if (conversation === lesson.conversation) continue;
       lesson.accepted = { id: e.id, at: e.ts, gen: e.gen, conversation };
       lesson.expiresAt = future(e.ts, ACCEPTED_DAYS);
@@ -191,10 +191,8 @@ export function lessonTextOf(all: Lesson[], current: string | undefined, latest:
   const relevant = all.filter(l => l.accepted && [...words(`${l.topic} ${l.text}`)].some(w => context.has(w)))
     .sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3);
   const local = all.filter(l => !l.accepted && l.conversation === current).slice(-3);
-  // A proposal can be accepted only by a later conversation in another generation, and that conversation has to be shown it:
-  // unseen, it would run out with nobody having read it. Only where it can be accepted now.
-  const gen = latest.at(-1)?.gen;
-  const waits = gen === undefined ? [] : all.filter(l => !l.accepted && l.conversation !== current && l.proposedGen !== gen).slice(-WAITING);
+  // A later conversation must see the proposal to assess it, whether or not the code changed.
+  const waits = all.filter(l => !l.accepted && l.conversation !== current).slice(-WAITING);
   const lines: string[] = [];
   for (const l of [...local, ...waits, ...relevant]) {
     const status = l.accepted ? `accepted; v${l.version}; expires ${l.expiresAt.slice(0, 10)}`

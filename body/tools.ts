@@ -679,7 +679,7 @@ const intend: Tool = {
       properties: {
         text: { type: 'string', description: 'What is to be done, and for whom' },
         due: { type: 'string', description: 'The day it is due, as YYYY-MM-DD, if a day was named' },
-        origin: { type: 'string', enum: ['taken', 'own', 'unsure', 'ask'], description: 'taken: you took it on for your owner or someone else (the default). own: your own idea, that nobody asked for: whatever you can look into or try without speaking for your owner, reaching people they did not ask you to reach or spending their money, in their world as in your own. unsure: an offer to your owner of what would need their word; you put it to them, and go on with the rest meanwhile. ask: a question, for your owner or for anyone else who can answer it' },
+        origin: { type: 'string', enum: ['taken', 'own', 'unsure', 'ask'], description: 'taken: you took it on for your owner or someone else (the default). own: your own idea, that nobody asked for: whatever you can look into or try without speaking for your owner, reaching people they did not ask you to reach or opening what is theirs, in their world as in your own. unsure: an offer to your owner of what would need their word; you put it to them, and go on with the rest meanwhile. ask: a question, for your owner or for anyone else who can answer it' },
         to: { type: 'string', description: 'For a question: whom it is for and where you will reach them, in your own words, such as a person and the chat they are in, or the people of a channel. Leave out when it is for your owner' },
       },
       required: ['text'],
@@ -890,7 +890,7 @@ const lesson: Tool = {
     strict: false, // Keep evidence and other action-specific fields optional in Responses.
     description: 'Keep what an experience taught you about how to act: a mistake and what avoids it, a correction of your judgement, something you would do differently next time. '
       + 'Not what is so (`know`) nor the steps of a task (a skill). Propose one when it happens, in a sentence that makes sense months later: action propose with topic and text. '
-      + 'A proposal lasts a week. A later conversation, after your code has changed, is shown it and keeps it with action accept and its mark; kept, it is shown whenever what you are at touches its topic, for ninety days. '
+      + 'A proposal lasts a week. A later conversation is shown it and keeps it with action accept and its mark; kept, it is shown whenever what you are at touches its topic, for ninety days. '
       + 'If you gave an expected effect, action check with outcome records later whether it was seen.',
     parameters: {
       type: 'object',
@@ -932,7 +932,7 @@ const lesson: Tool = {
       if (text.length > 2000 || topic.length > 120) throw new Error('lesson text/topic is too long');
       const expected = optional(args, 'expected')?.trim();
       const note = appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: LESSON_KIND, data: { text, topic, evidence, conversation, ...(expected ? { expected } : {}), version: 1 } });
-      return `Proposed lesson L${note.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}. It is a hypothesis for a week: a later conversation, after your code has changed, is shown it and keeps it or lets it run out.`;
+      return `Proposed lesson L${note.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}. It is a hypothesis for a week: a later conversation is shown it and keeps it or lets it run out.`;
     }
     const mark = str(args, 'lesson');
     const found = held.find(l => l.id === mark || l.mark === mark);
@@ -941,7 +941,6 @@ const lesson: Tool = {
     if (record.basedOn !== found.version) throw new Error(`stale lesson version: read ${record.basedOn}, current ${found.version}; reread before writing`);
     if (action === 'accept') {
       if (found.accepted) throw new Error('lesson is already accepted');
-      if (ctx.gen === found.proposedGen) throw new Error('a lesson cannot be accepted by the generation that proposed it');
       if (living === undefined || living === found.conversation) throw new Error('acceptance requires a later, separate conversation');
       appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: LESSON_ACCEPT_KIND, data: { lesson: found.id, basedOn: found.version, evidence } });
       return `Accepted ${found.mark} from this later conversation. Expected effects still require a separate check.`;
