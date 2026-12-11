@@ -486,3 +486,16 @@ test('an interruption is one quiet entry where it happened; the call it cut carr
   expect(of(t, 'quiet')[0]).toMatchObject({ label: 'interrupted by you', text: '' });
   expect(t.entries.some(unfinished)).toBe(false);
 });
+
+test('a line typed while the agent works on its own stands on the screen at once, and stays when that turn folds away', () => {
+  const { t, s } = built([said('work'), reply('Done.'), ev({ type: 'stimulus', source: 'clock', text: 'tick' }), calling()]);
+  // Kept by the screen while the step goes on, or sent and not in the journal yet: either way it is shown, not held back with the turn.
+  const held = t.hold('stop that, look at the deploy');
+  t.say('and tell me what you find');
+  expect(t.entries.filter((e) => e.kind === 'owner' && e.open === true)).toEqual([]);
+  // The tick ends with nothing to say: what it showed folds into one line, and the owner's waiting lines stay.
+  let now = s;
+  for (const e of [reply('[teneral: no reply]')]) { t.add(e, now, true); now = stand(now, e); }
+  expect(t.entries).toContain(held);
+  expect(of(t, 'owner').map((e) => e.text)).toEqual(['work', 'stop that, look at the deploy', 'and tell me what you find']);
+});

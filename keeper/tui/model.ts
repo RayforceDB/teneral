@@ -268,6 +268,13 @@ export class Transcript {
     this.own = null;
     for (const e of this.entries) if (e.open) { delete e.open; e.rev += 1; }
   }
+  /** Take out what a turn nobody asked for showed from `from` on, to be folded into one line; the owner's lines that wait to be read stay. */
+  private fold(from: number): Entry[] {
+    const gone = this.entries.splice(from);
+    this.entries.push(...gone.filter(inQueue));
+    return gone.filter((e) => !inQueue(e));
+  }
+
   /** Whether entries were dropped from the start, or the journal was not read from its beginning. */
   truncated = false;
   private serial = 0;
@@ -279,7 +286,8 @@ export class Transcript {
 
   push<K extends Entry['kind']>(body: Body<K> & { kind: K }): Extract<Entry, { kind: K }> {
     this.serial += 1;
-    const entry = { ...body, id: this.serial, rev: 0, ...(this.own !== null ? { open: true as const } : {}) } as unknown as Extract<Entry, { kind: K }>;
+    // The owner's own words are never held back with a turn nobody asked for: typed, they stand on the screen at once.
+    const entry = { ...body, id: this.serial, rev: 0, ...(this.own !== null && body.kind !== 'owner' ? { open: true as const } : {}) } as unknown as Extract<Entry, { kind: K }>;
     this.entries.push(entry);
     if (this.entries.length > ENTRY_LIMIT) {
       this.truncated = true;
@@ -392,7 +400,7 @@ export class Transcript {
           const from = began === null ? -1 : this.entries.indexOf(began);
           if (text === QUIET_REPLY && from !== -1) {
             // It was woken, looked, and had nothing to say: one line says so, and a tick that did nothing at all leaves none.
-            const gone = this.entries.splice(from);
+            const gone = this.fold(from);
             const did = gone.filter((e) => e.kind === 'tool').length;
             const first = gone.find((e) => e.kind === 'quiet');
             const others = gone.filter((e) => e.kind === 'quiet').length - 1;
@@ -408,7 +416,7 @@ export class Transcript {
           // what woke it, what it thought and each tool it called are folded into one line, and only what it says is shown.
           // All of it is in the journal, and /history and Ctrl-R still show it.
           if (from !== -1 && !text.startsWith(NOT_FROM_MODEL)) {
-            const gone = this.entries.splice(from);
+            const gone = this.fold(from);
             const did = gone.filter((e) => e.kind === 'tool').length;
             const first = gone.find((e) => e.kind === 'quiet');
             this.push({ kind: 'quiet', label: `${label}${did > 0 ? `, ${did} ${did === 1 ? 'step' : 'steps'} of its own` : ''}`, text: first?.kind === 'quiet' ? first.text : '' });
