@@ -292,12 +292,34 @@ export function talliedOf(events: readonly JournalEvent[], q: Chosen, by: Tallie
   return [...counts].map(([key, n]) => ({ key, n })).sort((x, y) => (by === 'day' ? x.key.localeCompare(y.key) : y.n - x.n || x.key.localeCompare(y.key)));
 }
 
+/** Successful top-level Past answers, not physical IO or direct Ray queries. */
+export interface FrameReads { store: number; journal: number }
+const scoped = new WeakMap<Past, (reads: FrameReads) => Past>();
+export function forFrameReads(past: Past, reads: FrameReads): Past {
+  return scoped.get(past)?.(reads) ?? past;
+}
+
+function singleSource(source: keyof FrameReads, past: Past): Past {
+  scoped.set(past, reads => new Proxy(past, {
+    get(target, key: keyof Past) {
+      const value = target[key];
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]) => {
+        const answer = Reflect.apply(value, target, args);
+        reads[source]++;
+        return answer;
+      };
+    },
+  }));
+  return past;
+}
+
 /** The past of `journal`, asked of the journal itself. */
 export function journalPast(journal: string): Past {
   const lines = reader(journal);
   let tied: { seen: number; ties: ReturnType<typeof tiesOf> } | null = null;
   const mentioned = () => namings(lines.all().map((line) => line.event));
-  return {
+  return singleSource('journal', {
     by: 'journal',
     remembered: () => remembered(lines().map((line) => line.event)),
     episodes() {
@@ -431,7 +453,7 @@ export function journalPast(journal: string): Past {
     persist() {},
     embed: () => 0,
     close() {},
-  };
+  });
 }
 
 /** The past of `journal`, asked of a store in the database `ray`. `owned` says the runtime was opened for this and is closed with it. */
@@ -507,7 +529,7 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
   const notesRead = new Map<string, { count: number; events: JournalEvent[] }>();
   const nodes = (source: string, column: string): number[] => [...(ray.table(source).columns[column] as BigInt64Array | undefined ?? [])].map(Number);
   const entities = entityGraph(ray);
-  return {
+  return singleSource('store', {
     ray,
     by: 'store',
     remembered() {
@@ -776,7 +798,7 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
         if (owned) ray.close();
       }
     },
-  };
+  });
 }
 
 /**
@@ -936,16 +958,21 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
       log(`[memory] the database could not be started again, and is tried again later: ${err instanceof Error ? err.message : String(err)}`);
     }).finally(() => { starting = false; });
   };
-  const through = <T>(asked: (past: Past) => T): T => {
-    if (fell) return asked(now);
+  const answerFrom = <T>(reads: FrameReads | undefined, asked: (past: Past) => T): T => {
+    const read = (past: Past, source: keyof FrameReads) => {
+      const answer = asked(past);
+      if (reads) reads[source]++;
+      return answer;
+    };
+    if (fell) return read(now, 'journal');
     try {
-      const answer = asked(now);
+      const answer = read(now, 'store');
       // It answers: whatever failed before is over, and the next failure is the first again.
       odd = 0;
       failures = 0;
       return answer;
     } catch (err) {
-      if (gone(err)) return asked(fall(err));
+      if (gone(err)) return read(fall(err), 'journal');
       // The database is there and refused this: one question's fault, answered from the journal. Often enough, it is the database's.
       odd += 1;
       const said = err instanceof Error ? err.message : String(err);
@@ -953,8 +980,8 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
         oddSaid.add(said);
         log(`[memory] a question could not be asked of the database and was answered from the journal: ${said}`);
       }
-      if (odd >= ODD_MAX) return asked(fall(new Error(`${ODD_MAX} questions in a row came back with an error, the last: ${said}`)));
-      return asked(journalNow());
+      if (odd >= ODD_MAX) return read(fall(new Error(`${ODD_MAX} questions in a row came back with an error, the last: ${said}`)), 'journal');
+      return read(journalNow(), 'journal');
     }
   };
   /**
@@ -978,59 +1005,65 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
     get transport() { return served?.ray?.transport; },
     close() { /* the runtime is the past's own, and is closed with it */ },
   };
-  return {
-    get by() { return now.by; },
-    get ray() { return fell || served?.ray === undefined ? undefined : handle; },
-    find: (question, options) => through((past) => past.find(question, options)),
-    since: (id) => through((past) => past.since(id)),
-    known: () => through((past) => past.known()),
-    standingFrom: (seq, end) => through((past) => past.standingFrom(seq, end)),
-    chosen: (q, newest, limit) => through((past) => past.chosen(q, newest, limit)),
-    tallied: (q, by) => through((past) => past.tallied(q, by)),
-    worked: () => ({
-      woke: (since) => through((past) => past.worked().woke(since)),
-      failures: (since) => through((past) => past.worked().failures(since)),
-      changes: (since) => through((past) => past.worked().changes(since)),
-      requests: (since) => through((past) => past.worked().requests(since)),
-      waits: (since) => through((past) => past.worked().waits(since)),
-      asked: (since) => through((past) => past.worked().asked(since)),
-    }),
-    count: () => through((past) => past.count()),
-    ownerSaidSince: (seq) => through((past) => past.ownerSaidSince(seq)),
-    callsSince: (name, since) => through((past) => past.callsSince(name, since)),
-    called: (since) => through((past) => past.called(since)),
-    ofType: (type) => through((past) => past.ofType(type)),
-    lessons: () => through((past) => past.lessons()),
-    settled: () => through((past) => past.settled()),
-    stands: () => through((past) => past.stands()),
-    ownSpent: (since) => through((past) => past.ownSpent(since)),
-    lived: () => through((past) => past.lived()),
-    costs: (now, generation) => through((past) => past.costs(now, generation)),
-    quiet: (source, mark, run) => through((past) => past.quiet(source, mark, run)),
-    entities: () => through((past) => past.entities()),
-    about: (name) => through((past) => past.about(name)),
-    states: (name, where) => through((past) => past.states(name, where)),
-    stateOf: (name, keys) => through((past) => past.stateOf(name, keys)),
-    firstStates: (name, keys) => through((past) => past.firstStates(name, keys)),
-    stateCounts: (name) => through((past) => past.stateCounts(name)),
-    places: (ids) => through((past) => past.places(ids)),
-    remembered: () => through((past) => past.remembered()),
-    episodes: () => through((past) => past.episodes()),
-    kept: () => through((past) => past.kept()),
-    countedBefore: (to) => through((past) => past.countedBefore(to)),
-    counts: () => through((past) => past.counts()),
-    latest: (type, source) => through((past) => past.latest(type, source)),
-    notes: (kinds) => through((past) => past.notes(kinds)),
-    notesAt: (kinds, excludeTakenBack) => through((past) => past.notesAt(kinds, excludeTakenBack)),
-    stimuli: (sources) => through((past) => past.stimuli(sources)),
-    picked: (sources, kinds) => through((past) => past.picked(sources, kinds)),
-    asked: () => through((past) => past.asked()),
-    around: (id, before, after) => through((past) => past.around(id, before, after)),
-    sync: () => { again(); through((past) => past.sync()); },
-    persist: () => through((past) => past.persist()),
-    embed: (ms) => through((past) => past.embed(ms)),
-    close: () => { closed = true; try { now.close(); } finally { server?.stop(); } },
+  const view = (reads?: FrameReads): Past => {
+    const through = <T>(asked: (past: Past) => T) => answerFrom(reads, asked);
+    return {
+      get by() { return now.by; },
+      get ray() { return fell || served?.ray === undefined ? undefined : handle; },
+      find: (question, options) => through((past) => past.find(question, options)),
+      since: (id) => through((past) => past.since(id)),
+      known: () => through((past) => past.known()),
+      standingFrom: (seq, end) => through((past) => past.standingFrom(seq, end)),
+      chosen: (q, newest, limit) => through((past) => past.chosen(q, newest, limit)),
+      tallied: (q, by) => through((past) => past.tallied(q, by)),
+      worked: () => ({
+        woke: (since) => through((past) => past.worked().woke(since)),
+        failures: (since) => through((past) => past.worked().failures(since)),
+        changes: (since) => through((past) => past.worked().changes(since)),
+        requests: (since) => through((past) => past.worked().requests(since)),
+        waits: (since) => through((past) => past.worked().waits(since)),
+        asked: (since) => through((past) => past.worked().asked(since)),
+      }),
+      count: () => through((past) => past.count()),
+      ownerSaidSince: (seq) => through((past) => past.ownerSaidSince(seq)),
+      callsSince: (name, since) => through((past) => past.callsSince(name, since)),
+      called: (since) => through((past) => past.called(since)),
+      ofType: (type) => through((past) => past.ofType(type)),
+      lessons: () => through((past) => past.lessons()),
+      settled: () => through((past) => past.settled()),
+      stands: () => through((past) => past.stands()),
+      ownSpent: (since) => through((past) => past.ownSpent(since)),
+      lived: () => through((past) => past.lived()),
+      costs: (now, generation) => through((past) => past.costs(now, generation)),
+      quiet: (source, mark, run) => through((past) => past.quiet(source, mark, run)),
+      entities: () => through((past) => past.entities()),
+      about: (name) => through((past) => past.about(name)),
+      states: (name, where) => through((past) => past.states(name, where)),
+      stateOf: (name, keys) => through((past) => past.stateOf(name, keys)),
+      firstStates: (name, keys) => through((past) => past.firstStates(name, keys)),
+      stateCounts: (name) => through((past) => past.stateCounts(name)),
+      places: (ids) => through((past) => past.places(ids)),
+      remembered: () => through((past) => past.remembered()),
+      episodes: () => through((past) => past.episodes()),
+      kept: () => through((past) => past.kept()),
+      countedBefore: (to) => through((past) => past.countedBefore(to)),
+      counts: () => through((past) => past.counts()),
+      latest: (type, source) => through((past) => past.latest(type, source)),
+      notes: (kinds) => through((past) => past.notes(kinds)),
+      notesAt: (kinds, excludeTakenBack) => through((past) => past.notesAt(kinds, excludeTakenBack)),
+      stimuli: (sources) => through((past) => past.stimuli(sources)),
+      picked: (sources, kinds) => through((past) => past.picked(sources, kinds)),
+      asked: () => through((past) => past.asked()),
+      around: (id, before, after) => through((past) => past.around(id, before, after)),
+      sync: () => { again(); through((past) => past.sync()); },
+      persist: () => through((past) => past.persist()),
+      embed: (ms) => through((past) => past.embed(ms)),
+      close: () => { closed = true; try { now.close(); } finally { server?.stop(); } },
+    };
   };
+  const past = view();
+  scoped.set(past, view);
+  return past;
 }
 
 /**

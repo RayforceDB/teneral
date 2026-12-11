@@ -319,20 +319,18 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
     }
     shown = events.length;
-    // Durable request boundary: a late stimulus before a finished reply must remain owed
-    // even if this process dies before the extra round. Older readers ignore this note.
-    requestMarker = appendEvent(d.journal, d.gen, { type: 'note', kind: SHOWN_KIND, data: { through: events.at(-1)?.id ?? null, ...(continued ? { continued: true } : {}) } }).id;
     const system = d.system();
     // Refusals for length in this round.
     let shrunk = 0;
     let reply: Reply;
     let streamed = false;
     for (let attempt = 0; ; attempt++) {
-      const messages = request(events, system, Math.min(budget - specsSizeNow(), system.length + tight), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, {
+      const pastReads = { store: 0, journal: 0 };
+      const messages = requestFrom(d.ctx.past, events, system, Math.min(budget - specsSizeNow(), system.length + tight), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, {
         tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }),
         // Refused twice, the newest outputs of tools are shown by their beginning and end too: one of them may be what takes so many tokens.
         ...(shrunk >= 2 ? { resultsChars: 0 } : {}),
-      });
+      }, pastReads);
       if (attempt === 0) {
         const request = JSON.stringify(messages);
         sameRequests = round > 0 && request === lastRequest ? sameRequests + 1 : 0;
@@ -346,6 +344,10 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
           return 'done';
         }
       }
+      // Even a refused attempt leaves proof of the prefix and the Past answers used.
+      requestMarker = appendEvent(d.journal, d.gen, { type: 'note', kind: SHOWN_KIND, data: {
+        through: events.at(-1)?.id ?? null, attempt, pastReads, ...(attempt > 0 ? { retryOf: requestMarker } : {}), ...(continued ? { continued: true } : {}),
+      } }).id;
       try {
         let timing: { durationMs: number; firstByteMs: number | null } | undefined;
         reply = await d.provider(messages, specsNow(), { signal: d.signal, keepWarm: usage => { appendEvent(d.journal, d.gen, { type: 'note', kind: WARM_KIND, data: { usage } }); }, ...(d.nextWake === undefined ? {} : { nextWake: d.nextWake }), onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });

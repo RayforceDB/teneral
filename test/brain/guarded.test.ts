@@ -1,8 +1,9 @@
+import { requestFrom } from "../../brain/frame";
 import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendEvent } from '../../brain/journal';
+import { appendEvent, readEvents } from '../../brain/journal';
 import { AGAIN_TIMES, guarded, journalPast, type Serving } from '../../brain/past';
 import { RayError } from '../../brain/ray';
 
@@ -83,3 +84,20 @@ test('a database whose process does not come up in time is given twice as long a
     past.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// The served fixture models the answering branch, not physical database IO.
+for (const mode of ['store', 'journal', 'mixed'] as const) {
+  test(`request assembly: ${mode} Past answers`, async () => {
+    const l = life();
+    try {
+      const serving = await l.serve();
+      if (mode === 'mixed') serving.served = { ...serving.served, places() { throw new Error('one refused question'); } };
+      const past = guarded(mode === 'journal' ? null : serving, l.serve, l.journal, () => {}, 1);
+      const reads = { store: 0, journal: 0 };
+      past.known(); // outside assembly
+      requestFrom(past, readEvents(l.journal), 'sys', 5000, undefined, {}, reads);
+      past.known();
+      expect(reads).toMatchObject(mode === 'mixed' ? { store: 2, journal: 1 } : mode === 'store' ? { store: 3, journal: 0 } : { store: 0, journal: 3 });
+    } finally { l.drop(); }
+  });
+}
