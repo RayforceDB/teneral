@@ -322,27 +322,34 @@ const asked: Measure<Asked> = {
 
 // --- its journal read as a file, past the tools that ask its past ---
 
-/** How its past was asked in a day: by reading the journal's file from a shell or a program, and through the tools that ask the past. */
-export interface PastTheTools { file: number; tools: number; days: number }
-const ASKING = new Set(['recall', 'open', 'timeline', 'about', 'events']);
-const SHELLS = new Set(['bash', 'python', 'javascript', 'typescript', 'script']);
-/** From how many readings of the file in a day it is told. */
-const FILE_READS = 3;
-/** Both counts are the database's: the calls of a shell or a program that name the journal's file, and the calls of the tools that ask the past. */
-export function pastTheToolsOf(src: Pick<Source, 'tallied'>, since: number): PastTheTools {
+/** Intent is evidence of a command, not of successful I/O. Recognize only simple read forms. */
+export interface PastTheTools { file: number; mentions: number; skipped?: true; tools: number; days: number }
+const ASKING = ['recall', 'open', 'timeline', 'about', 'events'];
+const SHELLS = ['bash', 'python', 'javascript', 'typescript', 'script'];
+function directJournalIntent(e: JournalEvent): boolean {
+  if (e.type !== 'tool.intent') return false;
+  const args = e.args as {command?: unknown; code?: unknown} | null;
+  const text = e.name === 'bash' ? args?.command : args?.code;
+  if (typeof text !== 'string') return false;
+  // Match a whole expression or simple command. A grep pattern, comment, fixture or embedded
+  // source string may name the live path without reading it. Leave complex commands undecided.
+  if (e.name !== 'bash') return /^(?:readFileSync|createReadStream)\((["'])\/teneral\/memory\/journal\.jsonl\1\);?$/.test(text.trim());
+  return /^(?:cat|jq(?:[ \t]+-c)?[ \t]+\.[\w.]*)[ \t]+(?:"\$TENERAL_JOURNAL"|\$TENERAL_JOURNAL|"\/teneral\/memory\/journal\.jsonl"|\/teneral\/memory\/journal\.jsonl)(?:[ \t]*\|[ \t]*tail -[0-9]+)?$/.test(text.trim());
+}
+export function pastTheToolsOf(src: Pick<Source, 'events' | 'tallied'>, since: number): PastTheTools {
   const from = iso(since);
-  const n = (q: Chosen): number => src.tallied({ type: 'tool.intent', since: from, ...q }, null)[0]?.n ?? 0;
-  return { file: n({ sources: [...SHELLS], has: ['journal.jsonl', 'TENERAL_JOURNAL'] }), tools: n({ sources: [...ASKING] }), days: 1 };
+  const q: Chosen = {type: 'tool.intent', since: from, sources: SHELLS, has: ['journal.jsonl', 'TENERAL_JOURNAL']};
+  const total = src.tallied(q, null)[0]?.n ?? 0;
+  const tools = src.tallied({type: 'tool.intent', since: from, sources: ASKING}, null)[0]?.n ?? 0;
+  if (total > 128) return { file: 0, mentions: total, tools, days: 1, skipped: true };
+  const file = total ? src.events(q).filter(directJournalIntent).length : 0;
+  return { file, mentions: total - file, tools, days: 1 };
 }
 const pastTheTools: Measure<PastTheTools> = {
-  id: 'journal', what: 'its journal read as a file, past the tools that ask its past',
-  count: (src) => { const v = pastTheToolsOf(src, src.at - DAY_MS); return v.file + v.tools === 0 ? null : v; },
-  agent: (v) => (v.file < FILE_READS ? ''
-    : `in the last day you read your journal's file from a shell or a program ${v.file} times, and asked your past through recall, events, open, timeline and about ${v.tools} ${v.tools === 1 ? 'time' : 'times'}. `
-      + 'A reading of the file goes past the database that holds your past: it costs a pass over the whole journal, sees what was taken back, and leaves the tools as poor as they were. '
-      + 'Take the commonest of those readings and decide: which tool should have answered it (`events` asks the journal by fields, and counts); and if none can, mend the tool so that it does, or, where the database itself cannot say it, offer your owner exactly what it would need. '
-      + 'A replay that runs your own code over a copy of the journal is not such a reading: say so if that is what these were'),
-  owner: (v) => `${v.file} from a shell, ${v.tools} through its tools, in a day`,
+  id: 'journal', what: 'direct journal-read commands, other mentions, and memory-tool calls',
+  count: (src) => { const v = pastTheToolsOf(src, src.at - DAY_MS); return v.file + v.mentions + v.tools === 0 ? null : v; },
+  agent: v => v.mentions === undefined || v.file < 3 ? '' : `You issued ${v.file} recognizable direct journal-read commands. For lookups, try events before scanning the file. Other mentions are not counted as reads.`,
+  owner: v => v.skipped ? `${v.mentions} journal filename mentions (classification skipped), ${v.tools} memory-tool calls in a day` : v.mentions === undefined ? `${v.file} journal filename mentions (not classified), ${v.tools} memory-tool calls in a day` : `${v.file} recognizable direct read commands, ${v.mentions} other journal mentions, ${v.tools} memory-tool calls in a day`,
 };
 
 /** How the agent worked, made from events in order: what `Worked` is where the journal is read through, and what its tables are held to in tests. */

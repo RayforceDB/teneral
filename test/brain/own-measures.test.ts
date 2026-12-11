@@ -103,9 +103,21 @@ test('a measure dropped while bad is asked about once, and a task closed as done
 
 test('the species counts the journal read as a file against the tools that ask the past, and says nothing of a reading or two', () => {
   const recent = [bash('jq . "$TENERAL_JOURNAL"'), ev({ type: 'tool.intent', callId: 's', name: 'script', args: { code: 'readFileSync("/teneral/memory/journal.jsonl")' } }), bash('ls'), ev({ type: 'tool.intent', callId: 'r', name: 'recall', args: { question: 'what did Anton say of journal.jsonl' } }), ev({ type: 'tool.intent', callId: 'o', name: 'open', args: {} }), bash('cat $TENERAL_JOURNAL', 2 * DAY)];
-  expect(pastTheToolsOf(source(recent), at - DAY)).toEqual({ file: 2, tools: 2, days: 1 });
-  const m = (MEASURES as unknown as { id: string; agent(v: unknown, s: Source): string; owner(v: unknown): string }[]).find((x) => x.id === 'journal')!;
-  expect(m.agent({ file: 2, tools: 2, days: 1 }, source([]))).toBe('');
-  expect(m.agent({ file: 11, tools: 4, days: 1 }, source([]))).toContain('you read your journal\'s file from a shell or a program 11 times, and asked your past through recall, events, open, timeline and about 4 times');
-  expect(m.owner({ file: 11, tools: 4, days: 1 })).toBe('11 from a shell, 4 through its tools, in a day');
+  recent.push(bash("grep journal.jsonl brain/manual.md"), bash("bun -e askBody('/teneral/memory/journal.jsonl')"), bash("cat /tmp/replay/journal.jsonl"), bash("touch /tmp/fixture/journal.jsonl"));
+  expect(pastTheToolsOf(source(recent), at - DAY)).toEqual({ file: 2, mentions: 4, tools: 2, days: 1 });
+  const m = (MEASURES as unknown as { id: string; agent(v: unknown, s: Source): string; owner(v: unknown): string }[]).find(x => x.id === "journal")!;
+  const v = {file: 2, mentions: 4, tools: 2, days: 1};
+  expect(m.agent(v,source([]))).toBe("");
+  expect(m.owner(v)).toContain("2 recognizable direct read commands, 4 other journal mentions");
+  const legacy = {file: 5, tools: 68, days: 1};
+  expect(m.owner(legacy)).toBe('5 journal filename mentions (not classified), 68 memory-tool calls in a day');
+  expect(m.agent(legacy, source([]))).toBe('');
+});
+
+test('journal classifier leaves split commands and unmatched quotes unclassified and skips large batches', () => {
+  const path = '/teneral/memory/journal.jsonl';
+  const rows = [bash(`cat\n${path}`), bash(`cat "${path}`), bash(`cat ${path}"`), bash(`cat\t"${path}"`)];
+  expect(pastTheToolsOf(source(rows), at-DAY)).toEqual({file:1,mentions:3,tools:0,days:1});
+  const broad = source(Array.from({length:129}, () => bash(`cat ${path}`)));
+  expect(pastTheToolsOf({...broad, events(){throw Error('must not fetch full events')}},at-DAY)).toEqual({file:0,mentions:129,tools:0,days:1,skipped:true});
 });

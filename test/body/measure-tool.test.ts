@@ -47,7 +47,7 @@ test('the agent tries a selection, sets a measure of its own, reads it among the
   // Read among the species' own, and one by one.
   const listed = await run(ctx, { action: 'list' });
   expect(listed).toContain('The species\' measures, which every individual is counted by:');
-  expect(listed).toContain('  journal  its journal read as a file, past the tools that ask its past:');
+  expect(listed).toContain('  journal  direct journal-read commands, other mentions, and memory-tool calls:');
   expect(listed).toContain('  file-reads  the journal read as a file: not counted yet  (tied to ');
   expect(await run(ctx, { action: 'show', id: 'file-reads' })).toContain('Asks: Decide which tool should have answered them');
   expect(await run(ctx, { action: 'show', id: 'spend' })).toContain('A measure of the species');
