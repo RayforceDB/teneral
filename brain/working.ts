@@ -30,23 +30,22 @@ export const WORKER_NOTE = 'body.subagent.v1';
 export interface Workers {
   /** Tool calls the agent made itself. */
   calls: number;
-  /** Workers it started: all of them, those that only read, and those of another kind than its own. */
+  /** Workers it started: all of them, and those of another kind than its own. */
   started: number;
-  readers: number;
   other: number;
 }
 
 /** The workers started since a time, from the notes of them: each is counted once, by its name, however often it was started again. */
 export function workersOf(notes: JournalEvent[], since: number, calls: number): Workers {
-  const seen = new Map<string, { reader: boolean; other: boolean }>();
+  const seen = new Map<string, { other: boolean }>();
   for (const e of notes) {
     if (e.type !== 'note' || e.kind !== WORKER_NOTE || Date.parse(e.ts) < since) continue;
-    const d = e.data as { name?: unknown; state?: unknown; reader?: unknown; who?: unknown } | null;
+    const d = e.data as { name?: unknown; state?: unknown; who?: unknown } | null;
     if (typeof d !== 'object' || d === null || typeof d.name !== 'string' || d.state !== 'running') continue;
-    seen.set(d.name, { reader: d.reader === true, other: typeof d.who === 'string' });
+    seen.set(d.name, { other: typeof d.who === 'string' });
   }
   const all = [...seen.values()];
-  return { calls, started: all.length, readers: all.filter((w) => w.reader).length, other: all.filter((w) => w.other).length };
+  return { calls, started: all.length, other: all.filter((w) => w.other).length };
 }
 
 /** How often the tools were called, and which of `tools` never were: null while there are too few calls to say anything of any one tool. */
@@ -79,7 +78,7 @@ export function workingBadge(events: JournalEvent[]): string {
  */
 export function aloneText(k: Workers, tools: string[]): string {
   if (!tools.includes('subagent') || k.calls < OWN_MIN || k.started * CALLS_A_WORKER >= k.calls) return '';
-  const kinds = [k.readers > 0 ? `${k.readers} only to read` : '', k.other > 0 ? `${k.other} of another kind` : ''].filter((part) => part !== '').join(', ');
+  const kinds = k.other > 0 ? `${k.other} of another kind` : '';
   return `in the last ${WORKERS_DAYS} days you made ${k.calls} tool calls yourself and started ${k.started === 0 ? 'no worker' : `${k.started} ${k.started === 1 ? 'worker' : 'workers'}${kinds === '' ? '' : ` (${kinds})`}`}. `
     + 'Look back over those days for two things. Parts you did one after another that did not depend on each other: they could have gone side by side. '
     + 'And a change offered to the species that nobody else reviewed. '

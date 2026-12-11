@@ -604,7 +604,7 @@ test('a kit brings a kind of worker under its own name, with its tiers; the agen
   try {
     const subagents = new Subagents({ notes: () => [], journal: join(dir, 'journal.jsonl'), gen: 'g', workspace: dir, dir: join(dir, 'subagents'), tools: [], id: 'a', provider: async () => ({ text: '', toolCalls: [] }), budgetChars: 1000, tiers: { toy: { heavy: { effort: 'mine' } } } });
     const made = kitCore('toy', { api: 2, id: 'a', emit: () => null, owners: () => ({ is: () => false, claim: () => false, any: () => false }), who: () => '', peer: () => () => false, mode: () => 'ambient', heard: () => () => {}, delivered: () => [], concerns: () => true, entered: () => '', notes: { put: () => {}, all: () => [] }, keepImage: async () => '', imageMaxBytes: 0, say: () => {}, gen: 'g', species: () => null, worker: (driver, tiers) => subagents.bring(driver, tiers as never) });
-    expect(() => subagents.start('w', 'do it', undefined, undefined, { who: 'toy' })).toThrow('A kind of another maker comes with its kit');
+    expect(() => subagents.start('w', 'do it', { who: 'toy' })).toThrow('A kind of another maker comes with its kit');
     const hand = made.core.worker({
       ready: () => ({ ok: false, why: 'Toy is not signed in' }),
       turn: async () => ({ outcome: 'returned', report: 'done' }),
@@ -616,10 +616,10 @@ test('a kit brings a kind of worker under its own name, with its tiers; the agen
     expect(subagents.quotas()).toEqual([{ who: 'toy', key: 'k', status: 'exhausted', observed: 1, expires: 2 }]);
     expect((subagents as unknown as { tiers: unknown }).tiers).toEqual({ toy: { light: { effort: 'low' }, heavy: { effort: 'mine' } } });
     // The kind is there: what keeps it from starting is now its own to say.
-    expect(() => subagents.start('w', 'do it', undefined, undefined, { who: 'toy', where: dir })).not.toThrow('who is one of');
+    expect(() => subagents.start('w', 'do it', { who: 'toy', where: dir })).not.toThrow('who is one of');
     made.dispose();
     expect(subagents.quotas()).toEqual([]);
-    expect(() => subagents.start('w', 'do it', undefined, undefined, { who: 'toy' })).toThrow('who is one of: own.');
+    expect(() => subagents.start('w', 'do it', { who: 'toy' })).toThrow('who is one of: own.');
     expect((subagents as unknown as { tiers: unknown }).tiers).toEqual({ toy: { heavy: { effort: 'mine' } } });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
