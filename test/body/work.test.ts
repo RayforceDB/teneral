@@ -305,3 +305,30 @@ test('provider-shaped notification waits need no check, dependency or owner deci
     }
   } finally { rmSync(s.dir, { recursive: true }); }
 });
+
+test('an invalid awaited-commit binding never creates a commitment', async () => {
+  const s = setup();
+  try {
+    const args = { task: 'Review dependency', next: 'Observe branch', status: 'waiting' as const };
+    const target = { repository: 'example/dependency', branch: 'topic/fix', sha: 'a'.repeat(40) };
+    for (const change of [{ repository: 'https://other.invalid/repo' }, { branch: '../other' }, { sha: 'abc1234' }]) {
+      await expect(work.run({ ...args, awaitedCommit: { ...target, ...change } }, s.ctx)).rejects.toThrow('awaitedCommit');
+    }
+    await expect(work.run({ ...args, awaitedCommit: target, status: 'queued' }, s.ctx)).rejects.toThrow('awaitedCommit');
+    expect(known(readEvents(s.journal)).intentions).toEqual([]);
+  } finally { rmSync(s.dir, { recursive: true, force: true }); }
+});
+
+test('a missing prerequisite leaves no new intention; empty selectors do not compete with awaitedCommit', async () => {
+  const s = setup();
+  const wait = { status: 'waiting', task: 'Review dependency', next: 'Observe branch' };
+  const awaitedCommit = { repository: 'example/dependency', branch: 'topic/fix', sha: 'a'.repeat(40) };
+  try {
+    await expect(work.run({ ...wait, after: 'I00000000' }, s.ctx)).rejects.toThrow('no open commitment');
+    await expect(work.run({ ...wait, awaitedCommit, check: 1 }, s.ctx)).rejects.toThrow('awaitedCommit');
+    expect(known(readEvents(s.journal)).intentions).toEqual([]);
+    await work.run({ ...wait, awaitedCommit, check: null, ownerAsk: '', after: ' ' }, s.ctx);
+    expect(item(s.journal, wait.task)?.work?.awaitedCommit).toEqual(awaitedCommit);
+    expect(workDueAt(readEvents(s.journal))).toBeUndefined();
+  } finally { rmSync(s.dir, { recursive: true, force: true }); }
+});

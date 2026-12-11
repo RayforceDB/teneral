@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { waitWorker } from '../../body/github-wait';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -608,3 +609,36 @@ test('a question the agent\'s own work stands still for is put again while it do
   expect(due).not.toContain('Do you like the new logo?');
 });
 
+
+test('settling a replacement arrival retires the exact-tip lookup, including its pending answer', async () => {
+  const task = intention('Review the dependency');
+  const mark = known([task]).intentions[0]!.mark;
+  const awaitedCommit = { repository: 'example/project', branch: 'main', sha: 'a'.repeat(40) };
+  const bound = ev({ type: 'note', kind: WORK_KIND, data: { intention: task.id, work: {
+    status: 'waiting', next: 'Observe the branch', attempts: 0, resumeAt: 0, awaitedCommit,
+  } } });
+  const s = setup([task, bound, ev({ type: 'stimulus', source: 'terminal', text: 'Review status?' })], [
+    answer('Nothing'), answer(`Waiting:\n- ${mark} [arrives] => Wait for the reviewer to reply`),
+  ]);
+  const intentions = () => s.deps.asked.known().intentions;
+  await settle(s.deps, readEvents(s.journal));
+  expect(intentions()[0]!.work).toMatchObject({ awaitedCommit, awaitedRevision: bound.id });
+
+  const tip = Promise.withResolvers<string>();
+  let calls = 0;
+  const notices: string[] = [];
+  const worker = waitWorker(() => true, intentions, () => [], text => notices.push(text), () => { calls++; return tip.promise; });
+  const pending = worker.poll();
+  expect(calls).toBe(1);
+  await settle(s.deps, readEvents(s.journal));
+  tip.resolve(awaitedCommit.sha);
+  await pending;
+  expect(notices).toEqual([]);
+  await worker.poll();
+  expect(calls).toBe(1);
+  expect(notices).toEqual([]);
+  const replacement = readEvents(s.journal).filter(e => e.type === 'note' && e.kind === WORK_KIND).at(-1);
+  expect(replacement).toMatchObject({ data: { intention: task.id, work: { status: 'waiting', next: 'Wait for the reviewer to reply' } } });
+  expect(replacement).not.toHaveProperty('data.work.awaitedCommit');
+  expect(replacement).not.toHaveProperty('data.work.awaitedRevision');
+});

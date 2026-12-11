@@ -1,3 +1,4 @@
+import { isAwaitedCommit, type AwaitedCommit } from './awaited-commit';
 import type { JournalEvent } from './journal';
 import { WITHDRAW_KIND, ownWords, standsIn } from './owned';
 
@@ -124,6 +125,9 @@ export interface Intention extends IntentionData {
 }
 
 export interface WorkState {
+  awaitedCommit?: AwaitedCommit;
+  /** Journal work-note identity, not supplied by the tool. */
+  awaitedRevision?: string;
   status: 'queued' | 'waiting';
   next: string;
   attempts: number;
@@ -178,6 +182,7 @@ function workState(d: Record<string, unknown>): WorkState | undefined {
   const w = (base !== undefined && typeof base === 'object' && base !== null ? base : d) as Record<string, unknown>;
   if ((w.status !== 'queued' && w.status !== 'waiting') || !short(w.next, 4000) || !Number.isSafeInteger(w.attempts) || (w.attempts as number) < 0) return undefined;
   const state: WorkState = { status: w.status, next: w.next as string, attempts: w.attempts as number, resumeAt: Number.isFinite(w.resumeAt) ? w.resumeAt as number : 0 };
+  if (w.status === 'waiting' && w.after === undefined && w.ownerDecision === undefined && w.checkAt === undefined && isAwaitedCommit(w.awaitedCommit)) state.awaitedCommit = w.awaitedCommit;
   if (w.status === 'waiting' && short(w.ownerDecision, 80)) state.ownerDecision = w.ownerDecision;
   if (w.status === 'waiting' && Number.isFinite(w.checkAt) && (w.checkAt as number) > 0 && (w.checkAt as number) <= MAX_DATE_MS) state.checkAt = w.checkAt as number;
   if (w.status === 'waiting' && typeof w.after === 'string' && w.after !== '' && w.after.length <= 80) state.after = w.after;
@@ -276,7 +281,7 @@ function step(state: KnownState, e: JournalEvent): boolean {
     const work = workState(d);
     // A late progress note must not reopen a commitment after `done` (including a same-tick
     // scheduler checkpoint). Its evidence remains in the journal, but it is no longer runnable.
-    if (item !== undefined && work !== undefined && item.ended === undefined) item.work = { ...work, at: e.ts };
+    if (item !== undefined && work !== undefined && item.ended === undefined) item.work = { ...work, at: e.ts, ...(work.awaitedCommit ? { awaitedRevision: e.id } : {}) };
   } else if (e.kind === ALLOWED_KIND) {
     const idea = typeof d.intention === 'string' ? intentions.get(d.intention) : undefined;
     if (idea !== undefined && idea.unsure === true && text(d.words)) {
