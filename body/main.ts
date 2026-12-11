@@ -26,7 +26,7 @@ import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ow
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { REFLECTION_KIND, followUps, shownToLook, lookDueAt, lookedAt, offered, reportAsk, settle, kitsText, standingText, tickDueAt, tickDueOf, worthATick } from '../brain/agenda';
+import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, reportAsk, settle, kitsText, standingText, tickDueAt, tickDueOf, worthATick } from '../brain/agenda';
 import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -111,8 +111,11 @@ const restSet = Number(process.env.TENERAL_REST_MINUTES ?? '');
 const restMs = (process.env.TENERAL_REST_MINUTES?.trim() ?? '') !== '' && restSet >= 0 ? restSet * 60_000 : REST_MINUTES * 60_000;
 // Tokens a day that turns woken by a clock tick may spend. Unset: no cap; zero disables clock spending.
 const ownTokensDay = dailyOwnCap(process.env.TENERAL_OWN_TOKENS_DAY);
-// Hours between reports to the owner of what was done on the agent's own. Unset: 24; not positive: none.
-const reportHours = process.env.TENERAL_REPORT_HOURS === undefined ? 24 : Number(process.env.TENERAL_REPORT_HOURS) > 0 ? Number(process.env.TENERAL_REPORT_HOURS) : 0;
+// Hours between regular reports to the owner of what was done on the agent's own, when the owner asks for them. Unset or not positive: none.
+// No report on a timer unless the owner asks for one: what the agent did that changes something for them it tells when it is done
+// (brain/prompt.md). A report every 24 hours, the default until 11 Dec 2026, was a message owed to the clock, written whether there was
+// anything to say or not.
+const reportHours = Number(process.env.TENERAL_REPORT_HOURS) > 0 ? Number(process.env.TENERAL_REPORT_HOURS) : 0;
 // Characters of the conversation shown as it happened. Not a positive number, or not set: the default in brain/logbook.ts.
 const tailSet = Number(process.env.TENERAL_TAIL_CHARS);
 // Characters the memories of older episodes may take. As above.
@@ -854,11 +857,6 @@ const heart = new Heart({
   },
   nextTick: () => {
     const at = nextTickAt();
-    return at === undefined ? undefined : at - Date.now();
-  },
-  // The look ahead that is due a day after the last, whatever happened: the body wakes for it by itself.
-  nextRest: () => {
-    const at = lookDueAt(past.notes([REFLECTION_KIND]).at(-1)?.ts);
     return at === undefined ? undefined : at - Date.now();
   },
   backlog: () => past.counts().waiting,

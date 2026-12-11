@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SELF_KIND, reflectQuestion, standingText, turnsDue } from '../../brain/agenda';
+import { SELF_KIND, reflectQuestion, standingText } from '../../brain/agenda';
 import type { JournalEvent } from '../../brain/journal';
 import { known } from '../../brain/known';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
@@ -65,14 +65,8 @@ test('which of its tools the agent never calls is counted once there are calls e
   expect(asked).toContain('mending it is work of your own');
 });
 
-test('the look ahead turns to the agent itself once a day, and how others solve the worst of it is part of that look', () => {
-  const note = (what: string, ts: string): JournalEvent => ({ type: 'note', kind: SELF_KIND, data: { what }, v: 1, id: `${what}-${ts}`, ts, gen: 'g1' }) as JournalEvent;
+test('the look ahead turns to the agent itself when it is asked to, and how others solve the worst of it is part of that look', () => {
   const at = Date.parse('2026-12-10T12:00:00.000Z');
-  // Never asked: it is due.
-  expect(turnsDue([], at)).toEqual({ review: true });
-  expect(turnsDue([note('review', '2026-12-10T02:00:00.000Z')], at)).toEqual({ review: false });
-  // A weekly look outward from before is no look at itself.
-  expect(turnsDue([note('review', '2026-12-09T11:00:00.000Z'), note('outward', '2026-12-10T11:00:00.000Z')], at)).toEqual({ review: true });
   const held = known([]);
   const plain = reflectQuestion(held, '', at);
   expect(plain).not.toContain('begins with yourself');

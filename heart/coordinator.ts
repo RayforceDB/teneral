@@ -127,7 +127,7 @@ export interface HeartDeps {
   tick?: () => Stimulus | null;
   /** Milliseconds until the next tick is due, 0 or less when one is overdue; undefined with no clock. */
   nextTick?: () => number | undefined;
-  /** Milliseconds until the work of rest has something to do by the passing of time alone (a look ahead that is due a day after the last); undefined when it has not. */
+  /** Milliseconds until the work of rest has something to do by the passing of time alone (none is now: a look ahead comes of what happened, not of the clock); undefined when it has not. */
   nextRest?: () => number | undefined;
   now?: () => number;
   /** Milliseconds of the owner's silence after which rest begins. */
