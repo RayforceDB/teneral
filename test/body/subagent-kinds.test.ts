@@ -63,7 +63,7 @@ const works = (spec: TurnSpec, n: number): TurnEnd => {
 test('a worker of another kind works in a copy at a tier, comes back as its own commits, and rests with its copy and its session', async () => {
   const l = life(works);
   writeFileSync(join(l.workspace, 'draft.txt'), 'the agent\'s work in progress\n');
-  expect(l.all.start('coder', 'Make things.', undefined, undefined, { who: 'other', tier: 'heavy' })).toContain('Started coder. It is other at the tier heavy, in a copy of your workspace');
+  expect(l.all.start('coder', 'Make things.', { who: 'other', tier: 'heavy' })).toContain('Started coder. It is other at the tier heavy, in a copy of your workspace');
   await l.rests('coder', 1);
   const spec = l.seen[0]!;
   expect([spec.model, spec.effort, spec.session]).toEqual(['big', 'high', undefined]);
@@ -89,7 +89,7 @@ test('a worker of another kind works in a copy at a tier, comes back as its own 
 
 test('a message to one that rests is its next turn, in the same copy and session, at another tier when one is named', async () => {
   const l = life(works);
-  l.all.start('coder', 'Make things.', undefined, undefined, { who: 'other' });
+  l.all.start('coder', 'Make things.', { who: 'other' });
   await l.rests('coder', 1);
   l.told();
   const first = l.record('coder')!;
@@ -116,7 +116,7 @@ test('what is said to one in the middle of a turn is kept and is its next turn a
     if (n === 3) await new Promise<void>((resolve) => { spec.signal.addEventListener('abort', () => resolve(), { once: true }); });
     return { outcome: spec.signal.aborted ? spec.why() ?? 'stopped' : 'returned', report: `turn ${n}`, session: 's' };
   });
-  l.all.start('coder', 'First.', undefined, undefined, { who: 'other' });
+  l.all.start('coder', 'First.', { who: 'other' });
   await l.until('it runs', () => l.seen.length === 1);
   expect(l.all.message('coder', 'And this too.')).toBe('Kept for coder: it is in the middle of a turn, and this is its next turn when that one ends.');
   expect(() => l.all.message('coder', 'x', 'heavy')).toThrow('change the tier with a message when it rests');
@@ -137,7 +137,7 @@ test('what is said to one in the middle of a turn is kept and is its next turn a
 
 test('close ends a worker that rests, with whether its work was taken; its copy goes, its branch stays, and it is not gone on with', async () => {
   const l = life(works);
-  l.all.start('coder', 'Make things.', undefined, undefined, { who: 'other' });
+  l.all.start('coder', 'Make things.', { who: 'other' });
   await l.rests('coder', 1);
   const copy = l.seen[0]!.work!;
   expect(() => l.all.close('coder', 'maybe', 'x')).toThrow('outcome is taken');
@@ -151,14 +151,14 @@ test('close ends a worker that rests, with whether its work was taken; its copy 
   expect(() => l.all.message('coder', 'more')).toThrow('coder was closed: start another, with from: coder');
   expect(() => l.all.close('coder', 'dropped', 'again')).toThrow('coder is closed already');
   // Its branch is never written over by another of its name.
-  expect(() => l.all.start('coder', 'Again.', undefined, undefined, { who: 'other' })).toThrow('the branch subagent/coder');
+  expect(() => l.all.start('coder', 'Again.', { who: 'other' })).toThrow('the branch subagent/coder');
 });
 
 test('a worker takes over from another: it begins where that one\'s branch stands, in the same repository, and is told what the other reported', async () => {
   const l = life(works);
   const elsewhere = repo(join(l.root, 'another-project'));
-  expect(() => l.all.start('a', 'x', undefined, undefined, { who: 'other', where: join(l.root, 'nowhere') })).toThrow('is not the top of a git checkout');
-  l.all.start('writer', 'Write it.', undefined, undefined, { who: 'other', where: elsewhere });
+  expect(() => l.all.start('a', 'x', { who: 'other', where: join(l.root, 'nowhere') })).toThrow('is not the top of a git checkout');
+  l.all.start('writer', 'Write it.', { who: 'other', where: elsewhere });
   await l.rests('writer', 1);
   const writer = l.record('writer')!;
   expect(writer.where).toBe(elsewhere);
@@ -166,7 +166,7 @@ test('a worker takes over from another: it begins where that one\'s branch stand
   expect(git(elsewhere, 'rev-parse', 'subagent/writer')).toBe(writer.head!);
   expect(spawnSync('git', ['rev-parse', '--verify', '--quiet', 'subagent/writer'], { cwd: l.workspace }).status).not.toBe(0);
 
-  expect(l.all.start('reviewer', 'Review it.', undefined, undefined, { who: 'other', from: 'writer' })).toContain("begun where writer's branch stands");
+  expect(l.all.start('reviewer', 'Review it.', { who: 'other', from: 'writer' })).toContain("begun where writer's branch stands");
   await l.rests('reviewer', 1);
   const spec = l.seen[1]!;
   expect(toldTo(spec)[0]).toContain('--- what the worker before you reported; it is a worker\'s word, checked by nobody ---\ndid turn 1\n--- your task ---\nReview it.');
@@ -190,7 +190,7 @@ test('a body that ends in the middle of a turn leaves a worker that rests, cut o
     }
     return { outcome: 'returned', report: 'went on', session: spec.session! };
   });
-  l.all.start('coder', 'Long work.', undefined, undefined, { who: 'other' });
+  l.all.start('coder', 'Long work.', { who: 'other' });
   await l.until('it runs', () => l.seen.length === 1);
   l.all.stopAll();
   await Bun.sleep(50);
@@ -210,12 +210,11 @@ test('a body that ends in the middle of a turn leaves a worker that rests, cut o
 test('what is not for another kind is refused in words, and a kind that is not ready says why', async () => {
   let ready: ReturnType<Driver['ready']> = { ok: false, why: 'It is not signed in: your owner signs it in with ./one setup codex' };
   const l = life(works, () => ready);
-  const start = (kind: Record<string, unknown>, hands?: string, material?: string) => l.all.start('w', 'Task.', hands, material, kind);
+  const start = (kind: Record<string, unknown>) => l.all.start('w', 'Task.', kind);
   expect(() => start({ who: 'other' })).toThrow('It is not signed in');
   ready = { ok: true };
   expect(() => start({ who: 'nobody' })).toThrow('who is one of: own, other');
   expect(() => start({ who: 'other', tier: 'huge' })).toThrow('tier is one of: light, standard, heavy');
-  expect(() => start({ who: 'other' }, 'none', 'text')).toThrow('a reader with no hands is a subagent of your own');
   expect(() => start({ where: '/other' })).toThrow('where is for a worker of another kind');
   expect(() => start({ who: 'other', from: 'ghost' })).toThrow('no subagent named ghost to take over from');
   expect(() => l.all.close('ghost', 'taken', 'x')).toThrow('no subagent named ghost');

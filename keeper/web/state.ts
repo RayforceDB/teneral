@@ -411,7 +411,7 @@ export class Session {
       need: word === 'waiting for you' ? 'needs' : s.turn.busy || s.mutation !== null ? 'working' : 'resting', stamp: `${this.transcript.entries.at(-1)?.id ?? 0}`,
     }];
     for (const w of this.workers.values()) {
-      const kind = w.who === undefined ? (w.reader ? 'own · no hands' : 'own') : `${w.who} · ${w.tier ?? 'standard'}`;
+      const kind = w.who === undefined ? 'own' : `${w.who} · ${w.tier ?? 'standard'}`;
       const running = w.state === 'running' || w.state === 'queued';
       // One that is over and was closed, or is the agent's own and was told of, is kept in the list only while it rests or has something to show.
       if (!running && w.resting !== true && w.closed !== undefined) continue;

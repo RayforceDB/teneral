@@ -98,14 +98,14 @@ test('an agent that did nearly all of its work alone is told so and asked for tw
   const notes = [
     note('old', '2026-11-01T00:00:00Z'),
     note('a', '2026-12-02T10:00:00Z'), note('a', '2026-12-02T11:00:00Z'),
-    note('r', '2026-12-02T12:00:00Z', { reader: true }), note('c', '2026-12-03T09:00:00Z', { who: 'codex' }),
+    note('r', '2026-12-02T12:00:00Z'), note('c', '2026-12-03T09:00:00Z', { who: 'codex' }),
     { ...note('e', '2026-12-03T09:00:00Z'), data: { name: 'e', state: 'ended' } },
   ];
   // Each is counted once by its name, and only within the days looked back over.
   const k = workersOf(notes as never, at - 7 * 86_400_000, 1500);
-  expect(k).toEqual({ calls: 1500, started: 3, readers: 1, other: 1 });
+  expect(k).toEqual({ calls: 1500, started: 3, other: 1 });
   const said = aloneText(k, tools);
-  expect(said).toStartWith('in the last 7 days you made 1500 tool calls yourself and started 3 workers (1 only to read, 1 of another kind). ');
+  expect(said).toStartWith('in the last 7 days you made 1500 tool calls yourself and started 3 workers (1 of another kind). ');
   expect(said).toContain('did not depend on each other');
   expect(said).toContain('offered to the species that nobody else reviewed');
   expect(aloneText({ ...k, started: 0 }, tools)).toContain('started no worker');

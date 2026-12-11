@@ -26,8 +26,8 @@ export interface TurnSpec {
   dir: string;
   /** The worker's own journal, begun with its task. A driver writes what the worker does there, and nowhere else. */
   journal: string;
-  /** Its copy of the repository, or null for one that has none (a reader with no hands). */
-  work: string | null;
+  /** Its copy of the repository. */
+  work: string;
   /** Aborts when the keeper ends the turn: the agent stopped it, a limit was reached, the body ends. */
   signal: AbortSignal;
   /** Why the keeper ended it, once it has; null while it has not. */
