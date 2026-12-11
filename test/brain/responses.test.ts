@@ -66,8 +66,10 @@ test('with a namespace, replayed calls name it, as the calls the model made did'
 
 test('tool specs are flat, or grouped in one namespace', () => {
   const specs = [{ name: 'read', description: 'd', parameters: { type: 'object' } }];
-  const flat = [{ type: 'function', name: 'read', description: 'd', parameters: { type: 'object' } }];
+  // Not strict unless a tool asks to be: strict, a field to be left out would be filled all the same.
+  const flat = [{ type: 'function', name: 'read', description: 'd', parameters: { type: 'object' }, strict: false }];
   expect(toResponsesTools(specs)).toEqual(flat);
+  expect(toResponsesTools([{ ...specs[0]!, strict: true }])).toEqual([{ ...flat[0]!, strict: true }]);
   expect(toResponsesTools(specs, 'teneral')).toEqual([{ type: 'namespace', name: 'teneral', description: expect.any(String), tools: flat }]);
   expect(toResponsesTools([], 'teneral')).toEqual([]);
 });

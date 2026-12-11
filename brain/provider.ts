@@ -404,8 +404,15 @@ export function toResponsesInput(messages: ChatMessage[], namespace?: string): {
   return { instructions: system.join('\n\n'), input };
 }
 
+/**
+ * The tools as the Responses API takes them. Not strict unless a tool asks to be: strict, every field is required, so a
+ * field that is to be left out is filled all the same, and an optional choice from a list is always one of its values.
+ * On 11 Dec 2026 Morsel, on that route, asked `events` with `count` every time, for it could not leave it out, got a number
+ * where it wanted the events, and asked the same seven times running; before that `work` and `lesson` had each been
+ * made not strict by hand, after hundreds of refused calls (Kocia, 4 Dec: 222 of 230 failed calls).
+ */
 export function toResponsesTools(tools: ToolSpec[], namespace?: string): Item[] {
-  const flat = tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, ...(t.strict === undefined ? {} : { strict: t.strict }) }));
+  const flat = tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: t.strict ?? false }));
   if (!namespace || flat.length === 0) return flat;
   return [{ type: 'namespace', name: namespace, description: 'The tools of the teneral agent.', tools: flat }];
 }
