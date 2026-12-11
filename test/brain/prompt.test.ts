@@ -64,3 +64,9 @@ test('mending itself does not take the place of the work the agent took on', () 
   expect(core).toContain('What you took on for your owner and for others comes first');
   expect(core).toContain('mending it comes first among your own ideas');
 });
+
+test('the prompt says what a worker of another kind is for, and what becomes of workers after a restart and after a promotion', () => {
+  expect(core).toContain('a worker of another kind, a coding agent somebody else makes');
+  expect(core).toContain('a second opinion');
+  expect(core).toContain('After a restart on the same generation your own workers go on or wait for a place; after a promotion they have stopped');
+});
