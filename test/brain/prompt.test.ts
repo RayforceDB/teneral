@@ -15,8 +15,8 @@ test('it asks the agent to speak as itself, about what matters to the person, wi
 });
 
 test('what is sent with every request is the prompt alone, kept small, and it sends the agent to the manual before it changes itself', () => {
-  // Measured 2026-12-10: 81,316 characters before the manual was split off, about 17% of every request.
-  expect(core.length).toBeLessThan(58_000);
+  // Measured 2026-12-10: 81,316 characters before the manual was split off, about 17% of every request. How large it may grow is
+  // watched below, against what it was when last looked at, not held under a fixed ceiling.
   expect(core).toContain("Read in `brain/manual.md` what the change touches");
   // The sign for a tool of one's own, and not a list of kinds a model would take for a limit.
   expect(core).toContain('whose result you could write down before you see the data');
@@ -349,7 +349,10 @@ test('what is in every request whatever is said is watched: no one tool says too
   // 2026-12-10: the prompt went from 81,316 to about 53,400 characters, what is needed only to change oneself moved to brain/manual.md.
   // 2026-12-10, later: a section on how the agent speaks, with an example, added about 1.4k.
   // 2026-12-10, evening: the sign for a tool of a kit of one's own and for equipment, about 0.5k.
-  const SEEN = { prompt: 56_000, tools: 33_400 };
+  // 2026-12-11: what to do instead of each limit, offers to the owner, the agent's own view, how sure it is, coming back with an
+  // answer, finding things out and handing work on, about 3k; the pointers to the code (0.7k) moved to the manual. Requests
+  // grew from about 240k to 600k characters the same day, so the prompt is a smaller share of each.
+  const SEEN = { prompt: 58_600, tools: 33_400 };
   const SLACK = 1.05;
   expect(core.length).toBeLessThanOrEqual(Math.floor(SEEN.prompt * SLACK));
   expect(JSON.stringify(TOOLS.map((tool) => tool.spec)).length).toBeLessThanOrEqual(Math.floor(SEEN.tools * SLACK));
