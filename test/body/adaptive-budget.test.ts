@@ -82,15 +82,14 @@ test('a refusal caps only while what it refused is still recent', () => {
   expect(aged.budgetChars).toBeLessThan(Math.round(262_144 * 3 * 0.75) + 10_000);
 });
 
-test('how much of the past a request shows is a share of the budget, between the old constants and a ceiling', () => {
+test('how much of the past a request shows is a share of the budget, no less than the old constants', () => {
   // An unknown or small window keeps what every request had before.
-  expect(shares(250_000)).toEqual({ tailChars: 100_000, logbookChars: 50_000 });
+  expect(shares(150_000)).toEqual({ tailChars: 100_000, logbookChars: 50_000 });
   expect(shares(50_000)).toEqual({ tailChars: 100_000, logbookChars: 50_000 });
   // A window of 272,000 tokens at 3.3 characters a token and three quarters of it used.
-  expect(shares(673_000)).toEqual({ tailChars: 168_250, logbookChars: 80_760 });
-  // A larger one stops at the ceilings: every character is paid for in every request.
-  expect(shares(1_190_000)).toEqual({ tailChars: 250_000, logbookChars: 100_000 });
-  expect(shares(10_000_000)).toEqual({ tailChars: 250_000, logbookChars: 100_000 });
+  expect(shares(673_000)).toEqual({ tailChars: 336_500, logbookChars: 134_600 });
+  // A larger one grows with it: what limits a request is the window and what the owner sets.
+  expect(shares(2_400_000)).toEqual({ tailChars: 1_200_000, logbookChars: 480_000 });
 });
 
 test('a configured ceiling is valid or rejected, even when the window is known', () => {

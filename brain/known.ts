@@ -339,10 +339,13 @@ export function byMark(held: Pick<Known, 'facts' | 'intentions'>, mark: string):
   return found.length === 1 ? found[0]! : null;
 }
 
-/** Characters the list below may take in a request. Past it the oldest facts are left out, and found by `recall` like everything else. */
-export const KNOWN_CHARS = 6000;
-/** Characters the agent's own ideas may take there. Past it the oldest are left out of the list, not off the agenda. */
-export const OWN_CHARS = 4000;
+/**
+ * Characters the list below may take in a request. Past it the oldest facts are left out, and found by `recall` like everything else.
+ * It was 6,000, and on 11 Dec 2026 Morsel was shown 31 of its 127 facts in every request (25,000 characters in all).
+ */
+export const KNOWN_CHARS = 40_000;
+/** Characters the agent's own ideas may take there. Past it the oldest are left out of the list, not off the agenda. It was 4,000, which both agents filled. */
+export const OWN_CHARS = 16_000;
 
 /** Membership is computed when shown: tasks can change their blocker. */
 export function affected(i: Intention, held: Pick<Known, 'intentions'>): string {
