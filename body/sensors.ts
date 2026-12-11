@@ -87,7 +87,7 @@ export function clockMayTick(events: JournalEvent[], soulDir: string): boolean {
 export function clockText(date: Date): string {
   return `Clock tick at ${date.toISOString()}. This is time of your own, and what it holds follows. ` +
     'Take up what it names. Something that waits is not looked at before its time: looking early costs a turn and shows nothing new. ' +
-    'What you come upon on the way that is worth doing, you set down with intend, so that it is not lost and not left to this turn alone. ' +
+    'What the work brings up on the way is part of it, and you do it; another thing worth doing that you come upon, you set down with intend, so that it is not lost. ' +
     `When there is nothing to say, answer exactly ${QUIET_REPLY}: it settles the tick without a visible reply.`;
 }
 

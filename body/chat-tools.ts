@@ -407,7 +407,7 @@ export const chatLookup: Tool = {
     if (!target || !/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,62}$/u.test(target.name)) throw new Error('need a current owner request to message someone by name');
     const capable = [...services.values()].filter(s => s.lookupPerson && s.send);
     const service = target.service ? named(target.service) : now.source.startsWith('owner:') ? named(now.source.slice(6)) : capable.length === 1 ? capable[0] : undefined;
-    if (!service?.lookupPerson || !service.send) throw new Error('need an unambiguous service with a verified directory');
+    if (!service?.lookupPerson || !service.send) throw new Error('no chat here can look a person up by name: ask your owner which account it is, the chat and the id there');
     const prior = lookupOf(ctx);
     if (prior?.request === now.id && prior.service === service.name) {
       if (prior.rows.length === 1) return JSON.stringify({ account: `${service.name}:${prior.rows[0]!.id}` });
@@ -415,7 +415,7 @@ export const chatLookup: Tool = {
       return prior.question.route === 'terminal' ? JSON.stringify({question: prior.question.receipt}) : 'Private question sent; wait for the owner’s answer.';
     }
     const rows = await service.lookupPerson(target.name, signal);
-    if (!Array.isArray(rows) || rows.length > 8) throw new Error('too many matches or invalid response; narrow the name');
+    if (!Array.isArray(rows) || rows.length > 8) throw new Error('the directory gave more accounts of that name than can be told apart, or nothing usable: ask your owner for the name exactly as the profile shows it, or for the account');
     const ids = new Set<string>();
     const choices = rows.map(row => {
       if (typeof row?.name !== 'string' || row.name.toLowerCase() !== target.name.toLowerCase()) throw new Error(target.ru ? 'Как имя указано в профиле?' : 'inexact name; ask for the name exactly as displayed');
