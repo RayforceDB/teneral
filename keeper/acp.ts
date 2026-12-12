@@ -86,6 +86,7 @@ export interface AcpOptions {
   model?: (arg: string) => Promise<string[]>;
   /** How long the journal may stay silent while a prompt's line has not been taken up, before the prompt is given up. Default 5 minutes. */
   waitMs?: number;
+  watch?: typeof onChange;
 }
 
 interface Asked {
@@ -93,7 +94,7 @@ interface Asked {
   session: string;
   /** The line as it was said, until it is seen in the journal: only what follows it is this prompt's. */
   line: string | null;
-  cancelled: boolean;
+  cancelling?: boolean;
   /** When it was asked. */
   at: number;
 }
@@ -137,14 +138,14 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
         if (call !== undefined) {
           update(a.session, { sessionUpdate: 'tool_call_update', toolCallId: call, status: r.ok === true ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: clip(plain(asText(r.output)), OUTPUT_CHARS) } }] });
         }
-      } else if (kind === 'turn.interrupted') a.cancelled = true;
+      }
     }
     if (kind === 'tool.result') started.delete(asText(r.callId));
     turn = track(turn, e);
     // The turn is over: everything asked and seen is answered.
     if (!turn.busy) {
       for (const a of waiting) {
-        result(a.id, { stopReason: a.cancelled ? 'cancelled' : 'end_turn' });
+        result(a.id, { stopReason: kind === 'turn.interrupted' ? 'cancelled' : 'end_turn' });
         asked.splice(asked.indexOf(a), 1);
       }
     }
@@ -166,9 +167,27 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
       asked.splice(asked.indexOf(a), 1);
       error(a.id, -32603, `the agent did not take that up: nothing was journaled for ${Math.round(waitMs / 1000)} s. It may not be running (./one logs shows what it last printed). What you said is kept, and is read when it runs again`);
     }
+    checkCancellation();
     const left = asked.filter((one) => one.line !== null);
     if (left.length > 0) silence = setTimeout(giveUp, Math.max(1, Math.min(...left.map((one) => Math.max(one.at, heard) + waitMs - Date.now())) + 1));
   };
+  // The interrupt may be the last write, with no later notification to cover a missed one.
+  // One timer per connection. Back off while waiting; only the journal confirms completion.
+  let delay = 100;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  function checkCancellation(): void {
+    if (!asked.some((a) => a.cancelling)) {
+      clearTimeout(retry);
+      delay = 100;
+      retry = undefined;
+    } else if (retry === undefined) {
+      retry = setTimeout(() => {
+        retry = undefined;
+        delay = Math.min(delay * 2, 1000);
+        look();
+      }, delay);
+    }
+  }
   /** The journal is read when it is written. */
   const look = (): void => {
     for (const e of follower.poll()) {
@@ -177,7 +196,7 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
     }
     giveUp();
   };
-  const unwatch = onChange(dirname(o.journal), look, (why) => console.error(`[acp] the journal cannot be watched (${why}): nothing the agent does is shown`));
+  const unwatch = (o.watch ?? onChange)(dirname(o.journal), look, (why) => console.error(`[acp] the journal cannot be watched (${why}): nothing the agent does is shown`));
 
   function prompt(id: string | number, params: Record<string, unknown>): void {
     const session = asText(params.sessionId);
@@ -210,7 +229,7 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
       if (named !== null) { say(session, `${named.name} is a command of the terminal client (./one talk), and is not answered in this window. It was not sent to the agent.`); return result(id, { stopReason: 'end_turn' }); }
     }
     try { tell(o.owner, text); } catch (err) { return error(id, -32603, `the agent could not be told: ${err instanceof Error ? err.message : String(err)}`); }
-    asked.push({ id, session, line: text, cancelled: false, at: Date.now() });
+    asked.push({ id, session, line: text, at: Date.now() });
     giveUp();
   }
 
@@ -240,11 +259,19 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
     if (method === 'session/cancel') {
       // A notification: the turn is stopped as the owner stops it, and the prompt is answered when the journal shows it stopped.
       const session = asText(params.sessionId);
+      if (!asked.some((a) => a.session === session)) return;
+      // A missed write may already have finished this turn. Only the journal confirms interruption.
+      look();
       const mine = asked.filter((a) => a.session === session);
-      for (const a of mine) a.cancelled = true;
-      if (mine.length > 0) { try { interrupt(o.owner); } catch { /* answered below all the same */ } }
-      // A line not yet taken up by a turn is not waited for: nothing will say that it stopped.
-      for (const a of mine.filter((one) => one.line !== null && !turn.busy)) { result(a.id, { stopReason: 'cancelled' }); asked.splice(asked.indexOf(a), 1); }
+      if (mine.length === 0) return;
+      try { interrupt(o.owner); } catch { /* still wait for the journal */ }
+      // Before pickup there may never be a journal entry for the interrupt.
+      for (const a of mine.filter((one) => one.line !== null && !turn.busy)) {
+        result(a.id, { stopReason: 'cancelled' });
+        asked.splice(asked.indexOf(a), 1);
+      }
+      for (const a of mine) a.cancelling = true;
+      checkCancellation();
       return;
     }
     if (!isRequest) return;
@@ -259,7 +286,7 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
     return error(id, -32601, `no such method: ${method}`);
   }
 
-  return { receive, close: () => { unwatch(); clearTimeout(silence); } };
+  return { receive, close: () => { unwatch(); clearTimeout(silence); clearTimeout(retry); } };
 }
 
 if (import.meta.main) {
