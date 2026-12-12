@@ -624,7 +624,7 @@ export function offered(held: Known, now: number, idle = 0, report = ''): string
   const listed = agenda(held, today);
   // Ready work comes before waits. Otherwise a full page of dependencies can hide the one commitment
   // that can actually advance, leaving the agent silent while the scheduler waits behind it.
-  const whole = listed.filter((i) => i.work?.status !== 'waiting');
+  const whole = listed.filter(i => !i.work || (i.work.status === 'queued' && i.work.resumeAt <= now));
   // What was offered and passed over several ticks running gives way to what stands after it, so that nothing behind
   // a line that cannot be acted on waits for ever. What is due keeps its place; the rest comes round again in turn.
   const come = whole.filter((i) => i.due !== undefined && i.due <= today);
