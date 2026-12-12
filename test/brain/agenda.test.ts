@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion, worthATick } from '../../brain/agenda';
+import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion } from '../../brain/agenda';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { ALLOWED_KIND, DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, known, knownText, ownerSaid } from '../../brain/known';
@@ -477,12 +477,11 @@ test('what waits is offered when its time has come and at no other moment; what 
   const arrival = intention('Publish the offer once approved', { work: { status: 'waiting', next: "The owner's approval.", attempts: 0, resumeAt: 0 } });
   const held = known([timed, arrival]);
   expect(followUps(held, at)).toEqual([]);
-  expect(worthATick(held, at)).toBe(false);
-  expect(offered(held, at)).toContain('Answer exactly [teneral: no reply], or, when you have an idea of your own worth doing, set it down with `intend` and begin.');
+  expect(offered(held, at)).toContain('is on your agenda that is ready now; what it holds waits for what it names, and you are woken when that arrives. This is time of your own.');
+  expect(offered(held, at)).toContain('Set it down with `intend` and begin. When you find nothing worth doing now, answer exactly [teneral: no reply].');
   expect(offered(held, at)).not.toContain('Publish the offer');
 
   expect(followUps(held, at + 30 * 60_000).map((i) => i.text)).toEqual(['Check the nightly build']);
-  expect(worthATick(held, at + 30 * 60_000)).toBe(true);
   const tick = offered(held, at + 30 * 60_000);
   expect(tick).toContain('The time you set to look again at what waits has come');
   expect(tick).toContain('It waits for: Look at the build page.');
@@ -521,13 +520,12 @@ test('what waits is offered when its time has come and at no other moment; what 
 /** Whether the next tick is due, as the body asks it (body/main.ts). */
 const due = (events: JournalEvent[], now: number, intervalMs: number): boolean => tickDueOf(idleTicks(events), events.findLast((e) => e.type === 'stimulus' && e.source === 'clock')?.ts ?? '', now, intervalMs);
 
-test('there is no tick with nothing to act on, and ticks that come to nothing come more and more rarely', () => {
-  expect(worthATick(known([]), NOW)).toBe(false);
-  expect(worthATick(known([intention('Write the release notes')]), NOW)).toBe(true);
-  expect(worthATick(known([intention('An idea of my own', { origin: 'own' })]), NOW)).toBe(true);
-  expect(worthATick(known([intention('Is the staging server still needed?', { origin: 'ask' })]), NOW)).toBe(true);
-  expect(worthATick(known([]), NOW, 'It is time to tell your owner')).toBe(true);
-
+test('an empty agenda is offered as time of its own, with an idea asked for before silence, and ticks that come to nothing come more and more rarely', () => {
+  const empty = offered(known([]), NOW);
+  expect(empty).toContain('Nothing is on your agenda. This is time of your own.');
+  expect(empty).toContain('something worth doing that nobody asked for');
+  expect(empty.indexOf('`intend`')).toBeLessThan(empty.indexOf('[teneral: no reply]'));
+  expect(offered(known([]), NOW, 0, 'It is time to tell your owner. ')).toContain('Nothing else is on your agenda. When that is done, this is time of your own.');
   const HALF = 30 * 60_000;
   const idle = (): JournalEvent[] => [ev({ type: 'stimulus', source: 'clock', text: 'tick' }, HALF), ev({ type: 'assistant', text: '[teneral: no reply]', toolCalls: [] })];
   let events = [...idle(), ...idle()];
@@ -579,8 +577,6 @@ test('questions put to the owner that have had no answer for a day are told agai
   const answered = ev({ type: 'note', kind: DONE_KIND, data: { intention: q1.id, how: 'yes' } });
   const also = ev({ type: 'note', kind: DONE_KIND, data: { intention: q2.id, how: 'the second' } });
   expect(reportAsk([...events, told, answered, also], NOW + DAY + 120_000)).toBe('');
-  // And a tick is worth giving for it, where an agent with nothing ready would otherwise be given none.
-  expect(worthATick(known(events), NOW, ask)).toBe(true);
 });
 
 test('the next tick is known as a time: the interval, longer the more ticks in a row came to nothing', () => {
