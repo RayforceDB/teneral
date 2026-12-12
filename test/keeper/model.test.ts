@@ -16,8 +16,10 @@ beforeEach(async () => {
 afterEach(() => fake.stop());
 
 const dotEnv = () => readFileSync(join(root, '.env'), 'utf8');
-const configure = (model: string, key = 'sk-fake-key'): string => {
-  const text = `TENERAL_PROVIDER=openai\nTENERAL_BASE_URL=${fake.api}\nTENERAL_API_KEY=${key}\nTENERAL_MODEL=${model}\n# mine\nTENERAL_HEARTBEAT_MINUTES=5\n`;
+// The fake provider's models are in no table of windows, so the owner's ceiling stands in the file, as it must for any such model.
+const CEILING = 'TENERAL_CONTEXT_CHARS=90000\n';
+const configure = (model: string, key = 'sk-fake-key', ceiling = CEILING): string => {
+  const text = `TENERAL_PROVIDER=openai\nTENERAL_BASE_URL=${fake.api}\nTENERAL_API_KEY=${key}\nTENERAL_MODEL=${model}\n${ceiling}# mine\nTENERAL_HEARTBEAT_MINUTES=5\n`;
   writeFileSync(join(root, '.env'), text, { mode: 0o600 });
   return text;
 };
@@ -53,7 +55,7 @@ test('/model <name> tests the model with the agent\'s own key, then writes it to
   expect(done.lines.join('\n')).not.toContain('sk-fake-key');
   // Both requests of the test, to the model asked for.
   expect(asked()).toEqual(['fake-key-small', 'fake-key-small']);
-  expect(dotEnv()).toBe(`TENERAL_PROVIDER=openai\nTENERAL_BASE_URL=${fake.api}\nTENERAL_API_KEY=sk-fake-key\nTENERAL_MODEL=fake-key-small\n# mine\nTENERAL_HEARTBEAT_MINUTES=5\n`);
+  expect(dotEnv()).toBe(`TENERAL_PROVIDER=openai\nTENERAL_BASE_URL=${fake.api}\nTENERAL_API_KEY=sk-fake-key\nTENERAL_MODEL=fake-key-small\n${CEILING}# mine\nTENERAL_HEARTBEAT_MINUTES=5\n`);
   expect(statSync(join(root, '.env')).mode & 0o777).toBe(0o600);
   expect(stem.take()).toMatchObject({ TENERAL_MODEL: 'fake-key-small' });
   expect(env.TENERAL_MODEL).toBe('fake-key-small');
@@ -87,7 +89,7 @@ test('a key that is refused, or a name that cannot stand in .env, changes nothin
   expect((await switchModel(root, '""')).lines).toEqual(['That is not a model\'s name: nothing was entered.']);
   // A sign-in provider with no sign-in stored: nothing to test with.
   writeFileSync(join(root, '.env'), 'TENERAL_PROVIDER=chatgpt\nTENERAL_MODEL=a\n');
-  expect((await switchModel(root, 'b')).lines.join('\n')).toMatch(/not configured for its provider \(the sign-in stored in .*\)\. \.\/one setup/);
+  expect((await switchModel(root, 'gpt-6.2-sol')).lines.join('\n')).toMatch(/not configured for its provider \(the sign-in stored in .*\)\. \.\/one setup/);
   expect(dotEnv()).toBe('TENERAL_PROVIDER=chatgpt\nTENERAL_MODEL=a\n');
   expect(before).toContain('sk-wrong-key');
 });
@@ -107,8 +109,29 @@ test('changing the provider configuration during testing leaves the newer file i
   expect(dotEnv()).toBe(rotated);
 });
 
+test('/model refuses a model whose window teneral does not know, before any test and before .env is written, unless the owner gave a ceiling', async () => {
+  // As it was: the model answered the test, .env was written, and the body then could not be started with it.
+  const before = configure('fake-key-large', 'sk-fake-key', '');
+  const refused = await switchModel(root, 'fake-key-small');
+  expect(refused.changed).toBe(false);
+  expect(refused.lines).toEqual([
+    'teneral does not know the context window of fake-key-small, and .env gives no usable TENERAL_CONTEXT_CHARS: the agent\'s body could not be started with it.',
+    'Nothing was tested and nothing was changed: the agent goes on with fake-key-large.',
+    'To use it, add TENERAL_CONTEXT_CHARS=<the most characters one request may hold> to .env and say /model fake-key-small again, or take a version of teneral that knows this model.',
+  ]);
+  expect(fake.seen).toHaveLength(0);
+  expect(dotEnv()).toBe(before);
+  // With the ceiling in the file the same word goes through, and the stem takes up the model and the ceiling together.
+  configure('fake-key-large');
+  const env: Record<string, string | undefined> = {};
+  const stem = watchConfiguration(root, env);
+  expect((await switchModel(root, 'fake-key-small')).changed).toBe(true);
+  expect(stem.take()).toMatchObject({ TENERAL_MODEL: 'fake-key-small', TENERAL_CONTEXT_CHARS: '90000' });
+  expect(env.TENERAL_CONTEXT_CHARS).toBe('90000');
+});
+
 test('Anthropic /model requires a usable ceiling for an unknown model and reloads it with the model', async () => {
-  const before = configure('claude-haiku-4-5-20251001').replace('PROVIDER=openai', 'PROVIDER=anthropic');
+  const before = configure('claude-haiku-4-5-20251001', 'sk-fake-key', '').replace('PROVIDER=openai', 'PROVIDER=anthropic');
   const file = join(root, '.env');
   writeFileSync(file, before);
   const env: Record<string, string | undefined> = {};
@@ -126,7 +149,7 @@ test('Anthropic /model requires a usable ceiling for an unknown model and reload
 });
 
 test('Anthropic /model does not overwrite a ceiling removed during the provider test', async () => {
-  const before = configure('claude-haiku-4-5-20251001').replace('PROVIDER=openai', 'PROVIDER=anthropic');
+  const before = configure('claude-haiku-4-5-20251001', 'sk-fake-key', '').replace('PROVIDER=openai', 'PROVIDER=anthropic');
   const file = join(root, '.env');
   writeFileSync(file, before + 'TENERAL_CONTEXT_CHARS=90000\n');
   const send = (async (...args) => {

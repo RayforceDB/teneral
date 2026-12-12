@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { connect } from '../brain/provider';
-import { authDir, missingConfig, providerFor } from '../brain/providers';
+import { NO_BUDGET, authDir, missingConfig, providerFor } from '../brain/providers';
 import { accessToken, apiBase } from '../brain/signin';
 import { modelSettings, configured, parseConfigured, withProvider, type Managed } from '../stem/configuration';
 import { envText, listModels, plainValue, testProvider, writeEnv, type ModelChoice } from './setup';
@@ -88,6 +88,14 @@ export async function switchModel(root: string, raw: string, o: ModelOptions = {
   if (model === now.TENERAL_MODEL) return still(`${model} is the model already.`);
   const next: Managed = { ...now, TENERAL_MODEL: model };
   const missing = missingConfig(withProvider({}, next), root);
+  // Before anything is tested or written: a model that answers the test and cannot be started would leave the agent with no body.
+  if (missing.includes(NO_BUDGET)) {
+    return still(
+      `teneral does not know the context window of ${model}, and .env gives no usable TENERAL_CONTEXT_CHARS: the agent's body could not be started with it.`,
+      `Nothing was tested and nothing was changed: the agent goes on with ${now.TENERAL_MODEL ?? 'what it has'}.`,
+      `To use it, add TENERAL_CONTEXT_CHARS=<the most characters one request may hold> to .env and say /model ${model} again, or take a version of teneral that knows this model.`,
+    );
+  }
   if (missing.length > 0) return still(`This install is not configured for its provider (${missing.join(', ')}). ./one setup, in another terminal, sets it up.`);
   const entry = providerFor(now.TENERAL_PROVIDER);
   const unchanged = `Nothing was changed: the agent goes on with ${now.TENERAL_MODEL ?? 'what it has'}.`;

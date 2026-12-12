@@ -74,7 +74,8 @@ export function envText(existing: string | null, values: Record<string, string |
     .filter((entry): entry is [string, string] => entry[1] !== null)
     .map(([name, value]) => `${name}=${plainValue(value)}`);
   if (existing === null) return `${FRESH}${lines.join('\n')}\n${OTHER_SETTINGS}`;
-  const replaced = modelSettings(values.TENERAL_PROVIDER ?? undefined);
+  // Only what `values` speaks of is replaced: a ceiling the owner wrote stays when the caller says nothing of it.
+  const replaced = modelSettings(values.TENERAL_PROVIDER ?? undefined).filter((name) => name in values);
   const kept = existing.split('\n').filter((line) => !replaced.some((name) => new RegExp(`^\\s*(export\\s+)?${name}\\s*=`).test(line)));
   while (kept.length > 0 && kept.at(-1) === '') kept.pop();
   return `${lines.join('\n')}\n${kept.join('\n')}${kept.length > 0 ? '\n' : ''}`;

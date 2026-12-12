@@ -118,18 +118,22 @@ export function credentialFile(dir: string, id: string): string {
   return join(dir, `${id}.json`);
 }
 
+/** How `missingConfig` names a model with no known window and no usable ceiling. */
+export const NO_BUDGET = 'TENERAL_CONTEXT_CHARS (positive character budget)';
+
 /** What `env` still lacks before an agent can be started from `root`; empty when nothing. */
 export function missingConfig(
   env: Record<string, string | undefined>, root: string, exists: (path: string) => boolean = existsSync,
 ): string[] {
   const entry = providerFor(env.TENERAL_PROVIDER);
   const missing = (names: string[]) => names.filter((name) => !env[name]);
-  if (entry.id === 'anthropic' && env.TENERAL_MODEL && !anthropicBudgetReady(env.TENERAL_MODEL, env.TENERAL_CONTEXT_CHARS)) {
-    return [...missing(['TENERAL_BASE_URL', 'TENERAL_API_KEY']), 'TENERAL_CONTEXT_CHARS (positive character budget)'];
-  }
-  if (entry.auth === 'key') return missing(['TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL']);
+  // A body sizes its requests by the model's window, or by the owner's ceiling where the window is not known
+  // (body/adaptive-budget.ts), and does not start with neither. Said here, for every provider, it is said before
+  // anything is started or changed: at a start, when `.env` changes under a running agent, and by `/model`.
+  const budget = env.TENERAL_MODEL && !budgetReady(entry.id, env.TENERAL_MODEL, env.TENERAL_CONTEXT_CHARS) ? [NO_BUDGET] : [];
+  if (entry.auth === 'key') return [...missing(['TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL']), ...budget];
   const file = credentialFile(authDir(root), entry.id);
-  return [...missing(['TENERAL_MODEL']), ...(exists(file) ? [] : [`the sign-in stored in ${file}`])];
+  return [...missing(['TENERAL_MODEL']), ...(exists(file) ? [] : [`the sign-in stored in ${file}`]), ...budget];
 }
 
 /**
@@ -153,6 +157,8 @@ const ANTHROPIC_WINDOWS: Readonly<Record<string, number>> = {
 };
 
 const WINDOWS: Readonly<Record<string, number>> = {
+  // GPT-6.3 Astra, from https://developers.openai.com/api/docs/models/gpt-6.3-astra ("1,050,000 context window"), read 2026-12-12.
+  'gpt-6.3-astra': 1_050_000,
   // GPT-6.2, from https://developers.openai.com/api/docs/models/gpt-6.2-astra and .../gpt-6.2-sol ("1,050,000 context window"), read 2026-11-20.
   'gpt-6.2-astra': 1_050_000, 'gpt-6.2-sol': 1_050_000,
   'gpt-6.1-sol': 1_050_000, 'gpt-6.1-terra': 1_050_000,
@@ -177,6 +183,8 @@ const PLAN_WINDOWS: Readonly<Record<string, number>> = {
   // The Codex models page (https://learn.chatgpt.com/docs/models, read 2026-11-20) gives "Default context in Codex" as 272,000 tokens for
   // GPT-6.2 Astra and 500,000 for GPT-6.2 Sol, of the "up to 1 million" each supports. As above, it does not name this route; the default is taken.
   'gpt-6.2-astra': 272_000, 'gpt-6.2-sol': 500_000,
+  // The same page, read 2026-12-12, gives "Default context in Codex" as 272,000 tokens for GPT-6.3 Astra.
+  'gpt-6.3-astra': 272_000,
 };
 
 /**
@@ -189,6 +197,13 @@ export function contextWindow(provider: string, model: string): number | null {
   const known = (table: Readonly<Record<string, number>>): number | null => (Object.hasOwn(table, model) ? table[model]! : null);
   if (entry.id === 'anthropic') return known(ANTHROPIC_WINDOWS);
   return (entry.auth === 'chatgpt-signin' ? known(PLAN_WINDOWS) : null) ?? known(WINDOWS);
+}
+
+/** Whether a body could size its requests for `model` at `provider`: its window is known, or the owner gave a ceiling. A ceiling, if present, must be usable even for a known model. */
+export function budgetReady(provider: string, model: string, chars: string | undefined): boolean {
+  if (chars === undefined) return contextWindow(provider, model) !== null;
+  const n = Number(chars);
+  return Number.isSafeInteger(n) && n > 0;
 }
 
 /** A ceiling, if present, must be usable even for a known model. */

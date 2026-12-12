@@ -99,6 +99,8 @@ test('every event carries the generation that was running', async () => {
   expect(ready).toEqual([seed, next]);
 });
 
+// A body written here that is meant to stay up gives itself two minutes (`process.uptime() > 120`): when a test fails
+// before its supervisor stops the body, the body must not outlive the run and hold its output open.
 const HEAD = `
 import { appendEvent, readEvents } from ${JSON.stringify(JOURNAL_MODULE)};
 const journal = process.env.TENERAL_JOURNAL;
@@ -367,7 +369,7 @@ test('a stop signal that arrives while the gates run stops the supervisor before
 });
 
 test('a generation that ignores SIGTERM and never becomes ready is still killed', async () => {
-  const r = await seedOnly("process.on('SIGTERM', () => {});\nsetInterval(() => {}, 1000);\n", { readyTimeoutMs: 400, killGraceMs: 100 });
+  const r = await seedOnly("process.on('SIGTERM', () => {});\nsetInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);\n", { readyTimeoutMs: 400, killGraceMs: 100 });
   expect(r.outcome).toBe('halted');
   expect(started(r.events)).toBe(1);
 });
@@ -646,7 +648,7 @@ process.exit(readdirSync('..').some((name) => name.startsWith('gate-')) ? 9 : 0)
 test('SIGHUP, which a closing terminal sends, stops a running generation like SIGTERM does', async () => {
   const { dir } = makeRepo({ 'body/main.ts': `${HEAD}
 appendEvent(journal, gen, { type: 'generation.ready', commit: gen });
-setInterval(() => {}, 1000);
+setInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);
 ` });
   const p = paths(dir);
   const running = supervise({ root: dir, ...QUIET });
@@ -818,7 +820,7 @@ ${rest}
 `;
 
 test('a newly promoted generation that starts but never replies is killed and rolled back, saying so', async () => {
-  for (const useless of ['for (;;) { /* spins */ }', 'setInterval(() => {}, 1000);']) {
+  for (const useless of ['for (;;) { /* spins */ }', 'setInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);']) {
     const { dir, seed } = makeRepo({ 'body/main.ts': V1 });
     init(dir);
     const p = paths(dir);
@@ -891,7 +893,7 @@ test('probation is remembered across a restart of the supervisor: a promoted gen
   const { dir, seed } = makeRepo({ 'body/main.ts': 'process.exit(0);\n' });
   init(dir);
   const p = paths(dir);
-  writeFiles(p.candidate, { 'body/main.ts': READY_THEN('setInterval(() => {}, 1000);') });
+  writeFiles(p.candidate, { 'body/main.ts': READY_THEN('setInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);') });
   const next = commitAll(p.candidate, 'v2');
   // A supervisor stopped right after promoting: the state and the journal both say so, and nothing was said since.
   writeFileSync(p.state, JSON.stringify({ current: next, previous: seed }));
@@ -936,7 +938,7 @@ test('an interruption is not a reply: a promoted generation that is spoken to af
   const p = paths(dir);
   writeFiles(p.candidate, { 'body/main.ts': READY_THEN(`setTimeout(() => appendEvent(journal, gen, { type: 'turn.interrupted' }), 100);
 setTimeout(() => appendEvent(journal, gen, { type: 'stimulus', source: 'terminal', text: 'and now?' }), 600);
-setInterval(() => {}, 1000);`) });
+setInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);`) });
   const next = commitAll(p.candidate, 'v2');
   process.env.TEST_NEXT = next;
 
@@ -1185,7 +1187,7 @@ test('promoting a generation with another stem ends the supervisor, which asks f
 test('a generation that hands over while its child is stopping cannot leave two bodies answering', async () => {
   const { dir, p } = withStem({ 'stem/k.ts': 'export const k = 2;\n' }, `${READY_THEN('')}
 process.on('SIGTERM', () => { appendEvent(journal, gen, { type: 'note', kind: 'test.stop.v1', data: 'stopping' }); setTimeout(() => process.exit(0), 150); });
-setInterval(() => {}, 1000);
+setInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);
 `);
   // Make the slow-to-stop child observable after the old supervisor has handed over.
   const original = readFileSync(p.candidate + '/body/main.ts', 'utf8');
@@ -1284,36 +1286,36 @@ test('a model changed in .env reaches the running agent: its body is started aga
   const { dir } = makeRepo({ 'body/main.ts': `${HEAD}
 appendEvent(journal, gen, { type: 'generation.ready', commit: gen });
 appendEvent(journal, gen, { type: 'stimulus', source: 'test', text: [process.env.TENERAL_PROVIDER, process.env.TENERAL_MODEL, process.env.TENERAL_API_KEY].join('|') });
-if (process.env.TENERAL_MODEL === 'second') process.exit(0);
-setInterval(() => {}, 1000);
+if (process.env.TENERAL_MODEL === 'gpt-6.2-sol') process.exit(0);
+setInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);
 ` });
   const p = paths(dir);
   const env = (model: string): string => `TENERAL_PROVIDER=openai\nTENERAL_BASE_URL=https://api.test/v1\nTENERAL_API_KEY=k\nTENERAL_MODEL=${model}\n`;
-  writeFileSync(join(dir, '.env'), env('first'));
+  writeFileSync(join(dir, '.env'), env('gpt-6.1-sol'));
   const names = ['TENERAL_PROVIDER', 'TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL'] as const;
   const before = names.map((name) => process.env[name]);
-  Object.assign(process.env, { TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'https://api.test/v1', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'first' });
+  Object.assign(process.env, { TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'https://api.test/v1', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'gpt-6.1-sol' });
   const said: string[] = [];
   const told = (): string[] => (existsSync(p.journal) ? readEvents(p.journal) : []).flatMap((e) => (e.type === 'stimulus' ? [e.text] : []));
   // The owner, once the first body is up.
   const owner = setInterval(() => {
     if (told().length === 0) return;
     clearInterval(owner);
-    writeFileSync(join(dir, '.env'), env('second'));
+    writeFileSync(join(dir, '.env'), env('gpt-6.2-sol'));
   }, 20);
   try {
     expect(await supervise({ root: dir, ...QUIET, log: (line) => said.push(line) })).toBe('stopped');
-    expect(process.env.TENERAL_MODEL).toBe('second');
+    expect(process.env.TENERAL_MODEL).toBe('gpt-6.2-sol');
   } finally {
     clearInterval(owner);
     names.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
   }
-  expect(told()).toEqual(['openai|first|k', 'openai|second|k']);
+  expect(told()).toEqual(['openai|gpt-6.1-sol|k', 'openai|gpt-6.2-sol|k']);
   const events = readEvents(p.journal);
   expect(started(events)).toBe(2);
-  expect(events.find((e) => e.type === 'note' && e.kind === 'provider.changed')).toMatchObject({ data: { provider: 'openai', model: 'second' } });
+  expect(events.find((e) => e.type === 'note' && e.kind === 'provider.changed')).toMatchObject({ data: { provider: 'openai', model: 'gpt-6.2-sol' } });
   expect(events.map((e) => e.type)).not.toContain('generation.rolledback');
-  expect(said.filter((line) => /second/.test(line))).toEqual(['the owner changed the model to second (OpenAI API key); starting the agent again with it']);
+  expect(said.filter((line) => /gpt-6\.2-sol/.test(line))).toEqual(['the owner changed the model to gpt-6.2-sol (OpenAI API key); starting the agent again with it']);
   expect(said.join('\n')).not.toMatch(/restarting in|crash|api\.test/);
 });
 
@@ -1382,7 +1384,7 @@ test('a promoted generation whose turn failed in a way no waiting mends, or that
     const { dir, seed } = makeRepo({ 'body/main.ts': V1 });
     init(dir);
     const p = paths(dir);
-    writeFiles(p.candidate, { 'body/main.ts': READY_THEN(`${said}\nsetInterval(() => {}, 1000);`) });
+    writeFiles(p.candidate, { 'body/main.ts': READY_THEN(`${said}\nsetInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);`) });
     const next = commitAll(p.candidate, 'v2');
     process.env.TEST_NEXT = next;
 
@@ -1423,7 +1425,7 @@ test('a promoted generation that is not ready in time and answers the stem\'s si
   const { dir, seed } = makeRepo({ 'body/main.ts': V1 });
   init(dir);
   const p = paths(dir);
-  writeFiles(p.candidate, { 'body/main.ts': `${LEAVES_WITH_0}\nsetInterval(() => {}, 1000);\n` });
+  writeFiles(p.candidate, { 'body/main.ts': `${LEAVES_WITH_0}\nsetInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);\n` });
   const next = commitAll(p.candidate, 'never ready');
   process.env.TEST_NEXT = next;
   expect(await supervise({ root: dir, gates: () => PASS, readyTimeoutMs: 300, restartDelayMs: 0, log: () => {} })).toBe('stopped');
@@ -1440,7 +1442,7 @@ test('a promoted generation that leaves with 0 by itself before it is ready is g
 });
 
 test('with nothing to go back to, a generation that is not ready in time and leaves with 0 halts the supervisor, and it says why', async () => {
-  const r = await seedOnly(`${LEAVES_WITH_0}\nsetInterval(() => {}, 1000);\n`, { readyTimeoutMs: 300 });
+  const r = await seedOnly(`${LEAVES_WITH_0}\nsetInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);\n`, { readyTimeoutMs: 300 });
   expect(r.outcome).toBe('halted');
   expect(r.logs.join('\n')).toContain('said nothing for 0.3 s and was not ready and there is nothing to roll back to');
 });
@@ -1450,20 +1452,20 @@ test('a model changed in .env starts the body again also when the body answers t
 ${LEAVES_WITH_0}
 appendEvent(journal, gen, { type: 'generation.ready', commit: gen });
 appendEvent(journal, gen, { type: 'stimulus', source: 'test', text: String(process.env.TENERAL_MODEL) });
-if (process.env.TENERAL_MODEL === 'second') setTimeout(() => process.exit(0), 50);
-else setInterval(() => {}, 1000);
+if (process.env.TENERAL_MODEL === 'gpt-6.2-sol') setTimeout(() => process.exit(0), 50);
+else setInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);
 ` });
   const p = paths(dir);
   const env = (model: string): string => `TENERAL_PROVIDER=openai\nTENERAL_BASE_URL=https://api.test/v1\nTENERAL_API_KEY=k\nTENERAL_MODEL=${model}\n`;
-  writeFileSync(join(dir, '.env'), env('first'));
+  writeFileSync(join(dir, '.env'), env('gpt-6.1-sol'));
   const names = ['TENERAL_PROVIDER', 'TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL'] as const;
   const before = names.map((name) => process.env[name]);
-  Object.assign(process.env, { TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'https://api.test/v1', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'first' });
+  Object.assign(process.env, { TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'https://api.test/v1', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'gpt-6.1-sol' });
   const told = (): string[] => (existsSync(p.journal) ? readEvents(p.journal) : []).flatMap((e) => (e.type === 'stimulus' ? [e.text] : []));
   const owner = setInterval(() => {
     if (told().length === 0) return;
     clearInterval(owner);
-    writeFileSync(join(dir, '.env'), env('second'));
+    writeFileSync(join(dir, '.env'), env('gpt-6.2-sol'));
   }, 20);
   try {
     expect(await supervise({ root: dir, ...QUIET })).toBe('stopped');
@@ -1471,7 +1473,7 @@ else setInterval(() => {}, 1000);
     clearInterval(owner);
     names.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
   }
-  expect(told()).toEqual(['first', 'second']);
+  expect(told()).toEqual(['gpt-6.1-sol', 'gpt-6.2-sol']);
 });
 
 test('a commit that was promoted and rolled back twice is not tried a third time as it is; one the owner set aside is', async () => {
@@ -1600,7 +1602,7 @@ test('the state and the trial are written whole or not at all, and nothing is le
 
 test('a body that cannot be recorded for a later supervisor is not left running', async () => {
   const pidFile = join(realpathSync(require('node:os').tmpdir()), `teneral-unrecorded-${process.pid}-${Date.now()}`);
-  const { dir } = makeRepo({ 'body/main.ts': `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => {}, 1000);\n` });
+  const { dir } = makeRepo({ 'body/main.ts': `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);\n` });
   init(dir);
   const p = paths(dir);
   const logs: string[] = [];

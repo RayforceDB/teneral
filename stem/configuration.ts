@@ -3,21 +3,23 @@ import { join } from 'node:path';
 import { missingConfig, providerFor } from '../brain/providers';
 
 // Which model the agent thinks with is the owner's to decide, and to decide again while the agent
-// runs. It is said in `.env`, in the four variables below. The container was given that file once,
+// runs. It is said in `.env`, in the variables below. The container was given that file once,
 // when it started; this is how a later change to it reaches a running agent: the supervisor looks
 // at the file every few seconds, and when what it says of the provider is another thing and is
 // whole, the body is started again with it (stem/supervisor.ts). Nothing else in `.env` is taken
 // up this way.
 
-/** The variables that say where the agent's model comes from. `./one setup` writes them; `/model` in the talk client writes the last. */
-export const MANAGED = ['TENERAL_PROVIDER', 'TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL'] as const;
+/**
+ * The variables that say where the agent's model comes from, and how large a request to it may be. `./one setup`
+ * writes them; `/model` in the talk client writes the model. The ceiling is among them for every provider: a model
+ * whose window teneral does not know cannot be started without one, so the two are taken up in one snapshot.
+ */
+export const MANAGED = ['TENERAL_PROVIDER', 'TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL', 'TENERAL_CONTEXT_CHARS'] as const;
+export type Managed = Partial<Record<(typeof MANAGED)[number], string>>;
 
-const ANTHROPIC_MANAGED = [...MANAGED, 'TENERAL_CONTEXT_CHARS'] as const;
-export type Managed = Partial<Record<(typeof ANTHROPIC_MANAGED)[number], string>>;
-
-/** Anthropic setup may set a ceiling alongside the model. Reload both in one snapshot. */
-export function modelSettings(provider: string | undefined, previous?: string) {
-  return provider === 'anthropic' || previous === 'anthropic' ? ANTHROPIC_MANAGED : MANAGED;
+/** The managed variables. They were once fewer for some providers; the arguments are kept for those who call with them. */
+export function modelSettings(_provider?: string, _previous?: string) {
+  return MANAGED;
 }
 
 /**
@@ -38,7 +40,7 @@ export function configured(root: string): Managed | null {
 export function parseConfigured(text: string): Managed {
   const all = envOf(text);
   const found: Managed = {};
-  for (const name of ANTHROPIC_MANAGED) {
+  for (const name of MANAGED) {
     // An empty ceiling is an explicit, invalid limit, not a missing setting.
     if (all[name] || (name === 'TENERAL_CONTEXT_CHARS' && all[name] !== undefined)) found[name] = all[name];
   }
