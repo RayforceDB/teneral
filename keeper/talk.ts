@@ -312,7 +312,7 @@ export interface TalkOptions {
  * - No history is shown, so the output holds only what happened after the first line. Input with
  *   no lines in it is the exception: then the history is all that is shown, and the exit is at once.
  */
-export async function talk(o: TalkOptions): Promise<number> {
+export async function talk(o: TalkOptions, watch = onChange): Promise<number> {
   const waitMs = o.waitMs ?? 300_000;
 
   if (o.interactive && o.banner) o.note(o.banner);
@@ -391,7 +391,7 @@ export async function talk(o: TalkOptions): Promise<number> {
   let nudge: () => void = () => {};
   /** Whether the journal was written since it was last waited for: nothing written between two waits is lost. */
   let written = false;
-  const unwatch = onChange(dirname(o.journal), () => { written = true; nudge(); }, (why) => o.note(`(the journal cannot be watched: ${why}. Nothing the agent does is shown here)`));
+  const unwatch = watch(dirname(o.journal), () => { written = true; nudge(); }, (why) => o.note(`(the journal cannot be watched: ${why}. Nothing the agent does is shown here)`));
   const nap = (until: number | null) => new Promise<void>((resolve) => {
     if (written) { written = false; resolve(); return; }
     const timer = until === null ? undefined : setTimeout(resolve, Math.max(1, until - Date.now() + 1));
@@ -479,15 +479,15 @@ export async function talk(o: TalkOptions): Promise<number> {
           if (!pulse()) return 1;
           sent += 1;
           activity = Date.now();
+          continue; // A pulse writes no journal entry. Dispatch the next line or finish at EOF now.
         } else if (queue[0] === '/stop') {
           queue.shift();
           // Not a line to be answered: what is waited for is only that the agent comes to rest.
-          if (stop()) {
-            current = '/stop';
-            journaled = true;
-            sent += 1;
-            activity = Date.now();
-          }
+          if (!stop()) continue;
+          current = '/stop';
+          journaled = true;
+          sent += 1;
+          activity = Date.now();
         } else if (queue.length > 0) {
           if (!turn.busy) {
             current = queue.shift()!;
