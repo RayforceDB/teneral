@@ -693,3 +693,27 @@ test('a command only the full client has is not sent to the agent as the owner\'
   }
   expect(piped.out.join('')).toBe('you said: /usage\n\n');
 });
+
+for (const last of ['/heart', '/stop']) {
+  test(`piped ${last} after a reply needs no second journal notification to exit`, async () => {
+    const s = setup();
+    let notify = () => {};
+    const result = talk({ ...s.base, lines: from('hello', last), interactive: false }, (_, look) => {
+      notify = look;
+      return () => {};
+    });
+    // Let the input drain while hello is outstanding. One wake covers both records.
+    await Bun.sleep(0);
+    expect(readdirSync(s.owner)).toHaveLength(1);
+    appendEvent(s.journal, A, { type: 'stimulus', source: 'terminal', text: 'hello' });
+    appendEvent(s.journal, A, { type: 'assistant', text: 'answer', toolCalls: [] });
+    notify();
+    let rescued = false;
+    const watchdog = setTimeout(() => { rescued = true; notify(); }, 500);
+    try {
+      expect(await result).toBe(0);
+      expect(s.out.join('')).toBe('answer\n\n');
+      expect(rescued).toBe(false);
+    } finally { clearTimeout(watchdog); }
+  });
+}
