@@ -847,7 +847,7 @@ export async function offerKit(i: Install, name: string, o: KitOfferOptions = {}
     if (archived.code !== 0 || run(['tar', '-xf', join(aside, 'own.tar'), '-C', exported]).code !== 0) return { status: 1, text: notOwn };
     const dir = join(exported, name);
     try { if (lstatSync(dir).isSymbolicLink()) return { status: 1, text: link }; } catch { return { status: 1, text: notOwn }; }
-    let manifest: { name?: unknown; version?: unknown; description?: unknown; private?: unknown };
+    let manifest: { name?: unknown; version?: unknown; description?: unknown; private?: unknown; family?: unknown };
     try {
       manifest = JSON.parse(readFileSync(join(dir, 'kit.json'), 'utf8')) as typeof manifest;
     } catch {
