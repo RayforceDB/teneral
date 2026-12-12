@@ -4,18 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendEvent, type EventBody } from '../../brain/journal';
 import { QUIET_REPLY } from '../../brain/quiet';
-import { PROTOCOL, acp, promptText } from '../../keeper/acp';
+import { PROTOCOL, acp, promptText, type AcpOptions } from '../../keeper/acp';
 import { INTERRUPT_SUFFIX } from '../../keeper/owner';
 
 /** A client's end of the wire, and a body that does what `acts` says with each line it is told. */
-function setup(acts: (line: string, journal: string) => void = () => {}, o: { waitMs?: number; deaf?: boolean; model?: (arg: string) => Promise<string[]> } = {}) {
+function setup(acts: (line: string, journal: string) => void = () => {}, o: { watch?: AcpOptions['watch']; waitMs?: number; deaf?: boolean; model?: (arg: string) => Promise<string[]> } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'teneral-acp-'));
   const journal = join(root, 'journal.jsonl');
   const owner = join(root, 'owner');
   appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'an earlier word' });
   appendEvent(journal, 'g1', { type: 'assistant', text: 'an earlier answer', toolCalls: [] });
   const sent: any[] = [];
-  const server = acp({ journal, owner, send: (line) => { expect(line).not.toContain('\n'); sent.push(JSON.parse(line)); }, name: 'Mica', version: '1.2.3', ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }), ...(o.model === undefined ? {} : { model: o.model }), command: (line) => (line === '/update take' ? ['The agent was told to take the update.'] : null) });
+  const server = acp({ journal, owner, watch: o.watch, send: (line) => { expect(line).not.toContain('\n'); sent.push(JSON.parse(line)); }, name: 'Mica', version: '1.2.3', ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }), ...(o.model === undefined ? {} : { model: o.model }), command: (line) => (line === '/update take' ? ['The agent was told to take the update.'] : null) });
   // The body: takes what the owner left, journals it, and acts.
   const body = setInterval(() => {
     let names: string[] = [];
@@ -102,6 +102,28 @@ test('a cancel stops the turn as the owner stops it, and the prompt is answered 
   s.stop();
 });
 
+for (const interrupted of [true, false]) {
+  test(`cancel recovers a missed final notification without assuming interruption (${interrupted ? 'interrupted' : 'normal finish'})`, async () => {
+    let notify!: () => void;
+    const s = setup(undefined, { deaf: true, watch: (_, look) => { notify = look; return () => {}; } });
+    try {
+      const sessionId = await s.open();
+      s.ask({ id: 3, method: 'session/prompt', params: { sessionId, prompt: [{ type: 'text', text: 'work' }] } });
+      appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'work' });
+      notify();
+      s.ask({ method: 'session/cancel', params: { sessionId } });
+      expect(s.answer(3)).toBeUndefined();
+      if (interrupted) await Bun.sleep(2250); // Beyond the original two-second polling window.
+      // No notification for the final write. Only a follow-up read can see it.
+      appendEvent(s.journal, 'g1', interrupted ? { type: 'turn.interrupted' } : { type: 'assistant', text: 'done', toolCalls: [] });
+      await s.until(() => s.answer(3) !== undefined);
+      expect(s.answer(3).result).toEqual({ stopReason: interrupted ? 'cancelled' : 'end_turn' });
+      notify();
+      expect(s.sent.filter((m) => m.id === 3)).toHaveLength(1);
+    } finally { s.stop(); }
+  });
+}
+
 test('an owner\'s command typed as a prompt is answered here and is not said to the agent', async () => {
   const told: string[] = [];
   const s = setup((line) => { told.push(line); });
@@ -182,4 +204,14 @@ test('the terminal\'s other commands are answered in the window or said to be no
   await s.until(() => told.length === 1);
   expect(told).toEqual(['/home/me/notes.txt says what?']);
   s.stop();
+});
+
+test('cancel before pickup answers immediately even without a journal write', async () => {
+  const s = setup(undefined, { deaf: true });
+  try {
+    const sessionId = await s.open();
+    s.ask({ id: 3, method: 'session/prompt', params: { sessionId, prompt: [{ type: 'text', text: 'work' }] } });
+    s.ask({ method: 'session/cancel', params: { sessionId } });
+    expect(s.answer(3)?.result).toEqual({ stopReason: 'cancelled' });
+  } finally { s.stop(); }
 });
