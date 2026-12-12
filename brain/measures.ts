@@ -91,7 +91,7 @@ interface Tools { total: number; never: string[] }
 const tools: Measure<Tools> = {
   id: 'tools', what: 'tools it has and never calls',
   count: (src) => neverCalled(src.called(src.at - WORKING_DAYS * DAY_MS), src.tools),
-  agent: (v) => (v.never.length === 0 ? '' : `in the last ${WORKING_DAYS} days you called your tools ${v.total} times and never called ${v.never.slice(0, 12).map((name) => `\`${name}\``).join(', ')}${v.never.length > 12 ? ` and ${v.never.length - 12} more` : ''}. For each, decide whether you do not need it or were not told of it well enough to reach for it, and record the decision`),
+  agent: (v) => (v.never.length === 0 ? '' : `in the last ${WORKING_DAYS} days you called your tools ${v.total} times and never called ${v.never.slice(0, 12).map((name) => `\`${name}\``).join(', ')}${v.never.length > 12 ? ` and ${v.never.length - 12} more` : ''}. Non-use alone is not a problem. Look for an occasion when a tool would have helped but you missed it. Keep prior decisions unless the tool changed or new evidence warrants another look`),
   owner: (v) => (v.never.length === 0 ? '' : `${v.never.length} never called in ${WORKING_DAYS} days: ${v.never.slice(0, 8).join(', ')}`),
 };
 
@@ -436,6 +436,9 @@ export interface Mechanic { skill: string; calls: number }
 export interface Equipment { program: string; place: string; turns: number }
 export interface Mechanics { alike: Alike[]; again: number; loose: string[]; loosen: number; skills: Mechanic[]; skilled: number; equipment: Equipment[]; brought: number }
 
+// Kit internals are packaged already, but may still depend on temporary equipment.
+const insideKit = (e: JournalEvent) => e.type === 'tool.intent' && e.within?.startsWith('kit:');
+
 const codeOf = (e: JournalEvent): string => {
   if (e.type !== 'tool.intent') return '';
   const a = e.args as { command?: unknown; code?: unknown } | null;
@@ -492,7 +495,7 @@ export function alikeOf(src: Pick<Source, 'events'>, since: number): Alike[] {
   const groups: { runs: Set<string>; code: string; turns: Set<string>; gone: boolean }[] = [];
   const byRun = new Map<string, number[]>();
   let kept = 0, oldest = 0;
-  for (const { e, turn } of callsInTurns(src, since, CODE_TOOLS).slice(-ALIKE_MOST)) {
+  for (const { e, turn } of callsInTurns(src, since, CODE_TOOLS).filter(({ e }) => !insideKit(e)).slice(-ALIKE_MOST)) {
     const code = codeOf(e);
     const runs = shinglesOf(code);
     if (runs.size === 0) continue;
@@ -558,7 +561,7 @@ export function skillMechanicsOf(src: Pick<Source, 'events' | 'notes'>): Mechani
       const near = src.events({ types: ['tool.intent', 'assistant'], since: mark.ts, ...(end === null ? {} : { until: end }) });
       const after = near.slice(near.findIndex((e) => e.id === mark.id) + 1);
       const last = end === null ? after.findLastIndex((e) => e.type === 'assistant') : after.length;
-      return after.slice(0, Math.max(0, last)).filter((e) => e.type === 'tool.intent' && !NOT_MECHANICS.has(e.name) && !/^(chat|skill)_/.test(e.name)).length;
+      return after.slice(0, Math.max(0, last)).filter((e) => e.type === 'tool.intent' && !insideKit(e) && !NOT_MECHANICS.has(e.name) && !/^(chat|skill)_/.test(e.name)).length;
     });
     if (uses.length > 0 && uses.every((calls) => calls >= MECHANICS_CALLS)) found.push({ skill, calls: uses.at(-1)! });
   }

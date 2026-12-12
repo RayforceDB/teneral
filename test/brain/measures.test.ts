@@ -153,6 +153,20 @@ test('code alike written in several turns since the last look is told as one pie
   const told = m.agent(v, src);
   expect(told).toContain(`code alike was written in 4 turns since your last look, as \`${code(1).slice(0, 80)}\`: a tool of a kit of your own would hold it, or say why not`);
   expect(m.owner(v)).toBe('1 pieces of code written again');
+  const scripted = recent.map(e => e.type === 'tool.intent' ? { ...e, within: 'script' } : e);
+  expect(m.count(source(scripted, { notes: noted(scripted), looked: at - LOOKED }))).toEqual(v);
+  const nested = recent.map(e => e.type === 'tool.intent' ? { ...e, within: 'kit:reports/' + e.callId } : e);
+  expect(m.count(source(nested, { notes: noted(nested), looked: at - LOOKED, files: () => [] }))).toBeNull();
+  const mixed = [...recent.slice(0, -3), ...nested.slice(-3)];
+  expect(m.agent(m.count(source(mixed, { notes: noted(mixed), looked: at - LOOKED }))!, src)).toContain('written in 3 turns');
+});
+
+test('unused tools stay visible without asking for the same decision again', () => {
+  const m = (MEASURES as unknown as Measure[]).find(x => x.id === 'tools')!;
+  const src = source([]);
+  const v = m.count(src)!;
+  expect(m.owner(v)).toContain('never called');
+  expect(m.agent(v, src)).toContain('Keep prior decisions');
 });
 
 test('a program in the workspace that no skill and no kit names is told as loose', () => {
@@ -185,6 +199,9 @@ test('a skill whose last use took many calls through tools is told as mechanics,
   const v = m.count(src)!;
   expect(m.agent(v, src)).toContain('skill monthly-summary took 8 calls the last time, the same mechanics each time: a tool of a kit of your own would hold it, and the skill would call it');
   expect(m.owner(v)).toBe('1 skills of mechanics');
+  const packaged = [register, said(long), ev({ type: 'tool.intent', callId: 'show', name: 'skill_show', args: { hash } }, long), call('reports', long),
+    ...Array.from({ length: 4 }, () => ({ ...call('bash', long), within: 'kit:reports' })), said(long - 1)];
+  expect(m.count(source(packaged, { notes: noted(packaged), files: () => [] }))).toBeNull();
   // A use with few calls is no mechanics.
   const few = [register, said(long), ev({ type: 'note', kind: 'skill.offered.v1', data: { hash, id: 'monthly-summary', text: 'x' } }, long), call('sheet', long), call('drive', long)];
   expect(m.count(source(few, { notes: noted(few) }))).toBeNull();
@@ -198,6 +215,8 @@ test('a program run from a temporary place in two turns is told as equipment a r
   const v = m.count(src)!;
   expect(m.agent(v, src)).toContain('you run `soffice` from /tmp/trixie-lo.X8gZk4r3, which a restart loses; it is equipment: a kit with `fetch` keeps it, and other agents would use it too');
   expect(m.owner(v)).toBe('1 programs run from temporary places');
+  const nested = recent.map(e => e.type === 'tool.intent' ? { ...e, within: 'kit:reports' } : e);
+  expect(m.count(source(nested, { notes: noted(nested), looked: at - LOOKED }))).toEqual(v);
   // Once is not equipment.
   const once = [said(), shell(run)];
   expect(m.count(source(once, { notes: noted(once), looked: at - LOOKED }))).toBeNull();
