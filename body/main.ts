@@ -39,6 +39,7 @@ import { birth, composeSystem, loadSoul } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, looseCode, ownKitsOf, readInstalled, type Kits, type KitSensor } from './kits';
+import { configuration, pinnedGithub, waitWorker } from './github-wait';
 import { kitSettingsFile } from './kit-settings';
 import { asKitTools, kitCore, names } from './kit-core';
 import { KITS_REPOSITORY, primalOf, kitTool, kitsBehind } from './kit-tools';
@@ -224,9 +225,31 @@ const coreOf = (kit: string) => {
   kitDisposers.push(dispose);
   return { core: made.core, dispose };
 };
+let kitEpoch = 0;
 async function readKits(): Promise<string> {
+  const epoch = ++kitEpoch;
   for (const dispose of kitDisposers.splice(0)) { try { dispose(); } catch { /* what it brought is left */ } }
-  const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name), undefined, coreOf, primal?.trees ?? {});
+  const source = process.env.TENERAL_KITS_REPOSITORY || KITS_REPOSITORY;
+  let githubScope: ((repository: string, branch: string) => boolean) | undefined;
+  const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name), undefined, (name, record) => {
+    const made = coreOf(name);
+    if (name === 'github' && primal?.trees.github && record.source === source && record.source !== ownKitsOf(kitsDir) && record.commit === primal.commit) {
+      githubScope = (repo, ref) => epoch === kitEpoch && pinnedGithub(kitsDir, primal, source, record.sha256) && configuration(made.core)(repo, ref);
+    }
+    return made;
+  }, primal?.trees ?? {});
+  const allowed = githubScope;
+  const github = kits.loaded.find(k => k.name === 'github');
+  if (github && allowed && epoch === kitEpoch) github.sensors.push(() => {
+    // The pinned kit owns its source. Don't claim a core.line() on its behalf.
+    const worker = waitWorker(allowed, () => past.known().intentions,
+      () => past.picked(['agent:github'], []).flatMap(e => e.type === 'stimulus' ? [e.text] : []),
+      text => emit({ source: 'agent:github', text }));
+    const poll = () => { void worker.poll().catch(() => console.error('[github] local wait lookup will retry')); };
+    const first = setTimeout(poll, 60_000);
+    const timer = setInterval(poll, 10 * 60_000);
+    return () => { clearTimeout(first); clearInterval(timer); worker.stop(); };
+  });
   for (const problem of kits.problems) console.error(`[teneral] the kit ${problem.name} is not loaded: ${problem.why}`);
   // Each as the kit's own: what it calls through its core runs in the turn's context and is stopped with it (body/kit-core.ts).
   allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => asKitTools(kit.name, kit.tools)));
