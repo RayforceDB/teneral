@@ -217,7 +217,7 @@ export function copyWorkspace(workspace: string, into: string, branch: string): 
  * `base`, as one commit on top of it, fetched across. Null when it changed nothing, and only then:
  * when git would not do a step, this throws with what git said, and the copy still holds the work.
  */
-export function handBack(workspace: string, copy: string, branch: string, name: string, base: string): { branch: string; changed: string } | null {
+export function handBack(workspace: string, copy: string, branch: string, name: string, base: string): { branch: string; head: string; changed: string } | null {
   const must = (dir: string, ...args: string[]): string => {
     const r = git(dir, ...args);
     if (!r.ok) throw new Error(`git ${args[0]} did not succeed${r.out === '' ? '' : `: ${r.out.slice(0, 400)}`}`);
@@ -233,8 +233,9 @@ export function handBack(workspace: string, copy: string, branch: string, name: 
   must(copy, 'checkout', '--quiet', '-B', branch);
   must(copy, 'reset', '--quiet', '--soft', base);
   must(copy, 'commit', '--quiet', '-m', `Subagent ${name}: its work`);
-  must(workspace, 'fetch', '--quiet', copy, `${branch}:refs/heads/${branch}`);
-  return { branch, changed: git(copy, 'diff', '--stat', base, 'HEAD').out.slice(0, 2000) };
+  const head = must(copy, "rev-parse", "HEAD");
+  must(workspace, 'fetch', '--quiet', copy, `${head}:refs/heads/${branch}`);
+  return { branch, head, changed: git(copy, 'diff', '--stat', base, 'HEAD').out.slice(0, 2000) };
 }
 
 /**

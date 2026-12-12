@@ -141,6 +141,7 @@ test('no more run at a time than the limit: one more waits for a place and start
   await l.until('two ends', () => l.record('two')?.state === 'ended');
   expect(l.record('two')).toMatchObject({ outcome: 'stopped' });
   expect(git(l.workspace, 'show', `${l.record('two')!.branch}:half.txt`)).toBe('half');
+  expect(l.record("two")!.head).toBe(git(l.workspace, "rev-parse", "refs/heads/subagent/two"));
   // What its cut calls read names no owner: a subagent has none.
   expect(JSON.stringify(readEvents(join(l.record('two')!.dir, 'journal.jsonl')))).not.toContain('owner');
   expect(() => l.all.message('two', 'hello')).toThrow('subagent two has ended');
