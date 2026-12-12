@@ -234,6 +234,7 @@ test('a turn that stops half-way is settled at once, and the step it names wakes
 test('a turn in which the agent recorded what it waits for is not asked again, and nothing goes to look at what waits', async () => {
   const l = life((n) => {
     if (n === 1) return reply({ content: '', tool_calls: [tool('w1', 'work', {
+      goal: 'Complete repository integration',
       task: 'Finish the repository change', status: 'waiting', next: 'The existing check, which reports by itself.',
       outcome: 'The change is merged.', evidence: 'The check is running.',
     })] });
@@ -247,7 +248,12 @@ test('a turn in which the agent recorded what it waits for is not asked again, a
   expect(l.asked).toHaveLength(2);
   expect(l.events().filter(e => e.type === 'stimulus' && (e.source === 'clock' || e.source === 'work'))).toHaveLength(0);
   expect(l.events().filter(e => e.type === 'note' && (e.kind === 'memory.settle.v1' || e.kind === 'memory.reflection.v1'))).toHaveLength(0);
-  expect(known(standing(readEvents(l.journal))).intentions[0]!.work).toMatchObject({ status: 'waiting' });
+  const { intentions } = known(standing(readEvents(l.journal)));
+  expect(intentions).toHaveLength(2);
+  expect(intentions[0]!).toMatchObject({ text: 'Finish the repository change', work: { status: 'waiting' } });
+  expect(intentions[1]!).toMatchObject({
+    text: 'Complete repository integration', work: { status: 'waiting', after: intentions[0]!.id },
+  });
 }, 10_000);
 
 test('a record nobody has to answer does not end a request of the agent\'s own; something that calls for a turn does', async () => {

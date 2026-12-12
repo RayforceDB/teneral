@@ -22,7 +22,7 @@ import { boundAs, type Projection } from './store';
 
 export const KNOWN = 'known';
 /** Changed with the step in brain/known.ts or with the columns below. */
-export const KNOWN_VERSION = 6;
+export const KNOWN_VERSION = 7;
 
 
 /** What is known, kept in tables. The store drives it (brain/store.ts). */
@@ -45,6 +45,7 @@ export function knownProjection(): Projection {
     step(e: JournalEvent, seq: number): boolean {
       const [facts, intentions] = [state.facts.size, state.intentions.size];
       const changed = knownStep(state, e);
+      if (state.intentions.size === intentions + 2) seqs.set('goal:' + e.id, seq);
       // A fact or an intention is set down by the note that has its id.
       if (state.facts.size !== facts || state.intentions.size !== intentions) seqs.set(e.id, seq);
       if (changed && e.type === 'assistant') {

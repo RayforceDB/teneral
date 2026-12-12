@@ -271,6 +271,16 @@ function step(state: KnownState, e: JournalEvent): boolean {
       ...(typeof d.due === 'string' && DAY.test(d.due) ? { due: d.due } : {}), ...(text(d.episode) ? { episode: d.episode } : {}),
       ...(workState(d) === undefined ? {} : { work: { ...workState(d)!, at: e.ts } }),
     });
+    // Both records derive from one complete journal line. A second stable mark names the goal.
+    const project = d.project as Record<string, unknown> | undefined;
+    if (project && short(project.text) && intentions.get(e.id)?.work) {
+      const link = workState(project);
+      const id = 'goal:' + e.id;
+      if (link?.status === 'waiting') intentions.set(id, {
+        id, mark: markOf('I', e.id.slice(-8)), at:e.ts, text:project.text, waits:false, put:false, puts:0,
+        work:{...link,after:e.id,at:e.ts},
+      });
+    }
   } else if (e.kind === WORK_KIND) {
     const item = typeof d.intention === 'string' ? intentions.get(d.intention) : undefined;
     const work = workState(d);
