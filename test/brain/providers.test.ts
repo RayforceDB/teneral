@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_PROVIDER, PROVIDERS, contextWindow, credentialFile, findProvider, missingConfig, planNotice, providerFor, userAgent } from '../../brain/providers';
+import { DEFAULT_PROVIDER, NO_BUDGET, PROVIDERS, budgetReady, contextWindow, credentialFile, findProvider, missingConfig, planNotice, providerFor, userAgent } from '../../brain/providers';
 
 test('the table offers the providers, each under an id of its own', () => {
   expect(PROVIDERS.map((p) => p.id)).toEqual(['chatgpt', 'openai', 'compatible', 'kimi', 'anthropic']);
@@ -40,14 +40,29 @@ test('an unknown or unset provider is the chat-completions one', () => {
 test('a key provider is configured by its three variables', () => {
   const none = () => false;
   expect(missingConfig({}, '/r', none)).toEqual(['TENERAL_BASE_URL', 'TENERAL_API_KEY', 'TENERAL_MODEL']);
-  expect(missingConfig({ TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'u', TENERAL_MODEL: 'm' }, '/r', none)).toEqual(['TENERAL_API_KEY']);
-  expect(missingConfig({ TENERAL_BASE_URL: 'u', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'm' }, '/r', none)).toEqual([]);
+  expect(missingConfig({ TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'u', TENERAL_MODEL: 'gpt-6.1-sol' }, '/r', none)).toEqual(['TENERAL_API_KEY']);
+  expect(missingConfig({ TENERAL_BASE_URL: 'u', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'm', TENERAL_CONTEXT_CHARS: '90000' }, '/r', none)).toEqual([]);
+});
+
+test('a model whose window is not known cannot be started without the owner\'s ceiling, whoever the provider is', () => {
+  const file = credentialFile(join('/r', '.teneral', 'auth'), 'chatgpt');
+  const signed = (path: string) => path === file;
+  // The newest model of a provider, before this table knows it: said as missing, not left for the body to fail on.
+  expect(missingConfig({ TENERAL_PROVIDER: 'chatgpt', TENERAL_MODEL: 'gpt-9-new' }, '/r', signed)).toEqual([NO_BUDGET]);
+  expect(missingConfig({ TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'u', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'gpt-9-new' }, '/r', signed)).toEqual([NO_BUDGET]);
+  expect(missingConfig({ TENERAL_PROVIDER: 'chatgpt', TENERAL_MODEL: 'gpt-9-new', TENERAL_CONTEXT_CHARS: '400000' }, '/r', signed)).toEqual([]);
+  // A ceiling that cannot be used is as good as none, also for a model that is known.
+  for (const bad of ['', '0', '1.5', 'many']) expect(missingConfig({ TENERAL_PROVIDER: 'chatgpt', TENERAL_MODEL: 'gpt-6.3-astra', TENERAL_CONTEXT_CHARS: bad }, '/r', signed)).toEqual([NO_BUDGET]);
+  expect(missingConfig({ TENERAL_PROVIDER: 'chatgpt', TENERAL_MODEL: 'gpt-6.3-astra' }, '/r', signed)).toEqual([]);
+  expect(budgetReady('chatgpt', 'gpt-6.3-astra', undefined)).toBe(true);
+  expect(contextWindow('chatgpt', 'gpt-6.3-astra')).toBe(272_000);
+  expect(contextWindow('openai', 'gpt-6.3-astra')).toBe(1_050_000);
 });
 
 test('a sign-in provider needs its credential file and a model, not a key', () => {
   const file = credentialFile(join('/r', '.teneral', 'auth'), 'chatgpt');
   expect(file).toBe('/r/.teneral/auth/chatgpt.json');
-  const env = { TENERAL_PROVIDER: 'chatgpt', TENERAL_MODEL: 'm' };
+  const env = { TENERAL_PROVIDER: 'chatgpt', TENERAL_MODEL: 'gpt-6.1-sol' };
   expect(missingConfig(env, '/r', (path) => path === file)).toEqual([]);
   expect(missingConfig(env, '/r', () => false)).toEqual([`the sign-in stored in ${file}`]);
   expect(missingConfig({ TENERAL_PROVIDER: 'chatgpt' }, '/r', () => true)).toEqual(['TENERAL_MODEL']);

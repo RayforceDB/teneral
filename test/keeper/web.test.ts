@@ -342,7 +342,7 @@ test('model commands use the authenticated web path and only save after both pro
   const fake = await startFakeOpenAi();
   const s = await stage();
   const file = join(s.root, '.env');
-  const before = `TENERAL_PROVIDER=openai\nTENERAL_BASE_URL=${fake.api}\nTENERAL_API_KEY=sk-fake-key\nTENERAL_MODEL=fake-key-large\n`;
+  const before = `TENERAL_PROVIDER=openai\nTENERAL_BASE_URL=${fake.api}\nTENERAL_API_KEY=sk-fake-key\nTENERAL_MODEL=fake-key-large\nTENERAL_CONTEXT_CHARS=90000\n`;
   const run = async (line: string): Promise<string[]> => (await (await s.ask('/command', post({ line }))).json() as { lines: string[] }).lines;
   try {
     writeFileSync(file, before);

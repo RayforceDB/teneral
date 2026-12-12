@@ -205,7 +205,7 @@ const FAILURES: [string, string, RegExp][] = [
   ['falls over at once', stem('B', 'console.error("B: the new stem fell over"); process.exit(3);'), /that stem ended with status 3 before the generation was ready/],
   ['ends quietly before its generation is ready', stem('B', 'process.exit(0);'), /that stem ended with status 0 before the generation was ready/],
   ['gives up as if nothing could run', stem('B', 'process.exit(1);'), /that stem ended with status 1 before the generation was ready/],
-  ['never brings its generation to ready', stem('B', 'setInterval(() => {}, 1000);'), /that stem said nothing for 0\.6 s and had not brought it to ready/],
+  ['never brings its generation to ready', stem('B', 'setInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);'), /that stem said nothing for 0\.6 s and had not brought it to ready/],
   ['only asks for another stem, over and over', stem('B', `process.exit(${RELAUNCH_EXIT});`), /its stem asked for another stem to be started without having changed the generation/],
 ];
 
@@ -332,7 +332,7 @@ test('told to stop, the launcher passes that on to the stem and ends with its st
   const b = generation(root, stem('B', `
     process.on('SIGTERM', () => { note('B was told to stop'); process.exit(0); });
     note('B waits');
-    setInterval(() => {}, 1000);`));
+    setInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);`));
   writeFileSync(join(root, '.teneral', 'next'), b);
   const runner = join(root, '.teneral', 'run.ts');
   writeFileSync(runner, `import { launch } from ${JSON.stringify(LAUNCHER_FILE)};\nprocess.exit(await launch({ root: ${JSON.stringify(root)}, log: () => {} }));\n`);

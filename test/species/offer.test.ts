@@ -56,7 +56,7 @@ if (readFileSync(journal, 'utf8').includes('"stimulus"')) {
   const data = await res.json() as { choices: { message: { content: string } }[] };
   write({ type: 'assistant', text: data.choices[0]!.message.content, toolCalls: [] });
 }
-setInterval(() => {}, 1000);
+setInterval(() => { if (process.uptime() > 120) process.exit(97); }, 1000);
 `;
 const passing = (name: string, module: string, value: number) => `import { expect, test } from 'bun:test';
 import { ${name} } from '../../${module}';
