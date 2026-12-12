@@ -12,7 +12,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, rea
 import { readPeers } from './peers';
 import { dirname, join, resolve } from 'node:path';
 import { ENVELOPE_VERSION, MAX_HOPS, deliver, findSeen, parseEnvelope, type Envelope } from './envelope';
-import { git } from '../immune/run';
+import { COMMIT, git } from '../immune/run';
 import { appendEvent, type JournalEvent } from '../brain/journal';
 import { nearest } from '../brain/identity';
 import { suspectIn } from '../brain/suspect';
@@ -418,23 +418,45 @@ const jobs: Tool = {
 const mutate: Tool = {
   spec: {
     name: 'mutate',
+    strict: false, // Keep expectedCommit optional in Responses.
     description:
       'Commit your workspace and ask the stem to switch you onto it. The stem runs the gates when this turn ends; ' +
       'if they pass you restart on the new code, otherwise you restart on the current code with the reason. ' +
-      'Everything in the workspace is committed, untracked files included, unless .gitignore names it.',
-    parameters: params({ motive: 'One line: what changed and how you will know it helped' }),
+      'By default everything in the workspace is committed, untracked files included, unless .gitignore names it. ' +
+      'After successful validation, pass expectedCommit to request only the tested commit without staging or committing.',
+    parameters: {
+      type: 'object',
+      properties: {
+        motive: { type: 'string', description: 'One line: what changed and how you will know it helped' },
+        expectedCommit: { type: 'string', description: 'Optional full lowercase commit SHA. HEAD must match and the workspace must be clean.' },
+      },
+      required: ['motive'],
+    },
   },
   async run(args, ctx) {
     const motive = str(args, 'motive');
+    const expected = typeof args === 'object' && args !== null && 'expectedCommit' in args ? str(args, 'expectedCommit') : undefined;
+    const requireExpectedHead = () => {
+      if (git(ctx.workspace, 'rev-parse', '--verify', 'HEAD') !== expected) throw new Error('HEAD does not match expectedCommit');
+    };
+    if (expected !== undefined) {
+      if (!COMMIT.test(expected)) throw new Error('expectedCommit must be a full lowercase commit SHA');
+      requireExpectedHead();
+    }
     try {
-      git(ctx.workspace, 'merge-base', '--is-ancestor', ctx.gen, 'HEAD');
+      git(ctx.workspace, 'merge-base', '--is-ancestor', ctx.gen, expected ?? 'HEAD');
     } catch {
       throw new Error(
         `the workspace is on a different line of history: its HEAD does not descend from the running generation ${ctx.gen}. ` +
         `See it with \`git log --oneline --graph HEAD ${ctx.gen}\`. Nothing was committed.`,
       );
     }
-    if (git(ctx.workspace, 'status', '--porcelain') !== '') {
+    if (expected !== undefined) {
+      if (git(ctx.workspace, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none') !== '') {
+        throw new Error('expectedCommit requires a clean workspace and index');
+      }
+      requireExpectedHead();
+    } else if (git(ctx.workspace, 'status', '--porcelain') !== '') {
       git(ctx.workspace, 'add', '-A');
       // The owner's hooks and signing setup are not the agent's to satisfy; the gates judge the commit.
       git(
@@ -443,7 +465,8 @@ const mutate: Tool = {
         'commit', '-q', '--no-verify', '-m', `mutation: ${motive}`,
       );
     }
-    const commit = git(ctx.workspace, 'rev-parse', 'HEAD');
+    // HEAD can move after the check. Never resolve it again for a guarded request.
+    const commit = expected ?? git(ctx.workspace, 'rev-parse', 'HEAD');
     if (commit === ctx.gen) throw new Error('nothing to mutate: the workspace matches the running generation');
     appendEvent(ctx.journal, ctx.gen, { type: 'mutation.requested', commit, motive });
     ctx.mutationCommit = commit;

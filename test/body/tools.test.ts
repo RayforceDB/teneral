@@ -9,7 +9,7 @@ import { SKILL_TOOLS } from '../../body/skill-tools';
 import { MAX_HOPS, archive, collect, deliver } from '../../body/envelope';
 import { git } from '../../immune/run';
 import { readEvents } from '../../brain/journal';
-import { makeRepo, writeFiles } from '../helpers';
+import { commitAll, makeRepo, writeFiles } from '../helpers';
 import { Clipped } from '../../body/text';
 
 function tool(name: string) {
@@ -152,11 +152,57 @@ test('mutate commits the workspace, journals the request and marks the context',
   expect(events[0]).toMatchObject({ type: 'mutation.requested', commit: head, motive: 'try b', gen: seed });
 });
 
+function testedWorkspace() {
+  const { dir, seed } = makeRepo({ candidate: 'initial' });
+  writeFiles(dir, { candidate: 'tested' });
+  return { dir, ctx: context(dir, seed), tested: commitAll(dir, 'tested candidate') };
+}
+
+test('guarded mutate requests exactly the clean tested commit; the guard is optional in Responses', async () => {
+  const { dir, ctx, tested } = testedWorkspace();
+  const mutate = tool('mutate');
+  expect(mutate.spec).toMatchObject({ strict: false, parameters: { properties: { expectedCommit: { type: 'string' } }, required: ['motive'] } });
+  const out = await mutate.run({ motive: 'validated', expectedCommit: tested }, ctx);
+  expect(git(dir, 'rev-parse', 'HEAD')).toBe(tested);
+  expect(out).toContain(tested);
+  expect(ctx.mutationCommit).toBe(tested);
+  expect(readEvents(ctx.journal)).toMatchObject([{ type: 'mutation.requested', commit: tested, motive: 'validated' }]);
+});
+
+test('guarded mutate refuses malformed, symbolic, abbreviated and stale expectations', async () => {
+  const { dir, ctx, tested } = testedWorkspace();
+  for (const expectedCommit of [undefined, null, 123, '', 'HEAD', tested.slice(0, 12), tested.toUpperCase(), ` ${tested}`, ctx.gen]) {
+    await expect(tool('mutate').run({ motive: 'validated', expectedCommit }, ctx)).rejects.toThrow(/expectedCommit/);
+  }
+  expect(git(dir, 'rev-parse', 'HEAD')).toBe(tested);
+  expect(git(dir, 'status', '--porcelain')).toBe('');
+  expect(ctx.mutationCommit).toBeNull();
+  expect(readEvents(ctx.journal)).toEqual([]);
+});
+
+test.each(['unstaged', 'staged', 'untracked'])('guarded mutate leaves %s changes alone', async (kind) => {
+  const { dir, ctx, tested } = testedWorkspace();
+  const path = kind === 'untracked' ? 'stray' : 'candidate';
+  writeFiles(dir, { [path]: 'not tested' });
+  if (kind === 'staged') git(dir, 'add', path);
+  git(dir, 'config', 'status.showUntrackedFiles', 'no');
+  const status = () => git(dir, 'status', '--porcelain', '--untracked-files=all');
+  const before = status();
+  await expect(tool('mutate').run({ motive: 'validated', expectedCommit: tested }, ctx)).rejects.toThrow(/clean/);
+  expect(status()).toBe(before);
+  expect(readFileSync(join(dir, path), 'utf8')).toBe('not tested');
+  expect(git(dir, 'rev-parse', 'HEAD')).toBe(tested);
+  expect(ctx.mutationCommit).toBeNull();
+  expect(readEvents(ctx.journal)).toEqual([]);
+});
+
 test('mutate with nothing changed is refused', async () => {
   const { dir, seed } = makeRepo({ 'body/a.ts': 'a\n' });
   const ctx = context(dir, seed);
   await expect(tool('mutate').run({ motive: 'nothing' }, ctx)).rejects.toThrow(/nothing to mutate/);
+  await expect(tool('mutate').run({ motive: 'nothing', expectedCommit: seed }, ctx)).rejects.toThrow(/nothing to mutate/);
   expect(ctx.mutationCommit).toBeNull();
+  expect(readEvents(ctx.journal)).toEqual([]);
 });
 
 test('edit writes the new text literally, replacement patterns included', async () => {
@@ -386,6 +432,7 @@ test('mutate refuses a workspace that does not descend from the running generati
   const ctx = context(dir, seed);
 
   await expect(tool('mutate').run({ motive: 'astray' }, ctx)).rejects.toThrow(/different line of history.*git log/s);
+  await expect(tool('mutate').run({ motive: 'astray', expectedCommit: unrelated }, ctx)).rejects.toThrow(/different line of history/);
 
   expect(ctx.mutationCommit).toBeNull();
   expect(git(dir, 'rev-parse', 'HEAD')).toBe(unrelated);
