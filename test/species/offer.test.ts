@@ -1091,7 +1091,7 @@ t('a token GitHub does not accept, a missing permission, a limit and a dead netw
   await w.hub.mode({ pulls: 403 });
   out = await publish(i, 'offer/greeting');
   expect(out.status).toBe(1);
-  expect(out.text).toContain(`pushed to ${SLUG} as ${target}, but the pull request was not opened`);
+  expect(out.text).toContain(`pushed to ${SLUG} as ${target}, but we could not confirm the pull request`);
   expect(out.text).toContain('Your account most likely lacks a permission');
   expect(out.text).toContain('./one setup github');
   expect(out.text).toContain('Resource not accessible by personal access token');
@@ -1142,6 +1142,66 @@ t('a remote git operation given up for its silence says what publish was doing, 
   expect(printed.some((line) => line.includes('Checking the species head'))).toBe(true);
   expect(printed.some((line) => line.includes('was given up') && line.includes('Nothing was published'))).toBe(true);
 }, 50_000);
+
+// Let the disposable hub create the PR before changing what the publisher receives.
+function onPullCreated(hub: FakeHub, reply: (response: Response) => Promise<Response>): typeof fetch {
+  return (async (url: string | URL | Request, init?: RequestInit) => {
+    const response = await fetch(url, init);
+    if (init?.method === 'POST' && response.status === 201 && response.url === `${hub.api}/repos/${SLUG}/pulls`) return reply(response);
+    return response;
+  }) as typeof fetch;
+}
+
+t('publish records no receipt when the returned PR head differs from the checked commit', async () => {
+  const w = await world();
+  const i = install(w.root);
+  const commit = offer(w.root, 'greeting', GREETING);
+  await checkBranch(i, 'offer/greeting', { gates: passes });
+  const other = git(w.root, 'rev-parse', 'origin/main');
+  expect(other).not.toBe(commit);
+  let originalHead: string | undefined;
+  const send = onPullCreated(w.hub, async (response) => {
+    const pull = await response.json() as { head: { sha: string } };
+    originalHead = pull.head.sha;
+    pull.head.sha = other;
+    return Response.json(pull, { status: 201 });
+  });
+  const out = await publish(i, 'offer/greeting', { send });
+  expect(originalHead).toBe(commit);
+  expect({
+    status: out.status,
+    published: readReport(w.root, commit)!.published,
+    events: readEvents(join(w.root, 'memory', 'journal.jsonl')).filter((e) => e.type === 'offer.published'),
+  }).toEqual({ status: 1, published: undefined, events: [] });
+});
+
+t('publish recovers a lost reply after PR creation on retry without a duplicate', async () => {
+  const w = await world();
+  const i = install(w.root);
+  const commit = offer(w.root, 'greeting', GREETING);
+  await checkBranch(i, 'offer/greeting', { gates: passes });
+  const journal = join(w.root, 'memory', 'journal.jsonl');
+  const send = onPullCreated(w.hub, async (response) => {
+    await response.text();
+    throw new Error('socket closed');
+  });
+  const first = await publish(i, 'offer/greeting', { send });
+  expect(first.status).toBe(1);
+  expect(first.text).toContain("could not confirm the pull request");
+  expect(readReport(w.root, commit)!.published).toBeUndefined();
+  expect(readEvents(journal)).toEqual([]);
+  const { pulls } = await w.hub.state();
+  expect(pulls).toHaveLength(1);
+  expect(pulls[0]!.head.sha).toBe(commit);
+  const url = pulls[0]!.html_url;
+
+  const retry = await publish(install(w.root), 'offer/greeting');
+  expect(retry.status).toBe(0);
+  expect(retry.text).toContain(url);
+  expect((await w.hub.state()).pulls).toEqual(pulls);
+  expect(readReport(w.root, commit)!.published).toMatchObject({ url });
+  expect(readEvents(journal)).toEqual([expect.objectContaining({ type: 'offer.published', commit, url })]);
+});
 
 t('a pull request that is already open for the branch (422) is found and named, and shows the new commit', async () => {
   const w = await world();
