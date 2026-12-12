@@ -590,16 +590,6 @@ function look(all: Intention[], line: (text: string) => string): string {
 }
 
 /**
- * Whether a tick has anything to offer: something ready to do, something to ask or to report, or
- * a thing that waits whose time to be looked at has come. With none of these there is no tick,
- * and no model is asked what it would like to do with nothing.
- */
-export function worthATick(held: Known, now: number, report = ''): boolean {
-  if (report !== '' || toAsk(held, now).length > 0 || followUps(held, now).length > 0) return true;
-  return held.intentions.some((i) => !i.waits && i.work?.status !== 'waiting');
-}
-
-/**
  * Whether the next tick is due, from the idle ticks in a row and the time of the clock's last tick ('' when it
  * never ticked). Ticks that end with nothing done are a sign that what is offered cannot be acted on, so each
  * PASSED_TICKS of them in a row doubles the wait, up to sixteen intervals. Anything done, or anything arriving,
@@ -650,7 +640,11 @@ export function offered(held: Known, now: number, idle = 0, report = ''): string
     + 'Asking is all that is needed from you: do not wait for the answer before going on.\n',
   ].join('\n');
   if (todo.length === 0) {
-    if (waiting.length === 0) return `${report}${ask}Nothing ${report + ask === '' ? '' : 'else '}is on your agenda${listed.length > 0 ? ' that is ready now; what it holds waits for what it names, and you are woken when that arrives' : ''}. ${report + ask === '' ? `Answer exactly ${QUIET_REPLY}` : `When that is done, answer exactly ${QUIET_REPLY}`}, or, when you have an idea of your own worth doing, set it down with \`intend\` and begin.`;
+    // An agenda with nothing ready is still time of its own: the tick comes, and asks for an idea before it asks for silence.
+    // What keeps an agent with nothing to do from being asked every half hour is the wait that doubles (`tickDueOf`).
+    if (waiting.length === 0) return `${report}${ask}Nothing ${report + ask === '' ? '' : 'else '}is on your agenda${listed.length > 0 ? ' that is ready now; what it holds waits for what it names, and you are woken when that arrives' : ''}. ${report + ask === '' ? 'This' : 'When that is done, this'} is time of your own. `
+      + 'Is there something worth doing that nobody asked for: for your owner, for those you work with, or in your body, your memory and your tools? Set it down with `intend` and begin. '
+      + `When you find nothing worth doing now, answer exactly ${QUIET_REPLY}.`;
     return `${report}${ask}${look(waiting, line)}`;
   }
   const rows = todo.slice(0, OFFERED).map((i) => {

@@ -26,7 +26,7 @@ import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ow
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, reportAsk, settle, kitsText, standingText, tickDueAt, tickDueOf, worthATick } from '../brain/agenda';
+import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, reportAsk, settle, kitsText, standingText, tickDueAt, tickDueOf } from '../brain/agenda';
 import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -760,11 +760,12 @@ function nextTickAt(): number | undefined {
 function mayTick(now: number): boolean {
   // Past what the owner allows a day for time of its own, there is no tick: whatever arrives is still answered.
   if (!clockMayTick(sinceSaid(), soulDir) || (ownTokensDay !== null && past.ownSpent(now - DAY_MS) >= ownTokensDay)) return false;
-  // Time of its own is time at rest: no tick while the owner is in conversation, none when the
-  // agenda holds nothing that can be acted on now, and fewer when the last ones came to nothing.
+  // Time of its own is time at rest: no tick while the owner is in conversation, and fewer when the
+  // last ones came to nothing. An agenda with nothing ready does not hold a tick back: that is when
+  // an idea of its own has room, and an agent that is never asked has no moment to have one.
   const stands = past.stands();
   if (restInOf(stands.owner, now, restMs) !== 0 || !tickDueOf(stands.idle, stands.clock, now, heartbeatMs)) return false;
-  if (loadSoul(soulDir).trim() !== '') return worthATick(past.known(), now, report(now));
+  if (loadSoul(soulDir).trim() !== '') return true;
   // A meeting left unfinished: the owner may have typed nothing yet, so their silence is counted from the last word said by either side,
   // and the agent is asked to go on alone a few times, not for ever.
   const lastWord = Math.max(...[past.latest('stimulus'), past.latest('assistant')].map((e) => Date.parse(e?.ts ?? '') || startedAt));
