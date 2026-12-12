@@ -42,6 +42,9 @@ import { writeWhole } from '../immune/whole';
 
 // --- settings ---
 
+/** The shelves of the kit catalogue (teneral-kits' .site/build.ts): a kit offered names one as its `family`. */
+export const KIT_FAMILIES = ['code', 'work', 'chat', 'acct', 'web'];
+
 /**
  * The owner's settings. They are read from `.env` itself where there is one, at every command: a
  * change needs no restart, and a variable set in the shell the agent runs commands in changes
@@ -857,6 +860,11 @@ export async function offerKit(i: Install, name: string, o: KitOfferOptions = {}
     const description = typeof manifest.description === 'string' ? manifest.description.replace(/\s+/g, ' ').trim() : '';
     if (manifest.name !== name || version === '' || description === '') {
       return { status: 1, text: `${name}'s kit.json has to give its name as "${name}", a version and a description: the pull request is titled with them.` };
+    }
+    // The kit's card at kits.teneral.ai is made from its kit.json when the site is built, and needs the shelf it stands on:
+    // the kit repository's tests refuse a kit without one, so it is asked for here, before anything is sent.
+    if (typeof manifest.family !== 'string' || !KIT_FAMILIES.includes(manifest.family)) {
+      return { status: 1, text: `${name}'s kit.json has to give "family", the shelf its card stands on at kits.teneral.ai: one of ${KIT_FAMILIES.join(', ')} (reading code, workers, chat services, accounts and signals, the web). Nothing was sent. If what it does belongs to a kit the species already has, it is a new version of that kit and not a kit beside it: \`kit\` with \`list\` shows them.` };
     }
     const leaks = kitLeaks(dir, ownSecrets(i.root));
     if (leaks.length > 0) {

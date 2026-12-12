@@ -1336,9 +1336,9 @@ test('the token the owner signed the agent in with at the GitHub kit\'s setup is
 const KITS_SLUG = 'RayforceDB/teneral-kits';
 
 /** A kit as the agent keeps it in memory/kits: its manifest, one function and that function's test. */
-function kitOf(name: string, o: { version?: string; private?: boolean; say?: string } = {}): Record<string, string> {
+function kitOf(name: string, o: { version?: string; private?: boolean; say?: string; family?: string | null } = {}): Record<string, string> {
   return {
-    [`${name}/kit.json`]: `${JSON.stringify({ name, version: o.version ?? '0.1.0', api: 2, entry: 'index.ts', description: `says ${o.say ?? 'hello'}`, ...(o.private ? { private: true } : {}) }, null, 2)}\n`,
+    [`${name}/kit.json`]: `${JSON.stringify({ name, version: o.version ?? '0.1.0', api: 2, ...(o.family === null ? {} : { family: o.family ?? 'code' }), entry: 'index.ts', description: `says ${o.say ?? 'hello'}`, ...(o.private ? { private: true } : {}) }, null, 2)}\n`,
     [`${name}/index.ts`]: `export const said = (who: string): string => \`${o.say ?? 'hello'}, \${who}\`;\n`,
     [`${name}/index.test.ts`]: `import { expect, test } from 'bun:test';\nimport { said } from './index';\ntest('it says it', () => { expect(said('you')).toBe('${o.say ?? 'hello'}, you'); });\n`,
   };
@@ -1388,6 +1388,18 @@ test('the kit repository is github.com\'s by default, and one elsewhere is named
   expect(() => kitsHubOf({ TENERAL_KITS_REPOSITORY: 'https://git.example.invalid/kits.git' })).toThrow(/TENERAL_KITS_REPO/);
   expect(kitsHubOf({ TENERAL_KITS_REPOSITORY: 'https://git.example.invalid/kits.git', TENERAL_KITS_REPO: 'a/kits', TENERAL_GITHUB_API: 'https://git.example.invalid/api/' }))
     .toEqual({ url: 'https://git.example.invalid/kits.git', slug: 'a/kits', api: 'https://git.example.invalid/api' });
+});
+
+t('a kit without a family is not offered: its card on the site is made from its kit.json, and the agent is told what to write', async () => {
+  const w = await kitWorld();
+  keep(w.own, kitOf('greet', { family: null }));
+  const out = await offerKit(install(w.root), 'greet');
+  expect(out.status).toBe(1);
+  expect(out.text).toContain('greet\'s kit.json has to give "family", the shelf its card stands on at kits.teneral.ai: one of code, work, chat, acct, web');
+  expect(out.text).toContain('it is a new version of that kit and not a kit beside it');
+  keep(w.own, kitOf('greet', { family: 'misc' }));
+  expect((await offerKit(install(w.root), 'greet')).status).toBe(1);
+  expect((await w.hub.state()).pushes).toEqual([]);
 });
 
 t('a private kit is not offered, and the agent is told when it may take the flag away', async () => {
