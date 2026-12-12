@@ -358,3 +358,61 @@ test('a legacy commitment is assessed before action, not repeated by the clock d
     expect(workDueAt(readEvents(s.journal), now + 240000)).toBeUndefined();
   } finally { rmSync(s.dir, { recursive: true, force: true }); }
 });
+
+test('one call records the goal; replay after the step wakes it once unless paused', async () => {
+  for (const pause of [false,true]) {
+    const s = setup();
+    try {
+      const request = appendEvent(s.journal,'g',{type:'stimulus',source:'terminal',text:'Write the guide; first check examples'});
+      const args = {goal:'Write the guide',task:'Check examples',status:'waiting',next:'Waiting for CI'};
+      await work.run(args,s.ctx);
+      await work.run(args,s.ctx);
+      const parent = item(s.journal,args.goal)!;
+      expect(parent?.work?.after).toBe(item(s.journal,args.task)!.id);
+      expect(parent.work?.recovery).toContain(request.id);
+      const now = Date.now()+60000;
+      expect(dueWork(s.journal,'restart',now)).toBeNull();
+      if(pause) await work.run({task:parent.mark,status:'waiting',next:'Paused until resumed'},s.ctx);
+      await work.run({task:args.task,status:'done',next:'Verified',evidence:'Examples passed'},s.ctx);
+      const wake = dueWork(s.journal,'restart',now);
+      if(pause) expect(wake).toBeNull(); else expect(wake?.text).toContain(args.goal);
+      expect(dueWork(s.journal,'restart2',now)).toBeNull();
+      expect(journalPast(s.journal).known().intentions).toHaveLength(1);
+    } finally { rmSync(s.dir,{recursive:true,force:true}); }
+  }
+});
+
+test('every committed prefix retains the project and replay cannot undo a later wait', async () => {
+  const s = setup();
+  try {
+    const args = {goal:'Deliver release notes',task:'Validate samples',status:'queued',next:'Run tests'};
+    await work.run(args,s.ctx);
+    const events = readEvents(s.journal);
+    expect(events).toHaveLength(1);
+    expect(known(events).intentions.map(i=>i.text)).toEqual([args.task,args.goal]);
+    if (library) {
+      openStore(ray(),s.journal,undefined,[knownProjection()]).persist();
+      openStore(ray(),s.journal,undefined,[knownProjection()]);
+      expect(knownFrom(ray())).toEqual(known(events));
+    }
+    await work.run({task:args.task,status:'waiting',next:'Paused by owner'},s.ctx);
+    const before = readEvents(s.journal);
+    await work.run(args,s.ctx);
+    expect(readEvents(s.journal)).toEqual(before);
+  } finally { rmSync(s.dir,{recursive:true,force:true}); }
+});
+
+test('a step cannot wait on its goal even indirectly; refusal preserves the queue', async () => {
+  const s = setup();
+  try {
+    await work.run({ goal: 'Deliver guide', task: 'Validate examples', status: 'queued', next: 'Run examples' }, s.ctx);
+    const goal = item(s.journal, 'Deliver guide')!;
+    await work.run({ task: 'Archive', status: 'waiting', after: goal.mark, next: 'Save the guide' }, s.ctx);
+    const before = readEvents(s.journal);
+    for (const after of [goal.mark, item(s.journal, 'Archive')!.mark]) {
+      await expect(work.run({ task: 'Validate examples', status: 'waiting', after, next: 'Run examples' }, s.ctx)).rejects.toThrow('cycle');
+      expect(readEvents(s.journal)).toEqual(before);
+    }
+    expect(dueWork(s.journal, 'restart', Date.now() + 60000)?.text).toContain('Validate examples');
+  } finally { rmSync(s.dir, { recursive: true, force: true }); }
+});
