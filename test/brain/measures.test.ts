@@ -281,3 +281,18 @@ test('code alike is found among thousands of pieces, quickly', () => {
   expect(performance.now() - t).toBeLessThan(2000);
   expect(v?.alike.map((a) => a.turns)).toEqual([5]);
 }, 30_000);
+
+test('PR discussion can identify the work without masking internal details', () => {
+  const count = (content: string) => voiceOf(source([ev({ type: 'tool.intent', callId: 'ref', name: 'chat_reply', args: { message: 'zulip:1', content } })]), at - 86_400_000).insides;
+  expect(count('Проверила оба PR. Исправляю #31 и #42.')).toBe(0);
+  expect(count('Review of pull request #31 is ready.')).toBe(0);
+  expect(count('PR #31: abc129f')).toBe(1);
+  expect(count('PR #31: brain/loop.ts')).toBe(1);
+  expect(count('Installed #31.')).toBe(1);
+  expect(count('Reviewed PR #31. Installed #42.')).toBe(1);
+  expect(count('PR review tomorrow. Installed #42.')).toBe(1);
+  expect(count('PR #123456')).toBe(0);
+  expect(count('PR #1234567')).toBe(0);
+  expect(count('PR #31: 2296939')).toBe(1);
+  expect(count('PRs #31, #42 and #1234567')).toBe(0);
+});

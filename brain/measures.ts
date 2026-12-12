@@ -370,12 +370,9 @@ export function workedOf(events: JournalEvent[]): Worked {
 /** Of what it said to people in chats in a day: how many messages, and how many carried its insides. */
 export interface Voice { said: number; insides: number; example: string }
 const VOICE_TOOLS = ['chat_reply', 'chat_send'];
-/**
- * Its insides, as they show in a message to a person: a commit or a generation by its hash, a path of its code, a pull
- * request by its number, and the words it names its own making by. A person it speaks with did not ask for them, and an
- * owner who is not its maintainer cannot tell what is asked of them by them.
- */
 const INSIDES = /\b[0-9a-f]{7,40}\b|\b(?:body|brain|heart|stem|immune|species|keeper)\/[\w./-]+|(?:^|\s)#\d{2,}\b|\b(?:commit|generation|mutat\w*|gate|journal|lineage|species)\b|поколени\w*|коммит\w*|мутаци\w*/iu;
+// Only remove explicitly linked PR references before testing for paths, hashes and other numbers.
+const PR_LIST = /\b(?:PRs?|pull requests?)\b(?:\.\s+(?:\u0438\u0441\u043F\u0440\u0430\u0432\u043B\u044F\u044E|\u043E\u0442\u043A\u0440\u044B\u043B\u0430|\u043F\u0440\u043E\u0432\u0435\u0440\u044F\u044E)\s+|:?\s*)#\d+\b(?:\s*(?:,|and|\u0438)\s*#\d+\b)*/giu;
 export function voiceOf(src: Pick<Source, 'events'>, since: number): Voice {
   let said = 0, insides = 0, example = '';
   for (const e of src.events({ type: 'tool.intent', since: iso(since), sources: VOICE_TOOLS })) {
@@ -383,7 +380,7 @@ export function voiceOf(src: Pick<Source, 'events'>, since: number): Voice {
     const content = (e.args as { content?: unknown } | null)?.content;
     if (typeof content !== 'string' || content.trim() === '') continue;
     said += 1;
-    if (INSIDES.test(content)) { insides += 1; if (example === '') example = content.replace(/\s+/g, ' ').slice(0, 160); }
+    if (INSIDES.test(content.replace(PR_LIST, ' '))) { insides += 1; if (example === '') example = content.replace(/\s+/g, ' ').slice(0, 160); }
   }
   return { said, insides, example };
 }
