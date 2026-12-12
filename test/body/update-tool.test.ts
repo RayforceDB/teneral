@@ -67,6 +67,7 @@ test('uncommitted changes are refused and named, and what .gitignore covers is n
   expect(out).toContain('body/a.ts');
   expect(out).toContain('body/new.ts');
   expect(out).not.toContain('scratch');
+  expect(out).not.toContain('expectedCommit');
   expect(git(w.workspace, 'rev-parse', 'HEAD')).toBe(before);
 });
 
@@ -82,7 +83,8 @@ test('a clean merge is committed and checked, and the answer names what came, th
   expect(out).toMatch(/ {2}[0-9a-f]{7,} species: add y\n {2}[0-9a-f]{7,} species: change a/);
   expect(out).toContain('Files of your own the species also changed:\n  body/a.ts');
   expect(out).toContain('`bun run check` passed.');
-  expect(out).toContain('Next: ask to mutate; the gates run the whole suite.');
+  expect(out).toContain('Workspace changes:\n  M\tbody/a.ts\n  A\tstem/y.ts');
+  expect(out).toContain(`expectedCommit: ${git(w.workspace, 'rev-parse', '--verify', 'HEAD')}`);
   expect(ran).toEqual([w.workspace]);
   expect(git(w.workspace, 'rev-parse', 'HEAD^2')).toBe(head);
   expect(readFileSync(join(w.workspace, 'body/a.ts'), 'utf8')).toBe('species\ntwo\nthree\nmine\n');
@@ -94,7 +96,8 @@ test('a check that fails is shown by the tail of what it said', async () => {
   w.species({ 'stem/y.ts': 'new\n' }, 'species: add y');
   const out = await updateTool({ upstream: () => undefined, check: parts(2).check }).run({}, ctxOf(w.workspace));
   expect(out).toContain('`bun run check` failed (exit 2):\nerror TS2322: wrong\nfound 1 error');
-  expect(out).toContain('ask to mutate');
+  expect(out).not.toContain('ask to mutate');
+  expect(out).not.toContain('expectedCommit');
 });
 
 test('a conflict outside the body is resolved to the species\' file and the merge is committed', async () => {
@@ -125,6 +128,7 @@ test('a conflict in the body stops with the merge in progress and the path named
   const out = await updateTool({ upstream: () => undefined, check }).run({}, ctxOf(w.workspace));
   expect(out).toContain('is in progress and stopped on a conflict in your own files:\n  body/a.ts');
   expect(out).not.toContain('stem/x.ts');
+  expect(out).not.toContain('expectedCommit');
   expect(out).toContain('keeping your own behaviour');
   expect(out).toContain('commit the merge, then ask to mutate');
   expect(gitRun(w.workspace, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD').code).toBe(0);
@@ -163,3 +167,23 @@ test('a fetch that fails elsewhere is said, and the species as last fetched is t
   expect(out).toContain('nothing new');
   expect(existsSync(join(w.workspace, '.git'))).toBe(true);
 });
+
+for (const state of ['unstaged', 'staged', 'untracked', 'moved', 'threw'] as const) {
+  test(`no validated revision if the check left the workspace ${state} or did not finish`, async () => {
+    const w = world();
+    w.species({ 'stem/y.ts': 'new\n' }, 'species: add y');
+    const check: Check = async (dir) => {
+      if (state === 'threw') throw new Error('cannot check');
+      if (state === 'moved') commit(dir, { 'body/b.ts': 'new' }, 'concurrent commit');
+      else {
+        put(dir, { [state === 'untracked' ? 'body/new.ts' : 'body/a.ts']: 'changed' });
+        if (state === 'staged') git(dir, 'add', '-A');
+      }
+      return { code: 0, out: '' };
+    };
+    const out = await updateTool({ upstream: () => undefined, check }).run({}, ctxOf(w.workspace));
+    expect(out).not.toContain('expectedCommit');
+    expect(out).not.toContain('check` passed');
+    expect(out).toContain(state === 'threw' ? 'cannot check' : state === 'moved' ? 'HEAD moved' : 'dirty');
+  });
+}
