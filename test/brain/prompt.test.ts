@@ -70,3 +70,8 @@ test('the prompt says what a worker of another kind is for, and what becomes of 
   expect(core).toContain('a second opinion');
   expect(core).toContain('After a restart on the same generation your own workers go on or wait for a place; after a promotion they have stopped');
 });
+
+test('what is missing from a kit that exists is a new version of that kit, and a kit of its own is for what no kit is about', () => {
+  expect(core).toContain('What is missing from a kit that is about the same thing is a new version of that kit, not a kit beside it.');
+  expect(core).toContain('Where no kit is about it, build it as a kit of your own, and offer it when others would use it too.');
+});
