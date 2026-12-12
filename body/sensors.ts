@@ -67,7 +67,7 @@ export function terminal(lines: AsyncIterable<string>, onQuit: () => void): Sens
 export const TIMER_MAX_MS = 2 ** 31 - 1;
 
 /** What a tick says when nothing tells it the agenda. */
-const NO_AGENDA = 'Otherwise, if something is worth doing now, do it; if not, say so in one line.';
+const NO_AGENDA = `Otherwise, if something is worth doing now, do it; if not, answer exactly ${QUIET_REPLY}.`;
 
 /**
  * Whether a tick may be given now. An unfinished introduction may resume at rest even without soul files. Not while the
@@ -82,11 +82,11 @@ export function clockMayTick(events: JournalEvent[], _soulDir: string): boolean 
   return events.slice(newest + 1).some((later) => later.type === 'turn.interrupted' || (later.type === 'assistant' && !(later.toolCalls?.length > 0)));
 }
 
+/** The opening words of every tick. How to end a tick in silence is said once, by the agenda that follows (brain/agenda.ts), after what there is to do: said here as well, silence was named twice and the work once. */
 export function clockText(date: Date): string {
   return `Clock tick at ${date.toISOString()}. This is time of your own, and what it holds follows. ` +
-    'Take up what it names. Something that waits is not looked at before its time: looking early costs a turn and shows nothing new. ' +
-    'What the work brings up on the way is part of it, and you do it; another thing worth doing that you come upon, you set down with intend, so that it is not lost. ' +
-    `When there is nothing to say, answer exactly ${QUIET_REPLY}: it settles the tick without a visible reply.`;
+    'Take up what it names. Something that waits is not looked at before its time: looking early shows nothing new. ' +
+    'What the work brings up on the way is part of it, and you do it; another thing worth doing that you come upon, you set down with intend, so that it is not lost.';
 }
 
 /** A tick of the clock, by its opening words: this generation's or an older one's, whatever agenda follows them. */

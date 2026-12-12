@@ -492,6 +492,13 @@ test('a tick is due one interval after the last, or after the start when there w
   expect(clockTick(1500, undefined)).toBeNull();
   expect(clockTick(1500, 1500, () => false)).toBeNull();
   expect(clockTick(1500, 1500, () => true, () => 'Your agenda: one thing.')?.text).toEndWith(' Your agenda: one thing.');
+  // The opening words name the work and never the silent reply or what a turn costs: how to end in silence is said once, by the agenda, after what there is to do.
+  const opening = clockTick(1500, 1500, () => true, () => 'Your agenda: one thing.')!.text.slice(0, -' Your agenda: one thing.'.length);
+  expect(routineClock(opening)).toBe(true);
+  expect(opening).toContain('you set down with intend');
+  expect(opening).not.toContain('[teneral: no reply]');
+  expect(opening).not.toContain('costs');
+  expect(clockTick(1500, 1500)!.text).toEndWith('if not, answer exactly [teneral: no reply].');
 });
 
 test('a pairing code in the owner\'s directory is handed over as it is, and is never a line', async () => {
