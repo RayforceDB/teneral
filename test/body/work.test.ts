@@ -40,7 +40,11 @@ test('queued, waiting and done are journal notes; other commitments and checkpoi
     expect(item(s.journal, 'A')?.work).toMatchObject({ status: 'waiting', recovery: 'receipt-A', outcome: 'Verified A' });
     expect(agenda(known(readEvents(s.journal)), '2026-11-14').map((i) => i.text)).toEqual(['A', 'B']);
     expect(item(s.journal, 'B')?.work?.next).toBe('Inspect B');
-    await work.run({ status: 'done', task: 'A', next: 'Dependency resolved and result verified', evidence: 'receipt-A' }, s.ctx);
+    const receipt = await work.run({ status: 'done', task: 'A', next: 'Dependency resolved and result verified', evidence: 'receipt-A' }, s.ctx);
+    expect(receipt).toContain('Verified A');
+    expect(receipt).toContain('queue it now');
+    expect(receipt).toContain('advice only');
+    expect(known(readEvents(s.journal)).intentions.map(i => i.text)).toEqual(['B']);
     expect(item(s.journal, 'A')).toBeUndefined();
     expect(item(s.journal, 'B')?.work?.status).toBe('queued');
     expect(readEvents(s.journal).filter((e) => e.type === 'note' && e.kind === 'memory.intention.done.v1')).toHaveLength(1);
