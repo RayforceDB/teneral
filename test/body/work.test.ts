@@ -309,3 +309,52 @@ test('provider-shaped notification waits need no check, dependency or owner deci
     }
   } finally { rmSync(s.dir, { recursive: true }); }
 });
+
+test('with no heartbeat the heart takes an unplanned commitment after a step, not paused work or optional ideas', async () => {
+  const s = setup();
+  try {
+    const { Heart } = await import('../../heart/coordinator');
+    const now = Date.parse('2026-12-12T12:00Z');
+    const add = (data: object) => appendEvent(s.journal, 'g', {type:'note',kind:INTENTION_KIND,data});
+    add({text:'Ask', origin:'ask'});
+    add({text:'Proposal', origin:'own', unsure:true});
+    add({text:'Optional', origin:'own'});
+    add({text:'Later', due:'2026-12-13'});
+    await work.run({status:'waiting',task:'On hold',next:'Owner resumes'},s.ctx);
+    add({text:'Finish the requested integration'});
+    await work.run({status:'queued',task:'One experiment',next:'Run it'},s.ctx);
+    await work.run({status:'done',task:'One experiment',next:'Test passed'},s.ctx);
+    const emitted: string[] = [];
+    const restart = () => new Heart({born:()=>true, arrived:()=>dueWork(s.journal,'g',now),
+      emit:e=>emitted.push(e.text), settle:async()=>{}, remember:async()=>false,onError:e=>{throw e},
+      asks: { known:()=>journalPast(s.journal).known(), owed:()=>false, owner:()=>'', pulse:()=>{throw Error('unexpected pulse')} } });
+    expect(await restart().next()).toBe('wake');
+    expect(emitted[0]).toContain('Finish the requested integration');
+    expect(await restart().next()).toBe('wait');
+    expect(workDueAt(readEvents(s.journal), now)).toBeGreaterThan(now);
+    await work.run({status:'waiting',task:'Finish the requested integration',next:'Paused'},s.ctx);
+    expect(workDueAt(readEvents(s.journal),now)).toBe(Date.parse('2026-12-13T00:00Z'));
+    expect(dueWork(s.journal,'g',now+120000)).toBeNull();
+    const proposal = item(s.journal, 'Proposal')!;
+    appendEvent(s.journal, 'g', { type:'note', kind:'memory.intention.allowed.v1', data:{intention:proposal.id, words:'yes'} });
+    expect(dueWork(s.journal,'g',now)?.text).toContain('Proposal');
+    await work.run({status:'done',task:proposal.mark,next:'Checked'},s.ctx);
+    expect(dueWork(s.journal,'g',Date.parse('2026-12-13T00:00Z'))?.text).toContain('Later');
+  } finally { rmSync(s.dir, {recursive:true,force:true}); }
+});
+
+test('a legacy commitment is assessed before action, not repeated by the clock during backoff', async () => {
+  const s = setup();
+  try {
+    const { offered } = await import('../../brain/agenda');
+    const now = Date.now();
+    const text = 'Wait until the maintainer replies before publishing';
+    appendEvent(s.journal, 'g', { type: 'note', kind: INTENTION_KIND, data: { text } });
+    expect(dueWork(s.journal, 'g', now)?.text).toContain('Check the original request');
+    expect(offered(known(readEvents(s.journal)), now)).not.toContain(text);
+    for (const n of [1, 2]) expect(dueWork(s.journal, 'g', now + n * 60000)?.text).toContain('Resume');
+    expect(dueWork(s.journal, 'g', now + 180000)?.text).toContain('paused');
+    expect(dueWork(s.journal, 'g', now + 240000)).toBeNull();
+    expect(workDueAt(readEvents(s.journal), now + 240000)).toBeUndefined();
+  } finally { rmSync(s.dir, { recursive: true, force: true }); }
+});

@@ -141,7 +141,13 @@ export function dueWorkOf(journal: string, gen: string, now: number, held: Known
     // time is a promise to itself made in the course of the work: it wakes the agent when it
     // comes, and does not wait for the clock's next tick, which may be half an hour away.
     const due = held.intentions.find((i) => !i.waits && i.work?.status === 'waiting' && i.work.checkAt !== undefined && i.work.checkAt <= now);
-    if (due?.work === undefined) return null;
+    if (due?.work === undefined) {
+      const pending = agenda(held, new Date(now).toISOString().slice(0, 10)).find(i => (unplannedAt(i, now) ?? Infinity) <= now);
+      if (!pending) return null;
+      const next = 'Check the original request, later stops, dependencies and prior results before acting. If context or permission is missing, or the task is deferred, record the wait with work. Otherwise take the next permitted step.';
+      progress(journal, gen, pending, state('queued', next, 1, now + 60_000));
+      return { source: 'work', text: 'Open commitment ' + pending.mark + ' has no recorded step. ' + next + ' Task: ' + pending.text };
+    }
     // Journal first, as below: looked at once more, and not again before a wait that doubles.
     progress(journal, gen, due, lookedAt(due.work, now));
     return { source: 'work', text: `The time you set to look again at ${due.mark} has come. It waits for: ${due.work.next} Look once, at the thing itself. If it has come, go on with the work and record its state with work; if not, record with work when to look again, or leave it and you are woken later by itself. Do not look twice in one turn. Task: ${due.text}` };
@@ -155,6 +161,14 @@ export function dueWorkOf(journal: string, gen: string, now: number, held: Known
   return { source: 'work', text: `Resume ${item.mark}, the task you recorded. Take its concrete next step, then record progress, completion, or a blocker with work. Task: ${item.text}` };
 }
 
+// Plain commitments need a first step even without a clock. Optional ideas are not obligations.
+function unplannedAt(i: Intention, now: number): number | undefined {
+  if (i.waits || i.work || (i.origin !== undefined && !(i.origin === 'own' && i.allowed))) return undefined;
+  if (!i.due) return now;
+  const at = Date.parse(i.due + 'T00:00:00Z');
+  return Number.isFinite(at) ? Math.max(at, now) : undefined;
+}
+
 /** A commitment that waits to come after another which is no longer open: the first such, if any. */
 function followers(held: ReturnType<typeof known>): Intention | undefined {
   const open = new Set(held.intentions.map((i) => i.id));
@@ -166,6 +180,7 @@ export function workDueAtOf(held: Known, now = Date.now()): number | undefined {
   const times = [
     ...agenda(held, new Date(now).toISOString().slice(0, 10)).flatMap((i) => (i.work?.status === 'queued' ? [i.work.resumeAt] : [])),
     ...held.intentions.flatMap((i) => (!i.waits && i.work?.status === 'waiting' && i.work.checkAt !== undefined ? [i.work.checkAt] : [])),
+    ...held.intentions.flatMap(i => unplannedAt(i, now) ?? []),
     ...(followers(held) === undefined ? [] : [now]),
   ];
   return times.length === 0 ? undefined : Math.min(...times);
