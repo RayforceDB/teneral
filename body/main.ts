@@ -22,7 +22,7 @@ import { DEFAULT_IMAGES, IMAGE_MAX_BYTES, imageRoute, imageStore, keepImage, roo
 import { runTurn, mayStayQuiet } from '../brain/loop';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { PATIENCE, describeDelay, failureKind, refusalNote, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
-import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, tickAt, watchJournal, type Sensor, type Stimulus } from './sensors';
+import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, watchJournal, type Sensor, type Stimulus } from './sensors';
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
@@ -618,7 +618,7 @@ async function turn(): Promise<{ error: unknown } | null> {
       onDelta: (t) => { if (!quietTick || ownerArrived !== ownerBefore) console.log(t); },
       onTool: (name) => say(`[tool] ${name}`),
       // The next tick, later the more ticks in a row came to nothing: the cache is kept warm until it when it is near.
-      nextWake: () => { const s = past.stands(); return tickDueAt(s.idle, s.clock, startedAt, heartbeatMs); },
+      nextWake: nextTickAt,
       // The chat adapter shows composition only for the exact stimulus that warrants it.
       onTyping: genericTyping,
       signal: current.signal,
@@ -753,8 +753,9 @@ const agendaNow = (now: number): string => offered(past.known(), now, past.stand
 const agendaByDay = (now: number): string => offered(past.known(), now, past.stands().idle, reportAsk(sinceReport(), now, undefined, past.known()));
 /** When the next tick of the clock is due; undefined with no clock. */
 function nextTickAt(): number | undefined {
-  const last = past.stands().clock;
-  return tickAt(startedAt, last === '' ? undefined : Date.parse(last), heartbeatMs);
+  const s = past.stands();
+  const ready = heartbeatMs > 0 && Date.parse(s.clock) < startedAt ? past.known() : undefined;
+  return tickDueAt(s.idle, s.clock, startedAt, heartbeatMs, ready);
 }
 /** Whether time of its own may be given now. Heartbeat and /heart share the same pulse construction; only the owner command is manual. */
 function mayTick(now: number): boolean {

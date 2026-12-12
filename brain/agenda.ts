@@ -604,9 +604,15 @@ export function tickDueOf(idle: number, clock: string, now: number, intervalMs: 
 const tickGapOf = (idle: number, intervalMs: number): number => idle < PASSED_TICKS ? intervalMs : intervalMs * 2 ** Math.min(Math.floor(idle / PASSED_TICKS), 4);
 
 /** When the next tick may come, from the last one (`clock`) or from `startedAt`: undefined with no clock. What `tickDueOf` allows, as a time. */
-export function tickDueAt(idle: number, clock: string, startedAt: number, intervalMs: number): number | undefined {
+export function tickDueAt(idle: number, clock: string, startedAt: number, intervalMs: number, held?: Known): number | undefined {
   if (!(intervalMs > 0)) return undefined;
-  return Math.max(startedAt, clock === '' ? 0 : Date.parse(clock)) + tickGapOf(idle, intervalMs);
+  const last = Date.parse(clock);
+  const gap = tickGapOf(idle, intervalMs);
+  if (!Number.isFinite(last)) return startedAt + intervalMs;
+  // Repeated promotions must not renew the startup delay for ready work.
+  if (last < startedAt && held && agenda(held, new Date(startedAt).toISOString().slice(0, 10)).some(i => i.work?.status !== 'waiting')) return last + gap;
+  // Backoff is measured from the last tick, not from every restart.
+  return Math.max(startedAt + intervalMs, last + gap);
 }
 
 /**
