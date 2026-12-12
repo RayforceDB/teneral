@@ -604,3 +604,23 @@ test('a question the agent\'s own work stands still for is put again while it do
   expect(due).not.toContain('Do you like the new logo?');
 });
 
+
+test('restarts do not repeatedly postpone a tick for ready agenda work', () => {
+  const interval = 30 * 60_000;
+  const clock = '2026-01-01T10:00:00Z';
+  const last = Date.parse(clock);
+  const ready = known([intention('Continue the review', { origin: 'own' })]);
+  const waiting = known([intention('Await review', { origin: 'own', work: {status:'waiting',next:'Waiting for review',attempts:0,resumeAt:0} })]);
+  for (const held of [waiting, known([])]) {
+    expect(tickDueAt(99, clock, last + 20 * interval, interval, held)).toBe(last + 21 * interval);
+    expect(tickDueAt(99, clock, last + interval, interval, held)).toBe(last + 16 * interval);
+  }
+  for (const restart of [last + 10_000, last + interval - 1, last + 2 * interval]) {
+    expect(tickDueAt(0, clock, restart, interval, ready)).toBe(last + interval);
+    expect(tickDueAt(PASSED_TICKS, clock, restart, interval, ready)).toBe(last + 2 * interval);
+    expect(tickDueAt(0, clock, restart, interval, waiting)).toBe(restart + interval);
+    expect(tickDueAt(0, clock, restart, interval, known([]))).toBe(restart + interval);
+    expect(tickDueAt(0, '', restart, interval, ready)).toBe(restart + interval);
+    expect(tickDueAt(0, clock, restart, 0, ready)).toBeUndefined();
+  }
+});

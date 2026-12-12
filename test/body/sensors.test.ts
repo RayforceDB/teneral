@@ -1,3 +1,4 @@
+import { tickDueAt } from "../../brain/agenda";
 import { expect, test } from 'bun:test';
 import { openCommunity } from '../../body/community';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ const clock = (intervalMs: number, mayTick?: () => boolean) => (emit: (s: Stimul
   const started = Date.now();
   const timer = setInterval(() => {
     const now = Date.now();
-    const s = clockTick(now, tickAt(started, last, intervalMs), mayTick);
+    const s = clockTick(now, tickDueAt(0, last === undefined ? '' : new Date(last).toISOString(), started, intervalMs), mayTick);
     if (s === null) return;
     last = now;
     emit(s);
