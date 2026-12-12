@@ -1,5 +1,5 @@
 import { isProtected } from '../immune/protected';
-import { gitRun, reasonOf, saidBy, short, type Ran } from '../immune/run';
+import { COMMIT, gitRun, reasonOf, saidBy, short, type Ran } from '../immune/run';
 import { gitRemote } from '../species/github';
 import { speciesRef } from '../species/species';
 import { bashEnv, withCommands } from './path';
@@ -71,6 +71,9 @@ function must(dir: string, ...args: string[]): string {
 /** The identity and settings a commit of the agent's is made with: the owner's hooks and signing are not the agent's to satisfy (as `mutate` commits). */
 const AS_AGENT = ['-c', 'user.name=teneral', '-c', 'user.email=teneral@localhost', '-c', 'commit.gpgsign=false'];
 
+const STATUS = ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'];
+const workspaceHead = (dir: string) => must(dir, 'rev-parse', '--verify', 'HEAD^{commit}');
+
 export interface UpdateOptions {
   /** TENERAL_UPSTREAM, read when the tool is called. */
   upstream?: () => string | undefined;
@@ -87,7 +90,7 @@ export function updateTool(o: UpdateOptions = {}): Tool {
       name: 'update',
       description:
         'Take what the species brings into your workspace: fetch it, merge it, take its files outside your body, brain and heart as it has them, and run `bun run check`. '
-        + 'It stops on a conflict in your own files and on uncommitted changes, and never mutates: ask to mutate after it.',
+        + 'It stops on a conflict in your own files and on uncommitted changes, and never mutates: a clean checked update returns the expectedCommit to pass to mutate.',
       parameters: { type: 'object', properties: {} },
     },
     async run(_args, ctx, signal) {
@@ -111,7 +114,7 @@ export function updateTool(o: UpdateOptions = {}): Tool {
 
       // What .gitignore covers is not listed by git status, and is not in the way.
       // Read untrimmed: each line begins with two columns of status, the first of which may be a blank.
-      const status = gitRun(dir, 'status', '--porcelain', '--untracked-files=all');
+      const status = gitRun(dir, ...STATUS);
       if (status.code !== 0) throw new Error(`git status failed: ${saidBy(status)}`);
       const dirty = status.stdout.toString().split('\n').filter(Boolean).map((line) => line.slice(3));
       if (dirty.length > 0) {
@@ -162,22 +165,39 @@ export function updateTool(o: UpdateOptions = {}): Tool {
 
       const came = lines(gitRun(dir, 'log', '--first-parent', '--no-decorate', '--format=%h %s', `${before}..${head}`));
       const both = ours.filter((path) => !isProtected(path) && theirs.includes(path));
-      let checked: string;
-      try {
-        const c = await check(dir, signal);
-        checked = c.code === 0 ? '`bun run check` passed.' : `\`bun run check\` failed (exit ${c.code}):\n${c.out.slice(-TAIL_CHARS)}`;
-      } catch (err) {
-        checked = `\`bun run check\` could not be run: ${reasonOf(err)}`;
-      }
+      const candidate = workspaceHead(dir);
+      if (candidate === before) return [...notes, 'No new workspace commit to validate.'].join('\n');
+      if (!COMMIT.test(candidate)) throw new Error('workspace HEAD is not a full SHA supported by mutate');
+      const changes = must(dir, 'diff', '--name-status', before, candidate).split('\n').filter(Boolean);
       return [
         ...notes,
         `Merged ${species.name} at ${short(head)}: ${came.length} ${came.length === 1 ? 'change' : 'changes'} came.`,
         ...listed(came),
         ...(both.length > 0 ? ['Files of your own the species also changed:', ...listed(both)] : []),
         ...(taken.length > 0 ? [`Outside your body the species' files were taken as it has them (${taken.length}).`] : []),
-        checked,
-        'Next: ask to mutate; the gates run the whole suite.',
+        ...(changes.length ? ['Workspace changes:', ...listed(changes)] : ['No net file changes.']),
+        await validate(dir, candidate, check, signal),
       ].join('\n');
     },
   };
+}
+
+/** A successful check alone does not identify a revision: it ran against the working tree. */
+async function validate(dir: string, candidate: string, check: Check, signal?: AbortSignal): Promise<string> {
+  const stateProblem = () => {
+    if (must(dir, ...STATUS) !== '') return 'the workspace or index is dirty';
+    if (workspaceHead(dir) !== candidate) return 'HEAD moved';
+    return null;
+  };
+  const before = stateProblem();
+  if (before) return `Not validated: ${before} before the check.`;
+  try {
+    const c = await check(dir, signal);
+    if (c.code !== 0) return `\`bun run check\` failed (exit ${c.code}):\n${c.out.slice(-TAIL_CHARS)}`;
+  } catch (err) {
+    return `\`bun run check\` could not be run: ${reasonOf(err)}`;
+  }
+  const after = stateProblem();
+  if (after) return `Not validated: ${after} during the check.`;
+  return `\`bun run check\` passed. At the checks before and after the run, HEAD was unchanged and the workspace was clean. The check did not use an isolated checkout. Next: ask to mutate with expectedCommit: ${candidate}`;
 }
