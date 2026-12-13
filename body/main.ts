@@ -1,3 +1,4 @@
+import { ORDINARY, assembled, having } from './capabilities';
 import { providerFor } from '../brain/providers';
 import { dailyOwnCap } from "../brain/budget";
 import { REFUSED_KIND, SENT_KIND, configuredBudget, shares } from './adaptive-budget';
@@ -137,7 +138,9 @@ async function keepChatImage(bytes: Buffer): Promise<string> {
   try { writeFileSync(file, bytes); return (await keepImage(rootOf(journal), file)).marker; }
   finally { rmSync(dir, { recursive: true, force: true }); }
 }
-const corePrompt = readFileSync(join(import.meta.dir, '..', 'brain', 'prompt.md'), 'utf8');
+/** What kind of individual this is. Until an individual can be born of a recipe there is one kind (body/capabilities.ts). */
+const kind = ORDINARY;
+const corePrompt = assembled(readFileSync(join(import.meta.dir, '..', 'brain', 'prompt.md'), 'utf8'), kind);
 const letter = readFileSync(join(import.meta.dir, '..', 'BIRTH.md'), 'utf8');
 const soulDir = env('TENERAL_SOUL');
 // Talk that addressed nobody is glanced at before it costs a turn, unless the owner turned that off; on another model when one is named.
@@ -154,10 +157,12 @@ const owners = new Owners({
 // Who said what where, in the same database when it is at hand: made from the journal's notes at every start.
 const community = openCommunity(past.ray ?? null, noted(...communityReads()));
 const id = env('TENERAL_ID');
+/** The species' tools this kind has. Everything that advertises or hands out tools takes them from here. */
+const baseTools = having(TOOLS, kind);
 // Workers use only the base tools; the parent advertises its complete tool set to the skill registry.
 const subagents = new Subagents({
   notes: () => noted(SUBAGENT_KIND),
-  journal, gen, workspace, dir: join(dirname(workspace), 'subagents'), tools: TOOLS, id,
+  journal, gen, workspace, dir: join(dirname(workspace), 'subagents'), tools: baseTools, id,
   provider: process.env.TENERAL_SUBAGENT_MODEL?.trim() ? connect({ ...process.env, TENERAL_MODEL: process.env.TENERAL_SUBAGENT_MODEL.trim() }) : provider,
   limits: limitsFrom(process.env), budgetChars: budgetChoice.budgetChars,
   // The kinds of worker beside its own come with kits (body/kit-core.ts): each brings its own, with what a tier is for it.
@@ -177,15 +182,15 @@ let startKitSensors: ((sensors: KitSensor[]) => (() => void)[]) | null = null;
 let kitsNow: Kits = { loaded: [], problems: [], notes: [] };
 /** The tools' context, once there is one: it names the tools the agent has. */
 let toolsOf: ToolContext | null = null;
-const coreTools: Tool[] = [...TOOLS, ...SKILL_TOOLS, subagentTool(subagents)];
 // The kits every agent of the species has, as the stem read them from this generation's species/primal.json. A body started by nothing of the stem's has none.
 const primal = primalOf(process.env.TENERAL_PRIMAL);
-coreTools.push(kitTool(kitsDir, { ...(process.env.TENERAL_KITS_REPOSITORY ? { repository: process.env.TENERAL_KITS_REPOSITORY } : {}), changed: () => readKits(), primal }));
+// The tool that takes kits is held by itself: the kits an individual is born with are taken with it at the start, whether or not taking kits is among its hands.
+const kitsHand = kitTool(kitsDir, { ...(process.env.TENERAL_KITS_REPOSITORY ? { repository: process.env.TENERAL_KITS_REPOSITORY } : {}), changed: () => readKits(), primal });
 // Taking what the species brings into the workspace (body/update-tool.ts): the agent's own, and no worker's or script's.
-coreTools.push(updateTool());
+const coreTools: Tool[] = having([...baseTools, ...SKILL_TOOLS, subagentTool(subagents), kitsHand, updateTool()], kind);
 // Always there, like any other tool: what a script may call is said by each tool itself (body/script.ts).
 // A kit's tools come after and are not a script's to call: nobody looks at each call of a script.
-const ownTools: Tool[] = [...coreTools, scriptTool(coreTools)];
+const ownTools: Tool[] = having([...coreTools, scriptTool(coreTools)], kind);
 const allTools: Tool[] = [...ownTools];
 /** When what is written down as taken last changed, as far as this body has read it. */
 let kitsRead = 0;
@@ -257,7 +262,7 @@ await readKits();
 const taking: { kit: string; why: string; without: string }[] = primal === null ? [] : primal.kits.filter((kit) => { if (readInstalled(kitsDir)[kit]?.source === ownKitsOf(kitsDir)) return false; if (readInstalled(kitsDir)[kit]?.commit !== primal.commit) return true; try { return gitTreeOf(join(kitsDir, kit)) !== primal.trees[kit]; } catch { return true; } })
   .map((kit) => ({ kit, why: `${kit} is primal, and is not here as your species pins it (${primal.commit.slice(0, 12)})`, without: 'you are without what every agent has' }));
 for (const { kit, why, without } of taking) {
-  try { say(`[kits] ${why}; taking it. ${await coreTools.find((tool) => tool.spec.name === 'kit')!.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as ToolContext)}`); }
+  try { say(`[kits] ${why}; taking it. ${await kitsHand.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as ToolContext)}`); }
   catch (err) { say(`[kits] ${why}, and it could not be taken: ${err instanceof Error ? err.message : String(err)}. It is tried again at the next start, and you can take it yourself (\`kit\` with \`take\`, name \`${kit}\`); until then ${without}.`); }
 }
 const ctx: ToolContext = { isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
@@ -677,7 +682,7 @@ async function rest(): Promise<boolean> {
       skills: () => keptSkills(ctx),
       ownTokensDay,
       quotas: () => subagents.quotas(),
-      journal, gen, specs: TOOLS.map((t) => t.spec), budgetChars: budgetChoice.budgetChars, tailChars, logbookChars,
+      journal, gen, specs: baseTools.map((t) => t.spec), budgetChars: budgetChoice.budgetChars, tailChars, logbookChars,
       // While a turn runs, the pulse file says what the turn is doing, not this.
       provider: (messages, specs, options) => provider(messages, specs, { ...options, mayPulse: () => !working }),
       system: () => composeSystem(prompt, soulDir, journal),
@@ -836,7 +841,7 @@ const heart = new Heart({
     resting = true;
     try {
       const events = sinceSaid();
-      const settled = await settle({ journal, gen, provider, specs: TOOLS.map(t => t.spec), budgetChars: budgetChoice.budgetChars, tailChars, logbookChars, system: () => composeSystem(prompt, soulDir, journal), signal: woken.signal, asked: past }, events);
+      const settled = await settle({ journal, gen, provider, specs: baseTools.map(t => t.spec), budgetChars: budgetChoice.budgetChars, tailChars, logbookChars, system: () => composeSystem(prompt, soulDir, journal), signal: woken.signal, asked: past }, events);
       if (settled === 'reflected') say('[agenda] settled what the turn left');
       return settled;
     } finally { wake = null; resting = false; }
@@ -1010,7 +1015,7 @@ for (;;) {
         // The request as a turn would be sent it now: the exam also asks whether it leads to what the questions ask (`listed` in brain/exam.ts).
         const system = composeSystem(prompt, soulDir, journal);
         const view = { tailChars, ...(logbookChars === undefined ? {} : { logbookChars }) };
-        const room = budgetChoice.budgetChars - JSON.stringify(TOOLS.map((t) => t.spec)).length - system.toWellFormed().length;
+        const room = budgetChoice.budgetChars - JSON.stringify(baseTools.map((t) => t.spec)).length - system.toWellFormed().length;
         const frame = frameFrom(past, room, view);
         const told = swapped(frame.head, room, view);
         const text = assemble(frame, system, room + system.toWellFormed().length, undefined, view).map((m) => m.content ?? '').join('\n');
