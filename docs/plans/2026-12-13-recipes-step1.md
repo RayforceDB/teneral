@@ -10,7 +10,7 @@
 
 **Not in this step:** recipes themselves, wakes by capability, the stem's refusal of mutations, any change to the words of the prompt. Wakes are left out on purpose: they live in `brain/agenda.ts`, `brain/measures.ts` and `heart/coordinator.ts`, which Kocia and Morsel both changed, and nothing turns a wake off until a recipe exists.
 
-**What must not happen:** a conflict in a living individual's lineage that we could have avoided. Kocia added a tool to the `TOOLS` line of `body/tools.ts` and rewrote `body/main.ts` lines 222-250 and the imports at 38-41; Morsel changed the import at line 51 and `turn()` at 587-630 and 985, and added a paragraph after line 28 of `brain/prompt.md`. Touch none of those lines.
+**What must not happen:** a conflict in a living individual's lineage that we could have avoided. Kocia added a tool to the `TOOLS` line of `body/tools.ts` and rewrote `body/main.ts` lines 222-250 and the imports at 38-41; Morsel changed the import at line 54 and `turn()` at 587-630 and 985, and added a paragraph after line 28 of `brain/prompt.md`. Touch none of those lines.
 
 ---
 
@@ -321,7 +321,7 @@ git commit -m "Mark the prompt's paragraphs that belong to one capability"
 
 `body/main.ts` is a script with no tests of its own; it is held by the type check, the whole suite and the smoke gate.
 
-**Step 1: The import.** Add one line after the last `import` of the file. Not beside the import of `./tools`: that is line 40, between the lines Kocia changed (38-41), and Morsel changed line 51.
+**Step 1: The import.** Add one line as the first `import` of the file. Not beside the import of `./tools` (line 40, between the lines Kocia changed, 38-41) and not at the end of the imports (Morsel changed the import of `./chat-tools`, line 54, and the last import is line 55).
 
 ```ts
 import { ORDINARY, assembled, having } from './capabilities';
