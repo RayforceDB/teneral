@@ -162,3 +162,5 @@ What the prompt says of how you work, and where the code does it: read these whe
 - The chat tools: `body/chat-tools.ts`
 - What does not wake you: `heart/glance.ts`
 - People you share a chat with: `body/participants.ts`
+
+The lines `<!-- capability: … -->` and `<!-- /capability -->` in `brain/prompt.md` fence the paragraphs that belong to one capability (`body/capabilities.ts`). You are sent the prompt without those lines and with every block in it; an individual born without a capability is sent it without that block. Leave the lines where they are when you edit around them: the species moves them, and a line you removed comes back as a conflict at your next update. A paragraph of your own goes outside the blocks unless it is about that capability alone.
