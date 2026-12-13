@@ -12,8 +12,8 @@ import { join, resolve, sep } from 'node:path';
 // The only mutation these tools perform is to the agent's own skill registry. They never execute
 // package content and cannot install a tool, grant a permission or request a generation change.
 
-type Action = 'list' | 'scaffold' | 'register' | 'verify' | 'enable' | 'disable' | 'revoke';
-const ACTIONS: Action[] = ['list', 'scaffold', 'register', 'verify', 'enable', 'disable', 'revoke'];
+type Action = 'list' | 'history' | 'scaffold' | 'register' | 'verify' | 'enable' | 'disable' | 'revoke';
+const ACTIONS: Action[] = ['list', 'history', 'scaffold', 'register', 'verify', 'enable', 'disable', 'revoke'];
 function args(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('skill arguments must be an object');
   return value as Record<string, unknown>;
@@ -61,14 +61,14 @@ export function openSkills(ctx: ToolContext): SkillRegistry | null {
 const manage: Tool = {
   spec: {
     name: 'skill',
-    description: 'Manage immutable, versioned know-how packages. Scaffold the files of a new one to fill in, register exact files, run their declarative verification suite, enable/disable/revoke exact hashes, or list verification and outcome evidence. Enabling never grants tool authority and package content is never executed.',
+    description: 'Manage immutable skills by exact hash. list: current status and usage; history: full evidence. Filter either by id or hash. Scaffold then register and verify before enabling. No authority granted or package code run.',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ACTIONS },
         path: { type: 'string', description: 'For register: package directory inside the workspace containing skill.json, instructions.md and cases.json. For scaffold: a directory to make, inside the workspace.' },
-        id: { type: 'string', description: 'For scaffold: the id of the new skill (lower-case letters, digits, dashes).' },
-        hash: { type: 'string', description: 'Exact 64-character package hash for verify/enable/disable/revoke.' },
+        id: { type: 'string', description: 'Skill id (lower-case letters, digits, dashes).' },
+        hash: { type: 'string', description: 'Exact 64-character package hash.' },
       },
       required: ['action'],
     },
@@ -76,22 +76,37 @@ const manage: Tool = {
   async run(raw, ctx) {
     const a = args(raw), op = action(a.action);
     const state = current(ctx);
-    if (op === 'list') return JSON.stringify({
-      registry: ctx.skills ? 'rayforce' : 'journal',
-      freshness: 'Verification is exact-hash and current-runtime evidence, not continuous monitoring of external assumptions.',
-      packages: [...state.packages.values()].map((s) => {
-        // A tool it names that is not at hand now, as one of a kit that was dropped: said by name, for the skill is passed over until it is back.
-        const missing = s.manifest.dependencies.tools.filter((tool) => !ctx.toolNames.includes(tool));
-        return { id: s.manifest.id, version: s.manifest.version, hash: s.hash, enabled: state.enabled.get(s.manifest.id) === s.hash, revoked: state.disabled.has(s.hash), ...(missing.length > 0 ? { missing } : {}) };
-      }),
-      verifications: state.verifications, outcomes: state.outcomes,
-      // What became of each: how often it was offered at the start of a turn, opened, and with what outcome.
-      use: skillUse(ctx).map((u) => {
-        // Nothing is ever taken away for not being used: it is said, so that the agent can mend, merge or disable what it no longer needs.
-        const idle = u.last === undefined ? null : Math.floor((Date.now() - Date.parse(u.last)) / 86_400_000);
-        return { ...u, ...(idle === null ? { used: 'never offered, opened or given an outcome' } : idle >= STALE_DAYS ? { used: `not for ${idle} days: is it still worth keeping as it is?` } : {}) };
-      }),
-    }, null, 2);
+    if (op === 'list' || op === 'history') {
+      const id = a.id === undefined ? undefined : text(a.id, 'id');
+      const hash = a.hash === undefined ? undefined : hashOf(a.hash);
+      const packages = [...state.packages.values()].filter(s =>
+        (id === undefined || s.manifest.id === id) && (hash === undefined || s.hash === hash));
+      const included = new Set(packages.map(s => s.hash));
+      const fp = fingerprint(ctx.toolNames, ctx.gen);
+      return JSON.stringify({
+        registry: ctx.skills ? 'rayforce' : 'journal',
+        freshness: 'Verification is exact-hash and current-runtime evidence, not continuous monitoring of external assumptions.',
+        packages: packages.map((s) => {
+          // A tool it names that is not at hand now, as one of a kit that was dropped: said by name, for the skill is passed over until it is back.
+          const missing = s.manifest.dependencies.tools.filter((tool) => !ctx.toolNames.includes(tool));
+          const current = latestVerification(state, s.hash, fp);
+          const last = current ?? state.verifications.findLast(v => v.hash === s.hash);
+          const verification = current?.status ?? (last ? 'stale' : 'unverified');
+          return { verification, ...(last ? { evidence: { status: last.status, at: last.at, failed: last.failed } } : {}),
+            id: s.manifest.id, version: s.manifest.version, hash: s.hash, enabled: state.enabled.get(s.manifest.id) === s.hash, revoked: state.disabled.has(s.hash), ...(missing.length > 0 ? { missing } : {}) };
+        }),
+        ...(op === 'history' ? {
+          verifications: state.verifications.filter(v => included.has(v.hash)),
+          outcomes: state.outcomes.filter(o => included.has(o.hash)),
+        } : {}),
+        // What became of each: how often it was offered at the start of a turn, opened, and with what outcome.
+        use: skillUse(ctx).filter(u => included.has(u.hash)).map((u) => {
+          // Nothing is ever taken away for not being used: it is said, so that the agent can mend, merge or disable what it no longer needs.
+          const idle = u.last === undefined ? null : Math.floor((Date.now() - Date.parse(u.last)) / 86_400_000);
+          return { ...u, ...(idle === null ? { used: 'never offered, opened or given an outcome' } : idle >= STALE_DAYS ? { used: `not for ${idle} days: is it still worth keeping as it is?` } : {}) };
+        }),
+      });
+    }
     if (op === 'scaffold') {
       // A way of working that held, set down so that it can be held to its own cases: the files to fill in, in a new directory.
       const dir = resolve(ctx.workspace, text(a.path, 'path', 500));

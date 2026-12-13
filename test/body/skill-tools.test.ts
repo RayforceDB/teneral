@@ -50,7 +50,8 @@ test('the management lifecycle exposes only exact enabled verified content', asy
   await expect(tool('skill_outcome').run({ hash, run: 'case-1', outcome: 'success', detail: 'different' }, ctx)).rejects.toThrow('different outcome');
   const list = JSON.parse(await tool('skill').run({ action: 'list' }, ctx));
   expect(list.packages[0].enabled).toBe(true);
-  expect(list.outcomes).toHaveLength(1);
+  expect(list.outcomes).toBeUndefined();
+  expect(JSON.parse(await tool('skill').run({ action: 'history', hash }, ctx)).outcomes).toHaveLength(1);
   await tool('skill').run({ action: 'revoke', hash }, ctx);
   expect(JSON.parse(await tool('skill_search').run({ query: 'external timeout lost response' }, ctx)).status).toBe('none');
   await expect(tool('skill').run({ action: 'enable', hash }, ctx)).rejects.toThrow('revoked');
@@ -88,7 +89,7 @@ test('the built-in recovery skill is registered once and reverified only for a n
   expect(selection.skill?.hash).toBe(hash);
 });
 
-test('a failed built-in verification is never enabled by the seed', () => {
+test('a failed built-in verification is never enabled by the seed', async () => {
   const ctx = context();
   ctx.toolNames = [];
   seedSkill(ctx, 'lost-response-recovery');
@@ -96,6 +97,9 @@ test('a failed built-in verification is never enabled by the seed', () => {
   expect(state.verifications).toHaveLength(1);
   expect(state.verifications[0]?.status).toBe('fail');
   expect(state.verifications[0]?.failed).toHaveLength(6);
+  const row = JSON.parse(await tool('skill').run({ action: 'list' }, ctx)).packages[0];
+  expect(row.verification).toBe('fail');
+  expect(row.evidence.failed).toEqual(state.verifications[0]?.failed);
   expect(state.enabled.size).toBe(0);
   expect(selectSkill(state, 'external request timeout uncertain receipt avoid duplicate retry', [], 'gen').status).toBe('none');
 });
@@ -141,4 +145,35 @@ test('how to measure a change comes with the body: it verifies, is enabled, and 
   // And it does not crowd out the other one.
   const lost = selectSkill(state, 'the push may have completed: request timeout, connection reset, uncertain receipt', ctx.toolNames!, ctx.gen);
   expect(lost.skill?.manifest.id).toBe('lost-response-recovery');
+});
+
+test('skill list stays compact as verification history grows and filters all sections', async () => {
+  const ctx = context(), hash = await register(ctx);
+  const read = async (action: string, id?: string) => JSON.parse(await tool('skill').run({ action, id }, ctx));
+  expect((await read('list')).packages[0].verification).toBe('unverified');
+  for (let i = 0; i < 30; i++) await tool('skill').run({ action: 'verify', hash }, ctx);
+  const summary = await read('list', 'lost-response-recovery');
+  const history = await read('history');
+  expect(summary.packages[0].verification).toBe('pass');
+  expect(history.verifications).toHaveLength(30);
+  expect(JSON.stringify(summary).length * 5).toBeLessThan(JSON.stringify(history).length);
+  expect(await read('history', 'other')).toMatchObject({ packages: [], use: [], verifications: [], outcomes: [] });
+  ctx.gen = 'next';
+  expect((await read('list')).packages[0].verification).toBe('stale');
+});
+
+test('history intersects id and hash even for usage and outcome evidence', async () => {
+  const ctx = context();
+  for (const id of ['lost-response-recovery', 'measured-change']) seedSkill(ctx, id);
+  const state = skillState(readEvents(ctx.journal), ctx.journal);
+  for (const hash of state.enabled.values()) {
+    await tool('skill_outcome').run({ hash, run: 'sample', outcome: 'success', detail: 'fixture' }, ctx);
+  }
+  const hash = state.enabled.get('measured-change');
+  const read = async (id?: string) => JSON.parse(await tool('skill').run({ action: 'history', hash, id }, ctx));
+  const one = await read(), none = await read('lost-response-recovery');
+  for (const key of ['packages', 'use', 'verifications', 'outcomes']) {
+    expect(one[key]).toEqual([expect.objectContaining({ hash })]);
+    expect(none[key]).toEqual([]);
+  }
 });
