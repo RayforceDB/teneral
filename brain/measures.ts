@@ -375,6 +375,8 @@ const VOICE_TOOLS = ['chat_reply', 'chat_send'];
  * request by its number, and the words it names its own making by. A person it speaks with did not ask for them, and an
  * owner who is not its maintainer cannot tell what is asked of them by them.
  */
+// Mask only the decimal ID in an article URL, not hashes or paths elsewhere in the link.
+const ARTICLE_ID = /\b(https?:\/\/[\w.-]+\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?articles\/)\d{7,40}(?=-[a-z])/giu;
 const INSIDES = /\b[0-9a-f]{7,40}\b|\b(?:body|brain|heart|stem|immune|species|keeper)\/[\w./-]+|(?:^|\s)#\d{2,}\b|\b(?:commit|generation|mutat\w*|gate|journal|lineage|species)\b|поколени\w*|коммит\w*|мутаци\w*/iu;
 export function voiceOf(src: Pick<Source, 'events'>, since: number): Voice {
   let said = 0, insides = 0, example = '';
@@ -383,7 +385,7 @@ export function voiceOf(src: Pick<Source, 'events'>, since: number): Voice {
     const content = (e.args as { content?: unknown } | null)?.content;
     if (typeof content !== 'string' || content.trim() === '') continue;
     said += 1;
-    if (INSIDES.test(content)) { insides += 1; if (example === '') example = content.replace(/\s+/g, ' ').slice(0, 160); }
+    if (INSIDES.test(content.replace(ARTICLE_ID, '$1'))) { insides += 1; if (example === '') example = content.replace(/\s+/g, ' ').slice(0, 160); }
   }
   return { said, insides, example };
 }
