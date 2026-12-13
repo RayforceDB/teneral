@@ -46,6 +46,8 @@ export interface BenchOptions {
    * decides what the journal holds, such as one of a body that ended before something was set down.
    */
   held?: { events: () => JournalEvent[]; note?: (kind: string, data: unknown) => void };
+  /** A database for the kit's own tables (`core.db`): a real one, or a function that gives it or null while it is away. Without it a kit that asks for a database is refused, as where there is none. */
+  ray?: import('../../brain/ray').Ray | (() => import('../../brain/ray').Ray | null);
 }
 
 export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOptions = {}) {
@@ -81,6 +83,7 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
     auth,
     gen: 'g', worker: (driver, tiers) => { workers.push({ driver, tiers }); return () => { workers.splice(0); }; },
     say: (line) => { logs.push(line); },
+    ...(o.ray === undefined ? {} : { base: { ray: () => (typeof o.ray === 'function' ? o.ray() : o.ray ?? null), memory: dir } }),
   });
   return {
     core: made.core as KitCore, dispose: made.dispose,

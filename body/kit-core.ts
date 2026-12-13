@@ -12,6 +12,8 @@ import type { Driver, Quota, TurnEnd, TurnSpec } from './driver';
 import { endedFromHere, promptOf, runLines, saysLimit, scribe, type Ran, type Scribe } from './driver-cli';
 import { program } from './path';
 import { kitProfile, readKitSettings } from './kit-settings';
+import { openBase, type Base, type BaseSpec, type Row } from '../brain/base';
+import { toRayDay, type Ray, type Table } from '../brain/ray';
 
 /**
  * A kind of worker a kit brings: a program somebody else makes, run a turn at a time in the worker's
@@ -113,6 +115,20 @@ export interface ChatLine {
   side: (name: string) => { emit: (text: string, o?: { glance?: string }) => void; delivered: () => { source: string; text: string }[] };
 }
 
+/**
+ * A kit's own database (brain/base.ts): real tables on disk under the agent's memory, in a directory
+ * of the kit's name and its layout's version. No update and no delete: what stands now is asked as
+ * the last row by key.
+ */
+export interface KitDb {
+  /** Adds rows. They are in the agent's journal first, then in the table, and durable when this returns; with the database away they are in the journal, and in the table when it is back. */
+  insert: (table: string, rows: Row[]) => void;
+  /** A Rayfall query, with the kit's tables written as `{name}`. The logic over the data belongs in it. Throws while the database is away: nothing is answered from the journal. */
+  ask: (source: string) => Table;
+  /** How many rows a table holds. */
+  count: (table: string) => number;
+}
+
 export interface KitCore {
   /** The number of this promise, as the kit's manifest names the one it was written for. */
   api: number;
@@ -180,6 +196,13 @@ export interface KitCore {
    * script may (SCRIPT_CALLS).
    */
   call: (tool: string, args: unknown) => Promise<string>;
+  /**
+   * A database of the kit's own, of these tables. Once for a kit. A table `by: 'day'` is parted by
+   * the day of the insert and has the column `date`. A new `version` is a new, empty directory, filled
+   * again from what the journal holds of the same version: so the version changes with the columns,
+   * and what was kept under the old one is not carried over.
+   */
+  db: (spec: BaseSpec) => KitDb;
 }
 
 /** What a kit told of that concerned nothing the agent holds: `{ source, about, text }`. Set down, and no turn began for it. */
@@ -237,6 +260,8 @@ export interface CoreDeps {
    * where a kit is read without a running agent.
    */
   hands?: (kit: string) => { tools: Tool[]; own: string[]; kits: string[]; ctx: ToolContext | null };
+  /** The database, when it answers, and the directory the agent's memory lies in: where a kit's own database is kept. None where there is no database. */
+  base?: { ray: () => Ray | null; memory: string };
   /** Takes a kind of worker, with what a tier is for it. */
   worker: (driver: Driver, tiers?: Record<string, { model?: string; effort?: string }>) => () => void;
 }
@@ -267,7 +292,7 @@ const ownLines = (text: string): string => { const at = text.indexOf(`\n${WHO_SP
  * is dropped or read anew.
  */
 export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: () => void } {
-  let brought = false, plain = false, works = false;
+  let brought = false, plain = false, works = false, based = false;
   let gone: (() => void) | null = null;
   const sides: string[] = [];
   const core: KitCore = {
@@ -321,6 +346,45 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
       appendEvent(ctx.journal, ctx.gen, { type: 'tool.result', callId, ok: failed === null, output: output.toWellFormed(), within });
       if (failed !== null) throw failed.err;
       return output;
+    },
+    db(spec) {
+      if (based) throw new Error(`the kit ${kit} already has its database`);
+      const where = deps.base;
+      if (where === undefined) throw new Error(`the kit ${kit} asks for a database where there is none`);
+      // What was inserted is a note of the table's own kind: the journal holds it whatever becomes of the directory.
+      const kindOf = (table: string): string => `${kit}.db.${table}.v${spec.version}`;
+      for (const table of Object.keys(spec.tables)) if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(kindOf(table))) throw new Error(`the table ${table} of the kit ${kit} has a name too long for its notes`);
+      const tableOf = (table: string): string => { if (!(table in spec.tables)) throw new Error(`the kit ${kit} has no table ${table}; it has: ${Object.keys(spec.tables).join(', ')}`); return table; };
+      based = true;
+      const held = (table: string): { day: number; rows: Row[] }[] => deps.notes.all(kindOf(table)).flatMap((e) => {
+        const rows = e.type === 'note' ? (e.data as { rows?: unknown } | null)?.rows : undefined;
+        return Array.isArray(rows) ? [{ day: toRayDay(e.ts), rows: rows as Row[] }] : [];
+      });
+      let open: Base | null = null;
+      /** The base, opened when it is first needed and again after the database was away: with every row the journal holds beyond its tables. */
+      const base = (): Base => {
+        if (open !== null) return open;
+        const ray = where.ray();
+        if (ray === null) throw new Error(`the database is away: the kit ${kit} cannot ask its tables now`);
+        const made = openBase(ray, where.memory, `kit-${kit}`, spec);
+        for (const table of Object.keys(spec.tables)) made.catchUp(table, held(table));
+        return open = made;
+      };
+      /** A question, asked once more of tables mounted anew when it fails: a database started again has the files and not the names. */
+      const asked = <T>(of: (b: Base) => T): T => {
+        try { return of(base()); } catch (err) { if (open === null) throw err; open = null; return of(base()); }
+      };
+      return {
+        insert(table, rows) {
+          if (rows.length === 0) return;
+          deps.notes.put(kindOf(tableOf(table)), { rows });
+          // Opening brings the tables up to the journal, this insert included; an open base is added to directly.
+          // What fails here is made good at the next opening, from the note: the insert is never given twice.
+          try { if (open === null) base(); else open.insert(table, rows); } catch { open = null; try { base(); } catch { /* away: the journal holds the rows */ } }
+        },
+        ask: (source) => asked((b) => b.ask(source)),
+        count: (table) => asked((b) => b.count(tableOf(table))),
+      };
     },
     worker(spec) {
       if (works) throw new Error(`the kit ${kit} already brought its kind of worker`);
@@ -429,7 +493,7 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
 export function noCore(api: number): KitCore {
   const no = (): never => { throw new Error('this kit is read where there is no running agent: nothing can be brought to it here'); };
   return {
-    api, id: '', setting: () => undefined, profile: () => null, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {},
+    api, id: '', setting: () => undefined, profile: () => null, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, db: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {},
     call: async (name) => { throw new Error(`${name} was not called: this kit is read where there is no running agent whose tools it could call`); },
   };
 }
