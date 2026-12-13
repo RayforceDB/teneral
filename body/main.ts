@@ -213,6 +213,8 @@ const coreOf = (kit: string) => {
     notes: { put: (kind, data) => { appendEvent(journal, gen, { type: 'note', kind, data }); }, all: (kind) => past.notes([kind]) },
     // A kit's own database lies beside the agent's store, and is asked through the same server (brain/base.ts).
     base: { ray: () => past.ray ?? null, memory: dirname(journal) },
+    // A kit's own request goes beside whatever turn runs: the pulse is the turn's to write.
+    model: async (messages, signal) => { const reply = await provider(messages, [], { ...(signal ? { signal } : {}), mayPulse: () => false }); return { text: reply.text, ...(reply.usage ? { usage: reply.usage } : {}) }; },
     keepImage: keepChatImage, imageMaxBytes: IMAGE_MAX_BYTES, say,
     species: () => {
       const species = speciesRef(workspace, process.env.TENERAL_UPSTREAM);

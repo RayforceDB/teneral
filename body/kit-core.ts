@@ -14,6 +14,9 @@ import { program } from './path';
 import { kitProfile, readKitSettings } from './kit-settings';
 import { openBase, type Base, type BaseSpec, type Row } from '../brain/base';
 import { toRayDay, type Ray, type Table } from '../brain/ray';
+import { KIT_ASKED_KIND } from '../brain/costs-table';
+import type { ChatMessage as ModelMessage } from '../brain/provider';
+import type { Usage } from '../brain/journal';
 
 /**
  * A kind of worker a kit brings: a program somebody else makes, run a turn at a time in the worker's
@@ -203,7 +206,18 @@ export interface KitCore {
    * and what was kept under the old one is not carried over.
    */
   db: (spec: BaseSpec) => KitDb;
+  /**
+   * One request to the agent's model with nothing of the agent's conversation in it: `system` says
+   * what is asked for and `prompt` is what it is asked of. For a kit's tool that needs a narrow
+   * answer the agent should not spend its whole context on, or must not have seen: a set of
+   * exercises made, one solved blind. Gives the text of the reply. What it cost is the agent's and is
+   * journaled under the kit's name. The two together are at most MODEL_CHARS characters.
+   */
+  model: (asked: { system: string; prompt: string }, signal?: AbortSignal) => Promise<string>;
 }
+
+/** The most a kit's own request to the model may hold, in characters. */
+export const MODEL_CHARS = 60_000;
 
 /** What a kit told of that concerned nothing the agent holds: `{ source, about, text }`. Set down, and no turn began for it. */
 export const QUIET_KIND = 'kit.quiet.v1';
@@ -260,6 +274,8 @@ export interface CoreDeps {
    * where a kit is read without a running agent.
    */
   hands?: (kit: string) => { tools: Tool[]; own: string[]; kits: string[]; ctx: ToolContext | null };
+  /** One request to the agent's model, and what it cost. None where a kit is read without a model. */
+  model?: (messages: ModelMessage[], signal?: AbortSignal) => Promise<{ text: string; usage?: Usage }>;
   /** The database, when it answers, and the directory the agent's memory lies in: where a kit's own database is kept. None where there is no database. */
   base?: { ray: () => Ray | null; memory: string };
   /** Takes a kind of worker, with what a tier is for it. */
@@ -346,6 +362,15 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
       appendEvent(ctx.journal, ctx.gen, { type: 'tool.result', callId, ok: failed === null, output: output.toWellFormed(), within });
       if (failed !== null) throw failed.err;
       return output;
+    },
+    async model(asked, signal) {
+      if (deps.model === undefined) throw new Error(`the kit ${kit} asks the model where there is none`);
+      if (typeof asked?.system !== 'string' || typeof asked.prompt !== 'string' || asked.prompt.trim() === '') throw new Error(`the kit ${kit} asks the model nothing: a request is a system text and a prompt`);
+      if (asked.system.length + asked.prompt.length > MODEL_CHARS) throw new Error(`the kit ${kit} asks the model too much at once: ${asked.system.length + asked.prompt.length} characters, and a request holds ${MODEL_CHARS}`);
+      const reply = await deps.model([{ role: 'system', content: asked.system }, { role: 'user', content: asked.prompt }], signal);
+      // What it cost is counted with the agent's other requests (brain/costs-table.ts), under the kits' name.
+      deps.notes.put(KIT_ASKED_KIND, { kit, ...(reply.usage === undefined ? {} : { usage: { ...reply.usage } }) });
+      return reply.text;
     },
     db(spec) {
       if (based) throw new Error(`the kit ${kit} already has its database`);
@@ -493,7 +518,7 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
 export function noCore(api: number): KitCore {
   const no = (): never => { throw new Error('this kit is read where there is no running agent: nothing can be brought to it here'); };
   return {
-    api, id: '', setting: () => undefined, profile: () => null, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, db: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {},
+    api, id: '', setting: () => undefined, profile: () => null, maybeSent: (message) => new MaybeSent(message), chat: no, line: no, species: () => null, worker: no, db: no, model: no, reply: no, notes: no, keepImage: no, imageMaxBytes: 0, say: () => {},
     call: async (name) => { throw new Error(`${name} was not called: this kit is read where there is no running agent whose tools it could call`); },
   };
 }

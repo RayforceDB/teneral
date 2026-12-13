@@ -15,7 +15,7 @@ import { boundAs, type Projection } from './store';
 
 export const COSTS = 'costs';
 /** Changed with `costStep` or with the columns below. */
-export const COSTS_VERSION = 2;
+export const COSTS_VERSION = 3;
 
 export interface Spent {
   requests: number;
@@ -33,6 +33,9 @@ export const LOOKING_AHEAD = 'looking ahead';
 export const SUBAGENTS = 'subagents';
 /** And the glances at talk that addressed nobody, each a small request made before, or in place of, a turn (heart/glance.ts). */
 export const GLANCING = 'glancing';
+/** What a kit asked the model for by itself (`core.model`, body/kit-core.ts): the note of each such request carries what it cost. */
+export const KIT_ASKED_KIND = 'kit.asked.v1';
+export const KITS_ASKING = 'kits';
 
 export interface Costs {
   /** By span of time, the widest last. */
@@ -47,7 +50,7 @@ export interface CostState { source: string }
 export const costStart = (): CostState => ({ source: 'the start' });
 
 
-/** Takes one event in: the usage it carries, or null. A reply carries what its request cost; so do a memory, the end of a subagent and a glance. */
+/** Takes one event in: the usage it carries, or null. A reply carries what its request cost; so do a memory, the end of a subagent, a glance and a kit's own request. */
 export function costStep(state: CostState, e: JournalEvent): Cost | null {
   const f = e as unknown as Record<string, unknown>;
   if (e.type === 'stimulus') {
@@ -58,7 +61,8 @@ export function costStep(state: CostState, e: JournalEvent): Cost | null {
   // The note of a subagent's end carries all that its requests cost, which no turn of the agent's shows.
   const subagent = noted && f.kind === SUBAGENT_KIND && (f.data as Record<string, unknown>).state === 'ended';
   const glanced = noted && f.kind === GLANCE_KIND;
-  const told = memory || subagent || glanced ? (f.data as Record<string, unknown>).usage : e.type === 'assistant' ? f.usage : null;
+  const kit = noted && f.kind === KIT_ASKED_KIND;
+  const told = memory || subagent || glanced || kit ? (f.data as Record<string, unknown>).usage : e.type === 'assistant' ? f.usage : null;
   const measured = typeof told === 'object' && told !== null;
   if (!measured && e.type !== 'stimulus' && e.type !== 'assistant') return null;
   const u = measured ? told as Record<string, unknown> : {};
@@ -66,7 +70,7 @@ export function costStep(state: CostState, e: JournalEvent): Cost | null {
   const at = Date.parse(typeof f.ts === 'string' ? f.ts : '');
   return {
     ms: Number.isFinite(at) ? at : 0, gen: typeof f.gen === 'string' ? f.gen : '',
-    name: glanced ? GLANCING : subagent ? SUBAGENTS : memory ? (f.kind === 'memory.reflection.v1' ? LOOKING_AHEAD : REMEMBERING) : state.source,
+    name: kit ? KITS_ASKING : glanced ? GLANCING : subagent ? SUBAGENTS : memory ? (f.kind === 'memory.reflection.v1' ? LOOKING_AHEAD : REMEMBERING) : state.source,
     stimuli: Number(e.type === 'stimulus'), missingUsage: Number(!measured && e.type === 'assistant'),
     input, cached: Math.min(tokenCount(u.cached), input), output: tokenCount(u.output), requests: !measured ? 0 : subagent ? Math.max(1, tokenCount(u.requests)) : 1,
   };

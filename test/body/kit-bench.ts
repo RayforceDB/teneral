@@ -48,6 +48,8 @@ export interface BenchOptions {
   held?: { events: () => JournalEvent[]; note?: (kind: string, data: unknown) => void };
   /** A database for the kit's own tables (`core.db`): a real one, or a function that gives it or null while it is away. Without it a kit that asks for a database is refused, as where there is none. */
   ray?: import('../../brain/ray').Ray | (() => import('../../brain/ray').Ray | null);
+  /** Stands in for the model a kit asks by itself (`core.model`): given the system text and the prompt, gives the reply. */
+  model?: (system: string, prompt: string) => string | Promise<string>;
 }
 
 export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOptions = {}) {
@@ -83,6 +85,7 @@ export function bench(kit: string, manifest: Record<string, unknown>, o: BenchOp
     auth,
     gen: 'g', worker: (driver, tiers) => { workers.push({ driver, tiers }); return () => { workers.splice(0); }; },
     say: (line) => { logs.push(line); },
+    ...(o.model === undefined ? {} : { model: async (messages: { content?: string | null }[]) => ({ text: await o.model!(messages[0]?.content ?? '', messages[1]?.content ?? ''), usage: { input: 10, output: 5 } }) }),
     ...(o.ray === undefined ? {} : { base: { ray: () => (typeof o.ray === 'function' ? o.ray() : o.ray ?? null), memory: dir } }),
   });
   return {
