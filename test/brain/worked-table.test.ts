@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JournalEvent } from '../../brain/journal';
 import { ROUND_LIMIT_REPLY } from '../../brain/quiet';
-import { workedOf, type Worked } from '../../brain/measures';
+import { MEASURES, type Measure, workedOf, type Worked } from '../../brain/measures';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
 import { openStore } from '../../brain/store';
 import { library, ray } from './rayforce';
 
+const updateRequest = 'Take the species update with `update`, then ask to mutate. No report is needed: tell me only if something of your own could not be kept, or if it changes something I will notice, in a line and in plain words.';
 const T0 = Date.parse('2026-11-10T08:00:00.000Z');
 const MIN = 60_000, DAY = 86_400_000;
 let n = 0;
@@ -29,7 +30,7 @@ function life(): JournalEvent[] {
   for (let day = 0; day < 9; day++) {
     at = T0 + day * DAY;
     // The owner asks; the first word comes after a call.
-    say('terminal', 'Where is it?');
+    say('terminal', day % 2 ? updateRequest : 'Where is it?');
     note('budget.sent.v1', { input: 80_000 + day * 1000, cached: 30_000, windowTokens: 272_000 });
     reply('', 50_000, ['bash']);
     call('bash', true, 'exit 127\nbash: line 1: python3: command not found');
@@ -43,7 +44,7 @@ function life(): JournalEvent[] {
     for (let i = 0; i < 3; i++) { say('clock', 'Clock tick'); reply('[teneral: no reply]', 40_000); }
     say('work', 'The background job x has ended.'); reply('', 30_000, ['read']); call('read', false, `no such file /tmp/run-${day}${i9(day)}/out.log at 0x7ffdeadbeef`); reply('[teneral: no reply]', 31_000);
     say('agent:github', 'GitHub pull request 7'); reply('[teneral: no reply]', 45_000);
-    say('owner:zulip', 'Still there?'); reply(ROUND_LIMIT_REPLY, 10_000);
+    say('terminal', updateRequest); reply(ROUND_LIMIT_REPLY, 10_000);
     // What it asked to become, and what it asked of others.
     out.push(ev(at += MIN, { type: 'mutation.requested', commit: 'a'.repeat(40), motive: 'm' }));
     out.push(ev(at += MIN, { type: 'mutation.rejected', commit: 'a'.repeat(40), gate: day % 2 === 0 ? 'tests-body' : 'species', output: 'x' }));
@@ -56,7 +57,7 @@ function life(): JournalEvent[] {
   }
   // The last line of the owner's is still waiting when the journal ends.
   at = T0 + 8 * DAY + 20 * 3_600_000;
-  say('terminal', 'One more thing');
+  say('terminal', updateRequest);
   return out;
 }
 function i9(day: number): string { return String(day * 7 + 3); }
@@ -72,7 +73,7 @@ test('how the agent worked, made from its events: what woke it, what failed agai
   expect(day.find((x) => x.what === 'your owner')!.turns).toBe(5);
   expect(w.failures(end - DAY).again).toEqual([{ tool: 'bash', said: 'bash: line #: python3: command not found', times: 5 }]);
   expect(w.changes(end - 7 * DAY).refused.map((r) => r.gate).sort()).toEqual(['species', 'tests-body']);
-  expect(w.waits(end - 7 * DAY)).toMatchObject({ wordless: 14, unknown: 0 });
+  expect(w.waits(end - 7 * DAY)).toMatchObject({ wordless: 14, conditionalUpdates: 7, unknown: 0 });
   expect(w.asked(end - 7 * DAY)).toMatchObject({ others: 7, owner: 7 });
 });
 
@@ -98,4 +99,30 @@ test.skipIf(library === null)('the database keeps how the agent worked in tables
   check(events);
   const end = Date.parse(events.at(-1)!.ts);
   expect(past.worked().waits(end - DAY)).toMatchObject({ lines: 4 });
+});
+
+test('only wordless exact terminal update requests are annotated, without excusing silence', () => {
+  const events: JournalEvent[] = [];
+  const turn = (text: string, source = 'terminal', reply = '[teneral: no reply]') => {
+    const line = ev(T0 + events.length, { type: 'stimulus', source, text });
+    events.push(line, ev(T0 + events.length + 1, { type: 'note', kind: 'brain.shown.v1', data: { through: line.id } }),
+      ev(T0 + events.length + 2, { type: 'assistant', text: reply, toolCalls: [] }));
+  };
+  turn(updateRequest);
+  turn(updateRequest, 'owner:zulip');
+  turn('No report is needed.');
+  turn(updateRequest + ' ');
+  turn(updateRequest, 'terminal', 'Done.');
+  events.push(ev(T0 + events.length, { type: 'stimulus', source: 'terminal', text: updateRequest }));
+  const w = workedOf(events);
+  const v = w.waits(T0)!;
+  expect(v).toMatchObject({ lines: 6, answered: 1, wordless: 4, conditionalUpdates: 1 });
+  expect(w.waits(T0 + 1)).toMatchObject({ wordless: 3, conditionalUpdates: 0 });
+  const m = (MEASURES as unknown as Measure[]).find(x => x.id === 'waits')!;
+  for (const text of [m.owner(v), m.agent(v, { tools: [] })]) {
+    expect(text).toContain('4 got no word');
+    expect(text).toContain('of those, 1 matched');
+    expect(text).toContain('whether those conditions applied is unknown');
+  }
+  expect(m.owner({ ...v, conditionalUpdates: undefined })).not.toContain('matched');
 });

@@ -4,7 +4,7 @@ import {
   ASK_DONE, ASK_NOTE, SENT_NOTE, againOf, failureOf, median, p90,
   type Again, type Asked, type Changes, type Failures, type Requests, type Waits, type Worked,
 } from './measures';
-import { stepWait, waiting, type Waiting } from './wait-receipts';
+import { isConditionalUpdate, stepWait, waiting, type Waiting } from './wait-receipts';
 import { QUIET_REPLY } from './quiet';
 import { nums, strs, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
@@ -21,7 +21,7 @@ import { tokenCount } from './idle';
 //   turns     seq ms woke owner other input quiet   a thing said to the agent and the replies it began
 //   failed    seq ms tool said                      a call that failed, with what its failure said
 //   sent      seq ms input cached window            a request to the model, as the body counted it
-//   waits     seq ms delay                          a line of the owner's: ms to the first word back, -1 for none, -2 while it waits, -3 while visibility is unknown
+//   waits     seq ms delay conditional              a line of the owner's: ms to the first word back, -1 for none, -2 while it waits, -3 while visibility is unknown
 //   refused   seq ms gate                           a mutation a gate refused
 //   asks      seq ms other answered                 a question the agent set down: for someone else, and answered
 //   state     data                                  what is still open: the turn, the calls not yet answered, the lines not yet answered
@@ -31,7 +31,7 @@ import { tokenCount } from './idle';
 
 export const WORKED = 'worked';
 /** Changed with what is made of an event or with the columns below. */
-export const WORKED_VERSION = 6;
+export const WORKED_VERSION = 7;
 /** How far back the rows are kept: a day more than the longest stretch a measure looks back over. */
 const KEPT_MS = 8 * 86_400_000;
 /** The calls whose results have not come that are remembered at once: a result with no call remembered is "a tool"'s. */
@@ -55,7 +55,7 @@ export function workedProjection(): Projection {
   let turns: Turn[] = [];
   let failed: { seq: number; ms: number; tool: string; said: string }[] = [];
   let sent: { seq: number; ms: number; input: number; cached: number; window: number }[] = [];
-  let waits: { seq: number; ms: number; delay: number }[] = [];
+  let waits: { seq: number; ms: number; delay: number; conditional: number }[] = [];
   let refused: { seq: number; ms: number; gate: string }[] = [];
   let asks: { id: string; seq: number; ms: number; other: number; answered: number }[] = [];
   let made: Record<string, Record<string, Column>> | null = null;
@@ -82,7 +82,7 @@ export function workedProjection(): Projection {
     step(e: JournalEvent, seq: number): boolean {
       const ms = Date.parse(e.ts);
       if (!Number.isFinite(ms)) return false;
-      let changed = stepWait(state.open, e, seq, () => { waits.push({ seq, ms, delay: -2 }); }, (key, outcome) => {
+      let changed = stepWait(state.open, e, seq, () => { waits.push({ seq, ms, delay: -2, conditional: isConditionalUpdate(e) ? 1 : 0 }); }, (key, outcome) => {
         const row = waits.findLast(r => r.seq === key)!;
         row.delay = outcome === 'answered' ? Math.max(0, ms - row.ms) : outcome === 'unknown' ? -3 : -1;
       });
@@ -157,7 +157,7 @@ export function workedProjection(): Projection {
         turns: { seq: nums(turns.map((r) => r.seq)), ms: nums(turns.map((r) => r.ms)), woke: syms(turns.map((r) => r.woke)), owner: nums(turns.map((r) => r.owner)), other: nums(turns.map((r) => r.other)), input: nums(turns.map((r) => r.input)), quiet: nums(turns.map((r) => (!r.did && !r.said ? 1 : 0))), did: nums(turns.map((r) => (r.did ? 1 : 0))), said: nums(turns.map((r) => (r.said ? 1 : 0))) },
         failed: { seq: nums(failed.map((r) => r.seq)), ms: nums(failed.map((r) => r.ms)), tool: syms(failed.map((r) => r.tool)), said: strs(failed.map((r) => r.said)) },
         sent: { seq: nums(sent.map((r) => r.seq)), ms: nums(sent.map((r) => r.ms)), input: nums(sent.map((r) => r.input)), cached: nums(sent.map((r) => r.cached)), window: nums(sent.map((r) => r.window)) },
-        waits: { seq: nums(waits.map((r) => r.seq)), ms: nums(waits.map((r) => r.ms)), delay: nums(waits.map((r) => r.delay)) },
+        waits: { seq: nums(waits.map((r) => r.seq)), ms: nums(waits.map((r) => r.ms)), delay: nums(waits.map((r) => r.delay)), conditional: nums(waits.map((r) => r.conditional)) },
         refused: { seq: nums(refused.map((r) => r.seq)), ms: nums(refused.map((r) => r.ms)), gate: syms(refused.map((r) => r.gate)) },
         asks: { id: strs(asks.map((r) => r.id)), seq: nums(asks.map((r) => r.seq)), ms: nums(asks.map((r) => r.ms)), other: nums(asks.map((r) => r.other)), answered: nums(asks.map((r) => r.answered)) },
         state: { data: strs([JSON.stringify({ named: state.named, open: state.open, turn: state.turn === null ? -1 : turns.indexOf(state.turn) })]) },
@@ -173,7 +173,7 @@ export function workedProjection(): Projection {
       turns = rows(tt, (i) => ({ seq: n(tt, 'seq', i), ms: n(tt, 'ms', i), woke: s(tt, 'woke', i), owner: n(tt, 'owner', i), other: n(tt, 'other', i), input: n(tt, 'input', i), did: n(tt, 'did', i) === 1, said: n(tt, 'said', i) === 1 }));
       failed = rows(tf, (i) => ({ seq: n(tf, 'seq', i), ms: n(tf, 'ms', i), tool: s(tf, 'tool', i), said: s(tf, 'said', i) }));
       sent = rows(ts, (i) => ({ seq: n(ts, 'seq', i), ms: n(ts, 'ms', i), input: n(ts, 'input', i), cached: n(ts, 'cached', i), window: n(ts, 'window', i) }));
-      waits = rows(tw, (i) => ({ seq: n(tw, 'seq', i), ms: n(tw, 'ms', i), delay: n(tw, 'delay', i) }));
+      waits = rows(tw, (i) => ({ seq: n(tw, 'seq', i), ms: n(tw, 'ms', i), delay: n(tw, 'delay', i), conditional: n(tw, 'conditional', i) }));
       refused = rows(tr, (i) => ({ seq: n(tr, 'seq', i), ms: n(tr, 'ms', i), gate: s(tr, 'gate', i) }));
       asks = rows(ta, (i) => ({ id: s(ta, 'id', i), seq: n(ta, 'seq', i), ms: n(ta, 'ms', i), other: n(ta, 'other', i), answered: n(ta, 'answered', i) }));
       state = start();
@@ -228,8 +228,9 @@ export function workedFrom(ray: Ray, tallied: (type: string, since: number) => n
       if (lines === 0) return null;
       const delays = col(ray.table(`(select {from: ${T('waits')} where: (and (>= ms ${from(since)}) (>= delay 0)) asc: delay delay: delay})`), 'delay');
       const wordless = one(ray, `(select {from: ${T('waits')} where: (and (>= ms ${from(since)}) (== delay -1)) n: (count seq)})`, 'n');
+      const conditionalUpdates = one(ray, `(select {from: ${T('waits')} where: (and (>= ms ${from(since)}) (and (== delay -1) (== conditional 1))) n: (count seq)})`, 'n');
       const unknown = one(ray, `(select {from: ${T('waits')} where: (and (>= ms ${from(since)}) (== delay -3)) n: (count seq)})`, 'n');
-      return { lines, answered: delays.length, unknown, median: median(delays), p90: p90(delays), longest: delays.at(-1) ?? 0, wordless };
+      return { lines, answered: delays.length, unknown, median: median(delays), p90: p90(delays), longest: delays.at(-1) ?? 0, wordless, conditionalUpdates };
     },
     asked(since): Asked {
       const s = from(since);

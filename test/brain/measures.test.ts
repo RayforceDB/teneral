@@ -97,7 +97,7 @@ test('mutations, requests and what the owner waited for are counted from the eve
     // Something else arriving does not answer the owner and does not end their wait: the words that come do.
     timed({ type: 'stimulus', source: 'terminal', text: 'Three?' }, 100_000), timed({ type: 'stimulus', source: 'agent:github', text: 'x' }, 101_000), timed({ type: 'assistant', text: 'Three.', toolCalls: [] }, 130_000),
   ], 0)!;
-  expect(w).toEqual({ lines: 3, answered: 0, median: 0, p90: 0, longest: 0, wordless: 0, unknown: 3 });
+  expect(w).toEqual({ lines: 3, answered: 0, median: 0, p90: 0, longest: 0, wordless: 0, conditionalUpdates: 0, unknown: 3 });
 });
 
 test('the questions it puts are counted by whom they are for, and an agent that asks nobody but its owner is told so', () => {
