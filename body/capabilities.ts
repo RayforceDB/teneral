@@ -55,3 +55,38 @@ export function having<T extends { spec: { name: string } }>(tools: readonly T[]
     return CORE.includes(tool.spec.name) || !kind.closed;
   });
 }
+
+const OPENS = /^<!-- capability: ([a-z][a-z0-9-]*) -->$/;
+const CLOSES = '<!-- /capability -->';
+
+/**
+ * The prompt of a kind: `text` without the lines that mark its blocks, and without the blocks of
+ * what the kind lacks, each with the blank line after it. For an ordinary individual only the
+ * mark lines go, whatever state they are in: its prompt is its own to edit, and a turn cannot run
+ * without one. A kind that lacks anything is the species' own text, and marks that do not pair
+ * there are a fault that is told, not guessed round.
+ */
+export function assembled(text: string, kind: Kind): string {
+  const strict = kind.closed || kind.off.size > 0;
+  const out: string[] = [];
+  let inside: string | null = null, skipping = false, afterDropped = false;
+  for (const line of text.split('\n')) {
+    const opens = OPENS.exec(line);
+    if (opens !== null) {
+      if (inside !== null && strict) throw new Error(`the prompt's block of ${opens[1]} opens inside the block of ${inside}`);
+      inside = opens[1]!;
+      skipping = !has(kind, inside);
+      continue;
+    }
+    if (line === CLOSES) {
+      afterDropped = skipping;
+      inside = null; skipping = false;
+      continue;
+    }
+    if (skipping) continue;
+    if (afterDropped) { afterDropped = false; if (line === '') continue; }
+    out.push(line);
+  }
+  if (inside !== null && strict) throw new Error(`the prompt's block of ${inside} is not closed`);
+  return out.join('\n');
+}
