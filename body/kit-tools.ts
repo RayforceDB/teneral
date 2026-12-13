@@ -32,7 +32,7 @@ export type KitTests = (dir: string) => Promise<{ code: number; out: string }>;
 
 export const runTests: KitTests = async (dir) => {
   // With what any command of the agent's is given and no more: the owner's keys are no kit's to read (body/path.ts).
-  const p = Bun.spawn([process.execPath, 'test'], { cwd: dir, env: withCommands(bashEnv(process.env)), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  const p = Bun.spawn([process.execPath, 'test'], { cwd: dir, env: { ...withCommands(bashEnv(process.env)), TENERAL_DIR: dirname(import.meta.dir) }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
   const timer = setTimeout(() => p.kill('SIGKILL'), TESTS_MS);
   try {
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
