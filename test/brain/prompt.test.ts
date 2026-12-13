@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { HELD, INERT } from '../../immune/protected';
 import { SECTIONS } from '../../species/offer';
 import { TOOLS } from '../../body/tools';
+import { CAPABILITIES, ORDINARY, assembled } from '../../body/capabilities';
 
 const root = join(import.meta.dir, '..', '..');
 const core = readFileSync(join(root, 'brain/prompt.md'), 'utf8');
@@ -31,7 +32,8 @@ test('the manual documents the environment supplied at startup', () => {
 test('every request stays within the reviewed instruction and tool description budgets', () => {
   expect(TOOLS.filter(tool => JSON.stringify(tool.spec).length > 2_000).map(tool => tool.spec.name)).toEqual([]);
   // Revisit this budget when adding capabilities, without pinning the prose itself.
-  expect(core.length).toBeLessThanOrEqual(20_000);
+  // What is sent, not the file: the lines that mark the blocks of a capability are no part of a request.
+  expect(assembled(core, ORDINARY).length).toBeLessThanOrEqual(20_000);
   expect(JSON.stringify(TOOLS.map(tool => tool.spec)).length).toBeLessThanOrEqual(Math.floor(33_400 * 1.05));
 });
 
@@ -74,4 +76,22 @@ test('the prompt says what a worker of another kind is for, and what becomes of 
 test('what is missing from a kit that exists is a new version of that kit, and a kit of its own is for what no kit is about', () => {
   expect(core).toContain('What is missing from a kit that is about the same thing is a new version of that kit, not a kit beside it.');
   expect(core).toContain('Where no kit is about it, build it as a kit of your own, and offer it when others would use it too.');
+});
+
+test('the prompt of an ordinary individual is the file without its mark lines, and each block is of a known capability', () => {
+  const marks = core.split('\n').filter((line) => line.startsWith('<!--'));
+  expect(marks.length).toBeGreaterThan(0);
+  for (const mark of marks) expect(mark === '<!-- /capability -->' || Object.keys(CAPABILITIES).some((name) => mark === `<!-- capability: ${name} -->`), mark).toBe(true);
+  expect(assembled(core, ORDINARY)).toBe(core.split('\n').filter((line) => !line.startsWith('<!--')).join('\n'));
+});
+
+test('the prompt of an individual that lacks a capability is without the blocks that were that capability\'s own', () => {
+  // The sentences that still name its tools lie in paragraphs that speak of two things at once: those are untangled one at a time, each with the owner's word.
+  const without = assembled(core, { closed: false, off: new Set(['self-change', 'commands', 'kits']) });
+  expect(without).not.toContain('## Changing yourself');
+  expect(without).not.toContain('`bash` has no deadline');
+  expect(without).not.toContain('`subagent` starts a worker');
+  expect(without).not.toContain('teneral-kits');
+  expect(without).toContain('## Memory and continuing work');
+  expect(without).toContain('## People and chats');
 });
