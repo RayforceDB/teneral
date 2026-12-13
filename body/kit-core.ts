@@ -201,9 +201,9 @@ export interface KitCore {
   call: (tool: string, args: unknown) => Promise<string>;
   /**
    * A database of the kit's own, of these tables. Once for a kit. A table `by: 'day'` is parted by
-   * the day of the insert and has the column `date`. A new `version` is a new, empty directory, filled
-   * again from what the journal holds of the same version: so the version changes with the columns,
-   * and what was kept under the old one is not carried over.
+   * the day of the insert and has the column `date`. A new `version` is a new directory, filled
+   * again from what the journal holds of each table. A table whose columns change is given a new
+   * `version` of its own and begins empty; the others keep their rows.
    */
   db: (spec: BaseSpec) => KitDb;
   /**
@@ -377,7 +377,9 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
       const where = deps.base;
       if (where === undefined) throw new Error(`the kit ${kit} asks for a database where there is none`);
       // What was inserted is a note of the table's own kind: the journal holds it whatever becomes of the directory.
-      const kindOf = (table: string): string => `${kit}.db.${table}.v${spec.version}`;
+      // The kind carries the table's own version, not the layout's: a layout that gains a table, or changes one, is filled again
+      // from the notes of every table that did not change, and only a changed table begins empty.
+      const kindOf = (table: string): string => `${kit}.db.${table}.v${spec.tables[table]?.version ?? 1}`;
       for (const table of Object.keys(spec.tables)) if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(kindOf(table))) throw new Error(`the table ${table} of the kit ${kit} has a name too long for its notes`);
       const tableOf = (table: string): string => { if (!(table in spec.tables)) throw new Error(`the kit ${kit} has no table ${table}; it has: ${Object.keys(spec.tables).join(', ')}`); return table; };
       based = true;

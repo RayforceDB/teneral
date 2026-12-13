@@ -81,3 +81,23 @@ real('a database started anew has the files and not the names: the tables are mo
     expect(cell(db.ask(SUMMED), 'n')).toEqual([1]);
   } finally { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); }
 });
+
+real('a layout that gains a table keeps the rows of the tables that did not change; a table whose columns changed begins empty', () => {
+  const name = kit();
+  const first = bench(name, {}, { ray: ray() });
+  try {
+    first.core.db(spec).insert('seen', [{ habit: 'drop-be', right: true }]);
+    first.dispose();
+    const wider = { version: 2, tables: { ...spec.tables, made: { columns: { id: 'str' as const } } } };
+    const second = bench(name, {}, { ray: ray(), dir: first.dir });
+    const db = second.core.db(wider);
+    expect(db.count('seen')).toBe(1);
+    expect(db.count('made')).toBe(0);
+    expect(existsSync(join(first.dir, `kit-${name}-v1`))).toBe(false);
+    second.dispose();
+    const changed = { version: 3, tables: { seen: { ...spec.tables.seen, version: 2 }, made: wider.tables.made } };
+    const third = bench(name, {}, { ray: ray(), dir: first.dir });
+    expect(third.core.db(changed).count('seen')).toBe(0);
+    third.dispose();
+  } finally { rmSync(first.dir, { recursive: true, force: true }); }
+});
