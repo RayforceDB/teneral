@@ -27,6 +27,8 @@ export interface TableSpec {
   /** Parted by the day of the insert, with the virtual column `date`. Without it: one table, for what is small and has no time. */
   by?: 'day';
   columns: Record<string, Kind>;
+  /** For whoever keeps the rows elsewhere too (body/kit-core.ts): changed when this table's columns change, so that the rows of its other tables are carried over to a new layout. Not read here. */
+  version?: number;
 }
 export interface BaseSpec { version: number; tables: Record<string, TableSpec> }
 export type Row = Record<string, unknown>;
