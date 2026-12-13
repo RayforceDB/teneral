@@ -228,6 +228,20 @@ export async function runTurn(d: TurnDeps): Promise<'done' | 'mutation' | 'inter
   }
 }
 
+/** Partition the existing content-only count after fitting, not the journal or the wire encoding. */
+function sentChars(messages: readonly ChatMessage[]) {
+  let systemChars = 0, toolOutputChars = 0, memoryChars = 0, otherHistoryChars = 0;
+  for (const m of messages) {
+    const n = m.content?.length ?? 0;
+    if (m.role === 'system') systemChars += n;
+    else if (m.role === 'tool') toolOutputChars += n;
+    else if (m.place === 'memory' || m.place === 'known') memoryChars += n;
+    else otherHistoryChars += n;
+  }
+  const chars = systemChars + toolOutputChars + memoryChars + otherHistoryChars;
+  return { chars, systemChars, toolOutputChars, memoryChars, otherHistoryChars };
+}
+
 /** A request refused as too long with no more than this beside its system prompt cannot be helped by leaving something out. */
 const LEAST_BESIDE = 500;
 
@@ -362,10 +376,9 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
             appendEvent(d.journal, d.gen, { type: 'note', kind: REFUSED_KIND, data: { restartKey: d.budget.restartKey, chars: refusedChars } });
             measured = true;
           }
-          const chars = messages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
           const images = messages.flatMap(m => m.images ?? []);
           const estimatedImageTokens = images.reduce((sum, image) => sum + imageChars(image) / 4, 0);
-          appendEvent(d.journal, d.gen, { type: 'note', kind: SENT_KIND, data: { restartKey: d.budget.restartKey, chars, input: reply.usage?.input ?? 0, cached: reply.usage?.cached ?? 0, ...(images.length > 0 ? { estimatedImageTokens } : {}), ...(reply.usage?.images === undefined ? {} : { imageTokens: reply.usage.images }), budget: d.budget.budgetChars, windowTokens: d.budget.windowTokens, ...(timing === undefined ? {} : { durationMs: timing.durationMs, ...(timing.firstByteMs === null ? {} : { firstByteMs: timing.firstByteMs }) }) } });
+          appendEvent(d.journal, d.gen, { type: 'note', kind: SENT_KIND, data: { restartKey: d.budget.restartKey, ...sentChars(messages), input: reply.usage?.input ?? 0, cached: reply.usage?.cached ?? 0, ...(images.length > 0 ? { estimatedImageTokens } : {}), ...(reply.usage?.images === undefined ? {} : { imageTokens: reply.usage.images }), budget: d.budget.budgetChars, windowTokens: d.budget.windowTokens, ...(timing === undefined ? {} : { durationMs: timing.durationMs, ...(timing.firstByteMs === null ? {} : { firstByteMs: timing.firstByteMs }) }) } });
         }
         break;
       } catch (err) {
