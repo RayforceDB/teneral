@@ -9,6 +9,7 @@ import { repoRoot } from '../immune/gates';
 import { git } from '../immune/run';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentsSince, subagentTool, tiersFrom } from './subagents';
 import { GLANCE_SAID, OVERHEARD_KIND, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
+import { prPoll, withReviewedHash } from './pr-poll';
 import { aheadText, dueWorkOf, heldByInterrupt, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
@@ -192,6 +193,7 @@ const coreTools: Tool[] = having([...baseTools, ...SKILL_TOOLS, subagentTool(sub
 // A kit's tools come after and are not a script's to call: nobody looks at each call of a script.
 const ownTools: Tool[] = having([...coreTools, scriptTool(coreTools)], kind);
 const allTools: Tool[] = [...ownTools];
+let prMonitor: Tool | undefined;
 /** When what is written down as taken last changed, as far as this body has read it. */
 let kitsRead = 0;
 const kitsChanged = (): number => { try { return statSync(join(kitsDir, '.installed.json')).mtimeMs; } catch { return 0; } };
@@ -234,11 +236,17 @@ const coreOf = (kit: string) => {
   return { core: made.core, dispose };
 };
 async function readKits(): Promise<string> {
+  prMonitor = undefined;
   for (const dispose of kitDisposers.splice(0)) { try { dispose(); } catch { /* what it brought is left */ } }
   const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name), undefined, coreOf, primal?.trees ?? {});
   for (const problem of kits.problems) console.error(`[teneral] the kit ${problem.name} is not loaded: ${problem.why}`);
   // Each as the kit's own: what it calls through its core runs in the turn's context and is stopped with it (body/kit-core.ts).
-  allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => asKitTools(kit.name, kit.tools)));
+  allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => {
+    const tools = asKitTools(kit.name, kit.tools);
+    if (kit.name !== 'github') return tools;
+    prMonitor = tools.find(t => t.spec.name === 'pr_monitor');
+    return tools.map(withReviewedHash);
+  }));
   const bins = kits.loaded.flatMap((kit) => kit.bins).join(':');
   if (bins === '') delete process.env.TENERAL_KIT_BINS; else process.env.TENERAL_KIT_BINS = bins;
   // A kit that brings programs has them told where its own answers lie (`TENERAL_KIT_<KIT>_SETTINGS`), and no other kit's:
@@ -823,6 +831,7 @@ function endings(now: number): ReturnType<typeof together> {
   const ahead = told === null ? '' : aheadText(past.known(), since.length === 0 ? undefined : Math.min(...since), now);
   return told === null || ahead === '' ? told : { ...told, text: `${told.text}\n\n${ahead}` };
 }
+const pollPr = prPoll(() => kitsChanged() === kitsRead ? prMonitor : undefined, ctx);
 const heart = new Heart({
   // What the heart reads for itself, asked of the past.
   asks: { owed: () => turnOwed(past, journal), owner: () => past.stands().owner, known: () => past.known(), pulse: (now) => ({ source: 'clock', text: `${clockText(new Date(now))} ${agendaByDay(now)}` }) },
@@ -860,7 +869,7 @@ const heart = new Heart({
     if (quitting) return null;
     const now = Date.now();
     // Each asks for what it reads: an interruption lies after the latest thing said, a job and a subagent are notes of their own, and work is what is known.
-    const own = heldByInterrupt(sinceSaid()) ? null : stoppedJobsTold() ?? endings(now) ?? (endingSince !== undefined ? null : dueWorkOf(journal, gen, now, past.known()) ?? dueSchedule(journal, gen, now, past));
+    const own = heldByInterrupt(sinceSaid()) ? null : stoppedJobsTold() ?? endings(now) ?? (endingSince !== undefined ? null : dueWorkOf(journal, gen, now, past.known(), pollPr) ?? dueSchedule(journal, gen, now, past));
     // And the species, heard from now and then: an offer it has moved past is retired, and the agent told.
     return own ?? staleOffers(now);
   },

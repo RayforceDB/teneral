@@ -551,6 +551,8 @@ const LOOK_FIRST_MS = 30 * 60_000;
 export function followUps(held: Known, now: number): Intention[] {
   return held.intentions.filter((i) => {
     if (i.waits || i.work?.status !== 'waiting' || i.work.ownerDecision) return false;
+    // Explicit PR timers belong to the work scheduler, even during a simultaneous tick.
+    if (i.work.prWatch) return false;
     if (i.work.checkAt !== undefined) return i.work.checkAt <= now;
     return now - Date.parse(i.work.at ?? i.at) >= MISSED_MS;
   });
@@ -800,7 +802,7 @@ export async function settle(d: SleepDeps, events: JournalEvent[], now = Date.no
         // A mark that names nothing open, or words already held, sets nothing down.
         if (old === undefined && (item.mark !== undefined || said.has(item.text))) return false;
         const attempts = old?.work !== undefined && old.work.next === item.step && old.work.status === status ? old.work.attempts : 0;
-        const { at: _, checkAt: __, after: ___, ownerDecision: ____, ...kept } = old?.work ?? ({} as Partial<WorkState>);
+        const { at: _, checkAt: __, after: ___, ownerDecision: ____, prWatch: _watch, prRevision: _pr, prIntervalMs: _interval, ...kept } = old?.work ?? ({} as Partial<WorkState>);
         // What it comes after must be open and another: one that is already closed leaves this ready, which is said by Next, not here.
         const first = after === undefined ? undefined : held.intentions.find((i) => i.mark === after && i.id !== old?.id && !ended.has(i.id));
         const work: WorkState = { ...kept, status, next: item.step, attempts, resumeAt: now, ...(owner ? { ownerDecision: decision(item.step) } : {}), ...(status === 'waiting' && minutes !== undefined ? { checkAt: now + minutes * 60_000 } : {}), ...(status === 'waiting' && first !== undefined ? { after: first.id } : {}) };

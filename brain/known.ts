@@ -1,3 +1,4 @@
+import { isPrWatch, type PrWatch } from './pr-watch';
 import type { JournalEvent } from './journal';
 import { WITHDRAW_KIND, ownWords, standsIn } from './owned';
 
@@ -124,6 +125,9 @@ export interface Intention extends IntentionData {
 }
 
 export interface WorkState {
+  prWatch?: PrWatch;
+  prIntervalMs?: number;
+  prRevision?: string;
   status: 'queued' | 'waiting';
   next: string;
   attempts: number;
@@ -172,7 +176,7 @@ const text = (value: unknown): value is string => typeof value === 'string' && v
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const short = (value: unknown, most = 2000): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= most;
 /** Progress is accepted only from well-formed notes; older journals have no work fields. */
-function workState(d: Record<string, unknown>): WorkState | undefined {
+function workState(d: Record<string, unknown>, revision?: string): WorkState | undefined {
   const base = d.work;
   if (base === undefined && (d.status !== 'queued' && d.status !== 'waiting')) return undefined;
   const w = (base !== undefined && typeof base === 'object' && base !== null ? base : d) as Record<string, unknown>;
@@ -181,6 +185,12 @@ function workState(d: Record<string, unknown>): WorkState | undefined {
   if (w.status === 'waiting' && short(w.ownerDecision, 80)) state.ownerDecision = w.ownerDecision;
   if (w.status === 'waiting' && Number.isFinite(w.checkAt) && (w.checkAt as number) > 0 && (w.checkAt as number) <= MAX_DATE_MS) state.checkAt = w.checkAt as number;
   if (w.status === 'waiting' && typeof w.after === 'string' && w.after !== '' && w.after.length <= 80) state.after = w.after;
+  if (revision && state.checkAt !== undefined && w.after === undefined && w.ownerDecision === undefined
+    && isPrWatch(w.prWatch) && typeof w.prIntervalMs === 'number' && w.prIntervalMs % 60000 === 0 && w.prIntervalMs >= 60000 && w.prIntervalMs <= 43200 * 60000) {
+    state.prWatch = w.prWatch;
+    state.prIntervalMs = w.prIntervalMs;
+    state.prRevision = revision;
+  }
   for (const key of ['outcome', 'recovery', 'evidence'] as const) if (w[key] !== undefined) {
     if (!short(w[key])) return undefined;
     state[key] = w[key] as string;
@@ -269,7 +279,7 @@ function step(state: KnownState, e: JournalEvent): boolean {
       ...(origin === undefined ? {} : { origin }), ...(unsure ? { unsure: true as const } : {}),
       ...((origin === 'ask' || unsure) && text(d.to) ? { to: d.to.trim().slice(0, 200) } : {}),
       ...(typeof d.due === 'string' && DAY.test(d.due) ? { due: d.due } : {}), ...(text(d.episode) ? { episode: d.episode } : {}),
-      ...(workState(d) === undefined ? {} : { work: { ...workState(d)!, at: e.ts } }),
+      ...(workState(d, e.id) === undefined ? {} : { work: { ...workState(d, e.id)!, at: e.ts } }),
     });
     // Both records derive from one complete journal line. A second stable mark names the goal.
     const project = d.project as Record<string, unknown> | undefined;
@@ -283,7 +293,7 @@ function step(state: KnownState, e: JournalEvent): boolean {
     }
   } else if (e.kind === WORK_KIND) {
     const item = typeof d.intention === 'string' ? intentions.get(d.intention) : undefined;
-    const work = workState(d);
+    const work = workState(d, e.id);
     // A late progress note must not reopen a commitment after `done` (including a same-tick
     // scheduler checkpoint). Its evidence remains in the journal, but it is no longer runnable.
     if (item !== undefined && work !== undefined && item.ended === undefined) item.work = { ...work, at: e.ts };
