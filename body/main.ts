@@ -2,7 +2,7 @@ import { ORDINARY, assembled, having } from './capabilities';
 import { providerFor } from '../brain/providers';
 import { dailyOwnCap } from "../brain/budget";
 import { REFUSED_KIND, SENT_KIND, configuredBudget, shares } from './adaptive-budget';
-import { speciesRef, standing as speciesStanding } from '../species/species';
+import { ownChanges, speciesRef, standing as speciesStanding } from '../species/species';
 import { gitRemote } from '../species/github';
 import { install as speciesInstall, retireStale, retiredText } from '../species/offer';
 import { repoRoot } from '../immune/gates';
@@ -27,7 +27,7 @@ import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ow
 import { RESULT_KIND, due, sit } from '../brain/exam';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, reportAsk, settle, kitsText, standingText, tickDueAt, tickDueOf } from '../brain/agenda';
+import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, reportAsk, settle, kitsText, ownText, standingText, tickDueAt, tickDueOf } from '../brain/agenda';
 import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -693,7 +693,8 @@ async function rest(): Promise<boolean> {
       signal: stop.signal,
       append: (bodies) => { if (working) formed.push(bodies); else appendEvents(journal, gen, bodies); },
       asked: past,
-      species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind, own: s.own.length }); },
+      species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind }); },
+      own: () => { const ref = speciesRef(workspace, process.env.TENERAL_UPSTREAM); const own = ownChanges(workspace, process.env.TENERAL_UPSTREAM); return 'problem' in ref || own === null ? '' : ownText(ref.name, own); },
       // A kit taken from another place, before kits came only from the species and the agent itself, cannot be taken again: it is not told as behind.
       kits: async () => kitsText((await kitsBehind(kitsDir, { primal })).filter((k) => k.source === (process.env.TENERAL_KITS_REPOSITORY ?? KITS_REPOSITORY) || k.source === ownKitsOf(kitsDir))),
       files: () => looseCode(workspace, dirname(dirname(kitsDir))),

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SELF_KIND, reflectQuestion, standingText } from '../../brain/agenda';
+import { SELF_KIND, ownText, reflectQuestion, standingText } from '../../brain/agenda';
 import type { JournalEvent } from '../../brain/journal';
 import { known } from '../../brain/known';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
@@ -132,14 +132,12 @@ test('what woke the agent in a day is counted by what it was, with what each cos
   expect(wokeText(counted.map((w) => ({ ...w, turns: 3 })))).toBe('');
 });
 
-test('on the day the look turns to the agent itself it is told where it stands with its species, and each count asks a decision', () => {
+test('on the day the look turns to the agent itself it is told what its species holds that it has not taken', () => {
   const held = known([]);
-  const none = standingText({ name: 'origin/main', behind: 0, own: 0 });
+  const none = standingText({ name: 'origin/main', behind: 0 });
   expect(none).toBe('');
-  const both = standingText({ name: 'origin/main', behind: 3, own: 1 });
-  expect(both).toContain('origin/main holds 3 commits you have not taken. Take the species now');
-  expect(both).toContain('1 file of your body, brain and heart holds changes of your own that origin/main does not have');
-  expect(both).toContain('one that would serve any individual you offer');
+  const both = standingText({ name: 'origin/main', behind: 3 });
+  expect(both).toBe('origin/main holds 3 commits you have not taken. Take the species now, with `update`, or say what holds it up and put that on your agenda.');
   const at = Date.parse('2026-06-01T12:00:00.000Z');
   expect(reflectQuestion(held, '', at, '', { review: true }, both)).toContain(`Where you stand with your species: ${both}`);
   // Not on a look that does not turn to the agent itself, and not when there is nothing to say.
@@ -149,4 +147,33 @@ test('on the day the look turns to the agent itself it is told where it stands w
   expect(reflectQuestion(held, '', at, '', { review: true }, none, 'zulip (…).')).toContain('Kits of yours that are behind: zulip (…).');
   expect(reflectQuestion(held, '', at, '', { review: false }, none, 'zulip (…).')).not.toContain('Kits of yours');
   expect(reflectQuestion(held, '', at, '', { review: true }, none, '')).not.toContain('Kits of yours');
+});
+
+test('every look names the changes of its own that have lain a day or more without being offered, the longest first', () => {
+  const now = Date.parse('2026-06-10T12:00:00.000Z');
+  const day = 24 * 60 * 60 * 1000;
+  const own = [
+    { path: 'body/fresh.ts', at: now - day + 1000, subject: 'Still being worked on' },
+    { path: 'body/work.ts', at: now - 3 * day - 5000, subject: 'Deliver owed results before other work' },
+    { path: 'brain/prompt.md', at: now - day, subject: 'x'.repeat(200) },
+  ];
+  const said = ownText('origin/main', own, now);
+  expect(said.split('\n')).toEqual([
+    'Changes of your own that origin/main does not have, each untouched for a day or more:',
+    'body/work.ts, 3 days, last changed by "Deliver owed results before other work"',
+    `brain/prompt.md, 1 day, last changed by "${'x'.repeat(79)}…"`,
+    expect.stringContaining('one that would serve any individual you offer, and put the offer on your agenda'),
+  ]);
+  // A file changed within the day is still being worked on: alone, it is nothing to say.
+  expect(ownText('origin/main', own.slice(0, 1), now)).toBe('');
+  expect(ownText('origin/main', [], now)).toBe('');
+  // More than a look can hold: the ones that waited longest, and how many there are.
+  const many = Array.from({ length: 11 }, (_, i) => ({ path: `body/f${i}.ts`, at: now - (i + 2) * day, subject: `change ${i}` }));
+  const cut = ownText('origin/main', many, now).split('\n');
+  expect(cut[0]).toBe('Changes of your own that origin/main does not have, each untouched for a day or more (8 of 11, the longest first):');
+  expect(cut).toHaveLength(10);
+  expect(cut[1]).toBe('body/f10.ts, 12 days, last changed by "change 10"');
+  // It is said at a look that does not turn to the agent itself, too.
+  expect(reflectQuestion(known([]), '', now, '', { review: false }, '', '', said)).toContain(said);
+  expect(reflectQuestion(known([]), '', now, '', { review: true }, '', '', said)).toContain(said);
 });
