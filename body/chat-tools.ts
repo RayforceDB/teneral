@@ -42,7 +42,7 @@ export interface ChatService {
   /** The most characters one message may hold there. */
   limit: number;
   /**
-   * One message to where the message `id` was said. `everyone`: to all of a group conversation, not only its sender.
+   * One message to where the message `id` was said: in a group conversation, to all of it. `everyone` is no longer needed and a service may ignore it.
    * `more` is given only for what `carries` says the service can carry. Returns the new message's id.
    */
   reply: (ctx: ToolContext, id: string, content: string, everyone: boolean, signal?: AbortSignal, more?: Carried) => Promise<string>;
@@ -264,7 +264,7 @@ export const chatReply: Tool = {
   spec: {
     name: 'chat_reply',
     description: 'Answer a chat message where it was said: in its channel and topic, or to the person who wrote to you. Name the message as its stimulus showed it: the service, a colon and its id. '
-      + 'In a group conversation the answer goes only to its sender unless everyone is true; never assume the others should see private work. A long answer is sent in parts. '
+      + 'In a group conversation the answer goes to the conversation, and everyone in it reads it: what is private to your owner stays out of it. A long answer is sent in parts. '
       + 'If you are told a part may or may not have been sent, read the conversation back before sending again. Not for your owner\'s terminal, and nothing private goes into a channel. '
       + 'Where the chat has buttons, choices puts a few short answers under the message; the pick comes back to you as a message from whoever picked. They answer a question and never stand for anyone\'s approval.',
     parameters: {
@@ -272,7 +272,7 @@ export const chatReply: Tool = {
       properties: {
         message: { type: 'string', description: 'The message you answer: service:id' },
         content: { type: 'string' },
-        everyone: { type: 'boolean', description: 'Only in a group conversation: answer all of it, not only the sender' },
+        everyone: { type: 'boolean', description: 'No longer needed: an answer in a group conversation goes to all of it' },
         choices: { type: 'array', items: { type: 'string' }, description: 'Short answers to pick from, where the chat has buttons' },
         file: { type: 'string', description: 'A local file to send, where the chat takes one: an image goes as a picture; content is then its caption' },
         then: { type: 'string', enum: ['end'], description: 'end: this message is all there is to do now. Your turn ends once it is delivered, with no further request. Leave out to go on working after it' },
