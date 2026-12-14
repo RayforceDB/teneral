@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HANDS, SUBAGENT_KIND, Subagents, branchOf, copyWorkspace, endedSubagent, endedText, handBack, limitsFrom, subagentTool, subagents, type Limits, type Subagent } from '../../body/subagents';
+import { HANDS, SUBAGENT_KIND, Subagents, branchOf, copyWorkspace, endedSubagent, endedText, handBack, limitsFrom, subagentTool, subagents, subagentsSince, type Limits, type Subagent } from '../../body/subagents';
 import { ProviderError } from '../../brain/provider';
 import { usageReport } from '../keeper/costs-of';
 import { TOOLS, type ToolContext } from '../../body/tools';
@@ -84,7 +84,10 @@ test('a subagent knows only its task, has hands and nothing else, works in a cop
   await l.until('its copy is removed', () => !existsSync(join(c.dir, 'work')));
   expect(existsSync(join(c.dir, 'journal.jsonl'))).toBe(true);
 
+  // When it was asked for, read before it is told.
+  expect(subagentsSince(readEvents(l.journal))).toBeLessThanOrEqual(Date.now());
   const told = endedSubagent(l.journal, 'g1', readEvents(l.journal));
+  expect(subagentsSince(readEvents(l.journal))).toBeUndefined();
   expect(told?.source).toBe('work');
   expect(told?.text).toStartWith('Your subagent adder has finished. It read 10 tokens (0 of them cached) and wrote 5, in 3 requests. Its task was: Add made.txt.');
   expect(told?.text).toContain(`git cherry-pick ${c.branch}`);

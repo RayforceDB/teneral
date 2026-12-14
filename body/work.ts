@@ -213,6 +213,32 @@ export function workDueAtOf(held: Known, now = Date.now()): number | undefined {
   return times.length === 0 ? undefined : Math.min(...times);
 }
 
+/** How many ready commitments an ending names, and how much of each. */
+const AHEAD = 3;
+const AHEAD_CHARS = 200;
+
+/**
+ * What the ending of a job or a worker says beside its result, when the agent has since taken up other work
+ * that is ready: '' when it has not. The ending tells the agent to go on with what waited for it, and nothing
+ * else in that wake says what it took on meanwhile. Morsel, 14 Dec 2026: his owner had moved him to another
+ * project four minutes before a job of the earlier one ended; the wake sent him back to the earlier one, and
+ * he spent the turn there and wrote his owner about it, with the owner's request standing ready. The order
+ * stays the agent's to judge: a result is sometimes the very thing that is waited for.
+ */
+export function aheadText(held: Known, since: number | undefined, now = Date.now()): string {
+  if (since === undefined) return '';
+  const ready = agenda(held, new Date(now).toISOString().slice(0, 10))
+    .filter((i) => i.origin === undefined && i.work?.status === 'queued' && Date.parse(i.work.at ?? i.at) > since)
+    .sort((a, b) => Date.parse(b.work!.at ?? b.at) - Date.parse(a.work!.at ?? a.at));
+  if (ready.length === 0) return '';
+  const line = (text: string): string => { const t = text.replace(/\s+/g, ' '); return t.length > AHEAD_CHARS ? `${t.slice(0, AHEAD_CHARS - 1)}…` : t; };
+  return [
+    `Since this was started you took up other work, and it is ready now${ready.length > AHEAD ? ` (${AHEAD} of ${ready.length})` : ''}:`,
+    ...ready.slice(0, AHEAD).map((i) => `${i.mark} ${line(i.text)}`),
+    'If this result is no part of it, record with `work` what it tells you, for what waited for it, and go on with what is ready: what waited for this comes after it.',
+  ].join('\n');
+}
+
 /** An owner interrupt holds automatic work until any new stimulus arrives. */
 export function heldByInterrupt(events: { type: string }[]): boolean {
   for (let i = events.length - 1; i >= 0; i--) {
