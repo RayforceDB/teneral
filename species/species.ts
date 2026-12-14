@@ -61,3 +61,37 @@ export function standing(root: string, upstream?: string): Standing | null {
   if (behind === null || own === null || !/^[0-9]+$/.test(behind)) return null;
   return { name: species.name, behind: Number(behind), own: own.split('\n').filter(Boolean) };
 }
+
+/** A file of the lineage's own that differs from the species, with the last commit of its own that changed it. */
+export interface OwnChange {
+  path: string;
+  /** When that commit was made, in milliseconds. */
+  at: number;
+  /** Its subject. */
+  subject: string;
+}
+
+/**
+ * The files `standing` counts as the lineage's own, each with the last commit of the lineage's own that changed it:
+ * a count of files said nothing of which change waits, or for how long. A merge is not a change of its own, and a
+ * file only a merge changed is left out. Null where there is no species to compare with.
+ */
+export function ownChanges(root: string, upstream?: string): OwnChange[] | null {
+  const species = speciesRef(root, upstream);
+  const stands = standing(root, upstream);
+  if ('problem' in species || stands === null) return null;
+  if (stands.own.length === 0) return [];
+  // Newest first, so the first commit that names a file is the last that changed it.
+  const log = gitOut(root, 'log', '--no-merges', '--name-only', '--format=%x00%ct%x09%s', `${species.ref}..HEAD`, '--', ...FREE);
+  if (log === null) return null;
+  const differs = new Set(stands.own);
+  const last = new Map<string, OwnChange>();
+  for (const record of log.split('\0')) {
+    const [head = '', ...paths] = record.split('\n').filter(Boolean);
+    const tab = head.indexOf('\t');
+    const at = Number(head.slice(0, tab)) * 1000;
+    if (tab < 0 || !Number.isFinite(at)) continue;
+    for (const path of paths) if (differs.has(path) && !last.has(path)) last.set(path, { path, at, subject: head.slice(tab + 1) });
+  }
+  return [...last.values()];
+}

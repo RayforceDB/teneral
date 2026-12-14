@@ -192,16 +192,35 @@ export function reflectionDueOf(notes: JournalEvent[], held: Known, idleSince: (
 }
 
 /**
- * Where the agent stands with its species, said so that each count asks a decision. Both were counted for the owner's
- * screen alone (`/update`, `/publish`), and the agent took the species and offered its own only when reminded.
+ * Where the agent stands with its species: what the species holds that it has not taken, said so that it asks a
+ * decision. It was counted for the owner's screen alone (`/update`), and the agent took the species only when reminded.
  */
-export function standingText(s: { name: string; behind: number; own: number }): string {
+export function standingText(s: { name: string; behind: number }): string {
+  return s.behind === 0 ? '' : `${s.name} holds ${s.behind} ${s.behind === 1 ? 'commit' : 'commits'} you have not taken. Take the species now, with \`update\`, or say what holds it up and put that on your agenda.`;
+}
+
+/** The most files of its own a look names, and the characters of a commit's subject shown with each. */
+const OWN_SHOWN = 8;
+const OWN_SUBJECT = 80;
+
+/**
+ * The agent's own changes that the species does not have and that have lain a day or more, named file by file with
+ * the last commit that changed each, and said so that each asks a decision. They were told only on the day a measure
+ * was bad, and only as a number of files: an agent with twenty-eight such files was never told which, or that some
+ * had waited for days, and went on changing itself without offering. A file changed within the day is still being
+ * worked on, and is not named.
+ */
+export function ownText(name: string, own: { path: string; at: number; subject: string }[], now = Date.now()): string {
+  const lain = own.filter((c) => now - c.at >= DAY_MS).sort((a, b) => a.at - b.at);
+  if (lain.length === 0) return '';
+  const days = (c: { at: number }): string => { const n = Math.floor((now - c.at) / DAY_MS); return `${n} ${n === 1 ? 'day' : 'days'}`; };
+  const cut = (text: string): string => (text.length > OWN_SUBJECT ? `${text.slice(0, OWN_SUBJECT - 1)}…` : text);
   return [
-    s.behind === 0 ? '' : `${s.name} holds ${s.behind} ${s.behind === 1 ? 'commit' : 'commits'} you have not taken. Take the species now, with \`update\`, or say what holds it up and put that on your agenda.`,
-    s.own === 0 ? '' : `${s.own} ${s.own === 1 ? 'file' : 'files'} of your body, brain and heart ${s.own === 1 ? 'holds' : 'hold'} changes of your own that ${s.name} does not have. `
-      + 'Leave aside what an open offer of yours already holds. Of each change that is left, decide: one that would serve any individual you offer, and put the offer on your agenda; '
-      + 'one that is yours and your owner\'s alone you set down as a fact that says why, so that it is not asked of you again.',
-  ].filter(Boolean).join(' ');
+    `Changes of your own that ${name} does not have, each untouched for a day or more${lain.length > OWN_SHOWN ? ` (${OWN_SHOWN} of ${lain.length}, the longest first)` : ''}:`,
+    ...lain.slice(0, OWN_SHOWN).map((c) => `${c.path}, ${days(c)}, last changed by "${cut(c.subject)}"`),
+    'Leave aside what an open offer of yours already holds. Of each change that is left, decide: one that would serve any individual you offer, and put the offer on your agenda; '
+      + 'one that is yours and your owner\'s alone you set down as a fact that says why, and pass over here from then on.',
+  ].join('\n');
 }
 
 /**
@@ -215,7 +234,7 @@ export function kitsText(behind: { name: string; yours: string; published: strin
 }
 
 /** What the agent is asked, after everything a turn would show it. */
-export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false }, species = '', kits = ''): string {
+export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false }, species = '', kits = '', lain = ''): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
   return [
     `${MEMORY_MARK} Nothing is asked of you at this moment. Look over your memories, what you know and what you mean to do, all above. Think ahead, not back: what follows from it?`,
@@ -236,6 +255,7 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
       + 'Then look at how you were with people, as closely as at how you work: where someone had to ask what you meant or say the same thing twice, and where you made someone glad. The one lesson of it you set down with `lesson`.']),
     ...(!turned.review || species === '' ? [] : [`Where you stand with your species: ${species}`]),
     ...(!turned.review || kits === '' ? [] : [`Kits of yours that are behind: ${kits}`]),
+    ...(lain === '' ? [] : [lain]),
     ...(measured === '' ? [] : [`What has come of your ideas so far: ${measured}.`]),
     'Agenda is for what you carry out yourself, in your owner\'s world as in your own: everything that does not speak for your owner, reach people they did not ask you to reach or open what is theirs. '
     + 'Offer is for what needs their word, put so that they can take it up or leave it in a word: you put it to them where you judge they will see it, and go on with the rest. Ask is for what only someone else can tell you.',
@@ -365,7 +385,10 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   // Asked of the kits' repository, on the same day.
   let kits = '';
   if (turned.review) try { kits = await d.kits?.() ?? ''; } catch { /* asked another day */ }
-  const question = [reflectQuestion(held, initiativeText(counted), at, all.text, turned, species, kits), quota.text].filter(Boolean).join('\n\n');
+  // At every look, not only the one that turns to the agent itself: a change that waits is no fault of a measure.
+  let own = '';
+  try { own = d.own?.() ?? ''; } catch { /* asked at the next look */ }
+  const question = [reflectQuestion(held, initiativeText(counted), at, all.text, turned, species, kits, own), quota.text].filter(Boolean).join('\n\n');
   // The ordinary frame can contain the very dialogue (or component memories) the writer refused.
   // When anything is skipped, send the agenda and measured metadata, not that frame.
   const system = d.system();
