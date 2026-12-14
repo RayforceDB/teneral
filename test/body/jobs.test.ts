@@ -250,12 +250,15 @@ test('a command started as a job returns at once, and its ending tells the agent
 
 test('a command started as a job is given the environment any other command is given, and nothing of the job itself', async () => {
   const { ctx } = setup();
-  const names = 'env | cut -d= -f1 | sort | grep -v -e "^_$" -e "^SHLVL$" -e "^PWD$" -e "^OLDPWD$"';
+  // Split records before extracting names: a value can contain blank lines or look like another variable.
+  const names = `export JOB_MULTILINE_FIXTURE='one\n\nNOT_A_JOB_NAME=two'; env -0 | cut -z -d= -f1 | tr '\\0' '\\n' | sort | grep -v -e "^_$" -e "^SHLVL$" -e "^PWD$" -e "^OLDPWD$"`;
   const direct = await tool('bash').run({ command: names }, ctx);
   await tool('bash').run({ name: 'envs', background: true, command: `${names}; sleep 0.3` }, ctx);
   await Bun.sleep(900);
   const { resultOf } = await import('../../body/jobs');
   const printed = resultOf(jobHistory(readEvents(ctx.journal)).get('envs')!)!.tail;
+  expect(printed.split('\n')).toContain('JOB_MULTILINE_FIXTURE');
+  expect(printed).not.toContain('NOT_A_JOB_NAME');
   expect(printed).not.toContain('TENERAL_JOB');
   expect(printed.split('\n')).toEqual(direct.split('\n').slice(1).filter((l) => l !== ''));
 });
