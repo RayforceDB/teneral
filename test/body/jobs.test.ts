@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOLS } from '../../body/tools';
-import { endedJob, jobHistory, jobsNow, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
+import { endedJob, jobHistory, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
 import { readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
 
@@ -155,8 +155,13 @@ test('jobs that have ended are told together, in one message, and each once', as
   expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 0, running: 2 });
   await Bun.sleep(600);
   expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 2, running: 0 });
+  // When the earliest of them was started, read before they are told.
+  const before = Date.now();
+  expect(jobsSince(readEvents(ctx.journal), 'g1')).toBeLessThanOrEqual(before - 500);
+  expect(jobsSince(readEvents(ctx.journal), 'g2')).toBeUndefined();
   const told = endedJob(ctx.journal, 'g1', readEvents(ctx.journal));
   expect(told?.text).toContain('The background job first');
+  expect(jobsSince(readEvents(ctx.journal), 'g1')).toBeUndefined();
   expect(told?.text).toContain('The background job second');
   expect(endedJob(ctx.journal, 'g1', readEvents(ctx.journal))).toBeNull();
   expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 0, running: 0 });

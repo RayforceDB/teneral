@@ -7,9 +7,9 @@ import { gitRemote } from '../species/github';
 import { install as speciesInstall, retireStale, retiredText } from '../species/offer';
 import { repoRoot } from '../immune/gates';
 import { git } from '../immune/run';
-import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentTool, tiersFrom } from './subagents';
+import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentsSince, subagentTool, tiersFrom } from './subagents';
 import { GLANCE_SAID, OVERHEARD_KIND, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
-import { dueWorkOf, heldByInterrupt, workDueAtOf } from './work';
+import { aheadText, dueWorkOf, heldByInterrupt, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -46,7 +46,7 @@ import { KITS_REPOSITORY, primalOf, kitTool, kitsBehind } from './kit-tools';
 import { updateTool } from './update-tool';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
-import { JOB_KIND, endedJob, jobsNow, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
+import { JOB_KIND, endedJob, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
 import { GATHER_MS, gathered, together } from './gather';
 import { foregroundPrompt } from './prompt';
 import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce, enter, meet, supposeAll, whoLines } from './participants';
@@ -817,7 +817,11 @@ function endings(now: number): ReturnType<typeof together> {
   const working = running > 0 || past.states('subagent', { state: 'running' }).length > 0 || past.states('subagent', { state: 'queued' }).length > 0;
   if (!gathered(endingSince, now, working)) return null;
   endingSince = undefined;
-  return together([endedJob(journal, gen, jobs), endedSubagent(journal, gen, subs)]);
+  // Read before they are told: telling closes their records.
+  const since = [jobsSince(jobs, gen), subagentsSince(subs)].filter((t): t is number => t !== undefined);
+  const told = together([endedJob(journal, gen, jobs), endedSubagent(journal, gen, subs)]);
+  const ahead = told === null ? '' : aheadText(past.known(), since.length === 0 ? undefined : Math.min(...since), now);
+  return told === null || ahead === '' ? told : { ...told, text: `${told.text}\n\n${ahead}` };
 }
 const heart = new Heart({
   // What the heart reads for itself, asked of the past.

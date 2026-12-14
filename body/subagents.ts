@@ -45,6 +45,8 @@ export interface Subagent {
   /** Where its journal is kept, and its copy of the workspace while it runs. */
   dir: string;
   state: 'queued' | 'running' | 'ended' | 'told';
+  /** When the turn it is on was asked for: what the agent took up after that is newer than what this was started for (body/work.ts). */
+  since?: string;
   /** The commit its copy of the workspace began as; what it changed is everything after it. Kept so that it can go on after the body was restarted. */
   base?: string;
   outcome?: Outcome;
@@ -370,7 +372,7 @@ export class Subagents {
     const dir = join(this.o.dir, `${name}-${randomUUID().slice(0, 8)}`);
     mkdirSync(dir, { recursive: true });
     appendEvent(join(dir, 'journal.jsonl'), this.o.gen, { type: 'stimulus', source: 'terminal', text: task });
-    const subagent: Subagent = { name, gen: this.o.gen, task, dir, state: 'queued' };
+    const subagent: Subagent = { name, gen: this.o.gen, task, dir, state: 'queued', since: new Date().toISOString() };
     const how = 'It works in a copy of your workspace, uncommitted changes included, and knows only the task you wrote: nothing of this conversation.';
     const woken = 'You are woken when it ends, so end your turn or go on with other work; do not wait for it in a loop.';
     if (full) {
@@ -547,7 +549,7 @@ export class Subagents {
     mkdirSync(dir, { recursive: true });
     const told = from === undefined ? task : `${HANDED}\n${from.report ?? '(it said nothing)'}\n--- your task ---\n${task}`;
     appendEvent(join(dir, 'journal.jsonl'), this.o.gen, { type: 'stimulus', source: 'terminal', text: told });
-    const subagent: Subagent = { name, gen: this.o.gen, task, dir, state: 'queued', who, tier: tier as Tier, ...(realpathSync(where) === realpathSync(this.o.workspace) ? {} : { where }), ...(from === undefined ? {} : { base: from.head ?? git(where, 'rev-parse', from.branch!).out }) };
+    const subagent: Subagent = { name, gen: this.o.gen, task, dir, state: 'queued', since: new Date().toISOString(), who, tier: tier as Tier, ...(realpathSync(where) === realpathSync(this.o.workspace) ? {} : { where }), ...(from === undefined ? {} : { base: from.head ?? git(where, 'rev-parse', from.branch!).out }) };
     const how = `It is ${who} at the tier ${tier}, in a copy of ${where === this.o.workspace ? 'your workspace' : where}${from === undefined ? ', uncommitted changes included' : `, begun where ${from.name}'s branch stands`}. It knows only the task you wrote${from === undefined ? '' : ` and what ${from.name} reported`}. When it has answered it rests: a message is its next turn, and close ends it.`;
     const woken = 'You are woken when its turn ends, so end your turn or go on with other work; do not wait for it in a loop.';
     if (full) {
@@ -603,7 +605,7 @@ export class Subagents {
     if (!existsSync(join(s.dir, 'work', '.git'))) throw new Error(`${name}'s copy is gone, so it cannot go on: close it, and start another with from: ${name}`);
     appendEvent(join(s.dir, 'journal.jsonl'), this.o.gen, { type: 'stimulus', source: 'terminal', text });
     const { resting: _resting, outcome: _outcome, ...rest } = s;
-    const next: Subagent = { ...rest, state: 'queued', ...(tier === undefined ? {} : { tier: tier as Tier }) };
+    const next: Subagent = { ...rest, state: 'queued', since: new Date().toISOString(), ...(tier === undefined ? {} : { tier: tier as Tier }) };
     if (this.running.size >= this.places) {
       if (this.queue.length >= QUEUE_MAX) throw new Error(`${this.running.size} subagents run and ${this.queue.length} wait for a place, which is as many as may wait: let some end first`);
       this.note(next);
@@ -774,6 +776,12 @@ function restingText(s: Subagent): string {
     '--- report ---',
     s.report ?? '(none)',
   ].join('\n');
+}
+
+/** Of those that have ended and are not yet told: when the earliest of them was asked for; undefined when none says. */
+export function subagentsSince(events: JournalEvent[]): number | undefined {
+  const times = [...subagents(events).values()].flatMap((s) => (s.state === 'ended' && Number.isFinite(Date.parse(s.since ?? '')) ? [Date.parse(s.since!)] : []));
+  return times.length === 0 ? undefined : Math.min(...times);
 }
 
 /**

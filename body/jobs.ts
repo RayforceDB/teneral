@@ -231,6 +231,18 @@ export function endedJob(journal: string, gen: string, events: JournalEvent[]): 
   return told.length === 0 ? null : { source: 'work', text: told.join('\n\n') };
 }
 
+/** Of this generation's jobs that have ended and are not yet told: when the earliest of them was started; undefined when there is none. */
+export function jobsSince(events: JournalEvent[], gen: string): number | undefined {
+  const started = new Map<string, number>();
+  for (const e of events) {
+    if (e.type !== 'note' || e.kind !== JOB_KIND) continue;
+    const j = record(e.data);
+    if (j === null) continue;
+    if (j.gen === gen && j.state === 'running' && jobStatus(j) === 'gone') started.set(j.name, Date.parse(e.ts)); else started.delete(j.name);
+  }
+  return started.size === 0 ? undefined : Math.min(...started.values());
+}
+
 /** Of this generation's jobs that are recorded as running, how many have ended and how many still run: nothing is closed or told. */
 export function jobsNow(events: JournalEvent[], gen: string): { ended: number; running: number } {
   let ended = 0, running = 0;

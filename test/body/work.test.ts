@@ -10,7 +10,7 @@ import { openStore } from '../../brain/store';
 import { knownProjection, knownFrom } from '../../brain/known-table';
 import { mended } from '../../brain/loop';
 import { toAsk } from '../../brain/agenda';
-import { dueWorkOf, heldByInterrupt, work, workDueAtOf } from '../../body/work';
+import { aheadText, dueWorkOf, heldByInterrupt, work, workDueAtOf } from '../../body/work';
 
 const workDueAt = (events: JournalEvent[], now = Date.now()) => workDueAtOf(known(standing(events)), now);
 
@@ -414,5 +414,34 @@ test('a step cannot wait on its goal even indirectly; refusal preserves the queu
       expect(readEvents(s.journal)).toEqual(before);
     }
     expect(dueWork(s.journal, 'restart', Date.now() + 60000)?.text).toContain('Validate examples');
+  } finally { rmSync(s.dir, { recursive: true, force: true }); }
+});
+
+test('an ending names the ready work taken up since it was started, newest first, and says nothing when there is none', async () => {
+  const s = setup();
+  try {
+    await work.run({ status: 'queued', task: 'Earlier project', next: 'Await the suite' }, s.ctx);
+    await Bun.sleep(5);
+    const started = Date.now();
+    await Bun.sleep(5);
+    const held = () => known(readEvents(s.journal));
+    // Nothing was taken up since: the ending is told as it always was.
+    expect(aheadText(held(), started)).toBe('');
+    // No start is known (a worker recorded before this): nothing is said.
+    expect(aheadText(held(), undefined)).toBe('');
+    await work.run({ status: 'queued', task: 'What the owner asked for meanwhile', next: 'Build the first screen' }, s.ctx);
+    await Bun.sleep(5);
+    await work.run({ status: 'waiting', task: 'Something that waits', next: 'The owner answers' }, s.ctx);
+    await work.run({ status: 'queued', task: 'A second request', next: 'Start it' }, s.ctx);
+    const text = aheadText(held(), started);
+    expect(text).toStartWith('Since this was started you took up other work, and it is ready now:');
+    expect(text).toContain(`${item(s.journal, 'What the owner asked for meanwhile')!.mark} What the owner asked for meanwhile`);
+    expect(text.indexOf('A second request')).toBeLessThan(text.indexOf('What the owner asked for meanwhile'));
+    expect(text).not.toContain('Earlier project');
+    expect(text).not.toContain('Something that waits');
+    expect(text).toEndWith('what waited for this comes after it.');
+    // What the job was started for, taken up again after it: it is ready and newer, so it is named too, and the text leaves the choice.
+    await work.run({ status: 'queued', task: item(s.journal, 'Earlier project')!.mark, next: 'Read the result' }, s.ctx);
+    expect(aheadText(held(), started)).toContain('Earlier project');
   } finally { rmSync(s.dir, { recursive: true, force: true }); }
 });
