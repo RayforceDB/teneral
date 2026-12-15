@@ -85,7 +85,7 @@ export function aloneText(k: Workers, tools: string[]): string {
     + 'For each of the two, name the last case and say what a worker would take next time, or why working alone was right there';
 }
 
-/** One kind of thing that woke the agent in the stretch looked at: how often, the tokens its turns read, and how many of those turns ended with nothing said and nothing done. */
+/** One kind of thing that woke the agent in the stretch looked at: how often, the tokens its turns read, and how many of those turns ended with an explicit quiet reply and no tool calls. */
 export interface Woke { what: string; turns: number; input: number; quiet: number }
 
 /** Fewer wakes than this in a day say nothing of what wakes the agent. */
@@ -100,7 +100,16 @@ const HEAVY_SHARE = 0.4;
 export function wakeOf(source: string, text: string): string {
   if (source === 'terminal' || source.startsWith('owner')) return 'your owner';
   if (source === 'work') return text.startsWith('The background job') || / background jobs? you left running/.test(text.slice(0, 80)) ? 'a job of yours ending' : /subagent/.test(text.slice(0, 120)) ? 'a worker of yours ending' : 'your own work coming due';
-  if (source === 'clock') return 'the clock';
+  if (source === 'clock') {
+    // Classify the offer in this tick, not the current agenda. Unfamiliar formats are unknown.
+    if (/(?:^|\n)Otherwise this is time of your own\. Your agenda, in the order to take it(?: \([^\n]*\))?:\nI[a-zA-Z0-9]{1,8} /.test(text)) return 'the clock (ready items offered)';
+    // A follow-up-only offer has something to check, but no ready agenda row.
+    const followUp = /(?:^|\n)(?:The time you set to look again at what waits has come|These wait for something to arrive and have no time set to look again, and have stood so for a day or more):\nI[a-zA-Z0-9]{1,8} [^\n]*\nIt waits for: /.test(text);
+    if (followUp && (text.endsWith(`If nothing has changed and nothing is to be recorded, answer exactly ${QUIET_REPLY}.`)
+      || text.endsWith(`If nothing has changed, answer exactly ${QUIET_REPLY}.`))) return 'the clock (no ready agenda items)';
+    if (/(?:^|\n)Nothing (?:else )?is on your agenda(?: that is ready now; what it holds waits for what it names, and you are woken when that arrives)?\. (?:Answer exactly |When that is done, answer exactly |(?:This|When that is done, this) is time of your own\.)/.test(text)) return 'the clock (no ready agenda items)';
+    return 'the clock (readiness unknown)';
+  }
   if (source === 'species') return 'the species';
   return source.startsWith('agent:') ? source.slice('agent:'.length, 40) : source.slice(0, 40);
 }
@@ -113,8 +122,8 @@ export function wakeOf(source: string, text: string): string {
 export function wokeOf(events: JournalEvent[], since: number): Woke[] {
   const by = new Map<string, Woke>();
   let turn: Woke | null = null;
-  let did = false, said = false;
-  const close = (): void => { if (turn !== null && !did && !said) turn.quiet += 1; };
+  let did = false, quietReply = false;
+  const close = (): void => { if (turn !== null && !did && quietReply) turn.quiet += 1; };
   for (const e of events) {
     if (Date.parse(e.ts) < since) continue;
     if (e.type === 'stimulus') {
@@ -123,12 +132,14 @@ export function wokeOf(events: JournalEvent[], since: number): Woke[] {
       turn = by.get(what) ?? { what, turns: 0, input: 0, quiet: 0 };
       by.set(what, turn);
       turn.turns += 1;
-      did = false; said = false;
+      did = false; quietReply = false;
+    } else if (e.type === 'tool.intent' && turn !== null) {
+      did = true;
     } else if (e.type === 'assistant' && turn !== null) {
       turn.input += tokenCount(e.usage?.input);
       if ((e.toolCalls?.length ?? 0) > 0) did = true;
       const words = e.text.trim();
-      said = words !== '' && words !== QUIET_REPLY;
+      quietReply = words === QUIET_REPLY;
     }
   }
   close();
@@ -146,10 +157,10 @@ export function wokeText(woke: Woke[]): string {
   if (turns < WAKES_MIN || input === 0) return '';
   const share = (w: Woke): number => Math.round((100 * w.input) / input);
   const rows = woke.slice(0, 6).map((w) => `${w.what} ${w.turns} ${w.turns === 1 ? 'time' : 'times'} (${share(w)}% of the tokens)`).join(', ');
-  const empty = woke.filter((w) => w.turns >= QUIET_MIN && w.quiet / w.turns >= QUIET_SHARE && w.what !== 'your owner');
+  const oftenQuiet = woke.filter((w) => w.turns >= QUIET_MIN && w.quiet / w.turns >= QUIET_SHARE && w.what !== 'your owner');
   const heavy = woke.filter((w) => w.what !== 'your owner' && w.input / input >= HEAVY_SHARE);
   const asked = [
-    ...empty.map((w) => `Of the ${w.turns} wakes by ${w.what}, ${w.quiet} ended with nothing said and nothing done: decide whether that should wake you at all, be gathered into one wake, or be seen without one, and record what you decide.`),
+    ...oftenQuiet.map((w) => `Of the ${w.turns} wakes by ${w.what}, ${w.quiet} ended with a quiet reply and no tool calls. Inspect what was offered before deciding whether to change those wakes; silence alone does not show they were wasted.`),
     ...heavy.map((w) => `${w.what[0]!.toUpperCase()}${w.what.slice(1)} took ${share(w)}% of everything you read: look at what one such wake costs at its first request and at what it did, and decide whether fewer and longer turns, or an ending that tells you its result, would have done the same work for less; record what you decide.`),
   ];
   return `in the last day you were woken ${turns} times: ${rows}${asked.length === 0 ? '' : `. ${asked.join(' ')}`}`;

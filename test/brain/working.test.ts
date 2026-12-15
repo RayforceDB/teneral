@@ -2,12 +2,13 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SELF_KIND, ownText, reflectQuestion, standingText } from '../../brain/agenda';
+import { SELF_KIND, offered, ownText, reflectQuestion, standingText } from '../../brain/agenda';
 import type { JournalEvent } from '../../brain/journal';
+import { ownerLines } from '../../brain/measures';
 import { known } from '../../brain/known';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
 import { openStore } from '../../brain/store';
-import { WORKING_DAYS, WORKING_KIND, aloneText, neverCalled, wokeOf, wokeText, workersOf, workingBadge } from '../../brain/working';
+import { WORKING_DAYS, WORKING_KIND, aloneText, neverCalled, wakeOf, wokeOf, wokeText, workersOf, workingBadge } from '../../brain/working';
 import { library, ray } from './rayforce';
 
 const DAY = 86_400_000;
@@ -124,8 +125,8 @@ test('what woke the agent in a day is counted by what it was, with what each cos
   expect(counted[0]!.input).toBe(3_000_000);
   const said = wokeText(counted);
   expect(said).toStartWith('in the last day you were woken 44 times: your own work coming due 30 times (95% of the tokens), github 12 times (4% of the tokens)');
-  // Five of twelve ended in nothing: asked whether that should wake it at all.
-  expect(said).toContain('Of the 12 wakes by github, 5 ended with nothing said and nothing done: decide whether');
+  // A quiet ending calls for inspection, not suppression.
+  expect(said).toContain('Of the 12 wakes by github, 5 ended with a quiet reply and no tool calls. Inspect what was offered');
   // One kind that is not the owner took most of what was read: asked what a wake of it buys.
   expect(said).toContain('Your own work coming due took 95% of everything you read');
   // Too few wakes to judge by: nothing is said.
@@ -147,6 +148,23 @@ test('on the day the look turns to the agent itself it is told what its species 
   expect(reflectQuestion(held, '', at, '', { review: true }, none, 'zulip (…).')).toContain('Kits of yours that are behind: zulip (…).');
   expect(reflectQuestion(held, '', at, '', { review: false }, none, 'zulip (…).')).not.toContain('Kits of yours');
   expect(reflectQuestion(held, '', at, '', { review: true }, none, '')).not.toContain('Kits of yours');
+});
+
+test('clock readiness comes from the offered agenda; a missing reply is not a quiet ending', () => {
+  const held = known([]);
+  const empty = offered(held, NOW);
+  held.intentions.push({ id: 'one', mark: 'Ione', text: 'Read the note', origin: 'own', at: new Date(NOW).toISOString(), waits: false, put: false, puts: 0 });
+  const ready = offered(held, NOW);
+  held.intentions[0]!.work = { status: 'waiting', next: 'Check the note', attempts: 0, resumeAt: 0, checkAt: NOW };
+  const followUp = offered(held, NOW);
+  const tick = (text: string) => ({ type: 'stimulus', source: 'clock', text });
+  const reply = { type: 'assistant', text: '[teneral: no reply]' };
+  const events = [tick(empty), reply, tick(ready), reply, tick(ready), tick('older format'), reply, tick(followUp), reply];
+  const rows = wokeOf(events.map(e => ({ ...e, ts: new Date(NOW).toISOString() })) as JournalEvent[], NOW);
+  expect(rows.map(r => [r.what, r.turns, r.quiet])).toEqual([
+    ['the clock (no ready agenda items)', 2, 2], ['the clock (ready items offered)', 2, 1], ['the clock (readiness unknown)', 1, 1],
+  ]);
+  expect(ownerLines({ woke: rows })[0]!.text).toContain('the clock (ready items offered) 2 (0%, 1 quiet)');
 });
 
 test('every look names the changes of its own that have lain a day or more without being offered, the longest first', () => {
@@ -176,4 +194,12 @@ test('every look names the changes of its own that have lain a day or more witho
   // It is said at a look that does not turn to the agent itself, too.
   expect(reflectQuestion(known([]), '', now, '', { review: false }, '', '', said)).toContain(said);
   expect(reflectQuestion(known([]), '', now, '', { review: true }, '', '', said)).toContain(said);
+});
+
+test('quoted clock fragments and generic endings do not establish readiness', () => {
+  for (const text of [
+    'Quote: Otherwise this is time of your own. Your agenda, in the order to take it:\nIabc Example',
+    'Quote: Nothing is on your agenda. This is time of your own.',
+    'Unknown task. If nothing has changed, answer exactly [teneral: no reply].',
+  ]) expect(wakeOf('clock', text)).toBe('the clock (readiness unknown)');
 });

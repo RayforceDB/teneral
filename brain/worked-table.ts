@@ -31,13 +31,13 @@ import { tokenCount } from './idle';
 
 export const WORKED = 'worked';
 /** Changed with what is made of an event or with the columns below. */
-export const WORKED_VERSION = 7;
+export const WORKED_VERSION = 8;
 /** How far back the rows are kept: a day more than the longest stretch a measure looks back over. */
 const KEPT_MS = 8 * 86_400_000;
 /** The calls whose results have not come that are remembered at once: a result with no call remembered is "a tool"'s. */
 const NAMED_MOST = 2_000;
 
-interface Turn { seq: number; ms: number; woke: string; owner: number; other: number; input: number; did: boolean; said: boolean }
+interface Turn { seq: number; ms: number; woke: string; owner: number; other: number; input: number; did: boolean; quietReply: boolean }
 interface State {
   /** The turn being lived, whose replies are still coming. */
   turn: Turn | null;
@@ -90,7 +90,7 @@ export function workedProjection(): Projection {
         case 'stimulus': {
           prune(ms);
           const owner = e.source === 'terminal' || e.source.startsWith('owner');
-          const turn: Turn = { seq, ms, woke: wakeOf(e.source, e.text), owner: owner ? 1 : 0, other: e.source.startsWith('agent:') ? 1 : 0, input: 0, did: false, said: false };
+          const turn: Turn = { seq, ms, woke: wakeOf(e.source, e.text), owner: owner ? 1 : 0, other: e.source.startsWith('agent:') ? 1 : 0, input: 0, did: false, quietReply: false };
           turns.push(turn);
           state.turn = turn;
           changed = true;
@@ -102,12 +102,13 @@ export function workedProjection(): Projection {
           if (state.turn !== null) {
             state.turn.input += tokenCount(e.usage?.input);
             if (calls.length > 0) state.turn.did = true;
-            state.turn.said = words !== '' && words !== QUIET_REPLY;
+            state.turn.quietReply = words === QUIET_REPLY;
             changed = true;
           }
           break;
         }
         case 'tool.intent':
+          if (state.turn !== null) state.turn.did = true;
           state.named.push([waitKey(e.callId), e.name]);
           if (state.named.length > NAMED_MOST) state.named.splice(0, state.named.length - NAMED_MOST);
           changed = true;
@@ -154,7 +155,7 @@ export function workedProjection(): Projection {
     tables() {
       made ??= {
         // A turn is quiet when it called no tool and its last word was to say nothing: said of the one being lived as it stands now.
-        turns: { seq: nums(turns.map((r) => r.seq)), ms: nums(turns.map((r) => r.ms)), woke: syms(turns.map((r) => r.woke)), owner: nums(turns.map((r) => r.owner)), other: nums(turns.map((r) => r.other)), input: nums(turns.map((r) => r.input)), quiet: nums(turns.map((r) => (!r.did && !r.said ? 1 : 0))), did: nums(turns.map((r) => (r.did ? 1 : 0))), said: nums(turns.map((r) => (r.said ? 1 : 0))) },
+        turns: { seq: nums(turns.map((r) => r.seq)), ms: nums(turns.map((r) => r.ms)), woke: syms(turns.map((r) => r.woke)), owner: nums(turns.map((r) => r.owner)), other: nums(turns.map((r) => r.other)), input: nums(turns.map((r) => r.input)), quiet: nums(turns.map((r) => (!r.did && r.quietReply ? 1 : 0))), did: nums(turns.map((r) => (r.did ? 1 : 0))), quietReply: nums(turns.map((r) => (r.quietReply ? 1 : 0))) },
         failed: { seq: nums(failed.map((r) => r.seq)), ms: nums(failed.map((r) => r.ms)), tool: syms(failed.map((r) => r.tool)), said: strs(failed.map((r) => r.said)) },
         sent: { seq: nums(sent.map((r) => r.seq)), ms: nums(sent.map((r) => r.ms)), input: nums(sent.map((r) => r.input)), cached: nums(sent.map((r) => r.cached)), window: nums(sent.map((r) => r.window)) },
         waits: { seq: nums(waits.map((r) => r.seq)), ms: nums(waits.map((r) => r.ms)), delay: nums(waits.map((r) => r.delay)), conditional: nums(waits.map((r) => r.conditional)) },
@@ -170,7 +171,7 @@ export function workedProjection(): Projection {
       const s = (t: Table | undefined, column: string, i: number): string => (t?.columns[column] as string[] | undefined)?.[i] ?? '';
       const rows = <T>(t: Table | undefined, of: (i: number) => T): T[] => Array.from({ length: t?.rows ?? 0 }, (_, i) => of(i));
       const { turns: tt, failed: tf, sent: ts, waits: tw, refused: tr, asks: ta } = tables;
-      turns = rows(tt, (i) => ({ seq: n(tt, 'seq', i), ms: n(tt, 'ms', i), woke: s(tt, 'woke', i), owner: n(tt, 'owner', i), other: n(tt, 'other', i), input: n(tt, 'input', i), did: n(tt, 'did', i) === 1, said: n(tt, 'said', i) === 1 }));
+      turns = rows(tt, (i) => ({ seq: n(tt, 'seq', i), ms: n(tt, 'ms', i), woke: s(tt, 'woke', i), owner: n(tt, 'owner', i), other: n(tt, 'other', i), input: n(tt, 'input', i), did: n(tt, 'did', i) === 1, quietReply: n(tt, 'quietReply', i) === 1 }));
       failed = rows(tf, (i) => ({ seq: n(tf, 'seq', i), ms: n(tf, 'ms', i), tool: s(tf, 'tool', i), said: s(tf, 'said', i) }));
       sent = rows(ts, (i) => ({ seq: n(ts, 'seq', i), ms: n(ts, 'ms', i), input: n(ts, 'input', i), cached: n(ts, 'cached', i), window: n(ts, 'window', i) }));
       waits = rows(tw, (i) => ({ seq: n(tw, 'seq', i), ms: n(tw, 'ms', i), delay: n(tw, 'delay', i), conditional: n(tw, 'conditional', i) }));

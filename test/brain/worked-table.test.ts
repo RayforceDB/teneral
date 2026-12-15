@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JournalEvent } from '../../brain/journal';
@@ -7,6 +7,7 @@ import { ROUND_LIMIT_REPLY } from '../../brain/quiet';
 import { MEASURES, type Measure, workedOf, type Worked } from '../../brain/measures';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
 import { openStore } from '../../brain/store';
+import { workedProjection } from '../../brain/worked-table';
 import { library, ray } from './rayforce';
 
 const updateRequest = 'Take the species update with `update`, then ask to mutate. No report is needed: tell me only if something of your own could not be kept, or if it changes something I will notice, in a line and in plain words.';
@@ -69,7 +70,7 @@ test('how the agent worked, made from its events: what woke it, what failed agai
   const end = Date.parse(events.at(-1)!.ts);
   const w = workedOf(events);
   const day = w.woke(end - DAY);
-  expect(day.find((x) => x.what === 'the clock')).toMatchObject({ turns: 3, quiet: 3 });
+  expect(day.find((x) => x.what === 'the clock (readiness unknown)')).toMatchObject({ turns: 3, quiet: 3 });
   expect(day.find((x) => x.what === 'your owner')!.turns).toBe(5);
   expect(w.failures(end - DAY).again).toEqual([{ tool: 'bash', said: 'bash: line #: python3: command not found', times: 5 }]);
   expect(w.changes(end - 7 * DAY).refused.map((r) => r.gate).sort()).toEqual(['species', 'tests-body']);
@@ -125,4 +126,36 @@ test('only wordless exact terminal update requests are annotated, without excusi
     expect(text).toContain('whether those conditions applied is unknown');
   }
   expect(m.owner({ ...v, conditionalUpdates: undefined })).not.toContain('matched');
+});
+
+test.skipIf(library === null)('reopening a persisted v7 worked projection with said instead of quietReply matches fresh journal replay', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'teneral-worked-v7-'));
+  try {
+    const journal = join(dir, 'journal.jsonl');
+    const events = [
+      ev(T0, { type: 'stimulus', source: 'clock', text: 'Clock tick' }),
+      ev(T0 + MIN, { type: 'assistant', text: '[teneral: no reply]', toolCalls: [] }),
+    ];
+    writeFileSync(journal, events.map(e => `${JSON.stringify(e)}\n`).join(''));
+
+    // For this single silent, tool-free turn v7 stored said=0 (like did) and quiet=1.
+    const worked = workedProjection();
+    const v7 = {
+      ...worked,
+      version: 7,
+      tables() {
+        const tables = worked.tables();
+        const { quietReply, ...turns } = tables.turns!;
+        return { ...tables, turns: { ...turns, said: turns.did! } };
+      },
+    };
+    openStore(ray(), journal, undefined, [v7]).persist();
+
+    const reopened = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
+    const replay = journalPast(journal).worked().woke(T0);
+    expect(replay).toMatchObject([{ turns: 1, quiet: 1 }]);
+    expect(reopened.worked().woke(T0)).toEqual(replay);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

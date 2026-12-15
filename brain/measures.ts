@@ -117,7 +117,7 @@ const woke: Measure<Woke[]> = {
   id: 'woke', what: 'what woke it in the last day',
   count: (src) => { const w = src.worked.woke(src.at - DAY_MS); return w.length === 0 ? null : w; },
   agent: (v) => wokeText(v),
-  owner: (v) => { const all = v.reduce((sum, w) => sum + w.input, 0); return v.slice(0, 4).map((w) => `${w.what} ${w.turns} (${percent(w.input, all)}%)`).join(', '); },
+  owner: (v) => { const all = v.reduce((sum, w) => sum + w.input, 0); return v.slice(0, 4).map((w) => `${w.what} ${w.turns} (${percent(w.input, all)}%${w.what.startsWith('the clock (') ? `, ${w.quiet} quiet` : ''})`).join(', '); },
 };
 
 // --- the same failure, again and again ---
