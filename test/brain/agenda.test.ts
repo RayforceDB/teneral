@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import type { ToolContext } from '../../body/tools';
+import { work } from '../../body/work';
+import { waitWorker } from '../../body/github-wait';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -623,4 +626,60 @@ test('restarts do not repeatedly postpone a tick for ready agenda work', () => {
     expect(tickDueAt(0, '', restart, interval, ready)).toBe(restart + interval);
     expect(tickDueAt(0, clock, restart, 0, ready)).toBeUndefined();
   }
+});
+
+function commitWait() {
+  const task = intention('Review the dependency');
+  const mark = known([task]).intentions[0]!.mark;
+  const awaitedCommit = { repository: 'example/project', branch: 'main', sha: 'a'.repeat(40) };
+  const bound = ev({ type: 'note', kind: WORK_KIND, data: { intention: task.id, work: {
+    status: 'waiting', next: 'Observe the branch', attempts: 0, resumeAt: 0, awaitedCommit,
+  } } });
+  const s = setup([task, bound, ev({ type: 'stimulus', source: 'terminal', text: 'Review status?' })], [
+    answer(`Waiting:\n- ${mark} [arrives] => Wait for the reviewer to reply`),
+    answer(`Next:\n- ${mark} => Review the dependency now`),
+  ]);
+  const intentions = () => s.deps.asked.known().intentions;
+  return { ...s, intentions, task, mark, bound, awaitedCommit };
+}
+
+test('settling a marked commit wait and daily looks do not rearm the same wake', async () => {
+  const { deps, journal, intentions, bound, awaitedCommit } = commitWait();
+  const notices: string[] = [];
+  const worker = waitWorker(() => true, intentions, () => [], text => notices.push(text), async () => awaitedCommit.sha);
+  await worker.poll();
+  expect(notices).toHaveLength(1);
+  const tomorrow = Date.parse(bound.ts) + DAY;
+  // A daily look would journal lookedAt as a new work revision, even for the same SHA.
+  expect(followUps(deps.asked.known(), tomorrow)).toEqual([]);
+  for (let turn = 0; turn < 2; turn++) {
+    expect(await settle(deps, readEvents(journal), tomorrow)).toBe('reflected');
+    expect(intentions()[0]!.work).toMatchObject({ status: 'waiting', next: 'Observe the branch', awaitedCommit, awaitedRevision: bound.id });
+    await worker.poll();
+    expect(notices).toHaveLength(1);
+  }
+  expect(readEvents(journal).filter(e => e.type === 'note' && e.kind === WORK_KIND)).toHaveLength(1);
+});
+
+test('explicit work replacement retires the exact-tip lookup, including its pending answer', async () => {
+  const s = commitWait();
+  const { intentions, task, mark, awaitedCommit } = s;
+  const tip = Promise.withResolvers<string>();
+  let calls = 0;
+  const notices: string[] = [];
+  const worker = waitWorker(() => true, intentions, () => [], text => notices.push(text), () => { calls++; return tip.promise; });
+  const pending = worker.poll();
+  expect(calls).toBe(1);
+  await work.run({ task: mark, status: 'waiting', next: 'Wait for the reviewer to reply' },
+    { journal: s.journal, gen: s.deps.gen, past: s.deps.asked } as ToolContext);
+  tip.resolve(awaitedCommit.sha);
+  await pending;
+  expect(notices).toEqual([]);
+  await worker.poll();
+  expect(calls).toBe(1);
+  expect(notices).toEqual([]);
+  const replacement = readEvents(s.journal).filter(e => e.type === 'note' && e.kind === WORK_KIND).at(-1);
+  expect(replacement).toMatchObject({ data: { intention: task.id, work: { status: 'waiting', next: 'Wait for the reviewer to reply' } } });
+  expect(replacement).not.toHaveProperty('data.work.awaitedCommit');
+  expect(replacement).not.toHaveProperty('data.work.awaitedRevision');
 });

@@ -40,6 +40,7 @@ import { birth, composeSystem, loadSoul } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, looseCode, ownKitsOf, readInstalled, type Kits, type KitSensor } from './kits';
+import { configuration, pinnedGithub, recordWait, WAIT_RECEIPT, waitWorker } from './github-wait';
 import { kitSettingsFile } from './kit-settings';
 import { asKitTools, kitCore, names } from './kit-core';
 import { KITS_REPOSITORY, primalOf, kitTool, kitsBehind } from './kit-tools';
@@ -233,9 +234,34 @@ const coreOf = (kit: string) => {
   kitDisposers.push(dispose);
   return { core: made.core, dispose };
 };
+let kitEpoch = 0;
+let observesTip: ToolContext["observesTip"];
 async function readKits(): Promise<string> {
+  const epoch = ++kitEpoch;
+  observesTip = undefined;
   for (const dispose of kitDisposers.splice(0)) { try { dispose(); } catch { /* what it brought is left */ } }
-  const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name), undefined, coreOf, primal?.trees ?? {});
+  const source = process.env.TENERAL_KITS_REPOSITORY || KITS_REPOSITORY;
+  let githubScope: ((repository: string, branch: string) => boolean) | undefined;
+  const kits = await loadKits(kitsDir, { workspace, journal }, ownTools.map((tool) => tool.spec.name), undefined, (name, record) => {
+    const made = coreOf(name);
+    if (name === 'github' && primal?.trees.github && record.source === source && record.source !== ownKitsOf(kitsDir) && record.commit === primal.commit) {
+      githubScope = (repo, ref) => epoch === kitEpoch && pinnedGithub(kitsDir, primal, source, record.sha256) && configuration(made.core)(repo, ref);
+    }
+    return made;
+  }, primal?.trees ?? {});
+  const allowed = githubScope;
+  const github = kits.loaded.find(k => k.name === 'github');
+  if (github && allowed && epoch === kitEpoch) github.sensors.push(() => {
+    // The pinned kit owns its source. Don't claim a core.line() on its behalf.
+    const worker = waitWorker(allowed, () => past.known().intentions,
+      () => past.notes([WAIT_RECEIPT]),
+      (text, wait) => afterRecord(recordWait(journal, gen, text, wait)));
+    const poll = () => { void worker.poll().catch(() => console.error('[github] local wait lookup will retry')); };
+    const first = setTimeout(poll, 60_000);
+    if (epoch === kitEpoch) observesTip = allowed;
+    const timer = setInterval(poll, 10 * 60_000);
+    return () => { if (observesTip === allowed) observesTip = undefined; clearTimeout(first); clearInterval(timer); worker.stop(); };
+  });
   for (const problem of kits.problems) console.error(`[teneral] the kit ${problem.name} is not loaded: ${problem.why}`);
   // Each as the kit's own: what it calls through its core runs in the turn's context and is stopped with it (body/kit-core.ts).
   allTools.splice(ownTools.length, Infinity, ...kits.loaded.flatMap((kit) => asKitTools(kit.name, kit.tools)));
@@ -269,7 +295,7 @@ for (const { kit, why, without } of taking) {
   try { say(`[kits] ${why}; taking it. ${await kitsHand.run({ action: 'take', name: kit }, { workspace, journal, gen, mutationCommit: null } as ToolContext)}`); }
   catch (err) { say(`[kits] ${why}, and it could not be taken: ${err instanceof Error ? err.message : String(err)}. It is tried again at the next start, and you can take it yourself (\`kit\` with \`take\`, name \`${kit}\`); until then ${without}.`); }
 }
-const ctx: ToolContext = { isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
+const ctx: ToolContext = { observesTip: (repo, ref) => observesTip?.(repo, ref) ?? false, isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
 toolsOf = ctx;
 /**
  * The tools that wait for something now (a command that has not ended), each told when something arrives for the
@@ -493,6 +519,10 @@ function emit(s: Stimulus): void {
     return;
   }
   recordStimulus(journal, gen, s);
+  afterRecord(s);
+}
+
+function afterRecord(s: Stimulus): void {
   for (const heard of [...waitingTools]) heard();
   // A typed line may name one of the owner's chat accounts, or take the accounts of a service back (brain/owners.ts).
   if (s.source === 'terminal' && / (is|account is) me$/i.test(s.text.trim())) owners.heard(ownerTyped());

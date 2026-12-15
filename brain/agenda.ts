@@ -573,7 +573,8 @@ const LOOK_FIRST_MS = 30 * 60_000;
  */
 export function followUps(held: Known, now: number): Intention[] {
   return held.intentions.filter((i) => {
-    if (i.waits || i.work?.status !== 'waiting' || i.work.ownerDecision) return false;
+    // A daily look would write a new revision and rearm an already delivered commit wake.
+    if (i.waits || i.work?.status !== 'waiting' || i.work.ownerDecision || i.work.awaitedCommit) return false;
     if (i.work.checkAt !== undefined) return i.work.checkAt <= now;
     return now - Date.parse(i.work.at ?? i.at) >= MISSED_MS;
   });
@@ -820,10 +821,12 @@ export async function settle(d: SleepDeps, events: JournalEvent[], now = Date.no
       const decision = ownerDecisions(d, held);
       const record = (item: Left['next'][number], status: WorkState['status'], minutes?: number, after?: string, owner?: true): boolean => {
         const old = open(item.mark);
+        // Settle cannot express an exact commit. Only explicit work can replace that wait.
+        if (old?.work?.awaitedCommit) return false;
         // A mark that names nothing open, or words already held, sets nothing down.
         if (old === undefined && (item.mark !== undefined || said.has(item.text))) return false;
         const attempts = old?.work !== undefined && old.work.next === item.step && old.work.status === status ? old.work.attempts : 0;
-        const { at: _, checkAt: __, after: ___, ownerDecision: ____, ...kept } = old?.work ?? ({} as Partial<WorkState>);
+        const { at: _, checkAt: __, after: ___, ownerDecision: ____, awaitedCommit: _binding, awaitedRevision: _revision, ...kept } = old?.work ?? ({} as Partial<WorkState>);
         // What it comes after must be open and another: one that is already closed leaves this ready, which is said by Next, not here.
         const first = after === undefined ? undefined : held.intentions.find((i) => i.mark === after && i.id !== old?.id && !ended.has(i.id));
         const work: WorkState = { ...kept, status, next: item.step, attempts, resumeAt: now, ...(owner ? { ownerDecision: decision(item.step) } : {}), ...(status === 'waiting' && minutes !== undefined ? { checkAt: now + minutes * 60_000 } : {}), ...(status === 'waiting' && first !== undefined ? { after: first.id } : {}) };

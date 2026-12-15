@@ -1,4 +1,5 @@
 import { InvalidToolArguments, ToolRefusal } from '../brain/tool-refusal';
+import { isAwaitedCommit, type AwaitedCommit } from '../brain/awaited-commit';
 import { appendEvent } from '../brain/journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, byMark, known, type Intention, type Known, type WorkState } from '../brain/known';
 import type { Tool } from './tools';
@@ -18,6 +19,7 @@ export interface WorkUpdate {
   check?: number;
   /** With waiting: the mark of a commitment this one comes after. It is taken up when that one is closed. */
   after?: string;
+  awaitedCommit?: AwaitedCommit;
   ownerAsk?: string;
 }
 function state(status: 'queued' | 'waiting', next: string, attempts: number, resumeAt: number, old?: WorkState, update?: WorkUpdate): WorkState {
@@ -51,9 +53,10 @@ export const work: Tool = {
         outcome: { type: 'string', description: 'Observable completion condition' },
         recovery: { type: 'string', description: 'Existing process or receipt pointers and checks before retry; no secrets' },
         evidence: { type: 'string', description: 'Verified progress, not intention' },
-        check: { type: 'number', minimum: 1, maximum: 43200, description: 'With waiting: minutes until you should look again. Leave out when what you wait for will arrive as a message' },
-        ownerAsk: { type: 'string', description: 'With waiting: action or question only your owner can resolve. Repeat the same wording for tasks sharing one decision. Omit for self and third-party waits.' },
-        after: { type: 'string', description: 'With waiting: the mark of a commitment of yours that this one comes after ("finish that, then this"). You are woken to take this one when that one is closed' },
+        check: { type: 'number', minimum: 1, maximum: 43200, description: 'Poll interval in minutes.' },
+        awaitedCommit: { type: 'object', description: 'Wait for a watched branch tip (full SHA). Repeat on updates.', properties: { repository: { type: 'string' }, branch: { type: 'string' }, sha: { type: 'string' } }, required: ['repository', 'branch', 'sha'], additionalProperties: false },
+        ownerAsk: { type: 'string', description: 'Owner-only decision; repeat exact wording to share.' },
+        after: { type: 'string', description: 'Prerequisite mark.' },
       },
       required: ['status', 'task', 'next'],
     },
@@ -61,7 +64,7 @@ export const work: Tool = {
   async run(args, ctx) {
     const a = { ...args as WorkUpdate };
     // An unfilled wait selector is not a second wait mode.
-    for (const key of ['check', 'after', 'ownerAsk'] as const) {
+    for (const key of ['check', 'after', 'ownerAsk', 'awaitedCommit'] as const) {
       const value = a[key];
       if (value === null || (typeof value === 'string' && !value.trim())) delete a[key];
     }
@@ -83,6 +86,8 @@ export const work: Tool = {
       if (a.status === 'waiting' && a.check !== undefined) throw new InvalidToolArguments(message, 'next');
       throw new ToolRefusal(message);
     }
+    if (a.awaitedCommit !== undefined && (!isAwaitedCommit(a.awaitedCommit) || a.status !== 'waiting' || a.after !== undefined || a.ownerAsk !== undefined || a.check !== undefined)) throw new ToolRefusal('awaitedCommit requires a waiting task with an exact repository, branch and full lowercase SHA and no other wait');
+    if (a.awaitedCommit !== undefined && !ctx.observesTip?.(a.awaitedCommit.repository, a.awaitedCommit.branch)) throw new ToolRefusal("No active GitHub observer for this repository and branch. Use check for manual checks.");
     const held = ctx.past.known();
     // A commitment is named by its mark or by its exact words. A mark that names nothing open must not
     // become a new commitment whose whole text is that mark.
@@ -108,6 +113,7 @@ export const work: Tool = {
       const link = state('waiting', 'Check the original request, stops and step result. Continue the project if still needed.', 0, 0);
       if (source?.type === 'stimulus' && (source.source === 'terminal' || source.source.startsWith('owner:'))) link.recovery = 'Check conversation around ' + source.id + ' before continuing.';
       const initial = state(a.status, a.next, 0, Date.now()+15000, undefined, a);
+      if (a.awaitedCommit !== undefined) initial.awaitedCommit = a.awaitedCommit;
       if (a.status === 'waiting' && a.check !== undefined) initial.checkAt = Date.now()+Math.round(a.check)*60000;
       const note = appendEvent(ctx.journal, ctx.gen, {type:'note',kind:INTENTION_KIND,data:{text:named,work:initial,project:{text:project,work:link}}});
       const [step, goal] = known([note]).intentions;
@@ -143,7 +149,8 @@ export const work: Tool = {
     const attempts = previous !== undefined && previous.next === a.next && previous.status === a.status ? previous.attempts : 0;
     const current = state(a.status, a.next, attempts, Date.now() + 15_000, previous, a);
     if (a.status === 'waiting' && a.check !== undefined) current.checkAt = Date.now() + Math.round(a.check) * 60_000;
-    let follows = '';
+    if (a.awaitedCommit !== undefined) current.awaitedCommit = a.awaitedCommit;
+    let follows = a.awaitedCommit ? ' The GitHub sensor checks the exact tip.' : '';
     if (first !== null) {
       current.after = first.id;
       follows = ` You are woken to take it when ${first.mark} is closed.`;

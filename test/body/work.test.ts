@@ -512,3 +512,56 @@ for (const variant of ['identical', 'rephrased', 'event-only', 'zero rephrased',
     } finally { rmSync(s.dir, { recursive: true, force: true }); }
   });
 }
+test('an invalid awaited-commit binding never creates a commitment', async () => {
+  const s = setup();
+  try {
+    const args = { task: 'Review dependency', next: 'Observe branch', status: 'waiting' as const };
+    const target = { repository: 'example/dependency', branch: 'topic/fix', sha: 'a'.repeat(40) };
+    for (const change of [{ repository: 'https://other.invalid/repo' }, { branch: '../other' }, { sha: 'abc1234' }]) {
+      await expect(work.run({ ...args, awaitedCommit: { ...target, ...change } }, s.ctx)).rejects.toThrow('awaitedCommit');
+    }
+    await expect(work.run({ ...args, awaitedCommit: target, status: 'queued' }, s.ctx)).rejects.toThrow('awaitedCommit');
+    expect(known(readEvents(s.journal)).intentions).toEqual([]);
+  } finally { rmSync(s.dir, { recursive: true, force: true }); }
+});
+
+test('a missing prerequisite leaves no new intention; empty selectors do not compete with awaitedCommit', async () => {
+  const s = setup();
+  const wait = { status: 'waiting', task: 'Review dependency', next: 'Observe branch' };
+  const awaitedCommit = { repository: 'example/dependency', branch: 'topic/fix', sha: 'a'.repeat(40) };
+  try {
+    await expect(work.run({ ...wait, after: 'I00000000' }, s.ctx)).rejects.toThrow('no open commitment');
+    await expect(work.run({ ...wait, awaitedCommit, check: 1 }, s.ctx)).rejects.toThrow('awaitedCommit');
+    expect(known(readEvents(s.journal)).intentions).toEqual([]);
+    await expect(work.run({ ...wait, awaitedCommit }, s.ctx)).rejects.toThrow("observer");
+    s.ctx.observesTip = () => false;
+    await expect(work.run({ ...wait, awaitedCommit }, s.ctx)).rejects.toThrow("observer");
+    expect(known(readEvents(s.journal)).intentions).toEqual([]);
+    s.ctx.observesTip = (repo, ref) => repo === awaitedCommit.repository && ref === awaitedCommit.branch;
+    await work.run({ ...wait, awaitedCommit, check: null, ownerAsk: '', after: ' ' }, s.ctx);
+    expect(item(s.journal, wait.task)?.work?.awaitedCommit).toEqual(awaitedCommit);
+    expect(workDueAt(readEvents(s.journal))).toBeUndefined();
+  } finally { rmSync(s.dir, { recursive: true, force: true }); }
+});
+
+test('project step retains the tip binding and wakes once across replay', async () => {
+  const { waitWorker, recordWait } = await import('../../body/github-wait');
+  const s = setup();
+  try {
+    const awaitedCommit = {repository:'example/project', branch:'main', sha:'a'.repeat(40)};
+    s.ctx.observesTip = () => true;
+    await work.run({status:'waiting', goal:'Finish project', task:'Wait for branch', next:'Review change', awaitedCommit}, s.ctx);
+    const history = () => readEvents(s.journal);
+    const intentions = () => known(history()).intentions;
+    const step = intentions().find(i => i.text === 'Wait for branch')!;
+    expect(step.work).toMatchObject({awaitedCommit, awaitedRevision:step.id});
+    let deliveries = 0;
+    const start = () => waitWorker(() => true, intentions, history, (text, wait) => {
+      deliveries++;
+      recordWait(s.journal, 'g1', text, wait);
+    }, async () => awaitedCommit.sha);
+    await start().poll();
+    await start().poll();
+    expect(deliveries).toBe(1);
+  } finally { rmSync(s.dir, {recursive:true, force:true}); }
+});

@@ -28,6 +28,7 @@ import { JOB_KIND, jobHistory, jobName, jobStatus, listJobs, resultOf, stopJob, 
 import { tmpdir } from 'node:os';
 
 export interface ToolContext {
+  observesTip?: (repository: string, branch: string) => boolean;
   isOwner?: (service: string, user: string) => boolean;
   /** The candidate worktree: the only copy of the code the agent edits. */
   workspace: string;
