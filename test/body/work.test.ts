@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal';
 import { standing } from '../../brain/owned';
-import { agenda, INTENTION_KIND, known, knownText } from '../../brain/known';
+import { agenda, heldBack, INTENTION_KIND, known, knownText, SETTLE_KIND } from '../../brain/known';
 import { library, ray } from '../brain/rayforce';
 import { openStore } from '../../brain/store';
 import { knownProjection, knownFrom } from '../../brain/known-table';
 import { mended } from '../../brain/loop';
-import { toAsk } from '../../brain/agenda';
+import { offered, toAsk } from '../../brain/agenda';
 import { aheadText, dueWorkOf, heldByInterrupt, work, workDueAtOf } from '../../body/work';
 
 const workDueAt = (events: JournalEvent[], now = Date.now()) => workDueAtOf(known(standing(events)), now);
@@ -512,3 +512,97 @@ for (const variant of ['identical', 'rephrased', 'event-only', 'zero rephrased',
     } finally { rmSync(s.dir, { recursive: true, force: true }); }
   });
 }
+
+test('a turn of the owner\'s holds back the older work it did not take up, until what it took up is closed or the owner takes the older up again', async () => {
+  const s = setup();
+  try {
+    let n = 0;
+    const say = (source: string, text: string) => appendEvent(s.journal, 'g1', { type: 'stimulus', source, text });
+    // As a turn journals a call: the intent, what the tool records, the result.
+    const record = async (args: Record<string, unknown>): Promise<string> => {
+      const callId = `c${n++}`;
+      appendEvent(s.journal, 'g1', { type: 'tool.intent', callId, name: 'work', args });
+      const out = String(await work.run(args, s.ctx));
+      appendEvent(s.journal, 'g1', { type: 'tool.result', callId, ok: true, output: out });
+      return out;
+    };
+    const now = () => Date.now() + 3_600_000 * ++n;
+    const held = () => known(readEvents(s.journal));
+    const back = () => [...heldBack(held())].map((id) => held().intentions.find((i) => i.id === id)!.text).sort();
+    const resumed = () => dueWork(s.journal, 'g1', now())?.text ?? '';
+
+    // A notification began the turn the older work was recorded in.
+    say('agent:github', 'You were mentioned on pull request 7');
+    await record({ status: 'queued', task: 'Older pull request', next: 'Answer the review' });
+    expect(item(s.journal, 'Older pull request')).not.toHaveProperty('turned');
+    expect(back()).toEqual([]);
+    await Bun.sleep(5);
+
+    // The owner turns it to another project: the older work is held back, by whatever tool the new was recorded.
+    const turn = say('owner:zulip', 'Leave that, work on the web project now');
+    await record({ status: 'queued', task: 'Web project', next: 'Read the layout' });
+    appendEvent(s.journal, 'g1', { type: 'tool.intent', callId: 'i', name: 'intend', args: {} });
+    appendEvent(s.journal, 'g1', { type: 'note', kind: INTENTION_KIND, data: { text: 'Tidy the web notes', origin: 'own' } });
+    appendEvent(s.journal, 'g1', { type: 'tool.result', callId: 'i', ok: true, output: '' });
+    expect(item(s.journal, 'Web project')?.turned).toBe(Date.parse(turn.ts));
+    expect(item(s.journal, 'Tidy the web notes')?.turned).toBe(Date.parse(turn.ts));
+    expect(back()).toEqual(['Older pull request']);
+    expect(knownText(held(), '2026-06-01')).toContain('[held back: your owner turned you to other work since');
+    expect(resumed()).toContain('Web project');
+
+    // The newer work waits for a job: the older is ready, and is still not taken up, nor offered at a tick, nor is its time to look again kept.
+    say('work', 'Resume the web project');
+    await record({ status: 'waiting', task: 'Web project', next: 'The build' });
+    expect(await record({ status: 'queued', task: 'Older pull request', next: 'Answer the second review' })).toContain('It is held back');
+    expect(back()).toEqual(['Older pull request']);
+    expect(resumed()).not.toContain('Older pull request');
+    expect(workDueAtOf(held(), Date.now())).toBeUndefined();
+    expect(offered(held(), now())).not.toContain('Older pull request');
+    expect(offered(held(), now())).toContain('Tidy the web notes');
+    await record({ status: 'waiting', task: 'Older pull request', next: 'A review', check: 1 });
+    expect(resumed()).toBe('');
+    await record({ status: 'queued', task: 'Older pull request', next: 'Answer the second review' });
+
+    // What is taken on after the owner's turn is not held.
+    await Bun.sleep(5);
+    say('agent:github', 'You were mentioned on pull request 9');
+    await record({ status: 'queued', task: 'Newer mention', next: 'Read it' });
+    expect(back()).toEqual(['Older pull request']);
+    expect(resumed()).toContain('Newer mention');
+    await record({ status: 'done', task: 'Newer mention', next: 'Answered' });
+
+    // The body's own record between turns, with no call under way and no settling after it, is no word of the owner's.
+    say('terminal', 'How is it going?');
+    appendEvent(s.journal, 'g1', { type: 'note', kind: 'memory.work.v1', data: { intention: item(s.journal, 'Older pull request')!.id, work: { status: 'queued', next: 'Resumed by the body', attempts: 1, resumeAt: 0 } } });
+    say('work', 'Resume');
+    expect(back()).toEqual(['Older pull request']);
+    // The settling of a turn the owner began is the turn's own: what it records is taken up.
+    say('terminal', 'And the release?');
+    appendEvent(s.journal, 'g1', { type: 'assistant', text: 'I will list it.', toolCalls: [] });
+    appendEvent(s.journal, 'g1', { type: 'note', kind: INTENTION_KIND, data: { text: 'Release', work: { status: 'queued', next: 'List what goes in', attempts: 0, resumeAt: 0 } } });
+    expect(item(s.journal, 'Release')).not.toHaveProperty('turned');
+    appendEvent(s.journal, 'g1', { type: 'note', kind: SETTLE_KIND, data: { next: 1, waiting: 0, closed: 0 } });
+    expect(item(s.journal, 'Release')?.turned).toBeGreaterThan(Date.parse(turn.ts));
+    expect(back()).toEqual(['Older pull request', 'Tidy the web notes', 'Web project']);
+    await record({ status: 'done', task: 'Release', next: 'Listed' });
+
+    // Closed, it gives way to what the owner turned the agent to before it, and when that is closed too the older work is free.
+    expect(back()).toEqual(['Older pull request']);
+    await record({ status: 'done', task: 'Web project', next: 'Shipped' });
+    appendEvent(s.journal, 'g1', { type: 'note', kind: 'memory.intention.done.v1', data: { intention: item(s.journal, 'Tidy the web notes')!.id, how: 'tidied' } });
+    expect(back()).toEqual([]);
+    expect(resumed()).toContain('Older pull request');
+
+    // The owner takes the older work up again while the newer is open: now the newer is held.
+    say('owner:zulip', 'Start the docs');
+    await record({ status: 'queued', task: 'Docs', next: 'Outline' });
+    await Bun.sleep(5);
+    say('owner:zulip', 'No, back to the pull request first');
+    await record({ status: 'queued', task: 'Older pull request', next: 'Answer the third review' });
+    expect(back()).toEqual(['Docs']);
+    expect(resumed()).toContain('Older pull request');
+
+    // The same from the past as the body asks it.
+    expect(journalPast(s.journal).known().intentions.map((i) => [i.text, i.turned])).toEqual(held().intentions.map((i) => [i.text, i.turned]));
+  } finally { rmSync(s.dir, { recursive: true, force: true }); }
+});

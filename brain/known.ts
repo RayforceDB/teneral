@@ -1,5 +1,5 @@
 import type { JournalEvent } from './journal';
-import { WITHDRAW_KIND, ownWords, standsIn } from './owned';
+import { WITHDRAW_KIND, fromOwner, ownWords, standsIn } from './owned';
 
 /** The latest moment a date can name: a time written beyond it is no time, and is not kept as one. */
 const MAX_DATE_MS = 8.64e15;
@@ -121,6 +121,12 @@ export interface Intention extends IntentionData {
   allowedIn?: string;
   /** Optional execution state for a commitment made with the work tool. */
   work?: WorkState;
+  /**
+   * Milliseconds since epoch: when the owner's message came that began the last turn of theirs in which the agent
+   * recorded this, by whatever tool, or in the settling of which it was recorded. Worked out where the journal is
+   * folded (`step`), never stored in a note: it is what holds older work back (`heldBack`).
+   */
+  turned?: number;
 }
 
 export interface WorkState {
@@ -199,9 +205,23 @@ export interface KnownState {
   intentions: Map<string, Intention>;
   /** Replaced, forgotten, closed or withdrawn by the owner. */
   gone: Set<string>;
+  /** The turn the events read so far are in (`Turn`). */
+  turn: Turn;
 }
 
-export const knownStart = (): KnownState => ({ facts: new Map(), intentions: new Map(), gone: new Set() });
+/**
+ * The turn under way, as far as it says whose word a record of work is made on: `owner` is when the owner's message
+ * came that began it, 0 when something else began it or it has been settled; `calls` the tool calls that have not
+ * answered yet; `settling` the intentions recorded since with no call under way, which are the turn's own only if
+ * its settling follows (`SETTLE_KIND`): the body records work between turns too, when it resumes it, and that is no
+ * word of the owner's.
+ */
+export interface Turn { owner: number; calls: number; settling: string[] }
+
+/** The record that a turn was settled (brain/agenda.ts): what stands between a turn's last reply and it is the turn's. */
+export const SETTLE_KIND = 'memory.settle.v1';
+
+export const knownStart = (): KnownState => ({ facts: new Map(), intentions: new Map(), gone: new Set(), turn: { owner: 0, calls: 0, settling: [] } });
 
 /** The kinds of notes `knownStep` reads; beside them it reads every reply, for the marks of what waits. */
 export const KNOWN_NOTES: readonly string[] = [FACT_KIND, INTENTION_KIND, QUESTION_SENT_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, WITHDRAW_KIND, CONFIRMED_KIND];
@@ -209,8 +229,37 @@ export const KNOWN_NOTES: readonly string[] = [FACT_KIND, INTENTION_KIND, QUESTI
 /** Takes one more event into `state`. Returns whether anything in it may have changed. Notes are the body's to write, so none is taken on trust. */
 export const knownStep = (state: KnownState, e: JournalEvent): boolean => step(state, e);
 
+/**
+ * Marks the intention `id` as recorded in the turn under way, when its owner began it. A record made while a tool
+ * call is under way is the agent's own and is marked at once; one made with none under way waits for the settling
+ * of the turn (`sure` is that it has come). Returns whether a mark was set.
+ */
+function turn(state: KnownState, id: string, sure = false): boolean {
+  const { owner, calls, settling } = state.turn;
+  if (owner === 0) return false;
+  if (!sure && calls === 0) { settling.push(id); return false; }
+  const item = state.intentions.get(id);
+  if (item === undefined || item.turned === owner) return false;
+  item.turned = owner;
+  return true;
+}
+
 function step(state: KnownState, e: JournalEvent): boolean {
   const { facts, intentions, gone } = state;
+  // Whose word the records of this turn are made on.
+  if (e.type === 'stimulus') {
+    const at = fromOwner(e.source) ? Date.parse(e.ts) : 0;
+    state.turn = { owner: Number.isFinite(at) ? at : 0, calls: 0, settling: [] };
+    return false;
+  }
+  if (e.type === 'tool.intent') { state.turn.calls += 1; return false; }
+  if (e.type === 'tool.result') { state.turn.calls = Math.max(0, state.turn.calls - 1); return false; }
+  if (e.type === 'note' && e.kind === SETTLE_KIND) {
+    let changed = false;
+    for (const id of state.turn.settling) changed = turn(state, id, true) || changed;
+    state.turn = { owner: 0, calls: 0, settling: [] };
+    return changed;
+  }
   // What the owner withdrew is gone like what was replaced or forgotten.
   if (e.type === 'note' && e.kind === WITHDRAW_KIND) {
     const ids = (e.data as { ids?: unknown } | null)?.ids;
@@ -280,13 +329,18 @@ function step(state: KnownState, e: JournalEvent): boolean {
         id, mark: markOf('I', e.id.slice(-8)), at:e.ts, text:project.text, waits:false, put:false, puts:0,
         work:{...link,after:e.id,at:e.ts},
       });
+      turn(state, id);
     }
+    turn(state, e.id);
   } else if (e.kind === WORK_KIND) {
     const item = typeof d.intention === 'string' ? intentions.get(d.intention) : undefined;
     const work = workState(d);
     // A late progress note must not reopen a commitment after `done` (including a same-tick
     // scheduler checkpoint). Its evidence remains in the journal, but it is no longer runnable.
-    if (item !== undefined && work !== undefined && item.ended === undefined) item.work = { ...work, at: e.ts };
+    if (item !== undefined && work !== undefined && item.ended === undefined) {
+      item.work = { ...work, at: e.ts };
+      turn(state, item.id);
+    }
   } else if (e.kind === ALLOWED_KIND) {
     const idea = typeof d.intention === 'string' ? intentions.get(d.intention) : undefined;
     if (idea !== undefined && idea.unsure === true && text(d.words)) {
@@ -385,13 +439,15 @@ export function knownText(held: Pick<Known, 'facts' | 'intentions'>, today: stri
       size += i.text.length;
       shown.add(i.id);
     }
+    const back = heldBack(held);
     for (const i of todo) {
       if (own.includes(i) && !shown.has(i.id)) continue;
       const due = i.due === undefined ? '' : i.due <= today ? ` [due ${i.due}, which has come]` : ` [due ${i.due}]`;
       const before = i.work?.after === undefined ? undefined : todo.find((o) => o.id === i.work!.after)?.mark;
       const again = i.work?.status !== 'waiting' ? '' : i.work.after !== undefined ? `, to be taken up when ${before ?? 'what it comes after'} is closed` : i.work.checkAt === undefined ? ', until what it waits for arrives' : `, to look again ${new Date(i.work.checkAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
       const progress = i.work === undefined ? '' : ` [${i.work.status}${again}; ${i.work.status === 'waiting' ? 'for' : 'next'}: ${i.work.next.replace(/\s+/g, ' ').slice(0, 300)}]`;
-      lines.push(`${i.mark}${i.origin === 'own' ? (i.allowed === undefined ? ' [your own idea]' : ' [your own idea, your owner said yes]') : ''}${due}${progress} ${i.text}`);
+      const hold = back.has(i.id) ? ' [held back: your owner turned you to other work since; it is not resumed until that is closed or your owner takes this up]' : '';
+      lines.push(`${i.mark}${i.origin === 'own' ? (i.allowed === undefined ? ' [your own idea]' : ' [your own idea, your owner said yes]') : ''}${due}${hold}${progress} ${i.text}`);
       if (i.work !== undefined) for (const key of ['outcome', 'recovery', 'evidence'] as const) {
         const value = i.work[key];
         if (value !== undefined) lines.push(`  ${key}: ${value.replace(/\s+/g, ' ').slice(0, 600)}`);
@@ -421,6 +477,22 @@ export function knownText(held: Pick<Known, 'facts' | 'intentions'>, today: stri
     lines.push(...rows.slice(from));
   }
   return lines.join('\n');
+}
+
+/**
+ * The work that is held back: what stood open before the turn of the owner's that last turned the agent to something
+ * still open, and that this turn did not take up. Nothing of it is resumed by itself (body/work.ts), and of what was
+ * taken on for someone nothing is offered at a tick (brain/agenda.ts), until what the owner turned the agent to is
+ * closed, or a turn of the owner's takes the held work up again. What is recorded after that turn is not held.
+ *
+ * Morsel's owner moved him to another project in a message; the ending of a job, a timer and the next resumption
+ * each took him back to the older pull request, and he polled it every few minutes (14 Dec 2026). An order alone
+ * would not have kept him from it: whenever the newer work waited, the older was the first that was ready.
+ */
+export function heldBack(held: Pick<Known, 'intentions'>): Set<string> {
+  const last = Math.max(0, ...held.intentions.map((i) => i.turned ?? 0));
+  if (last === 0) return new Set();
+  return new Set(held.intentions.filter((i) => (i.turned ?? 0) < last && Date.parse(i.at) < last).map((i) => i.id));
 }
 
 /**

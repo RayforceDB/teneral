@@ -1,6 +1,6 @@
 import { InvalidToolArguments, ToolRefusal } from '../brain/tool-refusal';
 import { appendEvent } from '../brain/journal';
-import { DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, byMark, known, type Intention, type Known, type WorkState } from '../brain/known';
+import { DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, byMark, heldBack, known, type Intention, type Known, type WorkState } from '../brain/known';
 import type { Tool } from './tools';
 import type { Stimulus } from './sensors';
 import { lookedAt, ownerDecisions } from '../brain/agenda';
@@ -151,7 +151,9 @@ export const work: Tool = {
     if (a.ownerAsk !== undefined) current.ownerDecision = ownerDecisions(ctx, held)(a.ownerAsk);
     progress(ctx.journal, ctx.gen, item, current);
     const again = a.status !== 'waiting' ? '' : follows !== '' ? follows : a.check === undefined ? ' Nothing looks at it on a schedule: you are woken when what it waits for arrives.' : ` You are offered it again in ${Math.round(a.check)} minutes.`;
-    return `Work ${a.status}: ${item.mark} ${item.text}. Next/blocker: ${a.next}.${again || follows}`;
+    // Said where it is recorded: a record made on another's word does not lift what the owner's turn holds back.
+    const hold = heldBack(ctx.past.known()).has(item.id) ? ' It is held back: your owner turned you to other work since, and this is not resumed by itself until that is closed or your owner takes this up.' : '';
+    return `Work ${a.status}: ${item.mark} ${item.text}. Next/blocker: ${a.next}.${again || follows}${hold}`;
   },
 };
 
@@ -163,10 +165,12 @@ export const work: Tool = {
  * is known as the past gives it.
  */
 export function dueWorkOf(journal: string, gen: string, now: number, held: Known): Stimulus | null {
-  const item = agenda(held, new Date(now).toISOString().slice(0, 10)).find((i) => i.work?.status === 'queued' && i.work.resumeAt <= now);
+  // What a turn of the owner's holds back is not taken up by itself, in any of the ways below (`heldBack` in brain/known.ts).
+  const back = heldBack(held);
+  const item = agenda(held, new Date(now).toISOString().slice(0, 10)).find((i) => !back.has(i.id) && i.work?.status === 'queued' && i.work.resumeAt <= now);
   if (item?.work === undefined) {
     // What was to come after something that is now closed: it is ready, and is made so here, where it is told.
-    const freed = followers(held);
+    const freed = followers(held, back);
     if (freed !== undefined) {
       const { after: _, checkAt: __, at: ___, ...kept } = freed.work!;
       progress(journal, gen, freed, { ...kept, status: 'queued', attempts: 1, resumeAt: now + 60_000 });
@@ -175,9 +179,9 @@ export function dueWorkOf(journal: string, gen: string, now: number, held: Known
     // Nothing is ready, but the time the agent set to look again at something has come. That
     // time is a promise to itself made in the course of the work: it wakes the agent when it
     // comes, and does not wait for the clock's next tick, which may be half an hour away.
-    const due = held.intentions.find((i) => !i.waits && i.work?.status === 'waiting' && i.work.checkAt !== undefined && i.work.checkAt <= now);
+    const due = held.intentions.find((i) => !back.has(i.id) && !i.waits && i.work?.status === 'waiting' && i.work.checkAt !== undefined && i.work.checkAt <= now);
     if (due?.work === undefined) {
-      const pending = agenda(held, new Date(now).toISOString().slice(0, 10)).find(i => (unplannedAt(i, now) ?? Infinity) <= now);
+      const pending = agenda(held, new Date(now).toISOString().slice(0, 10)).find(i => !back.has(i.id) && (unplannedAt(i, now) ?? Infinity) <= now);
       if (!pending) return null;
       const next = 'Check the original request, later stops, dependencies and prior results before acting. If context or permission is missing, or the task is deferred, record the wait with work. Otherwise take the next permitted step.';
       progress(journal, gen, pending, state('queued', next, 1, now + 60_000));
@@ -205,18 +209,20 @@ function unplannedAt(i: Intention, now: number): number | undefined {
 }
 
 /** A commitment that waits to come after another which is no longer open: the first such, if any. */
-function followers(held: ReturnType<typeof known>): Intention | undefined {
+function followers(held: ReturnType<typeof known>, back: ReadonlySet<string>): Intention | undefined {
   const open = new Set(held.intentions.map((i) => i.id));
-  return held.intentions.find((i) => !i.waits && i.work?.status === 'waiting' && i.work.after !== undefined && !open.has(i.work.after));
+  return held.intentions.find((i) => !back.has(i.id) && !i.waits && i.work?.status === 'waiting' && i.work.after !== undefined && !open.has(i.work.after));
 }
 
 /** When the next of that comes due, as a time; undefined when no work waits for a time. What `dueWorkOf` would take, and nothing it would pass over. */
 export function workDueAtOf(held: Known, now = Date.now()): number | undefined {
+  const back = heldBack(held);
+  const free = held.intentions.filter((i) => !back.has(i.id));
   const times = [
-    ...agenda(held, new Date(now).toISOString().slice(0, 10)).flatMap((i) => (i.work?.status === 'queued' ? [i.work.resumeAt] : [])),
-    ...held.intentions.flatMap((i) => (!i.waits && i.work?.status === 'waiting' && i.work.checkAt !== undefined ? [i.work.checkAt] : [])),
-    ...held.intentions.flatMap(i => unplannedAt(i, now) ?? []),
-    ...(followers(held) === undefined ? [] : [now]),
+    ...free.flatMap((i) => (!i.waits && i.work?.status === 'queued' ? [i.work.resumeAt] : [])),
+    ...free.flatMap((i) => (!i.waits && i.work?.status === 'waiting' && i.work.checkAt !== undefined ? [i.work.checkAt] : [])),
+    ...free.flatMap(i => unplannedAt(i, now) ?? []),
+    ...(followers(held, back) === undefined ? [] : [now]),
   ];
   return times.length === 0 ? undefined : Math.min(...times);
 }

@@ -22,7 +22,7 @@ import { boundAs, type Projection } from './store';
 
 export const KNOWN = 'known';
 /** Changed with the step in brain/known.ts or with the columns below. */
-export const KNOWN_VERSION = 7;
+export const KNOWN_VERSION = 8;
 
 
 /** What is known, kept in tables. The store drives it (brain/store.ts). */
@@ -74,6 +74,8 @@ export function knownProjection(): Projection {
           data: strs(intentions.map((i) => JSON.stringify(i))),
         },
         gone: { id: strs([...state.gone]) },
+        // The turn under way: a restart in the middle of one must not lose whose word its records are made on.
+        turn: { data: strs([JSON.stringify(state.turn)]) },
         puts: { seq: nums(puts.map((p) => p.seq)), data: strs(puts.map((p) => p.data)) },
       };
       return made;
@@ -90,6 +92,8 @@ export function knownProjection(): Projection {
       for (const { item, seq } of rows<Fact>(tables.facts)) { state.facts.set(item.id, item); seqs.set(item.id, seq); }
       for (const { item, seq } of rows<Intention>(tables.intentions)) { state.intentions.set(item.id, item); seqs.set(item.id, seq); }
       for (const id of tables.gone?.columns.id as string[] | undefined ?? []) state.gone.add(id);
+      const turn = (tables.turn?.columns.data as string[] | undefined)?.[0];
+      if (turn !== undefined) state.turn = JSON.parse(turn) as KnownState['turn'];
       const at = tables.puts?.columns.seq as BigInt64Array | undefined ?? new BigInt64Array(0);
       puts = (tables.puts?.columns.data as string[] | undefined ?? []).map((data, i) => ({ seq: Number(at[i]), data })).sort((a, b) => a.seq - b.seq);
     },

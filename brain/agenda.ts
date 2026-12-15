@@ -4,7 +4,7 @@ import { WORKING_KIND } from './working';
 import { MEASURES, measure, workedOf, type Source } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
 import { type EventBody, type JournalEvent, type Usage, appendEvents, DAY_MS } from './journal';
-import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
+import { DONE_KIND, INTENTION_KIND, SETTLE_KIND, WORK_KIND, affected, agenda, heldBack, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
 import { DECISION_KIND, formationAnswer, formationQuestion, type Evidence } from './formation';
 import { MEMORY_MARK } from './logbook';
 import { requestFrom } from './frame';
@@ -572,8 +572,9 @@ const LOOK_FIRST_MS = 30 * 60_000;
  * it waits for an arrival, and looking at it half an hour later finds what a day later would.
  */
 export function followUps(held: Known, now: number): Intention[] {
+  const back = heldBack(held);
   return held.intentions.filter((i) => {
-    if (i.waits || i.work?.status !== 'waiting' || i.work.ownerDecision) return false;
+    if (back.has(i.id) || i.waits || i.work?.status !== 'waiting' || i.work.ownerDecision) return false;
     if (i.work.checkAt !== undefined) return i.work.checkAt <= now;
     return now - Date.parse(i.work.at ?? i.at) >= MISSED_MS;
   });
@@ -644,7 +645,9 @@ export function tickDueAt(idle: number, clock: string, startedAt: number, interv
  */
 export function offered(held: Known, now: number, idle = 0, report = ''): string {
   const today = new Date(now).toISOString().slice(0, 10);
-  const listed = agenda(held, today);
+  // What its owner's turn holds back is not offered, save its own ideas: time of its own stays its own.
+  const back = heldBack(held);
+  const listed = agenda(held, today).filter((i) => i.origin === 'own' || !back.has(i.id));
   // Ready work comes before waits. Otherwise a full page of dependencies can hide the one commitment
   // that can actually advance, leaving the agent silent while the scheduler waits behind it.
   const whole = listed.filter(i => !i.work || (i.work.status === 'queued' && i.work.resumeAt <= now));
@@ -700,7 +703,7 @@ export function offered(held: Known, now: number, idle = 0, report = ''): string
 // take it (body/work.ts), so a turn that ended early is not the end of the work. What waits is
 // recorded with what it waits for, and with when to look again only when nothing will announce it.
 
-export const SETTLE_KIND = 'memory.settle.v1';
+export { SETTLE_KIND };
 /** The most lines of either list one turn may leave: a turn that leaves more was not one turn's work. */
 const SETTLE_MAX = 3;
 const MARK_AT = /^-\s*(I[0-9a-zA-Z]{4,12})\b[\s:,-]*(.*)$/;
