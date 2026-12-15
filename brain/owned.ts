@@ -176,3 +176,11 @@ export function withdrawn(events: JournalEvent[]): Set<string> {
   }
   return gone;
 }
+
+/**
+ * The line `/update take` leaves the agent in its owner's name (species/offer.ts). It is the species' housekeeping,
+ * sent the same way to every individual: a turn it begins is no turn of the owner's to new work (`step` in
+ * brain/known.ts), and asks for no word back (brain/wait-receipts.ts). One text, held here, so that those who send it
+ * and those who know it by its words cannot come to differ.
+ */
+export const UPDATE_LINE = 'Take the species update with `update`, then ask to mutate. No report is needed: tell me only if something of your own could not be kept, or if it changes something I will notice, in a line and in plain words.';

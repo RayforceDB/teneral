@@ -165,7 +165,7 @@ export const work: Tool = {
  * is known as the past gives it.
  */
 export function dueWorkOf(journal: string, gen: string, now: number, held: Known): Stimulus | null {
-  // What a turn of the owner's holds back is not taken up by itself, in any of the ways below (`heldBack` in brain/known.ts).
+  // What a turn of the owner's holds back is not taken up by itself (`heldBack` in brain/known.ts). A time set to look again at it is kept.
   const back = heldBack(held);
   const item = agenda(held, new Date(now).toISOString().slice(0, 10)).find((i) => !back.has(i.id) && i.work?.status === 'queued' && i.work.resumeAt <= now);
   if (item?.work === undefined) {
@@ -179,7 +179,7 @@ export function dueWorkOf(journal: string, gen: string, now: number, held: Known
     // Nothing is ready, but the time the agent set to look again at something has come. That
     // time is a promise to itself made in the course of the work: it wakes the agent when it
     // comes, and does not wait for the clock's next tick, which may be half an hour away.
-    const due = held.intentions.find((i) => !back.has(i.id) && !i.waits && i.work?.status === 'waiting' && i.work.checkAt !== undefined && i.work.checkAt <= now);
+    const due = held.intentions.find((i) => !i.waits && i.work?.status === 'waiting' && i.work.checkAt !== undefined && i.work.checkAt <= now);
     if (due?.work === undefined) {
       const pending = agenda(held, new Date(now).toISOString().slice(0, 10)).find(i => !back.has(i.id) && (unplannedAt(i, now) ?? Infinity) <= now);
       if (!pending) return null;
@@ -220,7 +220,7 @@ export function workDueAtOf(held: Known, now = Date.now()): number | undefined {
   const free = held.intentions.filter((i) => !back.has(i.id));
   const times = [
     ...free.flatMap((i) => (!i.waits && i.work?.status === 'queued' ? [i.work.resumeAt] : [])),
-    ...free.flatMap((i) => (!i.waits && i.work?.status === 'waiting' && i.work.checkAt !== undefined ? [i.work.checkAt] : [])),
+    ...held.intentions.flatMap((i) => (!i.waits && i.work?.status === 'waiting' && i.work.checkAt !== undefined ? [i.work.checkAt] : [])),
     ...free.flatMap(i => unplannedAt(i, now) ?? []),
     ...(followers(held, back) === undefined ? [] : [now]),
   ];

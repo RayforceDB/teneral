@@ -7,6 +7,7 @@ import { identity } from '../body/envelope';
 import { DEFAULT_CHECKS, allowance, dropGateTree, repoRoot, runGates, type Check, type GateResult } from '../immune/gates';
 import { DEFAULT_API, GitHubError, ACCOUNT_NEEDS, api, gitRemote, githubRemote, hasToken, remoteFailure, type Hub } from './github';
 import { appendEvent } from '../brain/journal';
+import { UPDATE_LINE } from '../brain/owned';
 import { GIT_NAMESPACE, KEY_FILE, WITNESS_NAMESPACE, commitSigner, ensureKey, signCommits, signText, signerOf, type Key } from './offerkey';
 import { approve, approved, tell, useApproval } from '../keeper/owner';
 import { isProtected } from '../immune/protected';
@@ -1253,7 +1254,7 @@ function updateCommand(i: Install, arg: string): string[] {
   if (u === null) return ['What the species has cannot be told here: there is no lineage yet, or nothing says which ref is the species (TENERAL_UPSTREAM in .env).'];
   if (u.ahead === 0) return [`Nothing new: the agent's lineage holds all of ${u.name}, which stands at ${short(u.head)} as this install last heard.`];
   if (arg === 'take') {
-    tell(i.owner, 'Take the species update with `update`, then ask to mutate. No report is needed: tell me only if something of your own could not be kept, or if it changes something I will notice, in a line and in plain words.');
+    tell(i.owner, UPDATE_LINE);
     return [`The agent was told to take ${u.name} at ${short(u.head)} (${u.ahead} ${u.ahead === 1 ? 'commit' : 'commits'}). It merges and tests it, then asks to mutate; nothing more is needed from you.`];
   }
   return [

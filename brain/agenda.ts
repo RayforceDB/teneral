@@ -572,9 +572,8 @@ const LOOK_FIRST_MS = 30 * 60_000;
  * it waits for an arrival, and looking at it half an hour later finds what a day later would.
  */
 export function followUps(held: Known, now: number): Intention[] {
-  const back = heldBack(held);
   return held.intentions.filter((i) => {
-    if (back.has(i.id) || i.waits || i.work?.status !== 'waiting' || i.work.ownerDecision) return false;
+    if (i.waits || i.work?.status !== 'waiting' || i.work.ownerDecision) return false;
     if (i.work.checkAt !== undefined) return i.work.checkAt <= now;
     return now - Date.parse(i.work.at ?? i.at) >= MISSED_MS;
   });

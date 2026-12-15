@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal';
-import { standing } from '../../brain/owned';
+import { UPDATE_LINE, standing } from '../../brain/owned';
 import { agenda, heldBack, INTENTION_KIND, known, knownText, SETTLE_KIND } from '../../brain/known';
 import { library, ray } from '../brain/rayforce';
 import { openStore } from '../../brain/store';
@@ -547,10 +547,10 @@ test('a turn of the owner\'s holds back the older work it did not take up, until
     expect(item(s.journal, 'Web project')?.turned).toBe(Date.parse(turn.ts));
     expect(item(s.journal, 'Tidy the web notes')?.turned).toBe(Date.parse(turn.ts));
     expect(back()).toEqual(['Older pull request']);
-    expect(knownText(held(), '2026-06-01')).toContain('[held back: your owner turned you to other work since');
+    expect(knownText(held(), '2026-06-01', '[memory]')).toContain('[held back: your owner turned you to other work since');
     expect(resumed()).toContain('Web project');
 
-    // The newer work waits for a job: the older is ready, and is still not taken up, nor offered at a tick, nor is its time to look again kept.
+    // The newer work waits for a job: the older is ready, and is still not taken up, nor offered at a tick.
     say('work', 'Resume the web project');
     await record({ status: 'waiting', task: 'Web project', next: 'The build' });
     expect(await record({ status: 'queued', task: 'Older pull request', next: 'Answer the second review' })).toContain('It is held back');
@@ -559,8 +559,15 @@ test('a turn of the owner\'s holds back the older work it did not take up, until
     expect(workDueAtOf(held(), Date.now())).toBeUndefined();
     expect(offered(held(), now())).not.toContain('Older pull request');
     expect(offered(held(), now())).toContain('Tidy the web notes');
+    // A time set to look again at it is kept all the same.
     await record({ status: 'waiting', task: 'Older pull request', next: 'A review', check: 1 });
-    expect(resumed()).toBe('');
+    expect(resumed()).toContain('The time you set to look again');
+    // The line that hands out the species is sent in the owner's name, and turns the agent to nothing.
+    say('terminal', UPDATE_LINE);
+    await record({ status: 'queued', task: 'Take the species', next: 'Merge it' });
+    expect(item(s.journal, 'Take the species')).not.toHaveProperty('turned');
+    expect(back()).toEqual(['Older pull request']);
+    await record({ status: 'done', task: 'Take the species', next: 'Taken' });
     await record({ status: 'queued', task: 'Older pull request', next: 'Answer the second review' });
 
     // What is taken on after the owner's turn is not held.

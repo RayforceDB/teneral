@@ -1,5 +1,5 @@
 import type { JournalEvent } from './journal';
-import { WITHDRAW_KIND, fromOwner, ownWords, standsIn } from './owned';
+import { UPDATE_LINE, WITHDRAW_KIND, fromOwner, ownWords, standsIn } from './owned';
 
 /** The latest moment a date can name: a time written beyond it is no time, and is not kept as one. */
 const MAX_DATE_MS = 8.64e15;
@@ -248,7 +248,8 @@ function step(state: KnownState, e: JournalEvent): boolean {
   const { facts, intentions, gone } = state;
   // Whose word the records of this turn are made on.
   if (e.type === 'stimulus') {
-    const at = fromOwner(e.source) ? Date.parse(e.ts) : 0;
+    // The line that hands out the species is sent in the owner's name to every individual alike: it turns the agent to nothing.
+    const at = fromOwner(e.source) && e.text !== UPDATE_LINE ? Date.parse(e.ts) : 0;
     state.turn = { owner: Number.isFinite(at) ? at : 0, calls: 0, settling: [] };
     return false;
   }
@@ -446,7 +447,7 @@ export function knownText(held: Pick<Known, 'facts' | 'intentions'>, today: stri
       const before = i.work?.after === undefined ? undefined : todo.find((o) => o.id === i.work!.after)?.mark;
       const again = i.work?.status !== 'waiting' ? '' : i.work.after !== undefined ? `, to be taken up when ${before ?? 'what it comes after'} is closed` : i.work.checkAt === undefined ? ', until what it waits for arrives' : `, to look again ${new Date(i.work.checkAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
       const progress = i.work === undefined ? '' : ` [${i.work.status}${again}; ${i.work.status === 'waiting' ? 'for' : 'next'}: ${i.work.next.replace(/\s+/g, ' ').slice(0, 300)}]`;
-      const hold = back.has(i.id) ? ' [held back: your owner turned you to other work since; it is not resumed until that is closed or your owner takes this up]' : '';
+      const hold = back.has(i.id) ? ' [held back: your owner turned you to other work since; it is not resumed by itself until that is closed or your owner takes this up]' : '';
       lines.push(`${i.mark}${i.origin === 'own' ? (i.allowed === undefined ? ' [your own idea]' : ' [your own idea, your owner said yes]') : ''}${due}${hold}${progress} ${i.text}`);
       if (i.work !== undefined) for (const key of ['outcome', 'recovery', 'evidence'] as const) {
         const value = i.work[key];
@@ -484,6 +485,8 @@ export function knownText(held: Pick<Known, 'facts' | 'intentions'>, today: stri
  * still open, and that this turn did not take up. Nothing of it is resumed by itself (body/work.ts), and of what was
  * taken on for someone nothing is offered at a tick (brain/agenda.ts), until what the owner turned the agent to is
  * closed, or a turn of the owner's takes the held work up again. What is recorded after that turn is not held.
+ * A time the agent set to look again at something is kept all the same: held work is not worked on, but what it
+ * promised to look at on a day, a monthly report, a reply it waits for, is still looked at.
  *
  * Morsel's owner moved him to another project in a message; the ending of a job, a timer and the next resumption
  * each took him back to the older pull request, and he polled it every few minutes (14 Dec 2026). An order alone
