@@ -211,16 +211,29 @@ export function resultOf(job: Pick<JobRecord, 'log' | 'exit'>): { status: string
   return { status, tail };
 }
 
-/** What the agent is told when a job it left running has ended. It comes by the same source as the other wakes for the agent's own work. */
-export function endedText(job: Pick<JobRecord, 'name' | 'command' | 'log' | 'exit'>): string {
-  const result = resultOf(job);
-  // A job started as one says how it went, and the turn that was spent on going to look is not needed: of the wakes
-  // an agent had in a day, the endings of its jobs were a fifth of everything it read, each a turn of four or five
-  // requests to find an exit status.
-  if (result !== null) {
-    return `The background job ${job.name} has ended. It ran: ${job.command}\n${result.status}${result.tail === '' ? ' It printed nothing.' : `\nThe end of what it printed:\n${result.tail}`}\nAll it printed is in ${job.log}. This is its result: go on with what waited for it and record the state with work, and read the file only if the end of it does not tell you what you need. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it.`;
-  }
-  return `The background job ${job.name} that you left running has ended. It ran: ${job.command}\nNothing told you how it went: look once at what it left (its exit status, its log), then go on with what waited for it and record the state with work. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it. If you already have its result and have said it, there is nothing to do.`;
+type Ending = Pick<JobRecord, 'name' | 'command' | 'log' | 'exit'>;
+
+/** Share only presentation within this batch, never completion state across jobs or wakes. */
+export function endedBatch(jobs: readonly Ending[]): string {
+  if (!jobs.length) return '';
+  const tails = new Map<string, string>();
+  const rows = jobs.map((job) => {
+    const result = resultOf(job);
+    if (!result) return `The background job ${job.name} that you left running has ended. It ran: ${job.command}\nNothing told you how it went. If you already know the result and have reported it, skip this job. Otherwise look once at what it left (its exit status, its log).`;
+    const { status, tail } = result;
+    let output = ' It printed nothing.';
+    if (tail) {
+      const first = tails.get(tail);
+      output = first ? `\nSame displayed output tail as job ${first}.` : `\nThe end of what it printed:\n${tail}`;
+      if (!first && tail.length >= 100) tails.set(tail, job.name);
+    }
+    return `The background job ${job.name} has ended. It ran: ${job.command}\n${status}${output}\nAll it printed is in ${job.log}.`;
+  });
+  return rows.join('\n\n') + '\nFor each job, check prior results and stops. Read logs only if needed. Continue pending steps and record the state with work. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it. Do not repeat a result already reported.';
+}
+
+export function endedText(job: Ending): string {
+  return endedBatch([job]);
 }
 
 /**
@@ -232,13 +245,13 @@ export function endedText(job: Pick<JobRecord, 'name' | 'command' | 'log' | 'exi
  */
 export function endedJob(journal: string, gen: string, events: JournalEvent[]): Stimulus | null {
   // All that have ended, in one message: each told by itself was a turn of its own (body/gather.ts).
-  const told: string[] = [];
+  const told: Ending[] = [];
   for (const job of jobHistory(events).values()) {
     if (job.gen !== gen || job.state !== 'running' || jobStatus(job) !== 'gone') continue;
     appendEvent(journal, gen, { type: 'note', kind: JOB_KIND, data: { ...job, state: 'stopped', reason: 'ended' } });
-    told.push(endedText(job));
+    told.push(job);
   }
-  return told.length === 0 ? null : { source: 'work', text: told.join('\n\n') };
+  return told.length === 0 ? null : { source: 'work', text: endedBatch(told) };
 }
 
 /** Of this generation's jobs that have ended and are not yet told: when the earliest of them was started; undefined when there is none. */
@@ -292,13 +305,13 @@ export function tellStopped(journal: string, gen: string, jobs: JobRecord[]): St
   if (jobs.length === 0) return null;
   for (const job of jobs) appendEvent(journal, gen, { type: 'note', kind: JOB_KIND, data: { ...job, told: true } });
   // One that had ended by itself is told as any ending is, with how it went; only the others were cut short.
-  const ended = jobs.filter((j) => j.reason === ENDED_UNSEEN).map((j) => endedText(j));
+  const ended = endedBatch(jobs.filter((j) => j.reason === ENDED_UNSEEN));
   jobs = jobs.filter((j) => j.reason !== ENDED_UNSEEN);
-  if (jobs.length === 0) return { source: 'work', text: ended.join('\n\n') };
+  if (jobs.length === 0) return { source: 'work', text: ended };
   const rows = jobs.map((j) => `${j.name}: ${j.command}`).join('\n');
   return {
     source: 'work',
-    text: `${ended.length === 0 ? '' : `${ended.join('\n\n')}\n\n`}${jobs.length === 1 ? 'A background job you left running was' : `${jobs.length} background jobs you left running were`} stopped when your body was started again, before ${jobs.length === 1 ? 'it' : 'they'} had ended:\n${rows}\n`
+    text: `${ended.length === 0 ? '' : `${ended}\n\n`}${jobs.length === 1 ? 'A background job you left running was' : `${jobs.length} background jobs you left running were`} stopped when your body was started again, before ${jobs.length === 1 ? 'it' : 'they'} had ended:\n${rows}\n`
       + 'Nothing they were to produce can be relied on, and no word of their ending will come. For each, look at what waits for it among your commitments: start it again if its result is still needed, and record with `work` what now holds, so that nothing is left waiting for an ending that has already happened.',
   };
 }

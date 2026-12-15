@@ -1,11 +1,11 @@
 import type { JournalEvent } from '../../brain/journal';
 import { expect, test } from 'bun:test';
 import { openCommunity } from '../../body/community';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { writeFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOLS } from '../../body/tools';
-import { endedJob, jobHistory, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
+import { endedBatch, endedJob, jobHistory, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
 import { readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
 
@@ -310,4 +310,27 @@ test('jobs list summarizes stopped history and selects one exact name on request
   expect(selected).toContain('sample command 1');
   expect(selected).not.toContain('fixture-10:');
   expect(await list('missing')).toContain('unknown background job');
+});
+
+test('a batch shares matching tails but not status, log pointers, or continuation duties', () => {
+  const { dir } = setup();
+  const tail = 'a'.repeat(200);
+  const jobs = ['green', 'red', 'unknown', 'other'].map((name, i) => {
+    const log = join(dir, name), exit = `${log}.exit`;
+    writeFileSync(log, i === 3 ? tail + '!' : tail);
+    if (i !== 2) writeFileSync(exit, i === 1 ? '3' : '0');
+    return { name, command: `check ${name}`, log, exit };
+  });
+  const text = endedBatch([...jobs, { name: 'legacy', command: 'sleep 2' }]);
+  for (const job of jobs) expect(text).toContain(`All it printed is in ${job.log}.`);
+  expect(text).toContain('check green\nIt exited with status 0.');
+  expect(text).toContain('check red\nIt failed: it exited with status 3.\nSame displayed output tail as job green.');
+  expect(text).toContain('check unknown\nIt left no exit status');
+  expect(text).toContain(`${tail}!`);
+  expect(text).toContain('sleep 2\nNothing told you how it went. If you already know the result and have reported it, skip this job. Otherwise look once at what it left');
+  expect(endedBatch(jobs)).not.toContain('skip this job');
+  expect(text.match(/record the state with work/g)).toHaveLength(1);
+  expect(text).toContain('If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it.');
+  expect(text).toContain('Do not repeat a result already reported.');
+  expect(endedBatch([jobs[1]!])).toContain(tail);
 });
