@@ -281,3 +281,17 @@ test('code alike is found among thousands of pieces, quickly', () => {
   expect(performance.now() - t).toBeLessThan(2000);
   expect(v?.alike.map((a) => a.turns)).toEqual([5]);
 }, 30_000);
+
+test('voice ignores a numeric article URL slug prefix but still checks the rest of the message', () => {
+  const url = 'https://docs.example.org/en/articles/1234567-widget-guide';
+  const voice = (content: string) => voiceOf(source([ev({ type: 'tool.intent', callId: 'faq', name: 'chat_send', args: { content } })]), at - 86_400_000);
+  expect(voice(url)).toMatchObject({ said: 1, insides: 0, example: '' });
+  expect(voice(`[FAQ](${url})`).insides).toBe(0);
+  expect(voice(`${url} https://example.org/articles/7654321-guide`).insides).toBe(0);
+  expect(voice("https://example.org/articles/abc129f-guide").insides).toBe(1);
+  for (const detail of ['abc129f', '7654321', 'brain/loop.ts', '#42', 'articles/1234567-voice', 'https://example.org/rev/7654321']) {
+    const content = `${url} ${detail}`;
+    expect(voice(content)).toMatchObject({ insides: 1, example: content });
+  }
+  expect(voice(`${url}-abc129f`).insides).toBe(1);
+});
