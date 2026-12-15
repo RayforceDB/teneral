@@ -729,3 +729,32 @@ for (const size of [30_000, 1_100_000]) test(`refuse a clipped read as file cont
   await tool('write').run({ path, content }, ctx);
   expect(readFileSync(file, 'utf8')).toBe(content);
 });
+
+test('mutation warns before staging with a live job; urgent override is explicit and retains SHA checks', async () => {
+  const { dir, ctx, tested } = testedWorkspace();
+  const mutate = tool('mutate');
+  const request = { motive: 'fixture' };
+  await tool('bash').run({ name: 'fixture-check', command: 'sleep 30', background: true }, ctx);
+  try {
+    writeFiles(dir, { candidate: 'unstaged' });
+    await expect(mutate.run(request, ctx)).rejects.toThrow(/restart.*fixture-check/i);
+    expect(git(dir, 'status', '--porcelain').trim()).toBe('M candidate');
+    expect(git(dir, "diff", "--cached", "--name-only")).toBe("");
+    expect(readEvents(ctx.journal).some(e => e.type === "mutation.requested")).toBe(false);
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(tested);
+    await expect(mutate.run({ ...request, interruptJobs: true, expectedCommit: tested }, ctx)).rejects.toThrow(/clean/);
+    writeFiles(dir, { candidate: 'tested' });
+    await expect(mutate.run({ ...request, interruptJobs: 'true', expectedCommit: tested }, ctx)).rejects.toThrow(/restart/i);
+    expect(ctx.mutationCommit).toBeNull();
+    await mutate.run({ ...request, interruptJobs: true, expectedCommit: tested }, ctx);
+    expect(ctx.mutationCommit).toBe(tested);
+  } finally { await tool('jobs').run({ action:'stop', name:'fixture-check' }, ctx); }
+});
+
+test('a stopped job does not block a guarded restart', async () => {
+  const { ctx, tested } = testedWorkspace();
+  await tool('bash').run({ name: 'stopped-check', command: 'sleep 30', background: true }, ctx);
+  await tool('jobs').run({ action: 'stop', name: 'stopped-check' }, ctx);
+  await tool('mutate').run({ motive: 'fixture', expectedCommit: tested }, ctx);
+  expect(ctx.mutationCommit).toBe(tested);
+});
