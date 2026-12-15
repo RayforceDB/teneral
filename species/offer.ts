@@ -639,7 +639,7 @@ export async function checkBranch(i: Install, branch: string, o: Pick<CheckOptio
 
 // --- publish ---
 
-interface Pull { number: number; html_url: string; state: string; head: { sha: string; ref: string }; base: { ref: string } }
+interface Pull { number: number; html_url: string; state: string; head: { sha: string; ref: string; repo?: { full_name: string } }; base: { ref: string; repo?: { full_name: string } } }
 
 function asPull(value: unknown): Pull {
   const p = value as Partial<Pull> | null;
@@ -664,7 +664,7 @@ export interface NetOptions { send?: typeof fetch; progress?: (line: string) => 
  * already is found and given back as it is: an earlier run got as far as this, or an earlier offer
  * under the same name is still open. In either case the caller must check the returned head.
  */
-async function openPull(i: Install, hub: Hub, out: Outlet, target: string, base: string, title: string, body: string, send?: typeof fetch): Promise<{ pull: Pull; note: string }> {
+async function openPull(i: Install, hub: Hub, out: Outlet, target: string, base: string, title: string, body: string, send?: typeof fetch, expected?: string): Promise<{ pull: Pull; note: string }> {
   // As GitHub names a branch of another repository: `<owner>:<branch>`.
   const head = out.fork ? `${out.owner}:${target}` : target;
   try {
@@ -673,8 +673,29 @@ async function openPull(i: Install, hub: Hub, out: Outlet, target: string, base:
     if (!(err instanceof GitHubError) || err.status !== 422 || !/already exists/i.test(err.detail)) throw err;
     const open = await api(hub, i.auth, 'GET', `/repos/${hub.slug}/pulls?state=open&head=${encodeURIComponent(`${out.owner}:${target}`)}`, undefined, send);
     if (!Array.isArray(open) || open.length === 0) throw err;
-    return { pull: asPull(open[0]), note: ' The pull request was already open; it now shows this commit, with the title and text it had.' };
+    let pull = asPull(open[0]);
+    if (expected && pull.head.sha !== expected && open.length === 1) {
+      pull = await recheckOpen(i, hub, out, target, base, expected, pull, send);
+    }
+    return { pull, note: ' The pull request was already open; it now shows this commit, with the title and text it had.' };
   }
+}
+
+// The list following a 422 may still show the previous head. Only recover from
+// that case, with one GET of each exact resource and no further writes.
+async function recheckOpen(i: Install, hub: Hub, out: Outlet, target: string, base: string, commit: string, listed: Pull, send?: typeof fetch): Promise<Pull> {
+  const matches = (p: Pull) => p.state === 'open' && p.number === listed.number && p.html_url === listed.html_url
+    && p.base.ref === base && p.base.repo?.full_name === hub.slug
+    && p.head.ref === target && p.head.repo?.full_name === out.slug;
+  if (!Number.isSafeInteger(listed.number) || listed.number < 1 || !matches(listed)) return listed;
+  try {
+    const path = target.split('/').map(encodeURIComponent).join('/');
+    const ref = await api(hub, i.auth, 'GET', '/repos/' + out.slug + '/git/ref/heads/' + path, undefined, send) as { ref?: string; object?: { type?: string; sha?: string } };
+    if (ref?.ref !== 'refs/heads/' + target || ref.object?.type !== 'commit' || ref.object.sha !== commit) return listed;
+    const fresh = asPull(await api(hub, i.auth, 'GET', '/repos/' + hub.slug + '/pulls/' + listed.number, undefined, send));
+    if (matches(fresh) && fresh.head.sha === commit) return fresh;
+  } catch { /* Preserve the original mismatch if either read failed. */ }
+  return listed;
 }
 
 function checkReceipt(pull: Pull, commit: string, out: Outlet, target: string): Outcome | undefined {
@@ -738,7 +759,7 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   let pull: Pull;
   let note: string;
   try {
-    ({ pull, note } = await openPull(i, hub, out, target, hub.branch, report.title, `${report.body}\n\n${footer(i, report, key)}`, o.send));
+    ({ pull, note } = await openPull(i, hub, out, target, hub.branch, report.title, `${report.body}\n\n${footer(i, report, key)}`, o.send, commit));
   } catch (err) {
     return { status: 1, text: `The commit was pushed to ${out.slug} as ${target}, but we could not confirm the pull request: ${reasonOf(err)}.\nRun this again once that is mended: it goes on from here.` };
   }
