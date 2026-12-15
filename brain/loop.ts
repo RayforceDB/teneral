@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { requestBudget } from './budget';
-import { ToolRefusal } from './tool-refusal';
+import { InvalidToolArguments, ToolRefusal } from './tool-refusal';
 import { QUESTION_MAX, QUESTION_MIN, REMINDED_KIND, saidIn, type Reminder, OFFERED_KIND, type Offer } from './reminded';
 import { REFUSED_KIND, SENT_KIND, type BudgetDecision } from '../body/adaptive-budget';
 import { appendEvent, journalSize, readEvents, readEventsFrom, type JournalEvent } from './journal';
@@ -70,6 +70,16 @@ interface TurnInputs {
 export type TurnDeps = TurnInputs & (
   { budget: BudgetDecision; budgetChars?: number } | { budget?: undefined; budgetChars: number }
 );
+
+// Compare the raw calls. Only the rejecting validator can declare a field immaterial.
+function sameInvalidArgs(first: unknown, second: unknown, error: InvalidToolArguments): boolean {
+  const key = error.ignoreOnRetry;
+  if (key && first && second && typeof first === 'object' && typeof second === 'object'
+    && key in first && key in second && typeof second[key] === 'string' && second[key].trim()) {
+    return isDeepStrictEqual({ ...first, [key]: second[key] }, second);
+  }
+  return isDeepStrictEqual(first, second);
+}
 
 const ABANDON_MS = 2000;
 /** The two marks brain/memory.ts gives a call that a stopped process left unanswered, as journaled here when it was the owner who stopped the turn. */
@@ -277,7 +287,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // The call before this one in the turn, by its name and arguments, and what came of it. A model that gets an answer it
   // cannot use asks the same again: Morsel sent one profile change, refused for the same reason, 28 times running (8 Dec 2026),
   // and asked its journal for the same count seven times (11 Dec). Run again unchanged, a failed call fails the same way.
-  let lastCall: { name: string; args: unknown; ok: boolean; output: string } | undefined;
+  let lastCall: { name: string; args: unknown; ok: boolean; output: string; invalid: InvalidToolArguments | undefined } | undefined;
   for (let round = 0; round < (d.maxRounds ?? 50); round++) {
     if (d.signal?.aborted) return interrupted();
     // A sensor may have journaled a stimulus while a tool ran; read only that new suffix.
@@ -484,6 +494,17 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
         appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: d.stoppedBy?.notRun ?? NOT_RUN_FOR_OWNER });
         continue;
       }
+      // Snapshot before the tool runs; JSON object member order does not change a call.
+      const args = structuredClone(call.args);
+      const prior = lastCall?.name === call.name ? lastCall : undefined;
+      if (prior?.invalid && sameInvalidArgs(prior.args, args, prior.invalid)) {
+        if (call.name === 'work') appendEvent(d.journal, d.gen, { type: 'note', kind: 'work.invalid-retry.v1', data: { callId: call.id } });
+        stopped = 'Not retried: ' + prior.invalid.message;
+        appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: stopped });
+        continue;
+      }
+      const again = prior && !prior.invalid && isDeepStrictEqual(prior.args, args) ? prior : undefined;
+      let invalid: InvalidToolArguments | undefined;
       // The intent goes to disk first, so a crash mid-tool is told apart from one before it.
       appendEvent(d.journal, d.gen, { type: 'tool.intent', callId: call.id, name: call.name, args: call.args });
       d.onTool?.(call.name);
@@ -491,9 +512,6 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       let ok = true;
       let output: string;
       const wait = d.signal && leftBehind(d.signal, d.abandonMs ?? ABANDON_MS);
-      // Snapshot before the tool runs; JSON object member order does not change a call.
-      const args = structuredClone(call.args);
-      const again = lastCall?.name === call.name && isDeepStrictEqual(lastCall.args, args) ? lastCall : undefined;
       try {
         if (again !== undefined && !again.ok) throw new Error(`not run: it is the call that just failed, with the same arguments, and it would fail the same way: ${again.output.replace(/^error: /, '').split('\n')[0]!.slice(0, 300)}. Change what that names, or take another way`);
         const tool = d.tools.find((t) => t.spec.name === call.name);
@@ -512,7 +530,8 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
           output = String(await tool.run(mended(tool.spec.parameters, call.args), d.ctx, undefined, { id: call.id }));
         }
       } catch (err) {
-        if (err instanceof ToolRefusal) {
+        if (err instanceof InvalidToolArguments) invalid = err;
+        else if (err instanceof ToolRefusal) {
           refusal = JSON.stringify([call.name, err.message]);
           if (previousRefusal === refusal) stopped = 'Stopped after two consecutive refusals from ' + call.name + ': ' + err.message;
         } else if (again !== undefined && !again.ok && previousRefusal !== undefined) {
@@ -527,7 +546,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
       previousRefusal = refusal;
       if (ok && again !== undefined && again.output === output) output += '\n[The same call as the one just before, and the same answer: asking again gives nothing new.]';
-      lastCall = { name: call.name, args, ok, output };
+      lastCall = { name: call.name, args, ok, output, invalid };
       // Interrupted while it ran: the result says so first, whatever the tool made of being stopped.
       if (d.signal?.aborted) {
         ok = false;

@@ -445,3 +445,70 @@ test('an ending names the ready work taken up since it was started, newest first
     expect(aheadText(held(), started)).toContain('Earlier project');
   } finally { rmSync(s.dir, { recursive: true, force: true }); }
 });
+
+for (const variant of ['identical', 'rephrased', 'event-only', 'zero rephrased', 'zero removed', 'after rephrased', 'distinct task', 'changed timer']) {
+  test(`Responses work loop: ${variant}`, async () => {
+    const stillInvalid = variant === 'distinct task' || variant === 'changed timer';
+    const repeat = ['identical', 'rephrased', 'zero rephrased'].includes(variant);
+    const { runTurn } = await import('../../brain/loop');
+    const { toResponsesTools } = await import('../../brain/provider');
+    const s = setup();
+    const ctx: ToolContext = { ...s.ctx, workspace: s.dir, soul: s.dir, inbox: join(s.dir, 'inbox'),
+      peers: join(s.dir, 'peers.json'), id: 'fixture', mutationCommit: null };
+    try {
+      await work.run({ status: 'queued', task: 'Fixture review', next: 'Request decision', outcome: 'Decision received' }, ctx);
+      const intentions = () => known(readEvents(s.journal)).intentions;
+      const before = intentions();
+      const wait = { status: 'waiting', task: before[0]!.mark, next: 'Receive fixture decision' };
+      const zero = variant.startsWith('zero');
+      const after = variant === 'after rephrased';
+      const invalid = after ? { ...wait, ownerAsk: 'Which fixture?', after: 'I12345678' } : zero ? { ...wait, check: 0 } : { ...wait, check: 1, ownerAsk: 'Which fixture?' };
+      const second = variant === 'identical' ? invalid : repeat || after ? { ...invalid, next: 'Await fixture reply' }
+        : variant === 'distinct task' ? { ...invalid, task: 'Other fixture' } : variant === 'changed timer' ? { ...invalid, check: 2 } : wait;
+      const runs: string[] = [];
+      const counted: typeof work = { ...work, run(args, ctx, signal, call) {
+        runs.push(call!.id);
+        return work.run(args, ctx, signal, call);
+      } };
+      appendEvent(s.journal, ctx.gen, { type: 'stimulus', source: 'terminal', text: 'Record fixture wait' });
+      let round = 0;
+      await runTurn({ journal: s.journal, gen: ctx.gen, ctx, tools: [counted], budgetChars: 200_000, system: () => 'Fixture',
+        provider: async (messages, specs) => {
+          switch (++round) {
+            case 1:
+              expect(toResponsesTools(specs)).toMatchObject([{ name: 'work', strict: false, parameters: { required: ['status', 'task', 'next'] } }]);
+              return { text: '', toolCalls: [{ id: 'bad', name: 'work', args: invalid }] };
+            case 2:
+              expect(messages.slice(-3)).toMatchObject([
+                { role: 'assistant', tool_calls: [{ id: 'bad', function: { name: 'work' } }] },
+                { role: 'tool', tool_call_id: 'bad', content: expect.stringContaining(zero ? 'between 1 and 43200' : 'without after or check') },
+                { role: 'user', content: expect.stringContaining('[memory] What you mean to do') },
+              ]);
+              expect(intentions()).toEqual(before);
+              return { text: '', toolCalls: [{ id: 'second', name: 'work', args: second }] };
+            case 3:
+              if (stillInvalid) {
+                expect(intentions()).toEqual(before);
+                return { text: '', toolCalls: [{ id: 'corrected', name: 'work', args: wait }] };
+              }
+            default:
+              return { text: 'Finished fixture', toolCalls: [] };
+          }
+        } });
+      const events = readEvents(s.journal);
+      const intents = events.filter(e => e.type === 'tool.intent').map(e => e.callId);
+      expect(runs).toEqual(repeat ? ['bad'] : stillInvalid ? ['bad', 'second', 'corrected'] : ['bad', 'second']);
+      expect(intents).toEqual(runs);
+      expect(events.filter(e => e.type === 'note' && e.kind === 'work.invalid-retry.v1')).toHaveLength(repeat ? 1 : 0);
+      expect(events.find(e => e.type === 'tool.result' && e.callId === 'second')).toMatchObject({ ok: !after && !repeat && !stillInvalid,
+        ...(repeat ? { output: expect.stringContaining('Not retried:') } : {}) });
+      if (after) expect(round).toBe(2);
+      if (repeat || after) expect(intentions()).toEqual(before);
+      else {
+        expect(intentions()).toMatchObject([{ id: before[0]!.id, work: { status: 'waiting', next: wait.next, outcome: 'Decision received' } }]);
+        expect(intentions()[0]!.work).not.toHaveProperty('checkAt');
+        expect(dueWork(s.journal, ctx.gen, Date.now() + 86400000)).toBeNull();
+      }
+    } finally { rmSync(s.dir, { recursive: true, force: true }); }
+  });
+}
