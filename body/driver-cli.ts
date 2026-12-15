@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { appendEvent, readEvents } from '../brain/journal';
 import type { Outcome, TurnEnd, TurnSpec } from './driver';
 import { bashEnv, withCommands } from './path';
@@ -55,6 +56,35 @@ export interface Ran {
   killed: 'signal' | 'idle' | null;
 }
 
+// Keep Bun's PATH selection, but don't turn a permission failure into a missing program.
+function workerPath(name: string, cwd: string, PATH: string | undefined): string {
+  const executable = Bun.which(name, { cwd, PATH });
+  if (executable) return executable;
+  const dirs = name.includes('/') ? [''] : (PATH ?? process.env.PATH ?? '').split(':');
+  for (const dir of dirs) {
+    const path = resolve(cwd, dir, name);
+    try {
+      accessSync(path, constants.X_OK);
+      if (!statSync(path).isFile()) throw Object.assign(new Error('Not an executable file'), { code: 'EACCES' });
+    } catch (error: any) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    }
+  }
+  throw Object.assign(new Error('Worker executable not found'), { code: 'ENOENT' });
+}
+
+// Only send the launch data after registration. EOF alone never authorizes a start.
+// execve keeps the group leader and passes argv and env without shell reinterpretation.
+const gate = `
+  const fs = require('node:fs');
+  const request = fs.readFileSync(0, 'utf8');
+  if (!request) process.exit(125);
+  const { executable, argv, env } = JSON.parse(request);
+  fs.closeSync(0);
+  if (fs.openSync("/dev/null", "r") !== 0) process.exit(125);
+  process.execve(executable, argv, env);
+`;
+
 /**
  * Runs `argv` in `cwd` and hands each line it prints that is a JSON object to `line`. A line that is
  * none is passed over. Ends when the program does, or when `signal` aborts, or when it has printed
@@ -64,10 +94,27 @@ export async function runLines(
   argv: string[], cwd: string, env: Record<string, string | undefined>, signal: AbortSignal,
   line: (event: Record<string, unknown>) => void, idleMs = IDLE_MS,
 ): Promise<Ran> {
-  const p = Bun.spawn(argv, { cwd, env: withCommands(bashEnv(env)), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
+  if (!argv[0]) throw new TypeError('Expected a worker executable');
+  const workerEnv = withCommands(bashEnv(env));
+  cwd = resolve(cwd);
+  const executable = workerPath(argv[0], cwd, workerEnv.PATH);
+  const p = Bun.spawn([process.execPath, '--no-env-file', '--config=/dev/null', '-e', gate], {
+    cwd, env: {}, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: true,
+  });
   const killGroup = (): void => { try { process.kill(-p.pid, 'SIGKILL'); } catch { p.kill('SIGKILL'); } };
   // No `--` before the group: dash, which is `sh` in the image, takes it for a number and kills nothing.
-  const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+  const startWatch = () => Bun.spawn(['/bin/sh', '-c', 'read _; kill -9 "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+  let watch: ReturnType<typeof startWatch> | undefined;
+  try {
+    watch = startWatch();
+    if (!signal.aborted) p.stdin.write(JSON.stringify({ executable, argv, env: workerEnv }));
+    await p.stdin.end();
+  } catch (error) {
+    killGroup();
+    watch?.kill('SIGKILL');
+    await Promise.allSettled([p.exited, watch?.exited]);
+    throw error;
+  }
   let killed: Ran['killed'] = null;
   const onAbort = (): void => { killed ??= 'signal'; killGroup(); };
   if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
