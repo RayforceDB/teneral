@@ -1655,3 +1655,29 @@ for (const useFork of [false, true]) t(`publish reconciles a stale list only wit
     if (ok) expect(calls).toHaveLength(4);
   }
 }, 30_000);
+
+for (const variant of ['wrong base', 'ambiguous', 'wrong head', 'closed']) t(`already-open offer refuses a matching SHA: ${variant}`, async () => {
+  const w = await world();
+  const i = install(w.root);
+  const commit = offer(w.root, 'greeting', GREETING);
+  await checkBranch(i, 'offer/greeting', { gates: passes });
+  const pull = {
+    number: 7, state: 'open', html_url: `https://github.invalid/${SLUG}/pull/7`,
+    head: { ref: `contrib/${i.id}/greeting`, sha: commit, repo: { full_name: SLUG } },
+    base: { ref: 'main', repo: { full_name: SLUG } },
+  };
+  if (variant === 'wrong base') pull.base.ref = 'other';
+  if (variant === 'wrong head') pull.head.ref = 'other';
+  if (variant === 'closed') pull.state = 'closed';
+  const list = variant === 'ambiguous' ? [pull, { ...pull, number: 8, html_url: `https://github.invalid/${SLUG}/pull/8` }] : [pull];
+  const send = (async (url, init) => {
+    const path = String(url).split(`/repos/${SLUG}`)[1];
+    if (path === '/pulls') return Response.json({ message: 'already exists' }, { status: 422 });
+    if (path?.startsWith('/pulls?')) return Response.json(list);
+    return fetch(url, init);
+  }) as typeof fetch;
+  const result = await publish(i, 'offer/greeting', { send });
+  expect(result.status).toBe(1);
+  expect(readReport(w.root, commit)!.published).toBeUndefined();
+  expect(readEvents(join(w.root, 'memory', 'journal.jsonl')).filter(e => e.type === 'offer.published')).toHaveLength(0);
+});
