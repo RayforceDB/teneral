@@ -237,9 +237,17 @@ test('ticks that end with nothing done are counted, and after a few a tick offer
   expect(first(0)).toBe('Thing number 0');
   expect(first(PASSED_TICKS - 1)).toBe('Thing number 0');
   expect(first(PASSED_TICKS)).toBe('Thing number 5');
-  expect(offered(held, NOW, PASSED_TICKS)).toContain('you passed over several times, and they stay on it');
+  expect(offered(held, NOW, PASSED_TICKS)).toContain('showing a rotated page');
   // It comes round again.
   expect(first(PASSED_TICKS * 2)).toBe('Thing number 2');
+
+  // Rotation can reorder peers but must not bury an owed result among unrelated ideas.
+  const mixed = known([intention('Deliver the requested result'), ...Array.from({ length: 8 }, (_, i) => intention(`Unrelated idea ${i}`, { origin: 'own' }))]);
+  for (const skips of [0, PASSED_TICKS, PASSED_TICKS * 2]) {
+    const page = offered(mixed, NOW, skips);
+    expect(page.indexOf('Deliver the requested result')).toBeGreaterThanOrEqual(0);
+    expect(page.indexOf('Deliver the requested result')).toBeLessThan(page.indexOf('Unrelated idea'));
+  }
 
   // A wall of old waits must not hide work that is ready now.
   const waiting = Array.from({ length: 5 }, (_, i) => intention(`Waiting for dependency ${i}`, {
@@ -660,4 +668,45 @@ test('restarts do not repeatedly postpone a tick for ready agenda work', () => {
     expect(tickDueAt(0, '', restart, interval, ready)).toBe(restart + interval);
     expect(tickDueAt(0, clock, restart, 0, ready)).toBeUndefined();
   }
+});
+
+for (const [dueCount, commitments, ideas, rounds] of [
+  [0, 1, 5, 2], [0, 1, 10, 3], [0, 5, 5, 10], [0, 20, 10, 20],
+  [2, 1, 6, 3], [3, 12, 4, 8], [4, 3, 2, 3], [5, 2, 3, 2],
+] as const) {
+  test(`agenda rotation: ${dueCount} due, ${commitments} commitments + ${ideas} ideas`, () => {
+    const held = known([
+      ...Array.from({ length: ideas }, (_, i) => intention(`Idea${i}`, { origin: 'own' })),
+      ...Array.from({ length: commitments }, (_, i) => intention(`Task${i}`)),
+      ...Array.from({ length: dueCount }, (_, i) => intention(`Due${i}`, { due: '2026-11-09' })),
+    ]);
+    const seen = new Set<string>();
+    const capacity = 5 - dueCount;
+    for (let round = 0; round < rounds; round++) {
+      const page = offered(held, NOW, round * PASSED_TICKS);
+      const rows = page.match(/(?:Due|Task|Idea)\d+/g) ?? [];
+      expect(new Set(rows).size).toBe(5);
+      const tasks = Math.min(commitments, capacity);
+      expect(rows.map(row => row[0]).join('')).toBe('D'.repeat(dueCount) + 'T'.repeat(tasks) + 'I'.repeat(capacity - tasks));
+      for (const row of rows) seen.add(row);
+    }
+    // Ideas rotate only in spare slots.
+    expect(seen.size).toBe(dueCount + (capacity ? commitments : 0) + (capacity > commitments ? ideas : 0));
+  });
+}
+
+test('earlier idle ticks cannot give ideas seats taken by new commitments', () => {
+  const held = known([
+    intention('Due idea', { origin: 'own', due: '2026-11-09' }),
+    intention('Optional idea', { origin: 'own' }),
+    intention('Delayed task', { work: { status: 'queued', resumeAt: NOW + 1000, attempts: 0, next: 'Later' } }),
+    intention('Pending task', { work: { status: 'waiting', resumeAt: 0, attempts: 0, next: 'Wait' } }),
+    intention('Ready task', { work: { status: 'queued', resumeAt: 0, attempts: 0, next: 'Act' } }),
+    ...[1, 2, 3].map(i => intention(`New task ${i}`)),
+  ]);
+  const page = offered(held, NOW, PASSED_TICKS);
+  expect(page).toContain('Due idea');
+  expect(page).toContain('Ready task');
+  expect(page.match(/New task/g)).toHaveLength(3);
+  expect(page).not.toMatch(/Optional idea|Delayed task|Pending task|passed over several times/);
 });
