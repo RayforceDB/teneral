@@ -93,6 +93,16 @@ test('chat_send opens a topic or writes to a person, but first only to those who
   expect(p.sent.at(-1)).toEqual({ to: { channel: 'other', thread: 'news' }, content: 'something new' });
 });
 
+test('owner pairing grants first contact until revoked, not a blanket grant during an owner turn', async () => {
+  const p = parley({ knows: () => false });
+  const send = () => chatSend.run({ service: 'parley', user: '7', content: 'hello' }, p.ctx);
+  appendEvent(p.ctx.journal, 'g', { type: 'stimulus', source: 'owner:pairing', text: 'parley user 7 is me' });
+  expect(await send()).toContain('Message sent');
+  appendEvent(p.ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: 'No parley account is me' });
+  await expect(send()).rejects.toThrow('7 is none of these');
+  expect(p.sent).toHaveLength(1);
+});
+
 test('what a service cannot do, the tool says, and history is asked of the service by place', async () => {
   const p = parley();
   expect(await chatHistory.run({ service: 'parley', channel: 'lobby', thread: 'news', before: '12' }, p.ctx)).toBe('history of {"channel":"lobby","thread":"news","before":"12"}');
