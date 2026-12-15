@@ -74,10 +74,10 @@ export function ownDriver(o: OwnOptions): Driver {
    * of tokens is its last. A request refused for its rate is asked again after a wait, and while
    * that goes on fewer subagents run at a time (the keeper's doing, told through `rate`).
    */
-  const asked = (spec: TurnSpec): Provider => async (messages, specs, options) => {
+  const asked = (spec: TurnSpec, cacheProbeScope: object): Provider => async (messages, specs, options) => {
     for (let attempt = 0; ; attempt++) {
       try {
-        const reply = await o.provider(messages, specs, options);
+        const reply = await o.provider(messages, specs, { ...options, cacheProbeScope });
         count(spec.spent, reply.usage);
         if (spec.spent.input + spec.spent.output >= o.tokens && spec.why() === null) spec.end('out_of_budget');
         o.rate.answered();
@@ -99,6 +99,7 @@ export function ownDriver(o: OwnOptions): Driver {
     ready: () => ({ ok: true }),
     async turn(spec): Promise<TurnEnd> {
       const { journal, spent } = spec;
+      const cacheProbeScope = {};
       const hands = new Set(HANDS);
       // What it looks at is kept beside its own journal, and shown to it from there: the journal's path does not lead to the agent's store.
       const ctx: ToolContext = { workspace: spec.work, journal, past: journalPast(journal), gen: o.gen, mutationCommit: null, community: openCommunity(null, []), toolNames: HANDS, id: o.id, inbox: `${spec.dir}/inbox`, peers: `${spec.dir}/peers.json`, soul: `${spec.dir}/notes`, images: spec.dir };
@@ -109,13 +110,13 @@ export function ownDriver(o: OwnOptions): Driver {
       for (const e of before) if (e.type === 'assistant' && e.usage !== undefined) count(spent, e.usage);
       /** The provider for the one request at the end: counted like the others, held to no limit. */
       const lastAsked: Provider = async (messages, specs, options) => {
-        const reply = await o.provider(messages, specs, options);
+        const reply = await o.provider(messages, specs, { ...options, cacheProbeScope });
         count(spent, reply.usage);
         return reply;
       };
       let outcome: Outcome = 'failed';
       try {
-        const ended = await runTurn({ ...turn, provider: asked(spec), tools: o.tools.filter((t) => hands.has(t.spec.name)), maxRounds: Math.max(1, o.steps - taken), signal: spec.signal });
+        const ended = await runTurn({ ...turn, provider: asked(spec, cacheProbeScope), tools: o.tools.filter((t) => hands.has(t.spec.name)), maxRounds: Math.max(1, o.steps - taken), signal: spec.signal });
         const final = readEvents(journal).findLast((e) => e.type === 'assistant');
         outcome = ended === 'interrupted' ? spec.why() ?? 'stopped' : final?.type === 'assistant' && final.text === ROUND_LIMIT_REPLY ? 'step_limit' : 'returned';
         if (outcome === 'cut_off') return { outcome, report: '' };

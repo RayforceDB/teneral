@@ -604,3 +604,27 @@ test('Responses work calls can omit optional selectors, including inside the nam
   expect(toResponsesTools([work.spec])[0]).toMatchObject(tool);
   expect(toResponsesTools([work.spec], 'teneral')[0]).toMatchObject({ tools: [expect.objectContaining(tool)] });
 });
+
+test('interleaved workers do not replace the main cache probe or each other', async () => {
+  const sent: Sent[] = [];
+  const start = () => responsesProvider({ baseUrl: () => 'https://api.test/v1', token: async () => 't', model: 'test', fetch: recorder(Array(6).fill(okStream), sent) });
+  let provider = start();
+  const a = { privateScope: 'worker-only' }, b = {};
+  const run = async (size: number, cacheProbeScope?: object) => {
+    const probes: import('../../body/cache-probe').CacheProbe[] = [];
+    const options = { cacheProbeScope, onCacheProbe: (p: typeof probes[number]) => probes.push(p) };
+    await provider([{ role: 'user', content: 'a'.repeat(size) }], [], options);
+    return probes[0]!;
+  };
+  const main = await run(5000);
+  const worker = await run(2000, a);
+  expect(worker.comparable).toBe(false);
+  expect((await run(500, b)).comparable).toBe(false);
+  expect((await run(2100, a)).previousInputBytes).toBe(worker.inputBytes);
+  const next = await run(5001);
+  expect(next.previousInputBytes).toBe(main.inputBytes);
+  expect(next.commonPrefixBytes).toBeGreaterThanOrEqual(4096);
+  provider = start();
+  expect((await run(2000, a)).comparable).toBe(false);
+  expect(JSON.stringify(sent)).not.toContain('worker-only');
+});

@@ -46,7 +46,9 @@ const round = (messages: ChatMessage[]): number => messages.filter((m) => m.role
 
 test('a subagent knows only its task, has hands and nothing else, works in a copy, and hands back a branch; the agent is told once', async () => {
   const seen: { messages: ChatMessage[]; specs: ToolSpec[] }[] = [];
-  const l = life(async (messages, specs) => {
+  const scopes: (object | undefined)[] = [];
+  const l = life(async (messages, specs, options) => {
+    scopes.push(options?.cacheProbeScope);
     seen.push({ messages, specs });
     const n = round(messages);
     if (n === 0) return call('bash', { command: 'cat kept.txt draft.txt new.txt' });
@@ -62,6 +64,8 @@ test('a subagent knows only its task, has hands and nothing else, works in a cop
   await l.until('it ends', () => l.record('adder')?.state === 'ended');
   expect(l.endedCount()).toBe(1);
 
+  expect(scopes[0]).toBeDefined();
+  expect(new Set(scopes).size).toBe(1);
   // All it was given: its own system prompt and the task.
   expect(seen[0]!.messages.map((m) => m.role)).toEqual(['system', 'user']);
   expect(seen[0]!.messages[0]!.content).toStartWith('You are a subagent');
