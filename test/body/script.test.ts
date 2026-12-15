@@ -211,3 +211,23 @@ test('a scripted call is given its arguments whole, and the journal keeps the be
   // Texts wherever they lie, and nothing else changed.
   expect(journaled({ n: 1, list: ['a', 'y'.repeat(ARG_CHARS + 1)], deep: { ok: true, none: null } })).toMatchObject({ n: 1, list: ['a', expect.stringContaining('characters in all')], deep: { ok: true, none: null } });
 });
+
+test('print works without shadowing a script-local print', async () => {
+  const {ctx} = setup();
+  const run = (code:string) => scriptTool(tools).run({code},ctx);
+  expect(await run('print("count", 7)')).toContain('count 7');
+  expect(await run('const print = () => "mine"; return print()')).toContain('mine');
+});
+
+test('strict open rejects clipped documents and clipped windows, not literal markers', async () => {
+  const {ctx} = setup();
+  const add = (output:string) => appendEvent(ctx.journal, ctx.gen, {type:'tool.result',callId:'test',ok:true,output}).id;
+  const large = add('a'.repeat(3100));
+  const first = add('[3 characters dropped here]');
+  for(let i=0;i<8;i++) add('x'.repeat(2900));
+  const run = (event:string, after='0', strict=true) => scriptTool(tools).run({code:`return tools.open(${JSON.stringify({event,after,before:'0',strict})})`},ctx);
+  expect(await run(large,'0',false)).toContain('characters dropped here');
+  expect(await run(first)).toContain('[3 characters dropped here]');
+  await expect(run(large)).rejects.toThrow('clipped event');
+  await expect(run(first,'8')).rejects.toThrow('clipped window');
+});

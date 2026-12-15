@@ -19,7 +19,7 @@ import { suspectIn } from '../brain/suspect';
 import { ALLOWED_KIND, DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, byMark, known, named, ownerSaid, type FactData, type Intention, type IntentionData } from '../brain/known';
 import { shown, sinceLines, timeline as timelineOf, when, type Past } from '../brain/past';
 import type { Kind } from '../brain/recall';
-import { keepImage, rootOf } from './images';
+import { imageStore, keepImage, rootOf, splitMarkers } from './images';
 import { LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_KIND } from '../brain/lessons';
 import type { SkillRegistry } from '../brain/skills';
 import type { ToolSpec } from '../brain/provider';
@@ -232,13 +232,29 @@ const edit: Tool = {
 const look: Tool = {
   spec: {
     name: 'look',
-    description: 'See an image file yourself: PNG, JPEG, GIF or WebP, at most 10 MB. A copy is kept under memory/images and shown to you with the result. Paths are relative to your workspace.',
+    description: 'See an image file yourself: PNG, JPEG, GIF or WebP, at most 10 MB. A copy is kept under memory/images and shown to you with the result. Paths are relative to your workspace. If absent there, an exact memory/images/<sha256>.<ext> path from an image marker reopens the saved copy.',
     parameters: params({ path: 'Image file path' }),
   },
   async run(args, ctx) {
-    const kept = await keepImage(ctx.images ?? rootOf(ctx.journal), resolve(ctx.workspace, str(args, 'path')));
+    const path = str(args, 'path');
+    const root = ctx.images ?? rootOf(ctx.journal);
+    const file = resolve(ctx.workspace, path);
+    const marker = `[image: ${path}]`;
+    // Only an exact marker path can fall back to the store. Even a dangling workspace link takes precedence.
+    if (splitMarkers(marker).paths[0] === path) {
+      try {
+        lstatSync(file);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          const image = imageStore(root)(path);
+          if (typeof image === 'string') throw new Error(`${path} cannot be shown: ${image}`);
+          return `${path}: ${image.mime}, ${Buffer.byteLength(image.data, 'base64')} bytes\n${marker}`;
+        }
+      }
+    }
+    const kept = await keepImage(root, file);
     // The last line is what brain/memory.ts shows the image by; it is honoured only in the result of this tool.
-    return `${str(args, 'path')}: ${kept.mime}, ${kept.bytes} bytes\n${kept.marker}`;
+    return `${path}: ${kept.mime}, ${kept.bytes} bytes\n${kept.marker}`;
   },
 };
 
@@ -610,6 +626,7 @@ const open: Tool = {
     parameters: {
       type: 'object',
       properties: {
+        strict: { type: 'boolean', description: 'Reject clipped events or window instead of returning partial text' },
         event: { type: 'string', description: 'The id of an event, as `recall` and `timeline` give it' },
         before: { type: 'string', description: 'How many events before it to show, 3 unless given, at most 30' },
         after: { type: 'string', description: 'How many events after it to show, 6 unless given, at most 30' },
@@ -621,7 +638,12 @@ const open: Tool = {
     const id = str(args, 'event').trim();
     const found = ctx.past.around(id, count(args, 'before', 3, 30), count(args, 'after', 6, 30));
     if (found === null) throw new Error(`no event in your journal has the id ${id}`);
-    return cap(found.events.map((event, i) => `${i === found.at ? '>> ' : ''}${shown(event, OPENED_CHARS)}`).join('\n\n'));
+    const strict = (args as { strict?: unknown }).strict ?? false;
+    if (typeof strict !== "boolean") throw new Error("strict must be a boolean");
+    const window = found.events.map((event, i) => `${i === found.at ? ">> " : ""}${shown(event, OPENED_CHARS, strict)}`).join("\n\n");
+    const result = cap(window);
+    if (strict && result !== window) throw new Error("open: clipped window; reduce before or after");
+    return result;
   },
 };
 

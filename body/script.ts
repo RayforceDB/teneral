@@ -69,8 +69,8 @@ export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
     spec: {
       name: 'script',
       description: [
-        'Run JavaScript of your own that calls your tools, in a process of its own (bun). You are shown only what it returns and prints; what the tools returned to it is not shown to you.',
-        `It can call: ${names.join(', ')}. Each is \`await tools.NAME({...})\` with the arguments the tool takes, and gives the text the tool returns; a tool that fails throws. Await every call: one still under way when the script returns may not be made. Everything else you call yourself.`,
+        'Run JavaScript of your own that calls your tools, in a process of its own (bun). You are shown only what it returns and prints (print or console.log); what the tools returned to it is not shown to you.',
+        `It can call: ${names.join(', ')}. Each is \`await tools.NAME({...})\` with the arguments the tool takes, and gives the text the tool returns; a tool that fails throws. Await every call: one still under way when the script returns may not be made. For open and events use strict:true before parsing to reject clipped output. Everything else you call yourself.`,
         'Use it when several calls only decide the next ones, or when you need little of much: read many files and keep what matters, search and open what was found, do the same to each of a list. `return` what you need, shortly; a script that is one expression comes to its value.',
         'Not for a single call, and not when you need to see a result whole to judge it.',
         `It has ${o.calls ?? SCRIPT_CALLS} calls, then it is killed with everything it started; nothing limits how long it takes. Every call it made is in your journal under the tool's name.`,
