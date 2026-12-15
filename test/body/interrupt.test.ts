@@ -331,8 +331,16 @@ test('foreground /quit while bash runs reports every tool call, kills its tree a
   const l = life(() => says('I will wait.', [{ id: 'q1', command }, { id: 'q2', command: 'touch quit-second-ran' }]));
   await l.until('ready', () => l.types().includes('generation.ready'));
   l.body.stdin!.write('sleep\n');
-  await l.until('the command under way', () => existsSync(join(l.workspace, 'quit-child.pid')));
-  const child = Number(readFileSync(join(l.workspace, 'quit-child.pid'), 'utf8'));
+  // Redirection can create an empty file before echo writes. PID 0 probes our own group.
+  const file = join(l.workspace, "quit-child.pid");
+  let child = 0;
+  await l.until("the child PID", () => {
+    if (!existsSync(file)) return false;
+    const line = readFileSync(file, "utf8");
+    if (!/^[1-9]\d*\n$/.test(line)) return false;
+    child = Number(line);
+    return Number.isSafeInteger(child) && alive(child);
+  });
   const pressed = Date.now();
   l.body.stdin!.write('/quit\n');
   expect(await l.body.exited).toBe(0);
