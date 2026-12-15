@@ -438,6 +438,7 @@ const mutate: Tool = {
       properties: {
         motive: { type: 'string', description: 'One line: what changed and how you will know it helped' },
         expectedCommit: { type: 'string', description: 'Optional full lowercase commit SHA. HEAD must match and the workspace must be clean.' },
+        interruptJobs: { type: 'boolean', description: 'Urgent restart despite unfinished bash jobs. They may be stopped even if gates fail.' },
       },
       required: ['motive'],
     },
@@ -445,6 +446,14 @@ const mutate: Tool = {
   async run(args, ctx) {
     const motive = str(args, 'motive');
     const expected = typeof args === 'object' && args !== null && 'expectedCommit' in args ? str(args, 'expectedCommit') : undefined;
+    if ((args as { interruptJobs?: unknown }).interruptJobs !== true) {
+      const pending = [...jobHistory(ctx.past.notes([JOB_KIND])).values()]
+        .filter(job => job.gen === ctx.gen && job.state === 'running' && jobStatus(job) !== 'gone');
+      if (pending.length) {
+        const names = pending.slice(0, 5).map(job => job.name).join(', ');
+        throw new Error(`Restart may interrupt ${pending.length} unfinished bash job(s): ${names}. Wait for completion or explicitly set interruptJobs: true for an urgent restart. Nothing committed or requested.`);
+      }
+    }
     const requireExpectedHead = () => {
       if (git(ctx.workspace, 'rev-parse', '--verify', 'HEAD') !== expected) throw new Error('HEAD does not match expectedCommit');
     };
