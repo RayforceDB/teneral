@@ -1,4 +1,4 @@
-import { ToolRefusal } from '../brain/tool-refusal';
+import { InvalidToolArguments, ToolRefusal } from '../brain/tool-refusal';
 import { appendEvent } from '../brain/journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, byMark, known, type Intention, type Known, type WorkState } from '../brain/known';
 import type { Tool } from './tools';
@@ -72,9 +72,17 @@ export const work: Tool = {
     for (const key of ['outcome', 'recovery', 'evidence'] as const) {
       if (a[key] !== undefined && (typeof a[key] !== 'string' || a[key].length > 2000)) throw new Error(`Invalid checkpoint: ${key}`);
     }
-    if (a.check !== undefined && (typeof a.check !== 'number' || !(a.check >= 1) || a.check > 60 * 24 * 30)) throw new ToolRefusal('check is minutes from now, between 1 and 43200');
+    if (a.check !== undefined && (typeof a.check !== 'number' || !(a.check >= 1) || a.check > 60 * 24 * 30)) {
+      const message = 'check is minutes from now, between 1 and 43200';
+      if (a.status === 'waiting' && a.check === 0) throw new InvalidToolArguments(message, 'next');
+      throw new ToolRefusal(message);
+    }
     // Asked of the agent's past where it has one: the tables hold what is known, and the journal is not read through for it.
-    if (a.ownerAsk !== undefined && (a.status !== 'waiting' || a.after !== undefined || a.check !== undefined || typeof a.ownerAsk !== 'string' || !a.ownerAsk.trim() || a.ownerAsk.length > 2000)) throw new ToolRefusal('ownerAsk requires a single owner-only waiting action, without after or check');
+    if (a.ownerAsk !== undefined && (a.status !== 'waiting' || a.after !== undefined || a.check !== undefined || typeof a.ownerAsk !== 'string' || !a.ownerAsk.trim() || a.ownerAsk.length > 2000)) {
+      const message = 'ownerAsk requires a single owner-only waiting action, without after or check';
+      if (a.status === 'waiting' && a.check !== undefined) throw new InvalidToolArguments(message, 'next');
+      throw new ToolRefusal(message);
+    }
     const held = ctx.past.known();
     // A commitment is named by its mark or by its exact words. A mark that names nothing open must not
     // become a new commitment whose whole text is that mark.
