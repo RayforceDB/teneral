@@ -177,6 +177,13 @@ const read: Tool = {
   },
 };
 
+// Both clipping formats from readClipped. Match whole marker lines, not inline examples.
+function rejectPreview(text: string): void {
+  if (/^\[(?:[1-9]\d* characters|about [1-9]\d* bytes of [1-9]\d*) dropped here\]$/m.test(text)) {
+    throw new Error('Content contains a clipped preview marker. Use edit on an exact fragment or transform the complete file on disk.');
+  }
+}
+
 const write: Tool = {
   scripted: true,
   spec: {
@@ -187,6 +194,7 @@ const write: Tool = {
   async run(args, ctx) {
     const path = toolPath(ctx, str(args, 'path'));
     const content = str(args, 'content');
+    rejectPreview(content);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content);
     return `wrote ${content.length} characters to ${str(args, 'path')}`;
@@ -204,6 +212,7 @@ const edit: Tool = {
     const path = toolPath(ctx, str(args, 'path'));
     const old = str(args, 'old');
     const replacement = str(args, 'new');
+    rejectPreview(replacement);
     if (old === '') throw new Error('`old` is empty; give the exact text to replace');
     const bytes = readFileSync(path);
     const text = bytes.toString('utf8');
