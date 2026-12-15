@@ -1,5 +1,5 @@
 import type { JournalEvent } from './journal';
-import { WITHDRAW_KIND, ownWords, standsIn } from './owned';
+import { WITHDRAW_KIND, fromOwner, ownWords, standsIn } from './owned';
 
 /** The latest moment a date can name: a time written beyond it is no time, and is not kept as one. */
 const MAX_DATE_MS = 8.64e15;
@@ -141,6 +141,12 @@ export interface WorkState {
    */
   after?: string;
   ownerDecision?: string;
+  /**
+   * Milliseconds since epoch: when the owner's message came that began the last turn of theirs this was recorded in.
+   * Kept through every later record made in a turn something else began. It is what orders the agenda (`agenda`):
+   * what the owner last turned the agent to comes first.
+   */
+  owner?: number;
   /** When this state was recorded: the time of the note that holds it. Worked out, never stored. */
   at?: string;
   outcome?: string;
@@ -179,6 +185,7 @@ function workState(d: Record<string, unknown>): WorkState | undefined {
   if ((w.status !== 'queued' && w.status !== 'waiting') || !short(w.next, 4000) || !Number.isSafeInteger(w.attempts) || (w.attempts as number) < 0) return undefined;
   const state: WorkState = { status: w.status, next: w.next as string, attempts: w.attempts as number, resumeAt: Number.isFinite(w.resumeAt) ? w.resumeAt as number : 0 };
   if (w.status === 'waiting' && short(w.ownerDecision, 80)) state.ownerDecision = w.ownerDecision;
+  if (Number.isFinite(w.owner) && (w.owner as number) > 0 && (w.owner as number) <= MAX_DATE_MS) state.owner = w.owner as number;
   if (w.status === 'waiting' && Number.isFinite(w.checkAt) && (w.checkAt as number) > 0 && (w.checkAt as number) <= MAX_DATE_MS) state.checkAt = w.checkAt as number;
   if (w.status === 'waiting' && typeof w.after === 'string' && w.after !== '' && w.after.length <= 80) state.after = w.after;
   for (const key of ['outcome', 'recovery', 'evidence'] as const) if (w[key] !== undefined) {
@@ -424,15 +431,30 @@ export function knownText(held: Pick<Known, 'facts' | 'intentions'>, today: stri
 }
 
 /**
- * The agenda: what is open and can be done without the owner, in the order to take it. First what
- * is past its day or due today, the earliest day first; then what was taken on for someone, the
- * oldest first; then the agent's own ideas. What waits for the owner's word is no part of it.
+ * When the owner's message came that began the turn `began` began, for the record of work made in it; undefined when
+ * something else began it. What is recorded then keeps the time it had (`old`).
+ */
+export function ownerTurn(began: JournalEvent | null | undefined, old?: WorkState): number | undefined {
+  const at = began?.type === 'stimulus' && fromOwner(began.source) ? Date.parse(began.ts) : NaN;
+  return Number.isFinite(at) ? at : old?.owner;
+}
+
+/**
+ * The agenda: what is open and can be done without the owner, in the order to take it. First what the owner last
+ * turned the agent to, the latest turn of theirs first (`WorkState.owner`) and within one turn the last recorded first; then what is past its day or due today,
+ * the earliest day first; then what was taken on for someone, the oldest first; then the agent's own ideas. What
+ * waits for the owner's word is no part of it.
+ *
+ * The oldest commitment came first whatever the owner had said since: Morsel was moved to another project by a
+ * message of his owner's, and the next resumption between turns took him back to the older one (14 Dec 2026).
  */
 export function agenda(held: Known, today: string): Intention[] {
   const todo = held.intentions.filter((i) => !i.waits);
-  const come = todo.filter((i) => i.due !== undefined && i.due <= today).sort((a, b) => a.due!.localeCompare(b.due!));
-  const rest = todo.filter((i) => !come.includes(i));
-  return [...come, ...rest.filter((i) => i.origin === undefined), ...rest.filter((i) => i.origin === 'own')];
+  const turned = todo.filter((i) => i.work?.owner !== undefined).sort((a, b) => b.work!.owner! - a.work!.owner! || (b.work!.at ?? '').localeCompare(a.work!.at ?? ''));
+  const left = todo.filter((i) => !turned.includes(i));
+  const come = left.filter((i) => i.due !== undefined && i.due <= today).sort((a, b) => a.due!.localeCompare(b.due!));
+  const rest = left.filter((i) => !come.includes(i));
+  return [...turned, ...come, ...rest.filter((i) => i.origin === undefined), ...rest.filter((i) => i.origin === 'own')];
 }
 
 /**

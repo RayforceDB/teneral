@@ -512,3 +512,40 @@ for (const variant of ['identical', 'rephrased', 'event-only', 'zero rephrased',
     } finally { rmSync(s.dir, { recursive: true, force: true }); }
   });
 }
+
+test('what the owner last turned the agent to is resumed first, and stays first through records made in turns something else began', async () => {
+  const s = setup();
+  try {
+    const say = (source: string, text: string) => appendEvent(s.journal, 'g1', { type: 'stimulus', source, text });
+    const order = () => agenda(known(readEvents(s.journal)), '2026-06-01').map((i) => i.text);
+    const resumed = (now: number) => dueWork(s.journal, 'g1', now)?.text ?? '';
+    // A notification began the turn the older work was recorded in: nothing of the owner's marks it.
+    say('agent:github', 'You were mentioned on pull request 7');
+    await work.run({ status: 'queued', task: 'Older pull request', next: 'Answer the review' }, s.ctx);
+    expect(item(s.journal, 'Older pull request')?.work).not.toHaveProperty('owner');
+    // The owner turns it to another project: that one comes first, though it was recorded later.
+    const turn = say('owner:zulip', 'Leave that, work on the web project now');
+    await work.run({ status: 'queued', task: 'Web project', next: 'Read the layout' }, s.ctx);
+    expect(item(s.journal, 'Web project')?.work?.owner).toBe(Date.parse(turn.ts));
+    expect(order()).toEqual(['Web project', 'Older pull request']);
+    const later = Date.now() + 60_000;
+    expect(resumed(later)).toContain('Web project');
+    // A job's ending begins the next turns, and progress is recorded in them: the owner's mark is kept, on both records the body and the agent make.
+    say('work', 'The background job tests has ended.');
+    await work.run({ status: 'queued', task: 'Web project', next: 'Write the header' }, s.ctx);
+    await work.run({ status: 'queued', task: 'Older pull request', next: 'Answer the second review' }, s.ctx);
+    expect(item(s.journal, 'Web project')?.work?.owner).toBe(Date.parse(turn.ts));
+    expect(order()).toEqual(['Web project', 'Older pull request']);
+    expect(resumed(later + 120_000)).toContain('Web project');
+    // Until the owner turns it to something else: then that comes first, and of two things one turn of theirs touched, the last recorded.
+    await Bun.sleep(5);
+    say('terminal', 'Back to the pull request, and note the release too');
+    await work.run({ status: 'queued', task: 'Release', next: 'List what goes in' }, s.ctx);
+    await Bun.sleep(5);
+    await work.run({ status: 'queued', task: 'Older pull request', next: 'Answer the third review' }, s.ctx);
+    expect(order()).toEqual(['Older pull request', 'Release', 'Web project']);
+    expect(resumed(later + 240_000)).toContain('Older pull request');
+    // The same order from the table the database keeps.
+    expect(agenda(journalPast(s.journal).known(), '2026-06-01').map((i) => i.text)).toEqual(order());
+  } finally { rmSync(s.dir, { recursive: true, force: true }); }
+});

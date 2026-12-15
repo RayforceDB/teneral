@@ -1,6 +1,6 @@
 import { InvalidToolArguments, ToolRefusal } from '../brain/tool-refusal';
 import { appendEvent } from '../brain/journal';
-import { DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, byMark, known, type Intention, type Known, type WorkState } from '../brain/known';
+import { DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, byMark, known, ownerTurn, type Intention, type Known, type WorkState } from '../brain/known';
 import type { Tool } from './tools';
 import type { Stimulus } from './sensors';
 import { lookedAt, ownerDecisions } from '../brain/agenda';
@@ -108,6 +108,8 @@ export const work: Tool = {
       const link = state('waiting', 'Check the original request, stops and step result. Continue the project if still needed.', 0, 0);
       if (source?.type === 'stimulus' && (source.source === 'terminal' || source.source.startsWith('owner:'))) link.recovery = 'Check conversation around ' + source.id + ' before continuing.';
       const initial = state(a.status, a.next, 0, Date.now()+15000, undefined, a);
+      const turned = ownerTurn(source);
+      if (turned !== undefined) initial.owner = turned;
       if (a.status === 'waiting' && a.check !== undefined) initial.checkAt = Date.now()+Math.round(a.check)*60000;
       const note = appendEvent(ctx.journal, ctx.gen, {type:'note',kind:INTENTION_KIND,data:{text:named,work:initial,project:{text:project,work:link}}});
       const [step, goal] = known([note]).intentions;
@@ -142,6 +144,9 @@ export const work: Tool = {
     // An identical update is not fresh progress and cannot reset the no-progress limit.
     const attempts = previous !== undefined && previous.next === a.next && previous.status === a.status ? previous.attempts : 0;
     const current = state(a.status, a.next, attempts, Date.now() + 15_000, previous, a);
+    // In a turn the owner began, this is what they turned the agent to: it comes first until they turn it to something else.
+    const turned = ownerTurn(ctx.past.latest('stimulus'), previous);
+    if (turned !== undefined) current.owner = turned;
     if (a.status === 'waiting' && a.check !== undefined) current.checkAt = Date.now() + Math.round(a.check) * 60_000;
     let follows = '';
     if (first !== null) {

@@ -4,7 +4,7 @@ import { WORKING_KIND } from './working';
 import { MEASURES, measure, workedOf, type Source } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
 import { type EventBody, type JournalEvent, type Usage, appendEvents, DAY_MS } from './journal';
-import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
+import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, ownerTurn, type Intention, type IntentionData, type Known, type WorkState } from './known';
 import { DECISION_KIND, formationAnswer, formationQuestion, type Evidence } from './formation';
 import { MEMORY_MARK } from './logbook';
 import { requestFrom } from './frame';
@@ -826,7 +826,9 @@ export async function settle(d: SleepDeps, events: JournalEvent[], now = Date.no
         const { at: _, checkAt: __, after: ___, ownerDecision: ____, ...kept } = old?.work ?? ({} as Partial<WorkState>);
         // What it comes after must be open and another: one that is already closed leaves this ready, which is said by Next, not here.
         const first = after === undefined ? undefined : held.intentions.find((i) => i.mark === after && i.id !== old?.id && !ended.has(i.id));
-        const work: WorkState = { ...kept, status, next: item.step, attempts, resumeAt: now, ...(owner ? { ownerDecision: decision(item.step) } : {}), ...(status === 'waiting' && minutes !== undefined ? { checkAt: now + minutes * 60_000 } : {}), ...(status === 'waiting' && first !== undefined ? { after: first.id } : {}) };
+        // The turn being settled is the latest thing said: what its owner began is what they turned the agent to.
+        const turned = ownerTurn(d.asked.latest('stimulus'), old?.work);
+        const work: WorkState = { ...kept, ...(turned === undefined ? {} : { owner: turned }), status, next: item.step, attempts, resumeAt: now, ...(owner ? { ownerDecision: decision(item.step) } : {}), ...(status === 'waiting' && minutes !== undefined ? { checkAt: now + minutes * 60_000 } : {}), ...(status === 'waiting' && first !== undefined ? { after: first.id } : {}) };
         if (old === undefined) {
           said.add(item.text);
           put(d, { type: 'note', kind: INTENTION_KIND, data: { text: item.text, work } });
