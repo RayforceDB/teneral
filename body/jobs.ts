@@ -145,10 +145,20 @@ export function stopJob(journal: string, gen: string, name: string, notes: Journ
   return stop(journal, gen, job, 'requested');
 }
 
-export function listJobs(events: JournalEvent[]): string {
-  const jobs = [...jobHistory(events).values()];
-  if (jobs.length === 0) return 'No background jobs recorded.';
-  return jobs.map((j) => `${j.name}: ${jobStatus(j)}; generation ${j.gen}; pgid ${j.pgid}; ${j.command}`).join('\n');
+export function listJobs(events: JournalEvent[], name?: string): string {
+  const jobs = jobHistory(events);
+  if (name) {
+    const j = jobs.get(name);
+    return j ? `${j.name}: ${jobStatus(j)}; generation ${j.gen}; pgid ${j.pgid}; ${j.command}` : 'unknown background job';
+  }
+  if (!jobs.size) return 'No background jobs recorded.';
+  const lines: string[] = [];
+  for (const j of jobs.values()) {
+    if (j.state === 'running') lines.push(j.name + ': ' + jobStatus(j));
+  }
+  const stopped = jobs.size - lines.length;
+  if (stopped) lines.push(stopped + ' stopped; list with name for details.');
+  return lines.join('\n');
 }
 
 /** Called before a new generation starts any work. Same-generation restarts retain manageable jobs. */
