@@ -712,3 +712,20 @@ test('a command that is running when the body is killed does not outlive it', { 
     }
   }
 });
+
+for (const size of [30_000, 1_100_000]) test(`refuse a clipped read as file content (${size})`, async () => {
+  const ctx = context(mkdtempSync(join(tmpdir(), 'teneral-ws-')));
+  const path = 'source.txt', file = join(ctx.workspace, path);
+  const original = 'start' + 'x'.repeat(size) + 'end';
+  writeFileSync(file, original);
+  const preview = String(await tool('read').run({ path }, ctx));
+  expect(preview).toContain('dropped here]');
+  await expect(tool('write').run({ path, content: preview.replace('start', 'new') }, ctx)).rejects.toThrow(/clipped/);
+  expect(readFileSync(file, 'utf8') === original).toBe(true);
+  await expect(tool('edit').run({ path, old: 'start', new: preview }, ctx)).rejects.toThrow(/clipped/);
+  await tool('edit').run({ path, old: 'start', new: 'new' }, ctx);
+  expect(readFileSync(file, 'utf8') === original.replace('start', 'new')).toBe(true);
+  const content = 'Example: [3 characters dropped here]';
+  await tool('write').run({ path, content }, ctx);
+  expect(readFileSync(file, 'utf8')).toBe(content);
+});
