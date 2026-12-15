@@ -147,6 +147,8 @@ export interface RequestTiming { durationMs: number; firstByteMs: number | null 
 export interface ProviderCallOptions {
   signal?: AbortSignal;
   maxOutputTokens?: number;
+  /** Local measurement identity only. Omitted for the main conversation. */
+  cacheProbeScope?: object;
   onCacheProbe?: (data: CacheProbe) => void;
   /**
    * Asked before this request says anything in the pulse file, and before it clears it. A request
@@ -498,6 +500,13 @@ function saysNoSummary(err: unknown): boolean {
 
 export function responsesProvider(cfg: ResponsesConfig): Provider {
   const probe = cacheProbe();
+  const workers = new WeakMap<object, typeof probe>();
+  function probeFor(scope?: object) {
+    if (!scope) return probe;
+    let worker = workers.get(scope);
+    if (!worker) workers.set(scope, worker = cacheProbe());
+    return worker;
+  }
   const send = cfg.fetch ?? fetch;
   const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const totalMs = cfg.totalMs ?? Math.max(DEFAULT_TOTAL_MS, timeoutMs);
@@ -536,7 +545,7 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
       try {
         // Cancelled while the token was fetched or renewed: the request is not made.
         if (options?.signal?.aborted) throw cancelled();
-        if (options?.onCacheProbe) options.onCacheProbe(probe(body));
+        if (options?.onCacheProbe) options.onCacheProbe(probeFor(options.cacheProbeScope)(body));
         tell({ asked, step: 'asked', received: 0 });
         const res = await send(`${cfg.baseUrl().replace(/\/+$/, '')}/responses`, {
           method: 'POST',
