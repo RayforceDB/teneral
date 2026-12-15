@@ -289,3 +289,25 @@ test('a job that had ended by itself when the body came to stop it is told at th
   expect(jobHistory(readEvents(ctx.journal)).get('quick')).toMatchObject({ state: 'stopped', reason: 'gone' });
   expect(stoppedUnder(readEvents(ctx.journal))).toEqual([]);
 });
+
+test('jobs list summarizes stopped history and selects one exact name on request', async () => {
+  const { ctx } = setup();
+  const { appendEvent } = await import('../../brain/journal');
+  for (let i = 0; i <= 100; i++) {
+    appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: 'body.job.v1', data: {
+      name: 'fixture-' + i, gen: ctx.gen, cwd: ctx.workspace, members: [], pgid: 2147483647,
+      command: 'sample command ' + i, state: i === 100 ? 'running' : 'stopped',
+    } });
+  }
+  const list = (name?: string) => tool('jobs').run({ action: 'list', name }, ctx);
+  const result = await list();
+  expect(result.length).toBeLessThan(200);
+  expect(result).toContain('fixture-100: gone');
+  expect(result).toContain('100 stopped');
+  expect(result).not.toContain('sample command');
+  const selected = await list('fixture-1');
+  expect(selected).toContain('fixture-1: stopped');
+  expect(selected).toContain('sample command 1');
+  expect(selected).not.toContain('fixture-10:');
+  expect(await list('missing')).toContain('unknown background job');
+});

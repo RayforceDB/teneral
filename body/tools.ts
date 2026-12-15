@@ -410,15 +410,15 @@ const jobs: Tool = {
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['list', 'stop'], description: 'list all known jobs, or stop one named job' },
-        name: { type: 'string', description: 'Required for stop; ignored for list' },
+        action: { type: 'string', enum: ['list', 'stop'], description: 'list pending jobs or stop one' },
+        name: { type: 'string', description: 'Required to stop; list one by name, even if stopped' },
       },
       required: ['action'],
     },
   },
   async run(args, ctx) {
     const action = str(args, 'action');
-    if (action === 'list') return listJobs(ctx.past.notes([JOB_KIND]));
+    if (action === 'list') return listJobs(ctx.past.notes([JOB_KIND]), (args as { name?: string }).name?.trim());
     if (action === 'stop') return `${str(args, 'name')}: ${stopJob(ctx.journal, ctx.gen, str(args, 'name'), ctx.past.notes([JOB_KIND]))}`;
     throw new Error('action must be list or stop');
   },
