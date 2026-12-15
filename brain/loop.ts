@@ -206,6 +206,7 @@ export function noOpCall(call: { name: string; args: unknown }): boolean {
 export const HANDED_OVER = 'error: not run. Your mutation is already requested, and this body hands over to the stem as soon as this turn ends: no tool runs before that. Answer in words now, with no tool call, or with nothing if there is nothing to say; what needs a tool waits for the generation that follows.';
 /** Calls that may stand beside a message that ends the turn: they record or acknowledge, and their result needs no reading. */
 const BESIDE_AN_ENDING = new Set(['chat_reply', 'chat_send', 'chat_react', 'work', 'done', 'intend', 'know', 'contact']);
+const DELIVERY_TOOLS = new Set(['chat_reply', 'chat_send', 'work']);
 
 /** Whether this reply's calls end the turn: a message sent with `then: end`, delivered, and nothing beside it but what records it, all of it done. */
 function endsWithMessage(calls: { id: string; name: string; args: unknown }[], succeeded: Set<string>): boolean {
@@ -261,7 +262,9 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     return 'interrupted';
   };
   // Asked at each request, not once a turn: a kit taken in a turn brings its tools to the request after (body/kits.ts).
-  const specsNow = () => d.tools.map((t) => t.spec);
+  let delivery = false;
+  const available = () => delivery ? d.tools.filter(t => DELIVERY_TOOLS.has(t.spec.name)) : d.tools;
+  const specsNow = () => available().map((t) => t.spec);
   const specsSizeNow = (): number => JSON.stringify(specsNow()).length;
   const budget = requestBudget(d.budget === undefined ? d.budgetChars : d.budget.budgetChars);
   // Once the provider refused a request as too long: what may stand beside the system prompt, for the rest of the turn.
@@ -302,11 +305,15 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // cannot use asks the same again: Morsel sent one profile change, refused for the same reason, 28 times running (8 Dec 2026),
   // and asked its journal for the same count seven times (11 Dec). Run again unchanged, a failed call fails the same way.
   let lastCall: { name: string; args: unknown; ok: boolean; output: string; invalid: InvalidToolArguments | undefined } | undefined;
-  for (let round = 0; round < (d.maxRounds ?? 50); round++) {
+  // Explicit budgets (including workers) are hard caps. Only the default loop
+  // gets one opportunity to deliver the last tool result before settlement.
+  const limit = d.maxRounds ?? 50;
+  for (let round = 0; round < limit || (round === limit && delivery); round++) {
     if (d.signal?.aborted) return interrupted();
     // A sensor may have journaled a stimulus while a tool ran; read only that new suffix.
     journal.refresh();
     let events = journal.read();
+    if (delivery && arrivedSince(events, shown)) return 'done';
     if (round === 0 && d.remind !== undefined) {
       // Before the first request of the turn, and only for something said that is a question to look by.
       const asked = events.findLast((e) => e.type === 'stimulus');
@@ -344,7 +351,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
     }
     shown = events.length;
-    const system = d.system();
+    const system = d.system() + (delivery ? '\nFinal delivery round. Use the last results to answer now. Record any unfinished step with work; do not start more operations. For a final chat message use then: end.' : '');
     // Refusals for length in this round.
     let shrunk = 0;
     let reply: Reply;
@@ -518,6 +525,10 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
       const again = prior && !prior.invalid && isDeepStrictEqual(prior.args, args) ? prior : undefined;
       let invalid: InvalidToolArguments | undefined;
+      if (delivery && !DELIVERY_TOOLS.has(call.name)) {
+        appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: 'Not run: final delivery only.' });
+        continue;
+      }
       // The intent goes to disk first, so a crash mid-tool is told apart from one before it.
       appendEvent(d.journal, d.gen, { type: 'tool.intent', callId: call.id, name: call.name, args: call.args });
       d.onTool?.(call.name);
@@ -527,7 +538,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       const wait = d.signal && leftBehind(d.signal, d.abandonMs ?? ABANDON_MS);
       try {
         if (again !== undefined && !again.ok) throw new Error(`not run: it is the call that just failed, with the same arguments, and it would fail the same way: ${again.output.replace(/^error: /, '').split('\n')[0]!.slice(0, 300)}. Change what that names, or take another way`);
-        const tool = d.tools.find((t) => t.spec.name === call.name);
+        const tool = available().find((t) => t.spec.name === call.name);
         if (!tool) throw new Error(`unknown tool: ${call.name}`);
         // The tools are the agent's to rewrite; whatever one returns, the journal holds text.
         const running = tool.run(mended(tool.spec.parameters, call.args), d.ctx, d.signal, { id: call.id });
@@ -588,6 +599,10 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : stopped, toolCalls: [], loopCloseFor: requestMarker });
       if (!quietTick) d.onText?.(stopped);
       return 'done';
+    }
+    if (round + 1 === limit && d.maxRounds === undefined && !handed) {
+      journal.refresh();
+      delivery = !arrivedSince(journal.read(), shown);
     }
   }
   // The note below reads as a finished reply. Written over something the model never saw, it would

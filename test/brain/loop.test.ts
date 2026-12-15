@@ -1170,3 +1170,92 @@ test('a call that failed is not run again unchanged, and the same answer twice r
   expect(results[3]).toBe('1');
   expect(results[4]).toBe('1\n[The same call as the one just before, and the same answer: asking again gives nothing new.]');
 });
+
+test('last tool result gets one delivery round without a new stimulus', async () => {
+  const calls = boundaryCalls();
+  let delivered = 0;
+  const send: Tool = { spec: { name: 'chat_reply', description: '', parameters: {} }, async run() { delivered++; return 'sent'; } };
+  const s = setup([...calls, { text: '', toolCalls: [{ id: 'finish', name: 'chat_reply', args: { then: 'end' } }] }], [echo, send]);
+  await runTurn(s.deps);
+  expect(s.seen).toHaveLength(51);
+  expect(s.seen.at(-1)?.some(m => m.role === 'tool' && m.content === 'echo:{"i":49}')).toBe(true);
+  expect(delivered).toBe(1);
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: QUIET_REPLY });
+});
+
+test('delivery cannot start more work or extend itself', async () => {
+  const calls = Array.from({ length: 52 }, (_, i) => ({ text: '', toolCalls: [{ id: `c${i}`, name: 'echo', args: { i } }] }));
+  const s = setup(calls, [echo]);
+  await runTurn(s.deps);
+  expect(s.seen).toHaveLength(51);
+  const events = readEvents(s.journal);
+  expect(events.filter(e => e.type === 'tool.intent')).toHaveLength(50);
+  expect(events.at(-1)).toMatchObject({ type: 'assistant', text: ROUND_LIMIT_REPLY });
+});
+
+function boundaryCalls() {
+  return Array.from({ length: 50 }, (_, i) => ({ text: '', toolCalls: [{ id: `c${i}`, name: 'echo', args: { i } }] }));
+}
+
+test('an explicit 50-round budget has no delivery extension', async () => {
+  const s = setup(boundaryCalls(), [echo]);
+  await runTurn({ ...s.deps, maxRounds: 50 });
+  expect(s.seen).toHaveLength(50);
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ text: ROUND_LIMIT_REPLY });
+});
+
+for (const mode of ['arrival', 'abort', 'mutation'] as const) {
+  test(`${mode} during the last tool takes precedence over delivery`, async () => {
+    const ctrl = new AbortController();
+    let ran = 0;
+    const s = setup(boundaryCalls(), [{ ...echo, async run(_, ctx) {
+      if (++ran === 50) {
+        if (mode === 'arrival') appendEvent(ctx.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'next' });
+        if (mode === 'abort') ctrl.abort();
+        if (mode === 'mutation') ctx.mutationCommit = 'a'.repeat(40);
+      }
+      return String(ran);
+    } }]);
+    const result = await runTurn({ ...s.deps, signal: ctrl.signal });
+    expect(s.seen).toHaveLength(50);
+    if (mode === 'arrival') expect(owes(standing(readEvents(s.journal)))).toBe(true);
+    if (mode === 'mutation') expect(result).toBe('mutation');
+    if (mode === 'abort') expect(result).toBe('interrupted');
+  });
+}
+
+test('only the final request narrows the tool list and accepts a plain answer', async () => {
+  const s = setup([...boundaryCalls(), { text: 'answer', toolCalls: [] }], [echo, ...['chat_reply', 'chat_send', 'work', 'contact'].map(name => ({ ...echo, spec: { ...echo.spec, name } }))]);
+  const offered: string[][] = [];
+  await runTurn({ ...s.deps, provider(messages, tools, options) {
+    offered.push(tools.map(t => t.name));
+    return s.deps.provider(messages, tools, options);
+  } });
+  expect(offered[49]).toHaveLength(5);
+  expect(offered[50]).toEqual(['chat_reply', 'chat_send', 'work']);
+  expect(JSON.stringify(s.seen[50])).toContain('Final delivery round');
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ text: 'answer' });
+});
+
+for (const mode of ['failed', 'mixed', 'no-end'] as const) {
+  test(`delivery with ${mode} chat result settles at the limit`, async () => {
+    let sent = 0, ran = 0;
+    const tools = [{ ...echo, async run() { return String(++ran); } }, {
+      spec: { ...echo.spec, name: 'chat_reply' }, async run() {
+        sent++;
+        if (mode === 'failed') throw new Error('not delivered');
+        return 'sent';
+      },
+    }];
+    const calls = [{ id: 'finish', name: 'chat_reply', args: mode === 'no-end' ? {} : { then: 'end' } }];
+    if (mode === 'mixed') calls.push({ id: 'blocked', name: 'echo', args: {} });
+    const s = setup([...boundaryCalls(), { text: '', toolCalls: calls }], tools);
+    await runTurn(s.deps);
+    expect(s.seen).toHaveLength(51);
+    expect(sent).toBe(1);
+    expect(ran).toBe(50);
+    const events = readEvents(s.journal);
+    if (mode === 'mixed') expect(events.filter(e => (e.type === 'tool.intent' || e.type === 'tool.result') && e.callId === 'blocked')).toMatchObject([{ type: 'tool.result', ok: false }]);
+    expect(events.at(-1)).toMatchObject({ text: ROUND_LIMIT_REPLY });
+  });
+}
