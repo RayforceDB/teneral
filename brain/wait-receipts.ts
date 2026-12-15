@@ -5,6 +5,12 @@ import { SHOWN_KIND } from './shown';
 
 import { waitKey } from './wait-key';
 
+// Historical wording from species/offer.ts. A match cannot tell us whether a report was due.
+const conditionalUpdate = 'Take the species update with `update`, then ask to mutate. No report is needed: tell me only if something of your own could not be kept, or if it changes something I will notice, in a line and in plain words.';
+export function isConditionalUpdate(e: JournalEvent): boolean {
+  return e.type === 'stimulus' && e.source === 'terminal' && e.text === conditionalUpdate;
+}
+
 export const MATCH_LIMIT = 128; // each of unresolved lines and scoped calls
 const RECENT_IDS = 64;
 interface Line { id: string; key: number; terminal: boolean; unknown?: boolean; message?: string; user?: string; alias?: string; chat?: string }

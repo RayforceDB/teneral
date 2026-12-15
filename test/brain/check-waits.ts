@@ -27,5 +27,5 @@ export function checkWaits(events: JournalEvent[], expected: number[], checkpoin
   if (delay.type !== 'i64') throw new Error('expected integer delays');
   expect(Array.from(delay.data, Number)).toEqual(expected);
   const times = expected.filter(n => n >= 0).sort((a, b) => a - b);
-  expect(waitsOf(events, 0)).toEqual({ answered: times.length, unknown: expected.filter(n => n === -3).length, median: times[Math.floor((times.length-1)/2)] ?? 0, p90: times[Math.floor(times.length*0.9)] ?? 0, lines: expected.length, wordless: expected.filter(n => n === -1).length, longest: Math.max(0, ...expected) });
+  expect(waitsOf(events, 0)).toEqual({ answered: times.length, unknown: expected.filter(n => n === -3).length, median: times[Math.floor((times.length-1)/2)] ?? 0, p90: times[Math.floor(times.length*0.9)] ?? 0, lines: expected.length, conditionalUpdates: 0, wordless: expected.filter(n => n === -1).length, longest: Math.max(0, ...expected) });
 }

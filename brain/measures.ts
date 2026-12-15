@@ -3,7 +3,7 @@ import type { JournalEvent } from './journal';
 import { DAY_MS } from './journal';
 import type { Lesson } from './lessons';
 import type { Chosen, TalliedBy } from './store';
-import { stepWait, waiting } from './wait-receipts';
+import { isConditionalUpdate, stepWait, waiting } from './wait-receipts';
 import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, neverCalled, wokeOf, wokeText, workersOf, type Woke, type Workers } from './working';
 
 // The measures of how the agent works, in one list. Each says three things: how it is counted from
@@ -242,7 +242,7 @@ const requests: Measure<Requests> = {
 
 // --- how long its owner waits for a word, and how often no word comes ---
 
-export interface Waits { unknown: number; answered: number; lines: number; median: number; p90: number; longest: number; wordless: number }
+export interface Waits { unknown: number; answered: number; lines: number; median: number; p90: number; longest: number; wordless: number; conditionalUpdates: number }
 const WAITS_DAYS = 7;
 
 /**
@@ -254,7 +254,7 @@ const WAITS_DAYS = 7;
 export function waitsOf(events: JournalEvent[], since: number): Waits | null {
   const delays: number[] = [];
   const open = waiting();
-  let lines = 0, wordless = 0;
+  let lines = 0, wordless = 0, conditionalUpdates = 0;
   let unknown = 0;
   for (const [key, e] of events.entries()) {
     const at = Date.parse(e.ts);
@@ -262,23 +262,28 @@ export function waitsOf(events: JournalEvent[], since: number): Waits | null {
       if (Date.parse(events[start]!.ts) < since) return;
       if (outcome === 'unknown') { unknown++; return; }
       if (wasUnknown) unknown--;
-      if (outcome === 'answered') delays.push(Math.max(0, at - Date.parse(events[start]!.ts))); else wordless++;
+      if (outcome === 'answered') delays.push(Math.max(0, at - Date.parse(events[start]!.ts))); else {
+        wordless++;
+        if (isConditionalUpdate(events[start]!)) conditionalUpdates++;
+      }
     });
   }
-  return lines === 0 ? null : { lines, answered: delays.length, unknown, median: median(delays), p90: p90(delays), longest: delays.length === 0 ? 0 : Math.max(...delays), wordless };
+  return lines === 0 ? null : { lines, answered: delays.length, unknown, median: median(delays), p90: p90(delays), longest: delays.length === 0 ? 0 : Math.max(...delays), wordless, conditionalUpdates };
 }
 
+const updateContext = (v: Waits) => v.conditionalUpdates
+  ? ` (of those, ${v.conditionalUpdates} matched the terminal update request asking for a report only under certain conditions; whether those conditions applied is unknown)` : '';
 const missingVisibility = (v: Waits) => v.unknown ? `, ${v.unknown} had insufficient matching or visibility evidence` : '';
 const waits: Measure<Waits> = {
   id: 'waits', what: 'how long its owner waits for a word',
   count: (src) => src.worked.waits(src.at - WAITS_DAYS * DAY_MS),
   agent: (v) => {
     if (v.lines < 5 || (v.wordless < 2 && v.p90 < 10 * 60_000)) return '';
-    return `of the ${v.lines} things your owner said to you in the days your journal's end covers, ${v.answered ? `the first word back came after ${mins(v.median)} at the median and ${mins(v.p90)} for the slowest tenth` : 'none had a confirmed first word'}${missingVisibility(v)}${v.wordless === 0 ? '' : `, and ${v.wordless} got no word at all: the turn went on in calls until it ended, or ended in silence`}. `
+    return `of the ${v.lines} things your owner said to you in the days your journal's end covers, ${v.answered ? `the first word back came after ${mins(v.median)} at the median and ${mins(v.p90)} for the slowest tenth` : 'none had a confirmed first word'}${missingVisibility(v)}${v.wordless === 0 ? '' : `, and ${v.wordless} got no word at all: the turn went on in calls until it ended, or ended in silence${updateContext(v)}`}. `
       + 'Your owner cannot tell work from a hang. Decide what you say first, before the work, when something is asked of you that will take long, and whether a turn of yours may end without a word to the one who began it';
   },
   // Stored notes from the old measure cannot distinguish inference from evidence.
-  owner: (v) => typeof v.unknown !== 'number' ? '' : `${v.lines} lines from you: ${v.answered ? `first word after ${mins(v.median)} (median), ${mins(v.p90)} (slowest tenth)` : 'no confirmed first word'}${missingVisibility(v)}${v.wordless === 0 ? '' : `, ${v.wordless} got no word`}`,
+  owner: (v) => typeof v.unknown !== 'number' ? '' : `${v.lines} lines from you: ${v.answered ? `first word after ${mins(v.median)} (median), ${mins(v.p90)} (slowest tenth)` : 'no confirmed first word'}${missingVisibility(v)}${v.wordless === 0 ? '' : `, ${v.wordless} got no word${updateContext(v)}`}`,
 };
 
 // --- whom it asks, besides its owner ---
