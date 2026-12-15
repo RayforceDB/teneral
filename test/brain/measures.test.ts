@@ -295,3 +295,24 @@ test('voice ignores a numeric article URL slug prefix but still checks the rest 
   }
   expect(voice(`${url}-abc129f`).insides).toBe(1);
 });
+
+test('completed counts rotate inventory without retiring it or changing totals', () => {
+  const tools = Array.from({length: 25}, (_,i) => `tool${i.toString().padStart(2,'0')}`);
+  const paths = Array.from({length: 7}, (_,i) => `sample${i}.ts`);
+  const history: JournalEvent[] = [];
+  const src = source([], {tools, files: () => paths, notes: kinds => kinds.includes('working.counted.v1') ? history : []});
+  const fallback = measure({...src, notes: kinds => { if (kinds.includes("working.counted.v1")) throw new Error("fixture"); return []; }});
+  expect(fallback.text).toContain("`tool00`");
+  expect(fallback.text).toContain("`sample0.ts`");
+  for (const page of [0,1,2,0]) {
+    const result = measure(src);
+    expect(result.text).toContain('`'+tools[12*page]+'`');
+    expect(result.text).toContain('`'+paths[3*page]+'`');
+    expect(result.text).toContain(page === 2 ? 'and 24 more' : 'and 13 more');
+    expect(result.counted.tools).toMatchObject({never:tools,total:400});
+    expect(result.counted.mechanics).toMatchObject({loosen:7});
+    expect(measure(src).text).toBe(result.text);
+    history.push(ev({type:'note',kind:'working.counted.v1',data:result.counted}));
+  }
+  expect(measure({...src,called:()=>[{name:'bash',n:199}]}).counted.tools).toBeUndefined();
+});
