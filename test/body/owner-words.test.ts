@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { bench, type BenchOptions } from './kit-bench';
 import { ownerSays, whoLines } from '../../body/participants';
 import { ownerSaid, type Intention } from '../../brain/known';
@@ -6,6 +6,9 @@ import { ownWords, standsIn } from '../../brain/owned';
 import { saidIn } from '../../brain/reminded';
 import type { JournalEvent } from '../../brain/journal';
 import type { Stimulus } from '../../body/sensors';
+
+const disposals: Array<() => void> = [];
+afterEach(() => { for (const dispose of disposals.splice(0).reverse()) dispose(); });
 
 const credentials = () => ({ site: 'https://zulip.test', email: 'bot@test', api_key: 'k' });
 
@@ -20,6 +23,7 @@ function zulipPoller(o: { send: typeof fetch; ownerId?: number; who?: BenchOptio
     owners: o.owners ?? { is: (id) => o.ownerId !== undefined && String(o.ownerId) === id, claim: () => false, any: () => true },
     ...(o.who ? { who: o.who } : {}), emit, held: { events: () => [] },
   });
+  disposals.push(b.dispose);
   const line = b.core.chat({
     title: 'Zulip', kinds: { direct: 'private', mention: 'mention', channel: 'stream', edit: 'edit' }, channels: 'streams',
     service: { limit: 10_000, reply: async () => '1', history: async () => '' },
