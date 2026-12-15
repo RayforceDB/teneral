@@ -1655,3 +1655,37 @@ for (const useFork of [false, true]) t(`publish reconciles a stale list only wit
     if (ok) expect(calls).toHaveLength(4);
   }
 }, 30_000);
+
+t('kit upstream mode requires push permission even with an existing fork', async () => {
+  const w = await kitWorld();
+  mkdirSync(join(w.base, 'alice'));
+  git(w.base, 'clone', '-q', '--bare', w.bare, 'alice/teneral-kits.git');
+  await w.hub.mode({ login: 'alice', push: false });
+  keep(w.own, kitOf('greet'));
+  const i = install(w.root);
+  i.s.TENERAL_KITS_DESTINATION = 'upstream';
+  expect((await offerKit(i, 'greet')).status).toBe(1);
+  expect((await w.hub.state()).pushes).toEqual([]);
+  await w.hub.mode({ login: 'alice', push: true });
+  i.s.TENERAL_KITS_DESTINATION = 'typo';
+  expect((await offerKit(i, 'greet')).status).toBe(1);
+  expect((await w.hub.state()).pushes).toEqual([]);
+  i.s.TENERAL_KITS_DESTINATION = 'upstream';
+  expect((await offerKit(i, 'greet')).status).toBe(0);
+  const state = await w.hub.state();
+  expect(state.pushes.map(p => p.path)).toEqual(['/git/teneral-kits.git/git-receive-pack']);
+  expect(state.pulls).toHaveLength(1);
+  expect(git(w.bare, 'rev-parse', `contrib/${i.id}/kit-greet^`)).toBe(git(w.bare, 'rev-parse', 'main'));
+});
+
+t('kit auto mode keeps the existing fork even for a maintainer', async () => {
+  const w = await kitWorld();
+  mkdirSync(join(w.base, 'alice'));
+  git(w.base, 'clone', '-q', '--bare', w.bare, 'alice/teneral-kits.git');
+  await w.hub.mode({ login: 'alice', push: true });
+  keep(w.own, kitOf('greet'));
+  const i = install(w.root);
+  i.s.TENERAL_KITS_DESTINATION = 'auto';
+  expect((await offerKit(i, 'greet')).status).toBe(0);
+  expect((await w.hub.state()).pushes.map(p => p.path)).toEqual(['/git/alice/teneral-kits.git/git-receive-pack']);
+});

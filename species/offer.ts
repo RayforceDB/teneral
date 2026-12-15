@@ -904,7 +904,15 @@ export async function offerKit(i: Install, name: string, o: KitOfferOptions = {}
     try {
       hub = kitsHubOf(i.s);
       // The fork of the kit repository, not of the species: what names the species' fork says nothing of it.
-      out = await outletOf({ ...i, s: { ...i.s, TENERAL_FORK: undefined, TENERAL_FORK_URL: i.s.TENERAL_KITS_FORK_URL } }, hub, o.send);
+      const destination = (i.s.TENERAL_KITS_DESTINATION ?? '').trim();
+      if (destination === 'upstream') {
+        const repo = await api(hub, i.auth, 'GET', '/repos/' + hub.slug, undefined, o.send) as { permissions?: { push?: unknown } } | null;
+        if (repo?.permissions?.push !== true) throw new Error('Cannot confirm push permission on ' + hub.slug);
+        out = { url: hub.url, slug: hub.slug, owner: hub.slug.split('/')[0]!, fork: false };
+      } else {
+        if (destination !== '' && destination !== 'auto') throw new Error('TENERAL_KITS_DESTINATION must be auto or upstream');
+        out = await outletOf({ ...i, s: { ...i.s, TENERAL_FORK: undefined, TENERAL_FORK_URL: i.s.TENERAL_KITS_FORK_URL } }, hub, o.send);
+      }
     } catch (err) {
       return { status: 1, text: `Nothing was sent: ${reasonOf(err)}.` };
     }
