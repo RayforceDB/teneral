@@ -662,7 +662,7 @@ export interface NetOptions { send?: typeof fetch; progress?: (line: string) => 
 /**
  * Opens the pull request of `target`, pushed to `out`, against `base` of `hub`. One that is open
  * already is found and given back as it is: an earlier run got as far as this, or an earlier offer
- * under the same name is still open, and the push before this has brought it to the new commit.
+ * under the same name is still open. In either case the caller must check the returned head.
  */
 async function openPull(i: Install, hub: Hub, out: Outlet, target: string, base: string, title: string, body: string, send?: typeof fetch): Promise<{ pull: Pull; note: string }> {
   // As GitHub names a branch of another repository: `<owner>:<branch>`.
@@ -677,6 +677,11 @@ async function openPull(i: Install, hub: Hub, out: Outlet, target: string, base:
   }
 }
 
+function checkReceipt(pull: Pull, commit: string, out: Outlet, target: string): Outcome | undefined {
+  if (pull.head.sha === commit) return;
+  return { status: 1, text: `Pushed ${commit} to ${out.slug} as ${target}, but GitHub reported a different head for pull request #${pull.number}. `
+    + `The pull request may already be open. Check its head and the remote branch before pushing again. No publication was recorded here.` };
+}
 
 /**
  * `publish <branch>`: push the checked commit to `contrib/<individual>/<name>` on the species'
@@ -735,8 +740,10 @@ export async function publish(i: Install, branch: string, o: NetOptions = {}): P
   try {
     ({ pull, note } = await openPull(i, hub, out, target, hub.branch, report.title, `${report.body}\n\n${footer(i, report, key)}`, o.send));
   } catch (err) {
-    return { status: 1, text: `The commit was pushed to ${out.slug} as ${target}, but the pull request was not opened: ${reasonOf(err)}.\nRun this again once that is mended: it goes on from here.` };
+    return { status: 1, text: `The commit was pushed to ${out.slug} as ${target}, but we could not confirm the pull request: ${reasonOf(err)}.\nRun this again once that is mended: it goes on from here.` };
   }
+  const mismatch = checkReceipt(pull, commit, out, target);
+  if (mismatch) return mismatch;
   const published = { url: pull.html_url, branch: target, at: new Date().toISOString() };
   saveReport(i.root, { ...report, published });
   appendEvent(journalOf(i.root), generation(i.root), { type: 'offer.published', commit, branch: target, url: pull.html_url });
@@ -928,8 +935,10 @@ export async function offerKit(i: Install, name: string, o: KitOfferOptions = {}
     try {
       ({ pull, note } = await openPull(i, hub, out, target, base, title, body, o.send));
     } catch (err) {
-      return { status: 1, text: `The kit was pushed to ${out.slug} as ${target}, but the pull request was not opened: ${reasonOf(err)}.\nRun this again once that is mended: it goes on from here.` };
+      return { status: 1, text: `The kit was pushed to ${out.slug} as ${target}, but we could not confirm the pull request: ${reasonOf(err)}.\nRun this again once that is mended: it goes on from here.` };
     }
+    const mismatch = checkReceipt(pull, commit, out, target);
+    if (mismatch) return mismatch;
     appendEvent(journalOf(i.root), generation(i.root), { type: 'offer.published', commit, branch: target, url: pull.html_url, kit: name });
     return { status: 0, text: `Offered ${name} ${version} as ${target}${out.fork ? `, in your fork ${out.slug}` : ''}: ${pull.html_url}${note}\nIt is an offer now. A human reads it and decides; nothing here merges it.` };
   } finally {
