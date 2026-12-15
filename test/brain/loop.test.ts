@@ -15,6 +15,7 @@ import { decideBudget } from '../../body/adaptive-budget';
 
 import { appendEvent, readEvents } from '../../brain/journal';
 import { INTENTION_KIND } from '../../brain/known';
+import { EPISODE_KIND } from '../../brain/remembered';
 import { buildMessages } from '../../brain/memory';
 
 function setup(replies: Reply[], tools: Tool[] = []) {
@@ -362,11 +363,56 @@ test('a successful adaptive-budget request journals provider timing without chan
   const budget = decideBudget([], null, 10_000);
   expect(await runTurn({ ...s.deps, provider, budget })).toBe('done');
   const note = readEvents(s.journal).find((e) => e.type === 'note' && e.kind === 'budget.sent.v1');
-  expect(note).toMatchObject({ data: { durationMs: 123, firstByteMs: 45, input: 10, cached: 5 } });
+  expect(note).toMatchObject({ data: { durationMs: 123, firstByteMs: 45, input: 10, cached: 5, chars: 5, systemChars: 3, otherHistoryChars: 2, memoryChars: 0, toolOutputChars: 0 } });
   const data = note?.type === 'note' ? note.data : undefined;
   expect(data).not.toHaveProperty('dropped');
   expect(data).not.toHaveProperty('stepShare');
   expect(readEvents(s.journal).filter((e) => e.type === 'assistant').at(-1)).toMatchObject({ text: 'timed' });
+});
+
+test('sent sizes count rendered memory and multiple tool outputs without copying text', async () => {
+  const s = setup([
+    { text: 'private-history', toolCalls: ['a', 'b'].map(id => ({ id, name: 'echo', args: { text: `private-tool-${id}` } })) },
+    { text: 'done', toolCalls: [] },
+  ], [echo]);
+  const first = readEvents(s.journal)[0]!;
+  const last = appendEvent(s.journal, 'g1', { type: 'assistant', text: 'old reply', toolCalls: [] });
+  appendEvent(s.journal, 'g1', { type: 'note', kind: EPISODE_KIND, data: {
+    from: first.id, to: last.id, start: first.ts, end: last.ts, title: 'Past', text: 'private-episode', outcome: 'done',
+  } });
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'again' });
+  appendEvent(s.journal, 'g1', { type: 'note', kind: INTENTION_KIND, data: { text: 'private-memory' } });
+  await runTurn({ ...s.deps, tailChars: 0, budget: decideBudget([], null, 10_000) });
+  const notes = readEvents(s.journal).flatMap(e => e.type === 'note' && e.kind === 'budget.sent.v1' ? [e.data] : []);
+  expect(notes).toHaveLength(2);
+  const sent = s.seen[1]!;
+  const memory = sent.filter(m => m.place === 'known' || m.place === 'memory').map(m => m.content).join('');
+  expect(memory).toContain('private-memory');
+  expect(memory).toContain('private-episode');
+  const outputs = sent.filter(m => m.role === 'tool');
+  expect(outputs).toHaveLength(2);
+  expect(notes[1]).toMatchObject({
+    chars: sent.map(m => m.content).join('').length, systemChars: 3, memoryChars: memory.length,
+    toolOutputChars: outputs.map(m => m.content).join('').length, otherHistoryChars: sent.filter(m => !m.place && (m.role === 'user' || m.role === 'assistant')).map(m => m.content).join('').length,
+  });
+  expect(JSON.stringify(notes)).not.toContain('private-');
+});
+
+test('sent sizes describe only the accepted retry, not history dropped after refusal', async () => {
+  const s = setup([]);
+  appendEvent(s.journal, 'g1', { type: 'assistant', text: 'x'.repeat(2000), toolCalls: [] });
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'latest' });
+  const provider: Provider = async messages => {
+    s.seen.push(messages);
+    if (s.seen.length === 1) throw new ProviderError('refused', 400, '{"error":{"message":"This model\'s maximum context length is 8192 tokens"}}');
+    return { text: 'done', toolCalls: [] };
+  };
+  await runTurn({ ...s.deps, provider, budget: decideBudget([], null, 10_000) });
+  expect(s.seen[0]!.length).toBeGreaterThan(s.seen[1]!.length);
+  expect(s.seen[1]!.map(m => m.content)).toEqual(['SYS', 'latest']);
+  const notes = readEvents(s.journal).filter(e => e.type === 'note' && e.kind === 'budget.sent.v1');
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toMatchObject({ data: { chars: 9, otherHistoryChars: 6 } });
 });
 
 test('a request the provider refuses as too long is tried again with half of what was sent, which then holds for the turn', async () => {
