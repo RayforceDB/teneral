@@ -328,3 +328,18 @@ test('adapter-attested private audience is carried separately from rendered chat
   expect(r.got[0]).toMatchObject({ privateRoute: { key: expect.stringMatching(/^[a-f0-9]{64}$/), message: '1' } });
   expect(r.got[0]!.text).not.toContain(privateAudience.conversationId);
 });
+
+test('no private route for an absent audience, channel, edit or non-owner', async () => {
+  const one = { audience: 'one-to-one' as const, conversationId: 'original' };
+  for (const extra of [
+    { privateAudience: undefined },
+    { kind: 'channel' },
+    { channel: { id: '1', name: 'channel' } }, { again: true }, { owner: false },
+  ] satisfies Partial<ChatMessage>[]) {
+    const r = room();
+    await r.c.take(r.said('API-verified owner DM', { owner: true, mentioned: true, kind: 'direct',
+      sender: { id: '7', name: 'Owner' }, privateAudience: one, ...extra }));
+    expect(r.got).toHaveLength(1);
+    expect(r.got.some(s => s.privateRoute !== undefined)).toBe(false);
+  }
+});
