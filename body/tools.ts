@@ -336,6 +336,8 @@ export async function runBash(
   const deaf = track === undefined ? undefined : arrives?.(() => { letGo = true; release(); });
   try {
     await Promise.race([p.exited, released]);
+    // Arrival can release the wait in the same turn as abort. Do not hand off an interrupted job.
+    if (interrupted) await p.exited;
   } finally {
     deaf?.();
     signal?.removeEventListener('abort', onAbort);
@@ -357,7 +359,7 @@ export async function runBash(
   let code = '';
   try { code = readFileSync(kept.exit, 'utf8').trim(); } catch { /* none was written: it did not end by itself */ }
   const status = interrupted
-    ? 'interrupted by your owner and killed, with everything it started'
+    ? 'interrupted by your owner; recording shell exited; descendant exit not verified'
     : /^\d+$/.test(code) ? `exit ${code}` : `killed${p.signalCode === null ? '' : ` by ${p.signalCode}`}`;
   const output = printed(kept);
   // What it started and left running in its group is a job from here on, and goes on printing where it printed.

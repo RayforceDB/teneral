@@ -406,7 +406,7 @@ test('interrupted while bash runs: the command, its child and its grandchild are
   expect(l.types()).toEqual([...READY, 'stimulus', 'note', 'note', 'assistant', 'tool.intent', 'tool.result', 'tool.result', 'turn.interrupted']);
   const results = l.events().flatMap((e) => (e.type === 'tool.result' ? [e] : []));
   expect(results[0]).toMatchObject({ callId: 'c1', ok: false });
-  expect(results[0]!.output).toMatch(/^\[interrupted\] Your owner interrupted this turn while this tool was running\..*\ninterrupted by your owner and killed, with everything it started\nbegun\n$/s);
+  expect(results[0]!.output).toMatch(/^\[interrupted\] Your owner interrupted this turn while this tool was running\..*\ninterrupted by your owner; recording shell exited; descendant exit not verified\nbegun\n$/s);
   expect(results[1]).toMatchObject({ callId: 'c2', ok: false, output: '[not started] Your owner interrupted this turn before this tool ran.' });
   expect(existsSync(join(l.workspace, 'second-ran'))).toBe(false);
   await Bun.sleep(700);
