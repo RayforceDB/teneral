@@ -650,7 +650,11 @@ export function offered(held: Known, now: number, idle = 0, report = ''): string
   // Ready work comes before waits. Otherwise a full page of dependencies can hide the one commitment
   // that can actually advance, leaving the agent silent while the scheduler waits behind it.
   const whole = listed.filter(i => !i.work || (i.work.status === 'queued' && i.work.resumeAt <= now));
-  // Idle counts select a page, not a record of which individual rows were seen.
+  // What was offered and passed over several ticks running gives way to what stands after it, so that nothing behind
+  // a line that cannot be acted on waits for ever. What is due keeps its place. What was taken on for someone comes
+  // round among itself, a page at a time, and so do the agent's own ideas, in the room the commitments leave; once a
+  // page has been passed over, one line is an idea's all the same, where there is room for two: commitments the agent
+  // keeps passing over must not hold every idea of its own back for good.
   const come = whole.filter((i) => i.due !== undefined && i.due <= today);
   const rest = whole.filter((i) => !come.includes(i));
   const waiting = followUps(held, now);
@@ -658,7 +662,7 @@ export function offered(held: Known, now: number, idle = 0, report = ''): string
   const ideas = rest.filter(i => i.origin === 'own');
   const capacity = Math.max(0, OFFERED - come.length);
   const round = Math.floor(idle / PASSED_TICKS);
-  const ideaSlots = Math.max(0, capacity - commitments.length);
+  const ideaSlots = Math.min(ideas.length, Math.max(capacity - commitments.length, round > 0 && capacity >= 2 ? 1 : 0, 0));
   let rotated = false;
   const take = (items: typeof rest, slots: number) => {
     if (slots === 0 || items.length <= slots) return items.slice(0, slots);
@@ -697,7 +701,7 @@ export function offered(held: Known, now: number, idle = 0, report = ''): string
     return `${i.mark} ${why}${line(i.text)}`;
   });
   return report + ask + (waiting.length === 0 ? '' : `${look(waiting, line)}\n`) + [
-    `Otherwise this is time of your own. Your agenda, in the order to take it${whole.length > OFFERED ? ` (${OFFERED} of ${whole.length}${rotated ? '; showing a rotated page' : ''})` : ''}:`,
+    `Otherwise this is time of your own. Your agenda, in the order to take it${whole.length > OFFERED ? ` (${OFFERED} of ${whole.length}${rotated ? '; the lines you passed over several times gave way to these, and they stay on it' : ''})` : ''}:`,
     ...rows,
     'Take the first one you can act on now and carry it through, with what the work itself brings up on the way; when it is done and another can be acted on, go on to it. An idea of your own about your body, your memory or your tools is yours to carry out; '
     + 'a question about how you are made waits for no one\'s word: you settle it by measuring and trying. '
