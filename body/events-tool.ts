@@ -57,7 +57,9 @@ const usual = (e: JournalEvent): string[] => (e.type === 'stimulus' ? ['source',
 export const eventsTool: Tool = {
   spec: {
     name: 'events',
-    description: "Query journal records by fields or count them. Use instead of reading the journal file in a shell. Owner withdrawals are excluded. Use recall for meaning and open for surrounding events.",
+    description: 'Ask your journal by fields, of the database: the events of a type, of a tool, a kind of note or a source, that hold a piece of text, in a stretch of time; the newest or the oldest; with the fields you name; or counted, in all or by type, source or day. '
+      + 'Use it wherever you would read the journal\'s file from a shell: how often something happened, the last notes of a kind, what woke you by source. `recall` is for finding by words and meaning, `open` for reading around one event. '
+      + 'What your owner took back is not in it.',
     parameters: {
       type: 'object',
       properties: {
