@@ -11,7 +11,7 @@ import { current } from '../stem/configuration';
 import { planNotice } from '../brain/providers';
 import { cageNotice } from '../immune/species-rule';
 import { installRoot, paths } from '../stem/supervisor';
-import { quietReply } from '../brain/quiet';
+import { quietReply, withoutMarks } from '../brain/quiet';
 
 // The owner's terminal: `./one talk` runs this inside the agent's container. What is typed goes to
 // the agent as files in the owner directory (keeper/owner.ts); what the agent says is read back
@@ -96,8 +96,9 @@ export function render(e: JournalEvent): string | null {
       const text = plain(asText(f.text)).trim();
       // An idle clock tick is settled, but has no conversational reply.
       if (quietReply(text)) return null;
-      // The blank line after it keeps one reply apart from the next thing.
-      return text === '' ? null : `${text}\n`;
+      // The blank line after it keeps one reply apart from the next thing. The marks at its end are the body's, not the owner's.
+      const shown = withoutMarks(text);
+      return shown === '' ? null : `${shown}\n`;
     }
     case 'tool.intent':
       return `  [${oneLine(asText(f.name), 40)}] ${oneLine(summary(f.args), 120)}`.trimEnd();

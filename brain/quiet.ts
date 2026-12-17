@@ -73,3 +73,12 @@ export function unfinished(reply: { text: string; cutOff?: boolean }): { problem
   const why = cutReason(reply);
   return why === null ? null : { problem: `the provider cut the reply off before it was whole (${why})` };
 }
+
+/**
+ * A reply as its owner is shown it: without the marks at the end of a line. A reply in the terminal names what it puts to the owner
+ * by marks at its end, the day's report by `R` and the day (brain/agenda.ts): they are the body's to read, and the journal keeps them.
+ * A mark in the middle of a sentence is the agent's own wording and stays. On 17 Dec 2026 an owner read `I7346330d I6f40c325` and
+ * `R20261217` at the ends of two paragraphs of a report.
+ */
+const MARKS_AT_END = /[ \t]*(?:[(\[`]?(?<![0-9A-Za-z])(?:[A-Z][0-9a-f]{8}|R\d{8})(?![0-9A-Za-z])[)\]`]?[ \t,;.]*)+$/gm;
+export const withoutMarks = (text: string): string => text.replace(MARKS_AT_END, '').replace(/\n{3,}/g, '\n\n').trim();

@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { onChange } from '../brain/changes';
 import { createInterface } from 'node:readline';
 import { journalSize, readEventsFrom, type JournalEvent } from '../brain/journal';
-import { quietReply } from '../brain/quiet';
+import { quietReply, withoutMarks } from '../brain/quiet';
 import { ownerCommand } from '../species/offer';
 import { installRoot, paths } from '../stem/supervisor';
 import { interrupt, tell } from './owner';
@@ -128,7 +128,8 @@ export function acp(o: AcpOptions): { receive: (line: string) => void; close: ()
     for (const a of waiting) {
       if (kind === 'assistant') {
         const text = plain(asText(r.text));
-        if (text.trim() !== '' && !quietReply(text)) say(a.session, text);
+        const shown = quietReply(text) ? '' : withoutMarks(text);
+        if (shown !== '') say(a.session, shown);
       } else if (kind === 'tool.intent') {
         const name = plain(asText(r.name));
         update(a.session, { sessionUpdate: 'tool_call', toolCallId: `${e.id}`, title: titleOf(name, r.args), kind: kindOf(name), status: 'in_progress', rawInput: r.args ?? {} });

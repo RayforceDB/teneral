@@ -37,6 +37,7 @@ import { REMINDED_KIND, chooseReminder, lately, lookedBy } from '../brain/remind
 import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
 import { sleep } from '../brain/sleep';
 import { birth, composeSystem, loadSoul } from '../brain/soul';
+import { quietReply, withoutMarks } from '../brain/quiet';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, looseCode, ownKitsOf, readInstalled, type Kits, type KitSensor } from './kits';
@@ -622,7 +623,7 @@ async function turn(): Promise<{ error: unknown } | null> {
       imageRoute: imageRoute(process.env), budget: budgetChoice,
       // Composed again every round: the agent may have just rewritten its soul.
       system: () => composeSystem(prompt, soulDir, journal),
-      onText: (t) => { console.log(`\n${t}\n`); terminalPrompt.answered(); },
+      onText: (t) => { console.log(`\n${quietReply(t) ? t : withoutMarks(t)}\n`); terminalPrompt.answered(); },
       // Once the owner has said something in the middle of such a turn, what follows is said to them and is printed like any reply.
       onDelta: (t) => { if (!quietTick || ownerArrived !== ownerBefore) console.log(t); },
       onTool: (name) => say(`[tool] ${name}`),

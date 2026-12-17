@@ -3,7 +3,7 @@ import { type JournalEvent } from '../../brain/journal';
 import { AT_REST, gist, track, type Turn } from '../talk';
 import { splitMarkers } from './images';
 import { clean } from './text';
-import { QUIET_REPLY, quietEnd, quietReply } from '../../brain/quiet';
+import { QUIET_REPLY, quietEnd, quietReply, withoutMarks } from '../../brain/quiet';
 import { routineClock } from '../../body/sensors';
 import { SUBAGENT_KIND } from '../../body/subagents';
 
@@ -390,7 +390,9 @@ export class Transcript {
         // Signed off with the marker after saying why (a journal from before the body kept those words with its thoughts):
         // the marker is never shown, and in a turn nobody asked for the words before it are no reply either.
         const why = quietEnd(whole);
-        const text = why === null ? whole : this.own !== null ? QUIET_REPLY : why;
+        // The marks at the ends of its lines are the body's to read, not the owner's (brain/quiet.ts).
+        const said = why === null ? whole : this.own !== null ? QUIET_REPLY : why;
+        const text = quietReply(said) || said.startsWith(NOT_FROM_MODEL) ? said : withoutMarks(said);
         const reasoning = typeof f.reasoning === 'string' ? clean(f.reasoning).trim() : '';
         const calls = Array.isArray(f.toolCalls) ? f.toolCalls.length : 0;
         if (this.own !== null && calls === 0) {

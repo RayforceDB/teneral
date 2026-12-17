@@ -28,6 +28,9 @@ const result = (at = 0) => ev({ type: 'tool.result', callId: 'c', ok: true, outp
 
 test('a reply prints as its text, and a reply that only calls tools prints as nothing', () => {
   expect(render(reply('Hello.\nTwo lines.'))).toBe('Hello.\nTwo lines.\n');
+  // The marks a reply ends with are the body's to read: the owner is shown the words.
+  expect(render(reply('I did the audit.\n\nWhat waits for your word: the repair. I7346330d\n\nR20261217'))).toBe('I did the audit.\n\nWhat waits for your word: the repair.\n');
+  expect(render(reply('R20261217'))).toBeNull();
   expect(render(calling())).toBeNull();
   expect(render(reply('  \n'))).toBeNull();
   expect(render(ev({ type: 'assistant', text: 'Looking.', toolCalls: [{ id: 'c', name: 'bash', args: {} }] }))).toBe('Looking.\n');
