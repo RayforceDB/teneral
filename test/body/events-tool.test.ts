@@ -47,7 +47,7 @@ test('the agent asks its journal by fields: rows with the fields it names, the n
 
 test('events advertises and enforces the same field path limits', async () => {
   expect(eventsTool.spec.parameters.properties).toMatchObject({
-    fields: { maxItems: 8, items: { maxLength: 80 }, description: expect.stringMatching(/8 paths.*80 characters.*400 characters/) },
+    fields: { maxItems: 8, items: { maxLength: 80 }, description: expect.stringMatching(/400 characters/) },
     strict: { type: 'boolean' },
   });
   const ctx = context();

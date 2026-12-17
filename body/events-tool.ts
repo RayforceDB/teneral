@@ -71,9 +71,9 @@ export const eventsTool: Tool = {
         count: { type: 'string', enum: ['all', 'type', 'source', 'day'], description: 'Count instead of showing: in all, or by one of these' },
         fields: {
           type: 'array', maxItems: FIELD_PATHS, items: { type: 'string', maxLength: PATH_LENGTH },
-          description: `What to show of each event: at most ${FIELD_PATHS} paths of at most ${PATH_LENGTH} characters each, e.g. text, args.command, data.where, usage.input. Left out: what the event says. Values have whitespace collapsed and are clipped after ${FIELD} characters with … unless strict is true`,
+          description: `What to show of each event, as paths: text, args.command, data.where, usage.input. Left out: what the event says. Clipped at ${FIELD} characters`,
         },
-        strict: { type: 'boolean', description: `Reject clipped fields instead of returning partial text` },
+        strict: { type: 'boolean', description: 'Refuse where it would clip' },
         oldest: { type: 'boolean', description: 'The oldest first; left out, the newest' },
         limit: { type: 'number', description: `How many events, ${ROWS} when left out, at most ${CHOSEN_MOST}` },
       },
