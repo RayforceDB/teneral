@@ -10,7 +10,7 @@ import { journalPast, when } from '../../brain/past';
 import type { ChatMessage, Provider, Reply } from '../../brain/provider';
 import { EPISODE_KIND, MERGE_KIND, remembered } from '../../brain/remembered';
 import { configuredBudget } from '../../body/adaptive-budget';
-import { MERGE_COUNT, sleep } from '../../brain/sleep';
+import { MERGE_COUNT, mergeRoom, sleep } from '../../brain/sleep';
 
 let n = 0;
 let clock = 0;
@@ -215,4 +215,93 @@ test('a level-two merge uses the lived source when the model budget admits it', 
     expect(request.filter(m => m.content?.includes(material))).toHaveLength(budgetChars === large.budgetChars ? MERGE_COUNT : 0);
     expect(request.some(m => m.content?.includes('I did thing'))).toBe(budgetChars !== large.budgetChars);
   }
+});
+
+test('a wider memory may be longer the more it stands for, and the question asks for that as the most, not as a size to reach', async () => {
+  expect([2, 3, 4, 5, 9].map(mergeRoom)).toEqual([4000, 8000, 16_000, 16_000, 16_000]);
+  // Six memories of 6,000 characters each: a third of them is 12,000, and the first wider level allows 4,000.
+  const { journal } = life(MERGE_COUNT + 1, 6000);
+  const s = asleep(journal, [said(WIDE)], 20_000);
+  expect(await sleep(s.deps)).toBe('merged');
+  expect(s.seen[0]!.at(-1)!.content).toContain('4000 characters at the most');
+  expect(remembered(readEvents(journal)).merges[0]!.room).toBe(4000);
+});
+
+test('over its size with no six of a kind, the logbook makes one of the most there are', async () => {
+  // Four memories of 6,000 characters in a logbook of 12,000: before, nothing was made of them, and the oldest were no longer shown.
+  const { journal, stretches } = life(4, 6000);
+  const s = asleep(journal, [said(WIDE)], 12_000);
+  expect(await sleep(s.deps)).toBe('merged');
+  const merges = remembered(readEvents(journal)).merges;
+  expect(merges.map((m) => [m.from, m.to, m.level])).toEqual([[stretches[0]![0]!.id, stretches[3]![1]!.id, 2]]);
+  expect(await sleep(s.deps)).toBe('nothing');
+});
+
+/** The journal with `room` taken out of its wider memories of `level`: as they were written before a level had a size of its own. */
+function asBefore(journal: string, level: number): void {
+  const lines = readEvents(journal).map((e) => {
+    const d = (e as { data?: Record<string, unknown> }).data;
+    if (e.type !== 'note' || e.kind !== MERGE_KIND || d?.level !== level) return e;
+    const { room: _room, ...rest } = d;
+    return { ...e, data: rest };
+  });
+  writeFileSync(journal, lines.map((e) => `${JSON.stringify(e)}\n`).join(''));
+}
+
+test('a wider memory from before its level had more room is formed again, and stands where the first one stood', async () => {
+  const { journal } = life(40);
+  const seen: ChatMessage[][] = [];
+  let i = 0;
+  const provider: Provider = async (messages) => { seen.push(messages); return said(WIDE.replace('The first six things', `Wide ${i++}`)); };
+  const deps = () => ({ journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS', logbookChars: 2500, budgetChars: 100_000 });
+  while (await sleep(deps()) !== 'nothing' && seen.length < 30);
+  const before = remembered(readEvents(journal)).merges;
+  const third = before.find((m) => m.level === 3)!;
+  expect(third.room).toBeGreaterThan(0);
+  // Written as it is now, it stands: nothing is asked again.
+  const asked = seen.length;
+  expect(await sleep(deps())).toBe('nothing');
+  expect(seen).toHaveLength(asked);
+
+  asBefore(journal, 3);
+  expect(remembered(readEvents(journal)).merges.find((m) => m.level === 3)!.room).toBeUndefined();
+  expect(await sleep(deps())).toBe('merged');
+  const after = remembered(readEvents(journal)).merges;
+  // The same stretch at the same level, in the same place among the others, told anew; the first telling is still in the journal.
+  expect(after).toHaveLength(before.length);
+  const again = after.find((m) => m.level === 3)!;
+  expect([again.from, again.to]).toEqual([third.from, third.to]);
+  expect(again.title).not.toBe(third.title);
+  expect(again.room).toBeGreaterThan(0);
+  expect(after.indexOf(again)).toBe(before.indexOf(third));
+  expect(readEvents(journal).filter((e) => e.type === 'note' && e.kind === MERGE_KIND && (e.data as { level?: number }).level === 3)).toHaveLength(2);
+  // Formed from the memories of the single episodes beneath it, as the first one was.
+  expect(seen.at(-1)!.filter((m) => m.role === 'assistant').length).toBe(36);
+  // Once: it has its room now. And the wider memories of the first level, whose room did not change, are left as they are.
+  asBefore(journal, 2);
+  expect(await sleep(deps())).toBe('nothing');
+  // A request shows the new telling and not the old one.
+  const shown = buildMessages(readEvents(journal), 'S', 100_000, undefined, { tailChars: 0, logbookChars: 2500 }).map((m) => m.content).join('\n');
+  expect(shown).toContain(again.title);
+  expect(shown).not.toContain(`${third.title}\n`);
+});
+
+test('when the answer for a wider memory formed again cannot be kept, what it said before stands, and it is not asked again', async () => {
+  const { journal } = life(40);
+  let i = 0;
+  let good = true;
+  let asks = 0;
+  const provider: Provider = async () => { asks += 1; return good ? said(WIDE.replace('The first six things', `Wide ${i++}`)) : said('no form at all'); };
+  const deps = () => ({ journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS', logbookChars: 2500, budgetChars: 100_000 });
+  while (await sleep(deps()) !== 'nothing' && asks < 30);
+  const third = remembered(readEvents(journal)).merges.find((m) => m.level === 3)!;
+  asBefore(journal, 3);
+  good = false;
+  expect(await sleep(deps())).toBe('merged');
+  const kept = remembered(readEvents(journal)).merges.find((m) => m.level === 3)!;
+  expect([kept.title, kept.text, kept.mechanical]).toEqual([third.title, third.text, undefined]);
+  expect(kept.room).toBeGreaterThan(0);
+  const asked = asks;
+  expect(await sleep(deps())).toBe('nothing');
+  expect(asks).toBe(asked);
 });

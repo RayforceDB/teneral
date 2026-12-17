@@ -247,8 +247,8 @@ test('episodes are remembered oldest first, one a call', async () => {
 
 test('a memory is asked to be a small share of its episode, within bounds', () => {
   expect(targetChars(1000)).toBe(600);
-  expect(targetChars(50_000)).toBe(2000);
-  expect(targetChars(5_000_000)).toBe(4000);
+  expect(targetChars(60_000)).toBe(1000);
+  expect(targetChars(5_000_000)).toBe(1600);
 });
 
 test('the question names the times and what to keep', () => {
@@ -256,7 +256,8 @@ test('the question names the times and what to keep', () => {
   const text = question({ id: 'x', from: 0, to: 2, first: 'a', last: 'b', start: '2026-11-11T10:00:05.000Z', end: '2026-11-11T10:20:00.000Z', chars: 10, why: 'start', closed: true }, events, 600);
   expect(text).toContain('from 2026-11-11 10:00 UTC to 2026-11-11 10:20 UTC');
   expect(text).toContain('starts "build the thing"');
-  expect(text).toContain('about 600 characters');
+  expect(text).toContain('600 characters at the most');
+  expect(text).toContain('pick the thread up');
 });
 
 test('a memory is read from the form asked for, with or without marks around the labels', () => {
