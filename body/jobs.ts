@@ -213,25 +213,35 @@ export function resultOf(job: Pick<JobRecord, 'log' | 'exit'>): { status: string
 
 type Ending = Pick<JobRecord, 'name' | 'command' | 'log' | 'exit'>;
 
-/** Share only presentation within this batch, never completion state across jobs or wakes. */
+/**
+ * What the agent is told when jobs it left running have ended, all of them in one message. It comes by the same source as the other
+ * wakes for the agent's own work. Only how they are shown is shared among them, never how one of them went: each keeps its own
+ * command, status and file, and where the end of what one printed is the same as an earlier one's in this message, that is said
+ * and it is not printed again.
+ */
 export function endedBatch(jobs: readonly Ending[]): string {
-  if (!jobs.length) return '';
+  if (jobs.length === 0) return '';
   const tails = new Map<string, string>();
+  let told = 0;
   const rows = jobs.map((job) => {
     const result = resultOf(job);
-    if (!result) return `The background job ${job.name} that you left running has ended. It ran: ${job.command}\nNothing told you how it went. If you already know the result and have reported it, skip this job. Otherwise look once at what it left (its exit status, its log).`;
-    const { status, tail } = result;
-    let output = ' It printed nothing.';
-    if (tail) {
-      const first = tails.get(tail);
-      output = first ? `\nSame displayed output tail as job ${first}.` : `\nThe end of what it printed:\n${tail}`;
-      if (!first && tail.length >= 100) tails.set(tail, job.name);
-    }
-    return `The background job ${job.name} has ended. It ran: ${job.command}\n${status}${output}\nAll it printed is in ${job.log}.`;
+    if (result === null) return `The background job ${job.name} that you left running has ended. It ran: ${job.command}\nNothing told you how it went: look once at what it left (its exit status, its log), then go on with what waited for it and record the state with work. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it. If you already have its result and have said it, there is nothing to do.`;
+    told += 1;
+    const first = result.tail === '' ? undefined : tails.get(result.tail);
+    if (first === undefined && result.tail.length >= 100) tails.set(result.tail, job.name);
+    const printed = result.tail === '' ? ' It printed nothing.' : first !== undefined ? `\nThe end of what it printed is the same as that of ${first}, above.` : `\nThe end of what it printed:\n${result.tail}`;
+    return `The background job ${job.name} has ended. It ran: ${job.command}\n${result.status}${printed}\nAll it printed is in ${job.log}.`;
   });
-  return rows.join('\n\n') + '\nFor each job, check prior results and stops. Read logs only if needed. Continue pending steps and record the state with work. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it. Do not repeat a result already reported.';
+  // A job started as one says how it went, and the turn that was spent on going to look is not needed: of the wakes
+  // an agent had in a day, the endings of its jobs were a fifth of everything it read, each a turn of four or five
+  // requests to find an exit status. Said once for all that ended together, in the words it is said in of one.
+  const then = told === 0 ? ''
+    : told === 1 ? 'This is its result: go on with what waited for it and record the state with work, and read the file only if the end of it does not tell you what you need. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it.'
+    : 'These are their results: go on with what waited for each and record the state with work, and read a file only if the end of it does not tell you what you need. If you told someone one of them was running, or that you would say how it went, tell them now, in the place where you said it.';
+  return jobs.length === 1 ? `${rows[0]}${then === '' ? '' : ` ${then}`}` : `${rows.join('\n\n')}${then === '' ? '' : `\n\n${then}`}`;
 }
 
+/** What the agent is told when one job it left running has ended. */
 export function endedText(job: Ending): string {
   return endedBatch([job]);
 }

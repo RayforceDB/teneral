@@ -324,13 +324,15 @@ test('a batch shares matching tails but not status, log pointers, or continuatio
   const text = endedBatch([...jobs, { name: 'legacy', command: 'sleep 2' }]);
   for (const job of jobs) expect(text).toContain(`All it printed is in ${job.log}.`);
   expect(text).toContain('check green\nIt exited with status 0.');
-  expect(text).toContain('check red\nIt failed: it exited with status 3.\nSame displayed output tail as job green.');
+  expect(text).toContain('check red\nIt failed: it exited with status 3.\nThe end of what it printed is the same as that of green, above.');
   expect(text).toContain('check unknown\nIt left no exit status');
   expect(text).toContain(`${tail}!`);
-  expect(text).toContain('sleep 2\nNothing told you how it went. If you already know the result and have reported it, skip this job. Otherwise look once at what it left');
-  expect(endedBatch(jobs)).not.toContain('skip this job');
-  expect(text.match(/record the state with work/g)).toHaveLength(1);
-  expect(text).toContain('If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it.');
-  expect(text).toContain('Do not repeat a result already reported.');
+  // One whose result nobody has is told as before, by itself; what to do with the results of the others is said once, in the words it is said in of one.
+  expect(text).toContain('sleep 2\nNothing told you how it went: look once at what it left (its exit status, its log), then go on with what waited for it and record the state with work.');
+  expect(endedBatch(jobs)).not.toContain('Nothing told you how it went');
+  expect(endedBatch(jobs).match(/record the state with work/g)).toHaveLength(1);
+  expect(text).toContain('These are their results: go on with what waited for each and record the state with work, and read a file only if the end of it does not tell you what you need.');
+  // One job alone is told exactly as it was before there were batches.
+  expect(endedBatch([jobs[0]!])).toEndWith(`All it printed is in ${jobs[0]!.log}. This is its result: go on with what waited for it and record the state with work, and read the file only if the end of it does not tell you what you need. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it.`);
   expect(endedBatch([jobs[1]!])).toContain(tail);
 });
