@@ -1,11 +1,11 @@
 import type { JournalEvent } from '../../brain/journal';
 import { expect, test } from 'bun:test';
 import { openCommunity } from '../../body/community';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { writeFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOLS } from '../../body/tools';
-import { endedJob, jobHistory, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
+import { endedBatch, endedJob, jobHistory, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
 import { readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
 
@@ -310,4 +310,29 @@ test('jobs list summarizes stopped history and selects one exact name on request
   expect(selected).toContain('sample command 1');
   expect(selected).not.toContain('fixture-10:');
   expect(await list('missing')).toContain('unknown background job');
+});
+
+test('a batch shares matching tails but not status, log pointers, or continuation duties', () => {
+  const { dir } = setup();
+  const tail = 'a'.repeat(200);
+  const jobs = ['green', 'red', 'unknown', 'other'].map((name, i) => {
+    const log = join(dir, name), exit = `${log}.exit`;
+    writeFileSync(log, i === 3 ? tail + '!' : tail);
+    if (i !== 2) writeFileSync(exit, i === 1 ? '3' : '0');
+    return { name, command: `check ${name}`, log, exit };
+  });
+  const text = endedBatch([...jobs, { name: 'legacy', command: 'sleep 2' }]);
+  for (const job of jobs) expect(text).toContain(`All it printed is in ${job.log}.`);
+  expect(text).toContain('check green\nIt exited with status 0.');
+  expect(text).toContain('check red\nIt failed: it exited with status 3.\nThe end of what it printed is the same as that of green, above.');
+  expect(text).toContain('check unknown\nIt left no exit status');
+  expect(text).toContain(`${tail}!`);
+  // One whose result nobody has is told as before, by itself; what to do with the results of the others is said once, in the words it is said in of one.
+  expect(text).toContain('sleep 2\nNothing told you how it went: look once at what it left (its exit status, its log), then go on with what waited for it and record the state with work.');
+  expect(endedBatch(jobs)).not.toContain('Nothing told you how it went');
+  expect(endedBatch(jobs).match(/record the state with work/g)).toHaveLength(1);
+  expect(text).toContain('These are their results: go on with what waited for each and record the state with work, and read a file only if the end of it does not tell you what you need.');
+  // One job alone is told exactly as it was before there were batches.
+  expect(endedBatch([jobs[0]!])).toEndWith(`All it printed is in ${jobs[0]!.log}. This is its result: go on with what waited for it and record the state with work, and read the file only if the end of it does not tell you what you need. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it.`);
+  expect(endedBatch([jobs[1]!])).toContain(tail);
 });
