@@ -300,12 +300,18 @@ function step(state: KnownState, e: JournalEvent): boolean {
     // What waited for a word ends by that word; anything else ends as the record says, done unless it says dropped.
     if (ended !== undefined && ended.ended === undefined) {
       if (ended.decision !== undefined) {
-        // Reflection and settle can close ordinary intentions but cannot supply an owner's answer.
-        if (!text(d.answer) || !text(d.answerEvent) || gone.has(ended.id)) return false;
+        // Reflection and settle can close ordinary intentions but cannot supply an owner's answer. Giving the question up is no answer
+        // and needs none: it no longer matters, and what waited for it is taken up again to be looked at without it. Before, only an
+        // answer closed such a question: on 17 Dec 2026 Kocia held six that she had given up five to nine times each since 4 Dec.
+        const dropped = d.ended === 'dropped';
+        if (gone.has(ended.id) || (!dropped && (!text(d.answer) || !text(d.answerEvent)))) return false;
+        const next = dropped
+          ? `The question this waited on was given up${text(d.how) ? `: ${d.how.trim().replace(/[.\s]+$/, '')}` : ''}. No answer came with it. Reassess the task within existing permissions.`
+          : `Review the owner's answer: ${d.answer}. Reassess the task within existing permissions.`;
         for (const task of intentions.values()) {
           if (gone.has(task.id) || task.waits || task.work?.ownerDecision !== ended.decision) continue;
           const { ownerDecision, checkAt, after, ...work } = task.work;
-          task.work = { ...work, status: 'queued', next: `Review the owner's answer: ${d.answer}. Reassess the task within existing permissions.`.slice(0, 4000), attempts: 0, resumeAt: Date.parse(e.ts), at: e.ts };
+          task.work = { ...work, status: 'queued', next: next.slice(0, 4000), attempts: 0, resumeAt: Date.parse(e.ts), at: e.ts };
         }
       }
       // What the agent itself let go of is dropped, also while it waited for a word: only a word that came makes it refused or answered.
