@@ -263,7 +263,9 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
     'Agenda:\n- [] <a thing you mean to do, that nobody asked for>\n- [YYYY-MM-DD] <the same, when it has a day>',
     'Offer:\n- <what you would do for your owner, said so that they can take it up or leave it in a word>',
     'Ask:\n- [whom it is for, and where you will reach them] <a question, put so that it can be answered in a line>\n- [] <the same, when it is for your owner>',
-    'Done:\n- I1a2b3c4 [done] <how it ended>\n- I1a2b3c4 [dropped] <why it is given up>',
+    'Done:\n- I1a2b3c4 [done] <how it ended>\n- I1a2b3c4 [dropped] <why it is given up>\n'
+    + 'A question your work waits on for your owner\'s word is answered only by them: when their answer has come, close it in a turn with `done` and their own words. '
+    + 'When it no longer matters, because the thing was settled another way or is not wanted any more, it is yours to give up here as [dropped], and what waited for it is put before you again.',
     'If there is nothing for any of them, reply with the one word: Nothing',
   ].join('\n\n');
 }

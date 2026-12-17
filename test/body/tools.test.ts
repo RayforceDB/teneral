@@ -586,7 +586,7 @@ test('bash stopped by its signal is killed at once with its children and theirs,
   controller.abort();
   const out = await running;
   expect(Date.now() - began).toBeLessThan(5000);
-  expect(out).toBe('interrupted by your owner and killed, with everything it started\nstarted\n');
+  expect(out).toBe('interrupted by your owner; recording shell exited; descendant exit not verified\nstarted\n');
   expect(await gone(child)).toBe(true);
   expect(await gone(grandchild)).toBe(true);
 });
@@ -605,7 +605,7 @@ test('the bash tool hands its signal on; the tools that are over in a moment tak
   const controller = new AbortController();
   const running = tool('bash').run({ command: 'sleep 302' }, ctx, controller.signal);
   setTimeout(() => controller.abort(), 100);
-  expect(await running).toMatch(/^interrupted by your owner and killed/);
+  expect(await running).toMatch(/^interrupted by your owner; recording shell exited/);
   expect(await tool('write').run({ path: 'a.txt', content: 'x' }, ctx, controller.signal)).toBe('wrote 1 characters to a.txt');
 });
 
@@ -762,3 +762,64 @@ for (const size of [30_000, 1_100_000]) test(`refuse a clipped read as file cont
   await tool('write').run({ path, content }, ctx);
   expect(readFileSync(file, 'utf8')).toBe(content);
 });
+
+test('mutation warns before staging with a live job; urgent override is explicit and retains SHA checks', async () => {
+  const { dir, ctx, tested } = testedWorkspace();
+  const mutate = tool('mutate');
+  const request = { motive: 'fixture' };
+  await tool('bash').run({ name: 'fixture-check', command: 'sleep 30', background: true }, ctx);
+  try {
+    writeFiles(dir, { candidate: 'unstaged' });
+    await expect(mutate.run(request, ctx)).rejects.toThrow(/restart.*fixture-check/i);
+    expect(git(dir, 'status', '--porcelain').trim()).toBe('M candidate');
+    expect(git(dir, "diff", "--cached", "--name-only")).toBe("");
+    expect(readEvents(ctx.journal).some(e => e.type === "mutation.requested")).toBe(false);
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(tested);
+    await expect(mutate.run({ ...request, interruptJobs: true, expectedCommit: tested }, ctx)).rejects.toThrow(/clean/);
+    writeFiles(dir, { candidate: 'tested' });
+    await expect(mutate.run({ ...request, interruptJobs: 'true', expectedCommit: tested }, ctx)).rejects.toThrow(/restart/i);
+    expect(ctx.mutationCommit).toBeNull();
+    await mutate.run({ ...request, interruptJobs: true, expectedCommit: tested }, ctx);
+    expect(ctx.mutationCommit).toBe(tested);
+  } finally { await tool('jobs').run({ action:'stop', name:'fixture-check' }, ctx); }
+});
+
+test('a stopped job does not block a guarded restart', async () => {
+  const { ctx, tested } = testedWorkspace();
+  await tool('bash').run({ name: 'stopped-check', command: 'sleep 30', background: true }, ctx);
+  await tool('jobs').run({ action: 'stop', name: 'stopped-check' }, ctx);
+  await tool('mutate').run({ motive: 'fixture', expectedCommit: tested }, ctx);
+  expect(ctx.mutationCommit).toBe(tested);
+});
+
+for (const first of ['arrival', 'abort']) {
+  test(`simultaneous bash arrival and abort wait for the recording shell (${first} first)`, async () => {
+    const dir = ws();
+    const controller = new AbortController();
+    let arrived = () => {};
+    const running = runBash('echo "$PPID" > leader; exec sleep 4', dir, controller.signal,
+      { journal: join(dir, 'journal.jsonl'), gen: 'g1', name: 'overlap' },
+      (heard) => { arrived = heard; return () => {}; });
+    let leader = 0;
+    try {
+      for (let i = 0; i < 200; i++) {
+        try {
+          const line = readFileSync(join(dir, 'leader'), 'utf8');
+          if (/^[1-9]\d*\n$/.test(line)) { leader = Number(line); break; }
+        } catch { /* not ready */ }
+        await Bun.sleep(10);
+      }
+      expect(leader).toBeGreaterThan(0);
+      expect(() => process.kill(leader, 0)).not.toThrow();
+      if (first === 'arrival') arrived();
+      controller.abort();
+      if (first === 'abort') arrived();
+      const output = await running;
+      expect(() => process.kill(leader, 0)).toThrow();
+      expect(output).toStartWith('interrupted by your owner; recording shell exited');
+    } finally {
+      controller.abort();
+      await running;
+    }
+  });
+}

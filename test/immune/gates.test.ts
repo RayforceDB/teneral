@@ -386,18 +386,34 @@ test('an interrupted gate run stops at once, kills its check and the check\'s ch
   const next = commitAll(dir, 'change');
   const pidFile = join(dir, '.teneral', 'child-of-the-check.pid');
   const stop = new AbortController();
-  setTimeout(() => stop.abort(), 400);
-  const t = Date.now();
-  const result = await runGates(dir, seed, next, [
+  const running = runGates(dir, seed, next, [
     { gate: 'slow', cmd: ['bash', '-c', `sleep 300 & echo $! > ${JSON.stringify(pidFile)}; wait`] },
     { gate: 'never', cmd: ['bash', '-c', 'exit 0'] },
   ], { signal: stop.signal, killGraceMs: 200 });
+  // Checkout preparation can take longer than a fixed abort delay. Time shutdown only.
+  let child = 0;
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    try {
+      const line = readFileSync(pidFile, 'utf8');
+      if (/^[1-9]\d*\n$/.test(line)) {
+        process.kill(Number(line), 0);
+        child = Number(line);
+        break;
+      }
+    } catch { /* not ready */ }
+    await Bun.sleep(10);
+  }
+  const t = Date.now();
+  stop.abort();
+  const result = await running;
+  expect(child).toBeGreaterThan(0);
   expect(Date.now() - t).toBeLessThan(2000);
   expect(result.ok).toBe(false);
   expect(result.gate).toBe('interrupted');
-  expect(await gone(Number(readFileSync(pidFile, 'utf8')))).toBe(true);
+  expect(await gone(child)).toBe(true);
   expect(leftovers(dir)).toEqual({ trees: [], worktrees: 1 });
-});
+}, 10_000);
 
 test('a check that ignores SIGTERM is killed after the grace period', async () => {
   const { dir, seed } = makeRepo({ 'body/a.ts': 'a\n' });

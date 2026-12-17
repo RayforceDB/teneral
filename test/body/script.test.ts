@@ -91,7 +91,7 @@ test('a script is stopped by its owner and at its limit of calls, with what it s
   expect(slow).toStartWith('interrupted by your owner and killed, with everything it started; it made 1 call');
   const last = inner(ctx.journal).at(-1) as { type: string; callId: string; output: string };
   expect(`${last.type} ${last.callId}`).toBe('tool.result slow/1');
-  expect(last.output).toContain('killed');
+  expect(last.output).toStartWith('interrupted by your owner; recording shell exited; descendant exit not verified');
   const pid = Number(await Bun.file(join(dir, 'pid')).text());
   await Bun.sleep(200);
   expect(() => process.kill(pid, 0)).toThrow();

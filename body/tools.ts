@@ -352,6 +352,8 @@ export async function runBash(
   const deaf = track === undefined ? undefined : arrives?.(() => { letGo = true; release(); });
   try {
     await Promise.race([p.exited, released]);
+    // Arrival can release the wait in the same turn as abort. Do not hand off an interrupted job.
+    if (interrupted) await p.exited;
   } finally {
     deaf?.();
     signal?.removeEventListener('abort', onAbort);
@@ -373,7 +375,7 @@ export async function runBash(
   let code = '';
   try { code = readFileSync(kept.exit, 'utf8').trim(); } catch { /* none was written: it did not end by itself */ }
   const status = interrupted
-    ? 'interrupted by your owner and killed, with everything it started'
+    ? 'interrupted by your owner; recording shell exited; descendant exit not verified'
     : /^\d+$/.test(code) ? `exit ${code}` : `killed${p.signalCode === null ? '' : ` by ${p.signalCode}`}`;
   const output = printed(kept);
   // What it started and left running in its group is a job from here on, and goes on printing where it printed.
@@ -454,6 +456,7 @@ const mutate: Tool = {
       properties: {
         motive: { type: 'string', description: 'One line: what changed and how you will know it helped' },
         expectedCommit: { type: 'string', description: 'Optional full lowercase commit SHA. HEAD must match and the workspace must be clean.' },
+        interruptJobs: { type: 'boolean', description: 'Urgent restart despite unfinished bash jobs. They may be stopped even if gates fail.' },
       },
       required: ['motive'],
     },
@@ -461,6 +464,14 @@ const mutate: Tool = {
   async run(args, ctx) {
     const motive = str(args, 'motive');
     const expected = typeof args === 'object' && args !== null && 'expectedCommit' in args ? str(args, 'expectedCommit') : undefined;
+    if ((args as { interruptJobs?: unknown }).interruptJobs !== true) {
+      const pending = [...jobHistory(ctx.past.notes([JOB_KIND])).values()]
+        .filter(job => job.gen === ctx.gen && job.state === 'running' && jobStatus(job) !== 'gone');
+      if (pending.length) {
+        const names = pending.slice(0, 5).map(job => job.name).join(', ');
+        throw new Error(`Restart may interrupt ${pending.length} unfinished bash job(s): ${names}. Wait for completion or explicitly set interruptJobs: true for an urgent restart. Nothing committed or requested.`);
+      }
+    }
     const requireExpectedHead = () => {
       if (git(ctx.workspace, 'rev-parse', '--verify', 'HEAD') !== expected) throw new Error('HEAD does not match expectedCommit');
     };
@@ -789,7 +800,7 @@ const done: Tool = {
       properties: {
         intention: { type: 'string', description: 'The mark of the intention, such as I1a2b3c4d' },
         how: { type: 'string', description: 'How it ended: what was done, why it is given up, or what the answer was and who gave it' },
-        ended: { type: 'string', enum: ['done', 'dropped'], description: 'done: it was carried out (the default). dropped: it is given up' },
+        ended: { type: 'string', enum: ['done', 'dropped'], description: 'done: it was carried out (the default). dropped: it is given up; also a question that no longer needs an answer, and what waited for it is then yours to look at again' },
         rule: { type: 'string', description: 'What your owner does not want, or wants, as widely as they said it and no wider, in a sentence that can be understood on its own. Only when their answer says it' },
         words: { type: 'string', description: "Required for a shared owner decision, or with `rule`: your owner's own words, copied exactly from their message" },
       },
@@ -806,7 +817,8 @@ const done: Tool = {
     const words = optional(args, 'words')?.trim() ?? '';
     const said = words === '' ? null : ownerSaidOf(ctx, found as Intention, words);
     const decision = (found as Intention).decision;
-    if (decision && !said) throw new Error("For this owner decision, copy words from your owner's answer after the question was recorded");
+    // An answer is your owner's and comes in their words. Giving the question up is yours, and needs none.
+    if (decision && !said && ended !== 'dropped') throw new Error("For this owner decision, copy words from your owner's answer after the question was recorded; or, when the question no longer matters, give it up with ended: dropped");
     const kept = ruleFact(ctx, optional(args, 'rule'), said);
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: DONE_KIND, data: { intention: found.id, how: str(args, 'how'), ...(decision && said ? { answer: words, answerEvent: said.id } : {}), ...(ended === 'dropped' ? { ended } : {}) } });
     // A step that is done is where the larger thing it belonged to is most easily lost: nothing else asks what follows.
