@@ -778,7 +778,7 @@ const done: Tool = {
       properties: {
         intention: { type: 'string', description: 'The mark of the intention, such as I1a2b3c4d' },
         how: { type: 'string', description: 'How it ended: what was done, why it is given up, or what the answer was and who gave it' },
-        ended: { type: 'string', enum: ['done', 'dropped'], description: 'done: it was carried out (the default). dropped: it is given up' },
+        ended: { type: 'string', enum: ['done', 'dropped'], description: 'done: it was carried out (the default). dropped: it is given up; also a question that no longer needs an answer, and what waited for it is then yours to look at again' },
         rule: { type: 'string', description: 'What your owner does not want, or wants, as widely as they said it and no wider, in a sentence that can be understood on its own. Only when their answer says it' },
         words: { type: 'string', description: "Required for a shared owner decision, or with `rule`: your owner's own words, copied exactly from their message" },
       },
@@ -795,7 +795,8 @@ const done: Tool = {
     const words = optional(args, 'words')?.trim() ?? '';
     const said = words === '' ? null : ownerSaidOf(ctx, found as Intention, words);
     const decision = (found as Intention).decision;
-    if (decision && !said) throw new Error("For this owner decision, copy words from your owner's answer after the question was recorded");
+    // An answer is your owner's and comes in their words. Giving the question up is yours, and needs none.
+    if (decision && !said && ended !== 'dropped') throw new Error("For this owner decision, copy words from your owner's answer after the question was recorded; or, when the question no longer matters, give it up with ended: dropped");
     const kept = ruleFact(ctx, optional(args, 'rule'), said);
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: DONE_KIND, data: { intention: found.id, how: str(args, 'how'), ...(decision && said ? { answer: words, answerEvent: said.id } : {}), ...(ended === 'dropped' ? { ended } : {}) } });
     // A step that is done is where the larger thing it belonged to is most easily lost: nothing else asks what follows.
