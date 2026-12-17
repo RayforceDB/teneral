@@ -331,8 +331,16 @@ test('foreground /quit while bash runs reports every tool call, kills its tree a
   const l = life(() => says('I will wait.', [{ id: 'q1', command }, { id: 'q2', command: 'touch quit-second-ran' }]));
   await l.until('ready', () => l.types().includes('generation.ready'));
   l.body.stdin!.write('sleep\n');
-  await l.until('the command under way', () => existsSync(join(l.workspace, 'quit-child.pid')));
-  const child = Number(readFileSync(join(l.workspace, 'quit-child.pid'), 'utf8'));
+  // Redirection can create an empty file before echo writes. PID 0 probes our own group.
+  const file = join(l.workspace, "quit-child.pid");
+  let child = 0;
+  await l.until("the child PID", () => {
+    if (!existsSync(file)) return false;
+    const line = readFileSync(file, "utf8");
+    if (!/^[1-9]\d*\n$/.test(line)) return false;
+    child = Number(line);
+    return Number.isSafeInteger(child) && alive(child);
+  });
   const pressed = Date.now();
   l.body.stdin!.write('/quit\n');
   expect(await l.body.exited).toBe(0);
@@ -398,7 +406,7 @@ test('interrupted while bash runs: the command, its child and its grandchild are
   expect(l.types()).toEqual([...READY, 'stimulus', 'note', 'note', 'assistant', 'tool.intent', 'tool.result', 'tool.result', 'turn.interrupted']);
   const results = l.events().flatMap((e) => (e.type === 'tool.result' ? [e] : []));
   expect(results[0]).toMatchObject({ callId: 'c1', ok: false });
-  expect(results[0]!.output).toMatch(/^\[interrupted\] Your owner interrupted this turn while this tool was running\..*\ninterrupted by your owner and killed, with everything it started\nbegun\n$/s);
+  expect(results[0]!.output).toMatch(/^\[interrupted\] Your owner interrupted this turn while this tool was running\..*\ninterrupted by your owner; recording shell exited; descendant exit not verified\nbegun\n$/s);
   expect(results[1]).toMatchObject({ callId: 'c2', ok: false, output: '[not started] Your owner interrupted this turn before this tool ran.' });
   expect(existsSync(join(l.workspace, 'second-ran'))).toBe(false);
   await Bun.sleep(700);

@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion } from '../../brain/agenda';
+import { dueWorkOf } from '../../body/work';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { ALLOWED_KIND, DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, known, knownText, ownerSaid } from '../../brain/known';
@@ -398,6 +399,8 @@ test('what a turn leaves is read from a strict form: steps to take now, what wai
       { owner: true, text: 'Rotate the deploy key', step: 'Their word on which key to keep' },
       { text: 'Merge the fix', step: 'The review of pull request 12' },
       { text: 'Check the nightly build', step: 'Look at the build page', minutes: 45 },
+      // A line that only changes what is already held, by its mark, is not one of the three.
+      { mark: 'I9z8y7x6w', text: '', step: 'The CI run on the rebased branch', minutes: 120 },
     ],
     done: [{ mark: 'Iaaaa1111', how: 'Shipped it' }, { mark: 'Ibbbb2222', how: 'No longer wanted', ended: 'dropped' }],
   });
@@ -441,6 +444,40 @@ test('settling queues the step that can be taken now, records what waits with wh
   expect(by('Drop the old tables').work!.checkAt).toBeUndefined();
   expect(after.closed.map((i) => [i.text, i.ended])).toEqual([['Tidy the scratch directory', 'dropped']]);
   expect(readEvents(s.journal).at(-1)).toMatchObject({ kind: SETTLE_KIND, data: { next: 1, waiting: 2, closed: 1 } });
+});
+
+test('when the owner turned the agent to other work, the settling sets aside what it was on before: by their word where they gave it, by one question where they did not', async () => {
+  expect(settleQuestion()).toContain('When your owner turned you in this turn to other work than you were on');
+  expect(settleQuestion()).toContain('Where they did not say, ask them, and do not guess');
+  const queued = (next: string) => ({ work: { status: 'queued' as const, next, attempts: 0, resumeAt: 0 } });
+  const pull = intention('Answer the review of the routing pull request', queued('Read the second review'));
+  const post = intention('Prepare the forum post about routing', queued('Draft it'));
+  const bench = intention('Rerun the benchmark on the new machine', queued('Start the run'));
+  const turn = [ev({ type: 'stimulus', source: 'owner:zulip', text: 'Leave the benchmark for now and work on the web project' }), ev({ type: 'assistant', text: 'I am on the web project.', toolCalls: [] })];
+  const mark = (e: JournalEvent): string => known([e]).intentions[0]!.mark;
+  const ask = 'Go on with it beside the web project, or leave it until you say?';
+  const s = setup([pull, post, bench, ...turn], [answer([
+    'Next:', '- Build the web project => Read the layout',
+    'Waiting:', `- ${mark(bench)} [arrives] => your owner's word to take it up again`, `- ${mark(pull)} [owner] => ${ask}`, `- ${mark(post)} [owner] => ${ask}`,
+  ].join('\n'))]);
+  const now = Date.parse('2026-11-20T10:00:00.000Z');
+  expect(await settle(s.deps, readEvents(s.journal), now)).toBe('reflected');
+  const after = known(readEvents(s.journal));
+  const by = (text: string) => after.intentions.find((i) => i.text === text)!;
+  // Nothing of the three is resumed by itself any more: only the new work is ready.
+  const due = (at: number) => dueWorkOf(s.journal, 'g1', at, known(readEvents(s.journal)))?.text ?? '';
+  expect(due(now + 60_000)).toContain('Build the web project');
+  for (let i = 1; i <= 4; i++) expect(due(now + i * 3_600_000)).toMatch(/Build the web project|^$/);
+  // What the owner said waits, with nothing to look at and nothing asked.
+  expect(by('Rerun the benchmark on the new machine').work).toMatchObject({ status: 'waiting', next: 'your owner\'s word to take it up again' });
+  expect(by('Rerun the benchmark on the new machine').work).not.toHaveProperty('ownerDecision');
+  // What they did not speak of is asked once, for both, and is put to them at the next tick.
+  const asks = after.intentions.filter((i) => i.origin === 'ask');
+  expect(asks.map((i) => i.text)).toEqual([ask]);
+  expect(by('Answer the review of the routing pull request').work!.ownerDecision).toBe(asks[0]!.decision!);
+  expect(by('Prepare the forum post about routing').work!.ownerDecision).toBe(asks[0]!.decision!);
+  expect(offered(after, now)).toContain(ask);
+  expect(offered(after, now)).toContain('Affected tasks:');
 });
 
 test('a turn that leaves nothing sets nothing down, an answer out of form is asked for once more, and the limit of rounds is named', async () => {
@@ -604,6 +641,28 @@ test('a question the agent\'s own work stands still for is put again while it do
   expect(due).not.toContain('Do you like the new logo?');
 });
 
+test('a question for the owner that no longer matters is given up without an answer, and what waited for it is taken up again', () => {
+  const ask = intention('Which colour for the sample?', { origin: 'ask', decision: 'd-colour' });
+  const task = intention('Print the sample');
+  const blocked = ev({ type: 'note', kind: WORK_KIND, data: { intention: task.id, work: { status: 'waiting', next: 'print it', attempts: 0, resumeAt: 0, ownerDecision: 'd-colour' } } });
+  const done = (data: Record<string, unknown>) => ev({ type: 'note', kind: DONE_KIND, data: { intention: ask.id, ...data } });
+  const open = (events: JournalEvent[]) => known(events).intentions.map((i) => i.text);
+  // Said to be done with nobody's answer: it stands, as before. No look ahead and no memory can answer for the owner.
+  const claimed = known([ask, task, blocked, done({ how: 'They chose blue, I think.' })]);
+  expect(claimed.intentions.map((i) => i.text)).toEqual(['Which colour for the sample?', 'Print the sample']);
+  expect(claimed.intentions[1]!.work!.status).toBe('waiting');
+  // Given up: the question is gone, and the task is queued again with why, to be looked at without the answer.
+  const dropped = known([ask, task, blocked, done({ how: 'The sample was cancelled.', ended: 'dropped' })]);
+  expect(dropped.intentions.map((i) => i.text)).toEqual(['Print the sample']);
+  expect(dropped.intentions[0]!.work).toMatchObject({ status: 'queued', attempts: 0 });
+  expect(dropped.intentions[0]!.work!.next).toBe('The question this waited on was given up: The sample was cancelled. No answer came with it. Reassess the task within existing permissions.');
+  expect(dropped.intentions[0]!.work).not.toHaveProperty('ownerDecision');
+  // An answer still closes it as an answer.
+  const said = ev({ type: 'stimulus', source: 'terminal', text: 'blue' });
+  const answered = known([ask, task, blocked, said, done({ how: 'Blue.', answer: 'blue', answerEvent: said.id })]);
+  expect(open([ask, task, blocked, said, done({ how: 'Blue.', answer: 'blue', answerEvent: said.id })])).toEqual(['Print the sample']);
+  expect(answered.intentions[0]!.work!.next).toContain("Review the owner's answer: blue.");
+});
 
 test('restarts do not repeatedly postpone a tick for ready agenda work', () => {
   const interval = 30 * 60_000;

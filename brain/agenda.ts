@@ -263,7 +263,9 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
     'Agenda:\n- [] <a thing you mean to do, that nobody asked for>\n- [YYYY-MM-DD] <the same, when it has a day>',
     'Offer:\n- <what you would do for your owner, said so that they can take it up or leave it in a word>',
     'Ask:\n- [whom it is for, and where you will reach them] <a question, put so that it can be answered in a line>\n- [] <the same, when it is for your owner>',
-    'Done:\n- I1a2b3c4 [done] <how it ended>\n- I1a2b3c4 [dropped] <why it is given up>',
+    'Done:\n- I1a2b3c4 [done] <how it ended>\n- I1a2b3c4 [dropped] <why it is given up>\n'
+    + 'A question your work waits on for your owner\'s word is answered only by them: when their answer has come, close it in a turn with `done` and their own words. '
+    + 'When it no longer matters, because the thing was settled another way or is not wanted any more, it is yours to give up here as [dropped], and what waited for it is put before you again.',
     'If there is nothing for any of them, reply with the one word: Nothing',
   ].join('\n\n');
 }
@@ -703,6 +705,8 @@ export function offered(held: Known, now: number, idle = 0, report = ''): string
 export const SETTLE_KIND = 'memory.settle.v1';
 /** The most lines of either list one turn may leave: a turn that leaves more was not one turn's work. */
 const SETTLE_MAX = 3;
+/** The most lines under Waiting that only change what is already held, by its mark: what the owner set aside may be more than one turn began. */
+const SETTLE_HELD = 12;
 const MARK_AT = /^-\s*(I[0-9a-zA-Z]{4,12})\b[\s:,-]*(.*)$/;
 const TAG_AT = /^\[\s*([^\]]*)\]\s*(.*)$/;
 
@@ -723,6 +727,13 @@ export function settleQuestion(cut = false): string {
     + 'When what was asked held more than one thing, or something to go on to afterwards ("finish this, then go back to that"), each is a commitment of its own: the later one is set down as well, under Next when it can begin now, and otherwise under Waiting with [after <mark>], the mark of what comes before it. You are then woken to take it when that one is closed, and it is not forgotten with it. '
     + 'If it waits for something, name that under Waiting. If something in your list above was settled in this turn, close it under Done.'
     + (cut ? ' If you were still getting somewhere when you were stopped, the step you were on goes under Next; if you were going round in circles, name under Next another way in, one you have not tried; under Waiting with [owner] only what your owner alone can give.' : ''),
+    // By the journal alone the body cannot tell what a message of the owner's set aside: a record made in their turn is as often
+    // the agent going on with what it was at. Only the one who read the message knows, so it is asked here, and what it does not
+    // know it asks its owner. Morsel was moved to another project by a message, and was resumed into the older one (14 Dec 2026).
+    'When your owner turned you in this turn to other work than you were on, settle what you were on before as well, each thing in your list that is ready or has a time to look again: left as it is, it is resumed by itself and takes you back from what they asked for. '
+    + 'Where they said it is to wait, set it under Waiting as `- I1a2b3c4 [arrives] => your owner\'s word to take it up again`. '
+    + 'Where they did not say, ask them, and do not guess: `- I1a2b3c4 [owner] => <the question in a line they can answer with a word: go on with it beside the new work, or leave it until they say>`; one question, in the same words, for all it holds for. '
+    + 'Where they said both go on, leave it as it stands.',
     'Only what this turn began, promised or settled. To change something already in your list above, begin the line with its mark and do not set it down again in other words. '
     + 'When the turn leaves nothing behind, reply with the one word Nothing.',
     'Call no tool. Reply with these lists and nothing else, each only when there is something for it:',
@@ -768,7 +779,7 @@ export function parseSettle(reply: string): Left | { problem: string } {
     if (step.length < 8 || (marked === null && text.length < 8)) continue;
     const mark = marked === null ? {} : { mark: marked[1]! };
     if (list === 'next' && found.next.length < SETTLE_MAX) found.next.push({ ...mark, text, step });
-    else if (list === 'waiting' && found.waiting.length < SETTLE_MAX) {
+    else if (list === 'waiting' && (marked === null ? found.waiting.filter((w) => w.mark === undefined).length < SETTLE_MAX : found.waiting.filter((w) => w.mark !== undefined).length < SETTLE_HELD)) {
       const time = /^(\d{1,4})\s*(m|min|h|d)\w*$/.exec(tag);
       const minutes = time === null ? undefined : Math.min(60 * 24 * 30, Math.max(1, Number(time[1]) * (time[2] === 'h' ? 60 : time[2] === 'd' ? 1440 : 1)));
       // [after I1a2b3c4]: it comes after another commitment, and is taken up when that one is closed.

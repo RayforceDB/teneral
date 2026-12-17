@@ -350,7 +350,7 @@ export function chat(o: ChatOptions): Chat {
     // An adapter's watchdog may have yielded ownership while attachments were being fetched. The
     // stale message must neither be emitted nor clear context that its recovery still owns.
     if (m.current?.() === false) return;
-    const route = m.owner && m.kind === 'direct' && !m.again && w.ownerSource === `owner:${w.name}`
+    const route = m.owner && m.kind === 'direct' && !m.channel && !m.again && w.ownerSource === `owner:${w.name}`
       ? privateRoute(w.name, m.sender?.id, m.id, m.privateAudience) : undefined;
     o.emit({
       ...(route ? { privateRoute: route } : {}),

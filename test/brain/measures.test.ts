@@ -315,4 +315,51 @@ test('completed counts rotate inventory without retiring it or changing totals',
     history.push(ev({type:'note',kind:'working.counted.v1',data:result.counted}));
   }
   expect(measure({...src,called:()=>[{name:'bash',n:199}]}).counted.tools).toBeUndefined();
+  // A tally that holds only a part of the measures does not send the pages back to the first.
+  const after = measure(src);
+  expect(after.text).toContain('`tool12`');
+  history.push(ev({type:'note',kind:'working.counted.v1',data:after.counted}), ev({type:'note',kind:'working.counted.v1',data:{spend:{}}}));
+  expect(measure(src).text).toContain('`tool24`');
+});
+
+test('voice keeps the daily tally but only coaches on fresh examples after a successful look', () => {
+  const m = (MEASURES as unknown as Measure[]).find(x => x.id === 'voice')!;
+  const message = (id: string, ago: number) => ev({ type: 'tool.intent', callId: id, name: 'chat_send', args: { content: `brain/${id}.ts` } }, ago);
+  const old = message('old', 7200000), fresh = message('fresh', 1800000);
+  const prior = ev({ type: 'note', kind: 'working.counted.v1', data: { voice: { said: 1, insides: 1, example: 'brain/old.ts' } } }, 3600000);
+  const review = (events: JournalEvent[]) => {
+    const src = source(events, { notes: () => [prior], looked: at - 1000 });
+    const v = m.count(src)!;
+    return { prompt: m.agent(v, src), line: m.owner(v) };
+  };
+  expect(review([old])).toEqual({ prompt: '', line: '1 of 1 messages to people in a day spoke of its insides' });
+  const next = review([old, fresh]);
+  expect(next.prompt).toContain('brain/fresh.ts');
+  expect(next.prompt).not.toContain('brain/old.ts');
+  expect(next.line).toContain('2 of 2');
+});
+
+test('voice advances by journal identity even for identical simultaneous excerpts', () => {
+  const messages = ['one', 'two'].map(callId => ev({ type: 'tool.intent', ts: new Date(at).toISOString(), callId, name: 'chat_send', args: { content: 'brain/example.ts' } }));
+  const first = voiceOf(source(messages), at - 1000);
+  const second = voiceOf(source(messages), at - 1000, first);
+  expect(first.through).toBe(messages[0]!.id);
+  expect(second.through).toBe(messages[1]!.id);
+  expect(second.example).toBe(first.example);
+  expect(voiceOf(source(messages), at - 1000, second)).toMatchObject({ insides: 2, example: '' });
+});
+
+test('legacy excerpt cannot consume an identical message written after the tally', () => {
+  const m = (MEASURES as unknown as Measure[]).find(x => x.id === 'voice')!;
+  const prior = ev({ type: 'note', kind: 'working.counted.v1', data: { voice: { said: 1, insides: 1, example: 'brain/a.ts' } } });
+  const fresh = ev({ type: 'tool.intent', callId: 'new', name: 'chat_send', args: { content: 'brain/a.ts' } });
+  expect(m.count(source([fresh], { notes: () => [prior] }))).toMatchObject({ example: 'brain/a.ts', through: fresh.id });
+});
+
+test('partial working tally does not rewind voice coaching', () => {
+  const m = (MEASURES as unknown as Measure[]).find(x => x.id === 'voice')!;
+  const messages = ['a', 'b'].map(callId => ev({ type: 'tool.intent', callId, name: 'chat_send', args: { content: `brain/${callId}.ts` } }));
+  const prior = ev({ type: 'note', kind: 'working.counted.v1', data: { voice: m.count(source(messages)) } });
+  const partial = ev({ type: 'note', kind: 'working.counted.v1', data: { spend: {} } });
+  expect(m.count(source(messages, { notes: () => [prior, partial] }))).toMatchObject({ example: 'brain/b.ts', insides: 2 });
 });
