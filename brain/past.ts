@@ -1122,7 +1122,7 @@ function speaker(e: JournalEvent): string {
 }
 
 /** An event as text: when, who, and what, cut to `chars`. Events that say nothing are named and no more. */
-export function shown(e: JournalEvent, chars: number): string {
+export function shown(e: JournalEvent, chars: number, strict = false): string {
   const document = documentOf(e);
   const calls = e.type === 'assistant' ? (e as { toolCalls?: { name?: unknown }[] }).toolCalls ?? [] : [];
   const called = calls.length > 0 ? ` (and called ${calls.map((call) => String(call.name)).join(', ')})` : '';
@@ -1132,7 +1132,10 @@ export function shown(e: JournalEvent, chars: number): string {
   const from = e.type === 'note' && e.kind === FACT_KIND ? (e.data as { episode?: unknown } | null)?.episode : undefined;
   const where = typeof from === 'string' ? `a fact you keep; it comes from event ${from}` : typeof about === 'string' ? `of the stretch that begins at event ${about}` : `event ${e.id}`;
   const head = `[${when(e.ts)}] ${document?.kind === 'memory' ? 'your memory' : speaker(e)}${called} (${where})`;
-  return document === null ? head : `${head}:\n${clip(document.text, chars)}`;
+  if (document === null) return head;
+  const text = clip(document.text, chars);
+  if (strict && text !== document.text) throw new Error(`open: clipped event ${e.id}; select shorter fields with events`);
+  return `${head}:\n${text}`;
 }
 
 export interface TimelineEntry {

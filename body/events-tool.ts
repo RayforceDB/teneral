@@ -11,6 +11,7 @@ import type { Tool } from './tools';
 
 const TYPES = ['stimulus', 'assistant', 'tool.intent', 'tool.result', 'note', 'turn.interrupted', 'mutation.requested', 'mutation.rejected', 'generation.started', 'generation.ready', 'generation.promoted', 'generation.rolledback', 'offer.published'];
 const ROWS = 20;
+const FIELD_PATHS = 8, PATH_LENGTH = 80;
 /** The most characters of one field of one row. */
 const FIELD = 400;
 const BY: readonly TalliedBy[] = ['type', 'source', 'day'];
@@ -37,7 +38,7 @@ const list = (raw: unknown, key: string, most: number, longest: number): string[
 };
 
 /** What stands at a path of dots in an event (`args.command`, `data.where`, `usage.input`), as text. */
-function fieldOf(e: JournalEvent, path: string): string {
+function fieldOf(e: JournalEvent, path: string, strict: boolean): string {
   let at: unknown = e;
   for (const part of path.split('.')) {
     if (typeof at !== 'object' || at === null) return '';
@@ -45,7 +46,9 @@ function fieldOf(e: JournalEvent, path: string): string {
   }
   if (at === undefined || at === null) return '';
   const text = (typeof at === 'string' ? at : JSON.stringify(at)).replace(/\s+/g, ' ');
-  return text.length > FIELD ? `${text.slice(0, FIELD)}…` : text;
+  if (text.length <= FIELD) return text;
+  if (strict) throw new Error(`events: field ${path} of event ${e.id} would be clipped at ${FIELD} characters; request a narrower field or use open`);
+  return `${text.slice(0, FIELD)}…`;
 }
 
 /** The fields shown of an event when none are asked for: what it says. */
@@ -66,7 +69,11 @@ export const eventsTool: Tool = {
         since: { type: 'string', description: 'From this time on: 2026-12-04T08:00:00Z, or how long ago: 36h, 7d' },
         until: { type: 'string', description: 'Before this time, in the same forms' },
         count: { type: 'string', enum: ['all', 'type', 'source', 'day'], description: 'Count instead of showing: in all, or by one of these' },
-        fields: { type: 'array', items: { type: 'string' }, description: 'What to show of each event, as paths: text, args.command, data.where, usage.input. Left out: what the event says' },
+        fields: {
+          type: 'array', maxItems: FIELD_PATHS, items: { type: 'string', maxLength: PATH_LENGTH },
+          description: `What to show of each event, as paths: text, args.command, data.where, usage.input. Left out: what the event says. Clipped at ${FIELD} characters`,
+        },
+        strict: { type: 'boolean', description: 'Refuse rather than clip' },
         oldest: { type: 'boolean', description: 'The oldest first; left out, the newest' },
         limit: { type: 'number', description: `How many events, ${ROWS} when left out, at most ${CHOSEN_MOST}` },
       },
@@ -102,11 +109,13 @@ export const eventsTool: Tool = {
     }
     const limit = a.limit === undefined || a.limit === null || a.limit === 0 ? ROWS : a.limit;
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > CHOSEN_MOST) throw new Error(`limit is a whole number from 1 to ${CHOSEN_MOST}`);
-    const fields = list(a.fields, 'fields', 8, 80);
+    const fields = list(a.fields, 'fields', FIELD_PATHS, PATH_LENGTH);
+    const strict = a.strict ?? false;
+    if (typeof strict !== 'boolean') throw new Error('strict must be a boolean');
     const found = past.chosen(q, a.oldest !== true, limit);
     if (found.length === 0) return 'None.';
     return found.map((e) => {
-      const shown = (fields ?? usual(e)).map((path) => [path, fieldOf(e, path)] as const).filter(([, value]) => value !== '');
+      const shown = (fields ?? usual(e)).map((path) => [path, fieldOf(e, path, strict)] as const).filter(([, value]) => value !== '');
       return `${e.ts.slice(0, 19).replace('T', ' ')}  ${e.id}  ${e.type}${shown.length === 0 ? '' : `\n    ${shown.map(([path, value]) => `${path}: ${value}`).join('\n    ')}`}`;
     }).join('\n');
   },

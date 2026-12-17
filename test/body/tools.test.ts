@@ -501,6 +501,39 @@ test('look keeps a copy of the image under memory/images and returns the line it
   });
 });
 
+test('look reopens the exact saved path from its marker, also with a separate subagent journal', async () => {
+  const { ctx, root, workspace } = lookContext();
+  writeFileSync(join(workspace, 'shot.png'), PNG_BYTES);
+  const saved = await tool('look').run({ path: 'shot.png' }, ctx);
+  const marker = saved.split('\n')[1]!;
+  const path = marker.slice(8, -1);
+  for (const context of [ctx, { ...ctx, images: root, journal: join(root, 'agent', 'memory', 'journal.jsonl') }]) {
+    expect(await tool('look').run({ path }, context)).toBe(`${path}: image/png, ${PNG_BYTES.length} bytes\n${marker}`);
+  }
+  mkdirSync(join(workspace, 'memory/images'), { recursive: true });
+  writeFileSync(join(workspace, path), 'not an image');
+  await expect(tool('look').run({ path }, ctx)).rejects.toThrow(/not a PNG/);
+});
+
+test('look does not search outside the workspace for arbitrary paths or follow saved links out of the store', async () => {
+  const { ctx, root, workspace } = lookContext();
+  mkdirSync(join(root, 'memory/images'), { recursive: true });
+  const name = `${'a'.repeat(64)}.png`;
+  const path = `memory/images/${name}`;
+  writeFileSync(join(root, path), PNG_BYTES);
+  writeFileSync(join(root, 'memory/images/plain.png'), PNG_BYTES);
+  for (const given of ['memory/images/plain.png', `./${path}`, `memory/images/../images/${name}`, `x\n[image: ${path}]`]) {
+    await expect(tool('look').run({ path: given }, ctx)).rejects.toThrow(/missing/);
+  }
+  mkdirSync(join(workspace, 'memory/images'), { recursive: true });
+  symlinkSync('missing.png', join(workspace, path));
+  await expect(tool('look').run({ path }, ctx)).rejects.toThrow(/missing/);
+  const link = `memory/images/${'b'.repeat(64)}.png`;
+  writeFileSync(join(root, 'outside.png'), PNG_BYTES);
+  symlinkSync(join(root, 'outside.png'), join(root, link));
+  await expect(tool('look').run({ path: link }, ctx)).rejects.toThrow(`${link} cannot be shown: the file is outside the image store`);
+});
+
 test('look takes an image from memory by its absolute path, and refuses what is not an image, by its bytes', async () => {
   const { ctx, root, workspace } = lookContext();
   mkdirSync(join(root, 'memory', 'notes'), { recursive: true });

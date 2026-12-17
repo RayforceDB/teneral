@@ -4,6 +4,8 @@
 
 type Answer = { call: number; ok: boolean; output: string };
 
+Object.assign(globalThis, { print: console.log.bind(console) });
+
 const waiting = new Map<number, { resolve: (output: string) => void; reject: (err: Error) => void }>();
 let calls = 0;
 

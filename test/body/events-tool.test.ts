@@ -44,3 +44,32 @@ test('the agent asks its journal by fields: rows with the fields it names, the n
   await expect(run(ctx, { limit: 9999 })).rejects.toThrow(/limit is a whole number/);
   await expect(run(ctx, { has: ['x'] })).rejects.toThrow(/at least 2 characters/);
 });
+
+test('events advertises and enforces the same field path limits', async () => {
+  const properties = eventsTool.spec.parameters.properties as { fields: { maxItems: number; items: { maxLength: number }; description: string }; strict: { type: string } };
+  expect([properties.fields.maxItems, properties.fields.items.maxLength, properties.strict.type]).toEqual([8, 80, 'boolean']);
+  expect(properties.fields.description).toContain('400 characters');
+  const ctx = context();
+  const fields = Array.from({ length: 8 }, (_, i) => 'x'.repeat(79) + i);
+  expect(await run(ctx, { fields })).toBe('None.');
+  await expect(run(ctx, { fields: [...fields, 'text'] })).rejects.toThrow(/at most 8 texts/);
+  await expect(run(ctx, { fields: ['x'.repeat(81)] })).rejects.toThrow(/at most 80 characters/);
+});
+
+test('strict checks formatted values before returning any rows, without changing default clipping', async () => {
+  const ctx = context();
+  const prefix = 'x'.repeat(400);
+  const long = appendEvent(ctx.journal, ctx.gen, { type: 'stimulus', source: 'clock', text: prefix + 'y' });
+  const exact = 'x'.repeat(398) + ' …';
+  appendEvent(ctx.journal, ctx.gen, { type: 'stimulus', source: 'clock', text: 'x'.repeat(398) + ' \n …' });
+  const args = { fields: ['text'], strict: true };
+  expect(await run(ctx, { ...args, limit: 1 })).toEndWith(`    text: ${exact}`);
+  expect(await run(ctx, { ...args, fields: ['source'] })).toEndWith('    source: clock');
+  const rows = await run(ctx, { fields: ['text'] });
+  expect(rows).toEndWith(`    text: ${prefix}…`);
+  expect(await run(ctx, { ...args, strict: false })).toBe(rows);
+  await expect(run(ctx, args)).rejects.toThrow(`field text of event ${long.id} would be clipped at 400 characters`);
+  await expect(run(ctx, { strict: true })).rejects.toThrow(/field text/);
+  await expect(run(ctx, { strict: 'true' })).rejects.toThrow(/must be a boolean/);
+  expect(await run(ctx, { count: 'all', strict: true })).toStartWith('2 counted.');
+});
