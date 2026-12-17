@@ -87,11 +87,30 @@ const mins = (ms: number): string => (ms < 90_000 ? `${Math.max(1, Math.round(ms
 
 // --- the tools it never calls, and its lessons (counted in brain/working.ts) ---
 
-interface Tools { total: number; never: string[] }
+// Only a completed tally advances the page. A partial last page wraps on the next look.
+function page(src: Source, id: 'tools' | 'mechanics', size: number, width: number): number {
+  if (size <= width) return 0;
+  // The last tally that holds this measure, not the last tally: one written with only a part of them (the count failed, or too few
+  // calls for this one to speak) must not send the pages back to the first, or the last of them are never reached.
+  let prior: { offset?: number } | undefined;
+  try {
+    const held = (e: JournalEvent): { offset?: number } | undefined => (e.type === 'note' ? (e.data as Record<string, { offset?: number }> | null)?.[id] : undefined);
+    const last = src.notes([WORKING_KIND]).findLast((e) => held(e) !== undefined);
+    prior = last === undefined ? undefined : held(last);
+  } catch { return 0; }
+  const offset = prior?.offset;
+  return typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && offset + width < size ? offset + width : 0;
+}
+
+interface Tools { total: number; never: string[]; offset?: number }
 const tools: Measure<Tools> = {
   id: 'tools', what: 'tools it has and never calls',
-  count: (src) => neverCalled(src.called(src.at - WORKING_DAYS * DAY_MS), src.tools),
-  agent: (v) => (v.never.length === 0 ? '' : `in the last ${WORKING_DAYS} days you called your tools ${v.total} times and never called ${v.never.slice(0, 12).map((name) => `\`${name}\``).join(', ')}${v.never.length > 12 ? ` and ${v.never.length - 12} more` : ''}. Non-use alone is not a problem. Look for an occasion when a tool would have helped but you missed it. Keep prior decisions unless the tool changed or new evidence warrants another look`),
+  count: (src) => {
+    const value = neverCalled(src.called(src.at - WORKING_DAYS * DAY_MS), src.tools);
+    if (!value || value.never.length <= 12) return value;
+    return { ...value, offset: page(src, 'tools', value.never.length, 12) };
+  },
+  agent: (v) => (v.never.length === 0 ? '' : `in the last ${WORKING_DAYS} days you called your tools ${v.total} times and never called ${v.never.slice(v.offset ?? 0, (v.offset ?? 0) + 12).map((name) => `\`${name}\``).join(', ')}${v.never.length > 12 ? ` and ${v.never.length - Math.min(12, v.never.length - (v.offset ?? 0))} more` : ''}. Non-use alone is not a problem. Look for an occasion when a tool would have helped but you missed it. Keep prior decisions unless the tool changed or new evidence warrants another look`),
   owner: (v) => (v.never.length === 0 ? '' : `${v.never.length} never called in ${WORKING_DAYS} days: ${v.never.slice(0, 8).join(', ')}`),
 };
 
@@ -465,7 +484,7 @@ const TEMP_ROOTS = [...new Set(['/tmp', '/var/tmp', tmpdir().replace(/\/+$/, '')
 export interface Alike { code: string; turns: number }
 export interface Mechanic { skill: string; calls: number }
 export interface Equipment { program: string; place: string; turns: number }
-export interface Mechanics { alike: Alike[]; again: number; loose: string[]; loosen: number; skills: Mechanic[]; skilled: number; equipment: Equipment[]; brought: number }
+export interface Mechanics { offset?: number; alike: Alike[]; again: number; loose: string[]; loosen: number; skills: Mechanic[]; skilled: number; equipment: Equipment[]; brought: number }
 
 // Kit internals are packaged already, but may still depend on temporary equipment.
 const insideKit = (e: JournalEvent) => e.type === 'tool.intent' && e.within?.startsWith('kit:');
@@ -661,15 +680,17 @@ const mechanics: Measure<Mechanics> = {
     const since = src.looked ?? src.at - DAY_MS;
     const alike = alikeOf(src, since), loose = looseOf(src.files?.() ?? [], src.notes([SKILL_KIND])), skills = skillMechanicsOf(src), equipment = equipmentOf(src, since);
     if (alike.length + loose.length + skills.length + equipment.length === 0) return null;
+    const offset = page(src, 'mechanics', loose.length, MECHANICS_TOLD);
     return {
-      alike: alike.slice(0, MECHANICS_TOLD), again: alike.length, loose: loose.slice(0, MECHANICS_TOLD), loosen: loose.length,
+      ...(loose.length > MECHANICS_TOLD ? { offset } : {}),
+      alike: alike.slice(0, MECHANICS_TOLD), again: alike.length, loose: loose.slice(offset, offset + MECHANICS_TOLD), loosen: loose.length,
       skills: skills.slice(0, MECHANICS_TOLD), skilled: skills.length, equipment: equipment.slice(0, MECHANICS_TOLD), brought: equipment.length,
     };
   },
   agent: (v) => {
     const said = [
       ...v.alike.map((a) => `code alike was written in ${a.turns} turns since your last look, as \`${a.code}\`: a tool of a kit of your own would hold it, or say why not`),
-      ...(v.loose.length === 0 ? [] : [v.loose.length === 1 ? `\`${v.loose[0]}\` is a program no skill and no kit holds` : `${v.loose.map((f) => `\`${f}\``).join(', ')}${v.loosen > v.loose.length ? ` and ${v.loosen - v.loose.length} more` : ''} are programs no skill and no kit holds`]),
+      ...(v.loose.length === 0 ? [] : [v.loosen === 1 ? `\`${v.loose[0]}\` is a program no skill and no kit holds` : `${v.loose.map((f) => `\`${f}\``).join(', ')}${v.loosen > v.loose.length ? ` and ${v.loosen - v.loose.length} more` : ''} are programs no skill and no kit holds`]),
       ...v.skills.map((s) => `skill ${s.skill} took ${s.calls} calls the last time, the same mechanics each time: a tool of a kit of your own would hold it, and the skill would call it`),
       ...v.equipment.map((q) => `you run \`${q.program}\` from ${q.place}, which a restart loses; it is equipment: a kit with \`fetch\` keeps it, and other agents would use it too`),
     ];
