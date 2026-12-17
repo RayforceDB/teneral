@@ -73,7 +73,7 @@ export const eventsTool: Tool = {
           type: 'array', maxItems: FIELD_PATHS, items: { type: 'string', maxLength: PATH_LENGTH },
           description: `What to show of each event, as paths: text, args.command, data.where, usage.input. Left out: what the event says. Clipped at ${FIELD} characters`,
         },
-        strict: { type: 'boolean', description: 'Refuse where it would clip' },
+        strict: { type: 'boolean', description: 'Refuse rather than clip' },
         oldest: { type: 'boolean', description: 'The oldest first; left out, the newest' },
         limit: { type: 'number', description: `How many events, ${ROWS} when left out, at most ${CHOSEN_MOST}` },
       },
