@@ -95,6 +95,8 @@ export interface MergeData extends MemoryData {
   level: number;
   /** True when no model wrote it: it only lists what its parts were called. */
   mechanical?: boolean;
+  /** The most characters it was asked to be. Wider memories from before a level had a size of its own have none, and are formed again (brain/sleep.ts). */
+  room?: number;
 }
 export interface Merge extends MergeData {
   id: string;
@@ -156,7 +158,11 @@ export function remembered(events: JournalEvent[]): Remembered {
     }
     if (e.kind === MERGE_KIND) {
       if (text(d.title) && text(d.text) && OUTCOMES.includes(d.outcome as Outcome) && typeof d.level === 'number' && d.level >= 2) {
-        merges.push({ ...at, title: d.title, text: d.text, outcome: d.outcome as Outcome, level: d.level, ...voicesIn(d), ...(d.mechanical === true ? { mechanical: true } : {}), id: e.id, at: e.ts });
+        const merge: Merge = { ...at, title: d.title, text: d.text, outcome: d.outcome as Outcome, level: d.level, ...voicesIn(d), ...(d.mechanical === true ? { mechanical: true } : {}), ...(typeof d.room === 'number' && d.room > 0 ? { room: d.room } : {}), id: e.id, at: e.ts };
+        // A wider memory of the same stretch at the same level, formed again, stands where the first one stood: the later is how it is told now.
+        const earlier = merges.findIndex((m) => m.from === merge.from && m.to === merge.to && m.level === merge.level);
+        if (earlier === -1) merges.push(merge);
+        else merges[earlier] = merge;
       }
       continue;
     }
