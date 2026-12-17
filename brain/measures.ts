@@ -4,7 +4,7 @@ import { DAY_MS } from './journal';
 import type { Lesson } from './lessons';
 import type { Chosen, TalliedBy } from './store';
 import { isConditionalUpdate, stepWait, waiting } from './wait-receipts';
-import { WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, neverCalled, wokeOf, wokeText, workersOf, type Woke, type Workers } from './working';
+import { WORKING_KIND, WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, neverCalled, wokeOf, wokeText, workersOf, type Woke, type Workers } from './working';
 
 // The measures of how the agent works, in one list. Each says three things: how it is counted from
 // the journal, what the agent is told of it with the decision that is asked, and what its owner is
@@ -373,7 +373,7 @@ export function workedOf(events: JournalEvent[]): Worked {
 // --- how it speaks to people ---
 
 /** Of what it said to people in chats in a day: how many messages, and how many carried its insides. */
-export interface Voice { said: number; insides: number; example: string }
+export interface Voice { said: number; insides: number; example: string; through?: string }
 const VOICE_TOOLS = ['chat_reply', 'chat_send'];
 /**
  * Its insides, as they show in a message to a person: a commit or a generation by its hash, a path of its code, a pull
@@ -383,21 +383,45 @@ const VOICE_TOOLS = ['chat_reply', 'chat_send'];
 // Mask only the decimal ID in an article URL, not hashes or paths elsewhere in the link.
 const ARTICLE_ID = /\b(https?:\/\/[\w.-]+\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?articles\/)\d{7,40}(?=-[a-z])/giu;
 const INSIDES = /\b[0-9a-f]{7,40}\b|\b(?:body|brain|heart|stem|immune|species|keeper)\/[\w./-]+|(?:^|\s)#\d{2,}\b|\b(?:commit|generation|mutat\w*|gate|journal|lineage|species)\b|поколени\w*|коммит\w*|мутаци\w*/iu;
-export function voiceOf(src: Pick<Source, 'events'>, since: number): Voice {
+export function voiceOf(src: Pick<Source, 'events'>, since: number, previous?: Voice, priorTime?: string): Voice {
   let said = 0, insides = 0, example = '';
-  for (const e of src.events({ type: 'tool.intent', since: iso(since), sources: VOICE_TOOLS })) {
+  const events = src.events({ type: 'tool.intent', since: iso(since), sources: VOICE_TOOLS });
+  // Use journal order even when two messages have the same timestamp.
+  let through = previous?.through;
+  let pending = !!through && events.some(e => e.id === through);
+  for (const e of events) {
+    const alreadySeen = pending;
+    if (e.id === through) pending = false;
     if (e.type !== 'tool.intent') continue;
     const content = (e.args as { content?: unknown } | null)?.content;
     if (typeof content !== 'string' || content.trim() === '') continue;
     said += 1;
-    if (INSIDES.test(content.replace(ARTICLE_ID, '$1'))) { insides += 1; if (example === '') example = content.replace(/\s+/g, ' ').slice(0, 160); }
+    if (INSIDES.test(content.replace(ARTICLE_ID, '$1'))) {
+      insides += 1;
+      if (!example && !alreadySeen) {
+        const excerpt = content.replace(/\s+/g, ' ').slice(0, 160);
+        // Old tallies stored only the excerpt of the first matching message.
+        const legacy = !through && insides === 1 && previous?.example === excerpt && priorTime !== undefined && e.ts < priorTime;
+        through = e.id;
+        if (!legacy) example = excerpt;
+      }
+    }
   }
-  return { said, insides, example };
+  return { said, insides, example, ...(through ? { through } : {}) };
 }
 const voice: Measure<Voice> = {
   id: 'voice', what: 'how it speaks to people: messages that carried its insides',
-  count: (src) => { const v = voiceOf(src, src.at - DAY_MS); return v.said === 0 ? null : v; },
-  agent: (v) => (v.insides === 0 ? ''
+  count: (src) => {
+    // Only a completed look writes a tally. Failed reflections must not skip examples.
+    const last = src.notes([WORKING_KIND]).findLast(e => {
+      const v = e.type === 'note' ? (e.data as { voice?: Voice } | null)?.voice : undefined;
+      return typeof v?.example === 'string' && (v.through === undefined || typeof v.through === 'string');
+    });
+    const prior = last?.type === 'note' ? (last.data as { voice?: Voice } | null)?.voice : undefined;
+    const v = voiceOf(src, src.at - DAY_MS, prior, last?.ts);
+    return v.said === 0 ? null : v;
+  },
+  agent: (v) => (!v.example ? ''
     : `of the ${v.said} messages you sent people in the last day, ${v.insides} carried your insides (hashes, paths, commits, generations), as "${v.example}". `
       + 'Say it again here as you would to that person, about what it changed for them, and name the lesson of it, what you would say next time: it goes on your agenda, to set down with `lesson`'),
   owner: (v) => `${v.insides} of ${v.said} messages to people in a day spoke of its insides`,

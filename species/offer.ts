@@ -672,9 +672,12 @@ async function openPull(i: Install, hub: Hub, out: Outlet, target: string, base:
   } catch (err) {
     if (!(err instanceof GitHubError) || err.status !== 422 || !/already exists/i.test(err.detail)) throw err;
     const open = await api(hub, i.auth, 'GET', `/repos/${hub.slug}/pulls?state=open&head=${encodeURIComponent(`${out.owner}:${target}`)}`, undefined, send);
-    if (!Array.isArray(open) || open.length === 0) throw err;
+    if (!Array.isArray(open) || open.length !== 1) throw err;
+    // The head filter alone does not establish which base the offer targets.
     let pull = asPull(open[0]);
-    if (expected && pull.head.sha !== expected && open.length === 1) {
+    if (pull.state !== 'open' || pull.base.ref !== base || pull.head.ref !== target ||
+        !Number.isSafeInteger(pull.number) || pull.number < 1) throw err;
+    if (expected && pull.head.sha !== expected) {
       pull = await recheckOpen(i, hub, out, target, base, expected, pull, send);
     }
     return { pull, note: ' The pull request was already open; it now shows this commit, with the title and text it had.' };

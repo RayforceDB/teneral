@@ -120,6 +120,27 @@ test('when the facts outgrow their room, the newest are shown and a line says ho
   expect(text).not.toContain('Fact number 0:');
 });
 
+test('what the owner said is not pushed out by newer things the agent saw for itself', () => {
+  const told = Array.from({ length: 100 }, (_, i) => fact(`The owner said ${i}: ${'o'.repeat(100)}`));
+  const seen = Array.from({ length: 600 }, (_, i) => fact(`Task ${i} reached main: ${'s'.repeat(100)}`, 'seen'));
+  const text = knownText(known([...told, ...seen]), '2026-11-12', '[memory]')!;
+  expect(text.length).toBeLessThan(KNOWN_CHARS + 200);
+  // All of what the owner said, older than everything seen, and the newest seen in the room that is left, in the order they were set down.
+  for (const i of [0, 50, 99]) expect(text).toContain(`The owner said ${i}:`);
+  expect(text).toContain('Task 599 reached main:');
+  expect(text).not.toContain('Task 0 reached main:');
+  expect(text.indexOf('The owner said 99:')).toBeLessThan(text.indexOf('Task 599 reached main:'));
+  expect(text).toMatch(/\(\d+ older ones are not shown; `recall` finds them\)/);
+  // What the owner said has a share and no more: past it the oldest of it leaves, and the rest still has room.
+  const many = knownText(known([...Array.from({ length: 600 }, (_, i) => fact(`The owner said ${i}: ${'o'.repeat(100)}`)), ...seen]), '2026-11-12', '[memory]')!;
+  expect(many.length).toBeLessThan(KNOWN_CHARS + 200);
+  expect(many).toContain('The owner said 599:');
+  expect(many).not.toContain('The owner said 0:');
+  expect(many).toContain('Task 599 reached main:');
+  const shownSeen = many.split('\n').filter((line) => line.includes('[seen]')).length;
+  expect(shownSeen).toBeGreaterThan(50);
+});
+
 test('every request shows what is known, also while nothing has been swapped for a memory', () => {
   const events = [said('hello'), fact('The owner is in Lisbon'), replied('hi'), said('where am I?')];
   const shown = buildMessages(events, 'S', 200_000).map((m) => m.content);

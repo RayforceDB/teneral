@@ -641,6 +641,28 @@ test('a question the agent\'s own work stands still for is put again while it do
   expect(due).not.toContain('Do you like the new logo?');
 });
 
+test('a question for the owner that no longer matters is given up without an answer, and what waited for it is taken up again', () => {
+  const ask = intention('Which colour for the sample?', { origin: 'ask', decision: 'd-colour' });
+  const task = intention('Print the sample');
+  const blocked = ev({ type: 'note', kind: WORK_KIND, data: { intention: task.id, work: { status: 'waiting', next: 'print it', attempts: 0, resumeAt: 0, ownerDecision: 'd-colour' } } });
+  const done = (data: Record<string, unknown>) => ev({ type: 'note', kind: DONE_KIND, data: { intention: ask.id, ...data } });
+  const open = (events: JournalEvent[]) => known(events).intentions.map((i) => i.text);
+  // Said to be done with nobody's answer: it stands, as before. No look ahead and no memory can answer for the owner.
+  const claimed = known([ask, task, blocked, done({ how: 'They chose blue, I think.' })]);
+  expect(claimed.intentions.map((i) => i.text)).toEqual(['Which colour for the sample?', 'Print the sample']);
+  expect(claimed.intentions[1]!.work!.status).toBe('waiting');
+  // Given up: the question is gone, and the task is queued again with why, to be looked at without the answer.
+  const dropped = known([ask, task, blocked, done({ how: 'The sample was cancelled.', ended: 'dropped' })]);
+  expect(dropped.intentions.map((i) => i.text)).toEqual(['Print the sample']);
+  expect(dropped.intentions[0]!.work).toMatchObject({ status: 'queued', attempts: 0 });
+  expect(dropped.intentions[0]!.work!.next).toBe('The question this waited on was given up: The sample was cancelled. No answer came with it. Reassess the task within existing permissions.');
+  expect(dropped.intentions[0]!.work).not.toHaveProperty('ownerDecision');
+  // An answer still closes it as an answer.
+  const said = ev({ type: 'stimulus', source: 'terminal', text: 'blue' });
+  const answered = known([ask, task, blocked, said, done({ how: 'Blue.', answer: 'blue', answerEvent: said.id })]);
+  expect(open([ask, task, blocked, said, done({ how: 'Blue.', answer: 'blue', answerEvent: said.id })])).toEqual(['Print the sample']);
+  expect(answered.intentions[0]!.work!.next).toContain("Review the owner's answer: blue.");
+});
 
 test('restarts do not repeatedly postpone a tick for ready agenda work', () => {
   const interval = 30 * 60_000;
