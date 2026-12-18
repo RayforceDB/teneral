@@ -188,8 +188,43 @@
   }
   @media (prefers-reduced-motion: reduce) { .ex-art img, .ex-text > *, .ex-panel { transition: none !important; } }
 
+  /* The dissection: the explorer's stage is a lens over the specimen, gliding to the chosen part;
+     a small map of the whole butterfly marks where the lens rests. */
+  .dissect { --z: 2; --lens: 340px; }
+  .dissect .ex-list .no { font-size: 12px; color: var(--accent); opacity: .55; }
+  .dissect .ex-list button[aria-selected="true"] .no { opacity: 1; }
+  .dissect .ex-list button { grid-template-columns: 84px minmax(0, 1fr); padding: 17px 0; }
+  .dissect .ex-list .t { font-size: 18px; }
+  .dissect .ex-stage { grid-template-columns: var(--lens) minmax(0, 1fr); gap: 40px; align-items: center; padding-top: 32px; }
+  .lensview { position: relative; width: var(--lens); height: var(--lens); }
+  .lens { position: absolute; inset: 0; border-radius: 50%; border: 1px solid var(--soft); outline: 1px solid var(--line); outline-offset: 7px;
+    background: #000 url(art/anatomy.webp) no-repeat;
+    background-size: calc(1024px * var(--z)) auto;
+    background-position: calc(var(--lens) / 2 - var(--x) * var(--z) * 1px) calc(var(--lens) / 2 - var(--y) * var(--z) * 1px);
+    transition: background-position 1.3s cubic-bezier(.65, 0, .25, 1); }
+  .lens::after { content: ""; position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px; border-radius: 50%; border: 1.5px solid var(--accent); box-shadow: 0 0 0 4px rgba(0, 0, 0, .6); }
+  .map { position: absolute; right: -18px; bottom: -18px; width: 112px; padding: 6px; background: rgba(3, 3, 3, .92); border: 1px solid var(--line); }
+  .map img { display: block; width: 100%; height: auto; opacity: .75; }
+  .map i { position: absolute; width: 16px; height: 16px; margin: -8px; border: 1px solid var(--accent); border-radius: 50%;
+    left: calc(6px + var(--x) / 1024 * 100px); top: calc(6px + var(--y) / 1024 * 100px); transition: left 1.3s cubic-bezier(.65, 0, .25, 1), top 1.3s cubic-bezier(.65, 0, .25, 1); }
+  .ex-texts { display: grid; }
+  .ex-texts .ex-panel { grid-area: 1 / 1; }
+  .dissect .ex-text { border-top: 0; padding-top: 0; }
+  .dissect .ex-text .n { font-size: 13px; }
+  .explorer.dissect:not(.live) .lensview { display: none; }
+  .explorer.dissect:not(.live) .ex-stage { grid-template-columns: minmax(0, 1fr); }
+  .explorer.dissect:not(.live) .ex-panel { grid-template-columns: minmax(0, 1fr); }
+  @media (max-width: 900px) {
+    .dissect { --lens: min(300px, 78vw); }
+    .dissect .ex-stage { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 36px; }
+    .dissect.live .ex-list .no { font-size: 12px; }
+    .dissect.live .ex-list .t { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .lens, .map i { transition: none; } }
+
   /* The parts of an individual: a card and its place on the specimen light together. */
-  .specimen .part { cursor: default; }
+  .specimen .part { cursor: pointer; }
+  .dissect .ex-list button.lit { color: var(--ink); }
   .specimen .part .lead, .specimen .part .dot, .specimen .part text { transition: stroke .3s, fill .3s, r .3s; }
   .specimen .part.on .lead { stroke: var(--accent); stroke-opacity: 1; }
   .specimen .part.on .dot { r: 10; }
@@ -771,36 +806,28 @@
         <figcaption class="figcap"><i>Pl. V</i> One individual, and where each of its parts lives</figcaption>
       </figure>
 
-      <div class="grid three">
-        <div class="card" data-part="brain">
-          <span class="n">brain/</span>
-          <h3>Brain</h3>
-          <p>What it thinks and remembers with: the model it calls, the journal of everything that happened to it, the memories it forms of that, and the engine it looks its own past up in.</p>
-        </div>
-        <div class="card" data-part="body">
-          <span class="n">body/</span>
-          <h3>Body</h3>
-          <p>What it acts and senses with: its tools, its shell, and the ways its owner, a clock and other individuals reach it. What belongs to one outside service is not here: it comes as a kit.</p>
-        </div>
-        <div class="card" data-part="heart">
-          <span class="n">heart/</span>
-          <h3>Heart</h3>
-          <p>What moves it when nothing is asked of it: after a reply and while idle it picks one thing at a time, to look ahead, to remember, or to take up its agenda.</p>
-        </div>
-        <div class="card" data-part="stem">
-          <span class="n">stem/</span>
-          <h3>Stem</h3>
-          <p>Like a brainstem, the part it does not steer. It wakes the agent, restarts it, and puts back the generation before when a new one cannot stand.</p>
-        </div>
-        <div class="card" data-part="immune">
-          <span class="n">immune/</span>
-          <h3>Immune</h3>
-          <p>What decides whether a change takes: the gates each new generation must pass, the rule that holds everything outside its body to the species, and the hash of everything it runs on.</p>
-        </div>
-        <div class="card" data-part="soul">
-          <span class="n">soul/</span>
-          <h3>Soul</h3>
-          <p>A few pages the individual writes about who it is. They are never committed and never shared.</p>
+      <div class="explorer dissect" aria-label="The parts of an individual, seen through a lens" style="--x:490;--y:370">
+        <ol class="ex-list" role="tablist">
+          <li><button type="button" role="tab" id="ana-t0" aria-controls="ana-p0" aria-selected="true" data-part="brain" data-x="490" data-y="370"><span class="no">brain/</span><span class="t">Brain</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="ana-t1" aria-controls="ana-p1" aria-selected="false" data-part="body" data-x="780" data-y="330"><span class="no">body/</span><span class="t">Body</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="ana-t2" aria-controls="ana-p2" aria-selected="false" data-part="heart" data-x="512" data-y="650"><span class="no">heart/</span><span class="t">Heart</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="ana-t3" aria-controls="ana-p3" aria-selected="false" data-part="stem" data-x="472" data-y="470"><span class="no">stem/</span><span class="t">Stem</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="ana-t4" aria-controls="ana-p4" aria-selected="false" data-part="immune" data-x="874" data-y="790"><span class="no">immune/</span><span class="t">Immune</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="ana-t5" aria-controls="ana-p5" aria-selected="false" data-part="soul" data-x="752" data-y="690"><span class="no">soul/</span><span class="t">Soul</span><i class="bar"></i></button></li>
+        </ol>
+        <div class="ex-stage">
+          <div class="lensview" aria-hidden="true">
+            <span class="lens"></span>
+            <span class="map"><img src="art/anatomy.webp" alt="" loading="lazy" decoding="async"><i></i></span>
+          </div>
+          <div class="ex-texts">
+          <article class="ex-panel on" role="tabpanel" id="ana-p0" aria-labelledby="ana-t0"><div class="ex-text"><span class="n">brain/</span><h3>Brain</h3><p>What it thinks and remembers with: the model it calls, the journal of everything that happened to it, the memories it forms of that, and the engine it looks its own past up in.</p></div></article>
+          <article class="ex-panel" role="tabpanel" id="ana-p1" aria-labelledby="ana-t1"><div class="ex-text"><span class="n">body/</span><h3>Body</h3><p>What it acts and senses with: its tools, its shell, and the ways its owner, a clock and other individuals reach it. What belongs to one outside service is not here: it comes as a kit.</p></div></article>
+          <article class="ex-panel" role="tabpanel" id="ana-p2" aria-labelledby="ana-t2"><div class="ex-text"><span class="n">heart/</span><h3>Heart</h3><p>What moves it when nothing is asked of it: after a reply and while idle it picks one thing at a time, to look ahead, to remember, or to take up its agenda.</p></div></article>
+          <article class="ex-panel" role="tabpanel" id="ana-p3" aria-labelledby="ana-t3"><div class="ex-text"><span class="n">stem/</span><h3>Stem</h3><p>Like a brainstem, the part it does not steer. It wakes the agent, restarts it, and puts back the generation before when a new one cannot stand.</p></div></article>
+          <article class="ex-panel" role="tabpanel" id="ana-p4" aria-labelledby="ana-t4"><div class="ex-text"><span class="n">immune/</span><h3>Immune</h3><p>What decides whether a change takes: the gates each new generation must pass, the rule that holds everything outside its body to the species, and the hash of everything it runs on.</p></div></article>
+          <article class="ex-panel" role="tabpanel" id="ana-p5" aria-labelledby="ana-t5"><div class="ex-text"><span class="n">soul/</span><h3>Soul</h3><p>A few pages the individual writes about who it is. They are never committed and never shared.</p></div></article>
+          </div>
         </div>
       </div>
 
@@ -1102,7 +1129,8 @@ cd teneral
       tabs[at].setAttribute('aria-selected', 'false'); tabs[at].tabIndex = -1; panels[at].classList.remove('on');
       at = (i + tabs.length) % tabs.length;
       tabs[at].setAttribute('aria-selected', 'true'); tabs[at].tabIndex = 0; panels[at].classList.add('on');
-      const img = panels[at].querySelector('img'); if (img.loading === 'lazy') img.loading = 'eager';
+      const img = panels[at].querySelector('img'); if (img && img.loading === 'lazy') img.loading = 'eager';
+      if (tabs[at].dataset.x) { ex.style.setProperty('--x', tabs[at].dataset.x); ex.style.setProperty('--y', tabs[at].dataset.y); }
       const strip = tabs[at].closest('.ex-list');
       if (strip.scrollWidth > strip.clientWidth) strip.scrollTo({ left: tabs[at].offsetLeft - strip.clientWidth / 2 + tabs[at].offsetWidth / 2, behavior: still ? 'auto' : 'smooth' });
       since = performance.now();
@@ -1136,11 +1164,12 @@ cd teneral
   });
 
   // A part of an individual lights on the specimen and in its card together.
-  const parts = d.querySelectorAll('.specimen .part'), partCards = d.querySelectorAll('.card[data-part]');
+  const parts = d.querySelectorAll('.specimen .part'), partCards = d.querySelectorAll('.dissect [role="tab"][data-part]');
   const light = (name, on) => {
     parts.forEach(g => g.classList.toggle('on', on && g.dataset.part === name));
-    partCards.forEach(c => c.classList.toggle('on', on && c.dataset.part === name));
+    partCards.forEach(c => c.classList.toggle('lit', on && c.dataset.part === name));
   };
+  parts.forEach(g => g.addEventListener('click', () => { const t = [...partCards].find(c => c.dataset.part === g.dataset.part); if (t) { t.click(); t.closest('.explorer').scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' }); } }));
   [...parts, ...partCards].forEach(el => {
     el.addEventListener('pointerenter', () => light(el.dataset.part, true));
     el.addEventListener('pointerleave', () => light(el.dataset.part, false));
