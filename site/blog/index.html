@@ -11,8 +11,12 @@
 <meta property="og:description" content="How teneral is built, and what we measure in it.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://teneral.ai/blog/">
-<meta property="og:image" content="https://teneral.ai/card-memory.png">
+<meta property="og:image" content="https://teneral.ai/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="teneral: an agent distilled by evolution. An engraving of a butterfly just out of its chrysalis, its new wings still soft, veins in amber.">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://teneral.ai/card.png">
 <meta name="theme-color" content="#000000">
 <link rel="preload" href="../fonts/orbitron.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
@@ -21,7 +25,7 @@
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
 <link rel="stylesheet" href="blog.css">
 </head>
-<body>
+<body data-echo="name">
 
 <header class="top">
   <div class="wrap">
@@ -34,6 +38,7 @@
       <a class="btn solid" href="../#start">Raise one</a>
     </nav>
   </div>
+  <span class="progress" aria-hidden="true"></span>
 </header>
 
 <main class="page">
@@ -43,6 +48,7 @@
     <li>
       <p class="label"><time datetime="2026-12-08">8 December 2026</time></p>
       <h2><a href="how-the-memory-works/">How a teneral remembers, and what we measured</a></h2>
+      <a class="thumb" href="how-the-memory-works/" tabindex="-1" aria-hidden="true"><img src="../art/memory.webp" width="900" height="716" loading="lazy" decoding="async" alt=""></a>
       <p>What is in front of the model at each step, how memories are formed and found again, what it costs, and where it falls short, with numbers from three running agents.</p>
     </li>
   </ul>
@@ -55,5 +61,6 @@
   </div>
 </footer>
 
+<script src="../motion.js"></script>
 </body>
 </html>
