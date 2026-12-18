@@ -11,8 +11,12 @@
 <meta property="og:description" content="What is in front of the model at each step, how memories are formed and found again, what it costs, and where it falls short, with numbers from three running agents.">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://teneral.ai/blog/how-the-memory-works/">
-<meta property="og:image" content="https://teneral.ai/card-memory.png">
+<meta property="og:image" content="https://teneral.ai/card-remembers.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="How a teneral remembers, and what we measured. An engraving of butterflies migrating over hills along one winding amber route.">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://teneral.ai/card-remembers.png">
 <meta name="theme-color" content="#000000">
 <link rel="preload" href="../../fonts/orbitron.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../../fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
@@ -21,7 +25,7 @@
 <link rel="apple-touch-icon" href="../../apple-touch-icon.png">
 <link rel="stylesheet" href="../blog.css">
 </head>
-<body>
+<body data-echo="anatomy">
 
 <header class="top">
   <div class="wrap">
@@ -34,12 +38,17 @@
       <a class="btn solid" href="../../#start">Raise one</a>
     </nav>
   </div>
+  <span class="progress" aria-hidden="true"></span>
 </header>
 
 <main class="page">
   <p class="label"><time datetime="2026-12-08">8 December 2026</time></p>
   <h1>How a teneral remembers, and what we measured</h1>
   <p class="lede">A language model keeps nothing between two requests. Whatever an agent seems to remember was put in front of the model again, by code, a moment earlier. This is how our code decides what to put there, and how well that works in three agents running today.</p>
+  <figure class="plate zoom">
+    <span class="frame"><img src="../../art/memory.webp" width="900" height="716" decoding="async" alt="An engraving of butterflies migrating over low hills along one winding route, tiny and many far away, larger and fewer near, the route a dotted amber line."></span>
+    <figcaption><i>Pl. I</i> The way it came: the further back, the smaller</figcaption>
+  </figure>
 
   <p>The short version:</p>
   <ul>
@@ -76,7 +85,7 @@
         <tr><td><i class="key d"></i>Recent conversation</td><td>140,600</td><td>47%</td></tr>
       </tbody>
     </table></div>
-    <figcaption>Average of the three agents, with each request built from its journal as it stood on 8 December. Tool definitions and images are not counted. Shares are rounded.</figcaption>
+    <figcaption><i>Fig. 1</i>Average of the three agents, with each request built from its journal as it stood on 8 December. Tool definitions and images are not counted. Shares are rounded.</figcaption>
   </figure>
 
   <p>The prompt is larger than all the memories together. It is the same for every agent.</p>
@@ -197,7 +206,7 @@
       <div><p><strong>Continues the previous request exactly:</strong> 3,261 of 3,448 read mostly from cache</p><div class="track" title="95%"><i style="width:94.6%"></i></div></div>
       <div><p><strong>Changes something already sent:</strong> 36 of 1,559 read mostly from cache</p><div class="track" title="2%"><i style="width:2.3%"></i></div></div>
     </div>
-    <figcaption>"Mostly" means over 60% of input tokens. Left out: 877 requests where the prompt, the tools or another setting changed, and 63 that were the first after a restart.</figcaption>
+    <figcaption><i>Fig. 2</i>"Mostly" means over 60% of input tokens. Left out: 877 requests where the prompt, the tools or another setting changed, and 63 that were the first after a restart.</figcaption>
   </figure>
 
   <p>With this provider it is close to all or nothing. Of the 1,559 requests that changed something, 1,500 got less than a fifth of their input from cache.</p>
@@ -227,5 +236,6 @@
   </div>
 </footer>
 
+<script src="../../motion.js"></script>
 </body>
 </html>
