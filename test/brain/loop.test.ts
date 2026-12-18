@@ -46,6 +46,18 @@ test('a rayboard turn can end silently after its reply tool has an external rece
   expect(shown).toEqual([]);
 });
 
+test('a first turn still answers when tool schemas exhaust the request budget', async () => {
+  const large = { ...echo, spec: { ...echo.spec, description: 'x'.repeat(100_000) } };
+  const s = setup([{ text: 'hello', toolCalls: [] }], [large]);
+  const provider: Provider = async (messages, specs, options) => {
+    expect(specs).toEqual([]);
+    expect(messages.some(m => m.content === 'go')).toBe(true);
+    return s.deps.provider(messages, specs, options);
+  };
+  expect(await runTurn({ ...s.deps, provider, budgetChars: 100_000 })).toBe('done');
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'hello' });
+});
+
 test('a plain reply is journaled and ends the turn', async () => {
   const s = setup([{ text: 'hello', toolCalls: [] }]);
   const shown: string[] = [];

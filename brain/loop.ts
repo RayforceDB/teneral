@@ -261,8 +261,6 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     return 'interrupted';
   };
   // Asked at each request, not once a turn: a kit taken in a turn brings its tools to the request after (body/kits.ts).
-  const specsNow = () => d.tools.map((t) => t.spec);
-  const specsSizeNow = (): number => JSON.stringify(specsNow()).length;
   const budget = requestBudget(d.budget === undefined ? d.budgetChars : d.budget.budgetChars);
   // Once the provider refused a request as too long: what may stand beside the system prompt, for the rest of the turn.
   let tight = Infinity;
@@ -307,6 +305,22 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     // A sensor may have journaled a stimulus while a tool ran; read only that new suffix.
     journal.refresh();
     let events = journal.read();
+    // When schemas alone exhaust the budget, reserve half for messages and
+    // keep the tools that fit in registration order. Never truncate a schema.
+    let tools = d.tools.slice();
+    let specs = tools.map(t => t.spec);
+    let specsSize = JSON.stringify(specs).length;
+    if (specsSize >= budget) {
+      let left = Math.floor(budget / 2) - 2;
+      tools = tools.filter(({ spec }) => {
+        const size = JSON.stringify(spec).length + 1;
+        if (size > left) return false;
+        left -= size;
+        return true;
+      });
+      specs = tools.map(t => t.spec);
+      specsSize = specs.length ? JSON.stringify(specs).length : 0;
+    }
     if (round === 0 && d.remind !== undefined) {
       // Before the first request of the turn, and only for something said that is a question to look by.
       const asked = events.findLast((e) => e.type === 'stimulus');
@@ -315,7 +329,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       if (question.length >= QUESTION_MIN && !answered) {
         let reminder: Reminder | null = null;
         try {
-          const inFront = request(events, d.system(), budget - specsSizeNow(), undefined, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
+          const inFront = request(events, d.system(), budget - specsSize, undefined, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
           reminder = await d.remind(question, inFront.map((m) => m.content ?? '').join('\n'), events);
         } catch (err) {
           // Remembering is a help, not a condition: the turn goes on without it.
@@ -351,7 +365,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     let streamed = false;
     for (let attempt = 0; ; attempt++) {
       const pastReads = { store: 0, journal: 0 };
-      const messages = requestFrom(d.ctx.past, events, system, Math.min(budget - specsSizeNow(), system.length + tight), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, {
+      const messages = requestFrom(d.ctx.past, events, system, Math.min(budget - specsSize, system.length + tight), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, {
         tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }),
         // Refused twice, the newest outputs of tools are shown by their beginning and end too: one of them may be what takes so many tokens.
         ...(shrunk >= 2 ? { resultsChars: 0 } : {}),
@@ -375,7 +389,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       } }).id;
       try {
         let timing: { durationMs: number; firstByteMs: number | null } | undefined;
-        reply = await d.provider(messages, specsNow(), { signal: d.signal, keepWarm: usage => { appendEvent(d.journal, d.gen, { type: 'note', kind: WARM_KIND, data: { usage } }); }, ...(d.nextWake === undefined ? {} : { nextWake: d.nextWake }), onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });
+        reply = await d.provider(messages, specs, { signal: d.signal, keepWarm: usage => { appendEvent(d.journal, d.gen, { type: 'note', kind: WARM_KIND, data: { usage } }); }, ...(d.nextWake === undefined ? {} : { nextWake: d.nextWake }), onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });
         // What the provider charged, for the request-size chooser (body/adaptive-budget.ts).
         // Only when a chooser is in play: tests that don't pass `budget` keep the historical event sequence.
         if (d.budget !== undefined) {
@@ -411,7 +425,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
           const sent = messages.reduce((sum, m) => sum + sizeOf(m), 0);
           const beside = sent - system.length;
           if (beside <= LEAST_BESIDE) throw err;
-          refusedChars ??= sent + specsSizeNow();
+          refusedChars ??= sent + specsSize;
           tight = Math.floor(beside / 2);
           shrunk += 1;
         } else throw err;
@@ -527,7 +541,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       const wait = d.signal && leftBehind(d.signal, d.abandonMs ?? ABANDON_MS);
       try {
         if (again !== undefined && !again.ok) throw new Error(`not run: it is the call that just failed, with the same arguments, and it would fail the same way: ${again.output.replace(/^error: /, '').split('\n')[0]!.slice(0, 300)}. Change what that names, or take another way`);
-        const tool = d.tools.find((t) => t.spec.name === call.name);
+        const tool = d.tools.find((t) => t.spec.name === call.name && tools.includes(t));
         if (!tool) throw new Error(`unknown tool: ${call.name}`);
         // The tools are the agent's to rewrite; whatever one returns, the journal holds text.
         const running = tool.run(mended(tool.spec.parameters, call.args), d.ctx, d.signal, { id: call.id });
