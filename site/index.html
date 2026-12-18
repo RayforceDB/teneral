@@ -60,7 +60,7 @@
   .wrap { max-width: var(--max); margin: 0 auto; padding: 0 28px; }
 
   /* Labels: small, monospaced, spaced out. */
-  .label, header.top nav a, .btn, .card .n, .strip b, .model text.nm, footer { font-family: var(--mono); text-transform: uppercase; letter-spacing: .08em; }
+  .label, header.top nav a, .btn, .card .n, footer { font-family: var(--mono); text-transform: uppercase; letter-spacing: .08em; }
   .label { font-size: 12px; color: var(--soft); margin: 0 0 18px; display: flex; gap: 14px; align-items: baseline; }
   .label i { font-style: normal; color: var(--accent); }
 
@@ -118,42 +118,8 @@
   .peek.on img { clip-path: inset(0); opacity: 1; }
   @media not all and (hover: hover) and (pointer: fine) { .peek { display: none; } }
 
-  .modelwrap { display: block; text-decoration: none; }
-  .model { display: block; width: 100%; height: auto; max-width: 540px; margin: 0 auto; overflow: visible; }
-  .model polygon { stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
-  .model .t { fill: var(--card); } .model .l { fill: var(--code); } .model .r { fill: var(--line); }
-  .model .base polygon { stroke: var(--ink); }
-  .model .base .t { fill: var(--ink); } .model .base .l { fill: var(--ink); fill-opacity: .86; } .model .base .r { fill: var(--ink); fill-opacity: .7; }
-  .model .lead { stroke: var(--soft); stroke-width: 1; opacity: .5; } .model .dot { fill: var(--accent); }
-  .model text { font-family: var(--text); fill: var(--soft); font-size: 14.5px; }
-  .model text.nm { fill: var(--ink); font-size: 13px; font-weight: 500; }
-  @keyframes hover { from { transform: translateY(0); } to { transform: translateY(-9px); } }
-  .model .float { animation: hover 3.6s ease-in-out infinite alternate; }
-  .model .sheen { fill: url(#gsheen); stroke: none; }
-  .model .shadow { fill: #fff; stroke: none; opacity: .07; filter: url(#blur8); }
-  .model .gel { fill: url(#gbody); stroke: var(--ink); stroke-width: 1.2; stroke-opacity: .45; }
-  .model .spec { fill: #fff; opacity: .7; filter: url(#blur3); }
-  .model .soulc { fill: url(#gsoul); }
-  .model .gel.thin { vector-effect: non-scaling-stroke; }
-  .model .fold { fill: none; stroke: var(--ink); stroke-opacity: .22; stroke-width: 1.2; stroke-linecap: round; }
-  .model .mem { fill: url(#gmem); stroke: var(--soft); stroke-opacity: .6; stroke-width: 1.3; }
-  .model .memhi { fill: none; stroke: #fff; stroke-opacity: .8; stroke-width: 3; stroke-linecap: round; filter: url(#blur3); }
-  .model .pore { fill: var(--paper); stroke: var(--accent); stroke-width: 2.5; }
-  .model .puck .top { fill: #1c1c1c; stroke: var(--soft); stroke-width: 1.2; }
-  .model .puck .side { fill: #121212; stroke: var(--soft); stroke-width: 1.2; stroke-linejoin: round; }
-  .model ellipse.sheen { fill: url(#gsheen); stroke: none; }
-  .model .float.late { animation-delay: -1.5s; animation-duration: 4.4s; }
-  .model .float.mid { animation-delay: -.8s; animation-duration: 4s; }
-  .model .heart, .model .core, .model .beat { transform-box: fill-box; transform-origin: center; }
-  .model .heart { animation: beat 1.6s ease-in-out infinite; }
-  .model .core { fill: var(--accent); animation: beat 1.6s ease-in-out infinite; }
-  .model .beat { fill: none; stroke: var(--accent); stroke-width: 1.2; opacity: 0; animation: ring 1.6s ease-out infinite; }
   @keyframes beat { 0%, 36%, 100% { transform: scale(1); } 10% { transform: scale(1.16); } 20% { transform: scale(1); } 28% { transform: scale(1.1); } }
-  @keyframes ring { 0%, 8% { transform: scale(1); opacity: 0; } 12% { opacity: .5; } 70%, 100% { transform: scale(2.1); opacity: 0; } }
-  .modelwrap:hover text.nm { fill: var(--accent); }
-  .model .halo { fill: var(--accent); opacity: .55; filter: url(#blur12); transform-origin: 186px 192px; animation: breathe 2.8s ease-in-out infinite alternate; }
-  @keyframes breathe { from { transform: scale(.8); opacity: .35; } to { transform: scale(1.2); opacity: .65; } }
-  @media (prefers-reduced-motion: reduce) { .model .float, .model .halo, .model .heart, .model .core, .model .beat { animation: none; } html { scroll-behavior: auto; } }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
   section { padding: 96px 0; border-top: 1px solid var(--line); }
   section.lit { background: rgba(12, 12, 12, .74); }
@@ -193,6 +159,13 @@
   .life svg .node { stroke: var(--ink); stroke-width: 1.2; fill: url(#hatch); }
   .life svg .node[stroke-dasharray] { stroke: var(--accent); stroke-dasharray: 3 4; }
   .life svg .solid { fill: var(--ink); stroke: none; }
+  .life svg .lit { fill: url(#hatchd); stroke: var(--ink); stroke-width: 1.4; }
+  .life svg .inner { fill: none; stroke: #fff; stroke-opacity: .16; }
+  .life svg circle.cell { fill: url(#hatch); stroke: var(--ink); stroke-width: 1.2; }
+  .life svg circle.cell.lit { fill: url(#hatchd); stroke-width: 1.6; }
+  .life svg circle.cell[stroke-dasharray] { stroke: var(--accent); stroke-dasharray: 3 4; }
+  .life svg circle.ring { fill: none; stroke: #fff; stroke-opacity: .22; stroke-width: 1; }
+  .life svg .on { fill: var(--ink); stroke: #000; stroke-width: 5px; paint-order: stroke; stroke-linejoin: round; }
 
   /* The comparison: the cards' hairline grid, a row an agent. Narrow, each row is a card. */
   table.versus { width: 100%; margin: 40px 0 16px; border-collapse: collapse; border: 1px solid var(--line); table-layout: fixed; }
@@ -226,7 +199,7 @@
 
   ul.plain { margin: 40px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 0 40px; }
   ul.plain li { padding: 16px 0 16px 22px; position: relative; color: var(--soft); border-top: 1px solid var(--line); font-size: 15px; }
-  ul.plain li::before { content: ""; position: absolute; left: 0; top: 1.5em; width: 9px; height: 9px; border: 1px solid var(--accent); border-radius: 0 80% 0 80%; transform: rotate(-12deg); }
+  ul.plain li::before { content: ""; position: absolute; left: 0; top: 1.5em; width: 9px; height: 9px; border: 1px solid var(--accent); border-radius: 50%; }
 
   footer { border-top: 1px solid var(--line); padding: 30px 0 56px; color: var(--dim); font-size: 11.5px; }
   footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 28px; justify-content: space-between; align-items: center; }
@@ -249,8 +222,17 @@
   .hero .plate { justify-self: end; width: fit-content; max-width: 100%; }
   .hero .plate img { width: auto; max-width: 100%; max-height: min(80vh, 720px); translate: 0 var(--py, 0); }
   @media (max-width: 900px) { .hero .plate { justify-self: center; } .hero .plate img { max-height: 62vh; } }
-  .anatomy-model { margin-top: 44px; }
-  .anatomy-model .model { margin: 0; }
+  .specimen { margin: 48px 0 0; }
+  .specimen svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .specimen .halo { fill: none; stroke: #000; stroke-width: 6; stroke-opacity: .85; }
+  .specimen .lead { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-opacity: .9; }
+  .specimen .dot { stroke: #000; stroke-width: 3; }
+  .specimen .dot { fill: var(--accent); }
+  .specimen .beat { transform-box: fill-box; transform-origin: center; animation: beat 1.6s ease-in-out infinite; }
+  .specimen text { font-family: var(--text); font-size: 25px; fill: var(--soft); }
+  .specimen text.nm { font-family: var(--mono); font-size: 24px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; fill: var(--ink); }
+  @media (max-width: 760px) { .specimen { overflow-x: auto; } .specimen svg { width: 760px; max-width: none; } }
+  @media (prefers-reduced-motion: reduce) { .specimen .beat { animation: none; } }
 
   /* A figure or table is captioned as the plates are. */
   .figcap { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 18px 0 0; display: flex; gap: 12px; }
@@ -258,9 +240,9 @@
   .meta i.tab { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; margin-right: 10px; }
   .life svg .pulse { fill: var(--accent); }
   @keyframes march { to { stroke-dashoffset: -66; } }
-  .moving .life.seen svg path[stroke-dasharray], .moving .life.seen svg rect[stroke-dasharray] { animation: march 6s linear infinite; }
+  .moving .life.seen svg path[stroke-dasharray], .moving .life.seen svg rect[stroke-dasharray], .moving .life.seen svg circle[stroke-dasharray] { animation: march 6s linear infinite; }
 
-  /* The ground: lines that grow behind the page. */
+  /* The ground: flights that wander behind the page. */
   canvas.ground { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 0; }
   main, footer { position: relative; z-index: 1; }
 
@@ -310,7 +292,7 @@
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#070707"/><line x1="0" y1="0" x2="0" y2="6" stroke="#fff" stroke-opacity=".08" stroke-width="1"/></pattern></defs></svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#070707"/><line x1="0" y1="0" x2="0" y2="6" stroke="#fff" stroke-opacity=".08" stroke-width="1"/></pattern><pattern id="hatchd" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="3" fill="#0a0a0a"/><line x1="0" y1="0" x2="0" y2="3" stroke="#fff" stroke-opacity=".38" stroke-width="1"/></pattern></defs></svg>
 
 <header class="top">
   <div class="wrap">
@@ -345,8 +327,8 @@
     </div>
 
     <figure class="plate zoom">
-      <span class="frame"><img src="art/hero.webp" width="1000" height="1500" fetchpriority="high" alt="An engraving in white ink on black: a leaf bud at the tip of a bare twig breaking open, its old scales peeled back and one falling away, the new leaves pale, soft and still crumpled, their veins in amber."></span>
-      <figcaption><i>Pl. I</i> A bud leaving its scales</figcaption>
+      <span class="frame"><img src="art/hero.webp" width="900" height="957" fetchpriority="high" alt="An engraving in white ink on black: a butterfly just out of its chrysalis, hanging beneath the empty, split case on a slender twig, its new wings unfolded but still soft, their veins in amber."></span>
+      <figcaption><i>Pl. I</i> Out of the chrysalis, wings still soft</figcaption>
     </figure>
   </div>
 
@@ -367,8 +349,8 @@
         <p class="label"><i>00</i> The name</p>
         <h2>Soft, and already itself.</h2>
         <figure class="plate zoom">
-            <span class="frame"><img src="art/anatomy.webp" width="956" height="990" loading="lazy" decoding="async" alt="An engraving of one flower taken apart: five petals in a ring, the sepals below, the stamens fanned out, and the pistil alone in the middle with its ovary in amber."></span>
-            <figcaption><i>Pl. II</i> One flower, its parts laid apart</figcaption>
+            <span class="frame"><img src="art/name.webp" width="960" height="716" loading="lazy" decoding="async" alt="An engraving of one butterfly with its four wings drawn detached and laid out around its slender body, a thin amber line along the body."></span>
+            <figcaption><i>Pl. II</i> One butterfly, its wings laid apart</figcaption>
           </figure>
       </div>
       <div>
@@ -385,8 +367,8 @@
           <p class="label"><i>01</i> Memory</p>
           <h2>It remembers its own life, and is examined on it.</h2>
           <figure class="plate zoom">
-            <span class="frame"><img src="art/memory.webp" width="900" height="897" loading="lazy" decoding="async" alt="An engraving of the cut face of a tree trunk: growth rings from the first at the heart out to the bark, every year still there, one thin ring near the heart in amber."></span>
-            <figcaption><i>Pl. III</i> Every year still in it, the first at the heart</figcaption>
+            <span class="frame"><img src="art/memory.webp" width="900" height="716" loading="lazy" decoding="async" alt="An engraving of butterflies migrating over low hills along one winding route, tiny and many far away, larger and fewer near, the route a dotted amber line."></span>
+            <figcaption><i>Pl. III</i> The way it came: the further back, the smaller</figcaption>
           </figure>
         </div>
         <div>
@@ -398,11 +380,11 @@
             <div class="life" role="img" aria-label="What an individual has in mind for one thought, from the oldest on the left to now on the right. Months ago: one memory stands for many episodes. Weeks ago: one memory for each episode. Then what it knows and means to do: facts with their sources, and open intentions. Then today, word for word. Under all of it runs the journal: every event, appended and never rewritten. Recall, open, timeline and about reach down into all of it.">
         <svg viewBox="0 0 880 300" fill="none">
           <path d="M40 44 H410" opacity=".5"/><path d="M48 38 l-8 6 8 6" opacity=".5"/>
-          <rect x="20" y="80" width="90" height="48"/>
-          <rect x="120" y="80" width="90" height="48"/>
-          <rect x="236" y="80" width="30" height="48"/><rect x="274" y="80" width="30" height="48"/><rect x="312" y="80" width="30" height="48"/><rect x="350" y="80" width="30" height="48"/><rect x="388" y="80" width="30" height="48"/>
-          <rect x="446" y="80" width="132" height="48" stroke-dasharray="5 6"/>
-          <rect x="604" y="74" width="256" height="60" class="solid"/>
+          <rect x="20" y="80" width="90" height="48" rx="2"/><rect class="inner" x="24" y="84" width="82" height="40"/>
+          <rect x="120" y="80" width="90" height="48" rx="2"/><rect class="inner" x="124" y="84" width="82" height="40"/>
+          <rect x="236" y="80" width="30" height="48" rx="2"/><rect x="274" y="80" width="30" height="48" rx="2"/><rect x="312" y="80" width="30" height="48" rx="2"/><rect x="350" y="80" width="30" height="48" rx="2"/><rect x="388" y="80" width="30" height="48" rx="2"/>
+          <rect x="446" y="80" width="132" height="48" stroke-dasharray="5 6" rx="2"/>
+          <rect x="604" y="74" width="256" height="60" class="lit" rx="2"/><rect class="inner" x="608" y="78" width="248" height="52"/>
           <text x="732" y="109" text-anchor="middle" class="k on">word for word</text>
           <path d="M115 180 V224M332 180 V224M725 162 V224" stroke-dasharray="5 6"/>
           <path d="M20 236 H860" stroke-width="5"/>
@@ -523,12 +505,12 @@
           <text x="454" y="97">laid out to be asked, and made again from the journal at any time</text>
 
           <!-- the database -->
-          <rect x="20" y="112" width="840" height="124" stroke-dasharray="5 6"/>
+          <rect x="20" y="112" width="840" height="124" stroke-dasharray="5 6" rx="2"/>
           <text class="k" x="40" y="136">the database</text>
           <text x="146" y="136">RayforceDB: tables and graphs, asked with queries</text>
           <g>
-            <rect x="38" y="150" width="124" height="68"/><rect x="174" y="150" width="124" height="68"/><rect x="310" y="150" width="124" height="68"/>
-            <rect x="446" y="150" width="124" height="68"/><rect x="582" y="150" width="124" height="68"/><rect x="718" y="150" width="124" height="68"/>
+            <rect x="38" y="150" width="124" height="68" rx="2"/><rect class="inner" x="42" y="154" width="116" height="60"/><rect x="174" y="150" width="124" height="68" rx="2"/><rect class="inner" x="178" y="154" width="116" height="60"/><rect x="310" y="150" width="124" height="68" rx="2"/><rect class="inner" x="314" y="154" width="116" height="60"/>
+            <rect x="446" y="150" width="124" height="68" rx="2"/><rect class="inner" x="450" y="154" width="116" height="60"/><rect x="582" y="150" width="124" height="68" rx="2"/><rect class="inner" x="586" y="154" width="116" height="60"/><rect x="718" y="150" width="124" height="68" rx="2"/><rect class="inner" x="722" y="154" width="116" height="60"/>
           </g>
           <g class="k" text-anchor="middle">
             <text x="100" y="186">events</text><text x="236" y="186">memories</text><text x="372" y="186">what is known</text>
@@ -546,23 +528,23 @@
 
           <!-- who asks -->
           <path d="M150 236 V264M440 236 V264M730 236 V264"/><path d="M144 257 l6 8 6 -8M434 257 l6 8 6 -8M724 257 l6 8 6 -8"/>
-          <rect x="20" y="272" width="260" height="132"/><rect x="310" y="272" width="260" height="132"/><rect x="600" y="272" width="260" height="132"/>
+          <rect x="20" y="272" width="260" height="132" rx="2"/><rect class="inner" x="24" y="276" width="252" height="124"/><rect x="310" y="272" width="260" height="132" rx="2"/><rect class="inner" x="314" y="276" width="252" height="124"/><rect x="600" y="272" width="260" height="132" rx="2"/><rect class="inner" x="604" y="276" width="252" height="124"/>
           <g class="k">
             <text x="38" y="298">a thought</text><text x="328" y="298">looking back</text><text x="618" y="298">the exam</text>
           </g>
           <!-- a thought: contents, memories, what it knows, today -->
-          <rect x="38" y="310" width="46" height="22" stroke-dasharray="3 4"/><rect x="90" y="310" width="46" height="22"/><rect x="142" y="310" width="46" height="22" stroke-dasharray="5 6"/><rect x="194" y="310" width="68" height="22" class="solid"/>
+          <rect x="38" y="310" width="46" height="22" stroke-dasharray="3 4" rx="2"/><rect x="90" y="310" width="46" height="22" rx="2"/><rect x="142" y="310" width="46" height="22" stroke-dasharray="5 6" rx="2"/><rect x="194" y="310" width="68" height="22" class="lit" rx="2"/>
           <!-- looking back: four tools -->
           <g>
-            <rect x="328" y="310" width="52" height="22"/><rect x="386" y="310" width="46" height="22"/><rect x="438" y="310" width="62" height="22"/><rect x="506" y="310" width="50" height="22"/>
+            <rect x="328" y="310" width="52" height="22" rx="2"/><rect x="386" y="310" width="46" height="22" rx="2"/><rect x="438" y="310" width="62" height="22" rx="2"/><rect x="506" y="310" width="50" height="22" rx="2"/>
           </g>
           <g class="m" text-anchor="middle">
             <text x="354" y="325">recall</text><text x="409" y="325">open</text><text x="469" y="325">timeline</text><text x="531" y="325">about</text>
           </g>
           <!-- the exam: one in four held out -->
           <g>
-            <rect x="618" y="310" width="22" height="22" class="solid"/><rect x="646" y="310" width="22" height="22" class="solid"/><rect x="674" y="310" width="22" height="22" class="solid"/>
-            <rect x="702" y="310" width="22" height="22" style="stroke:var(--accent)" stroke-width="2"/>
+            <rect x="618" y="310" width="22" height="22" class="lit" rx="2"/><rect x="646" y="310" width="22" height="22" class="lit" rx="2"/><rect x="674" y="310" width="22" height="22" class="lit" rx="2"/>
+            <rect x="702" y="310" width="22" height="22" style="stroke:var(--accent)" stroke-width="2" rx="2"/>
           </g>
           <text class="m" x="734" y="325" style="fill:var(--accent)">held out</text>
           <g>
@@ -572,7 +554,7 @@
           </g>
 
           <!-- while idle -->
-          <rect x="20" y="430" width="840" height="60"/>
+          <rect x="20" y="430" width="840" height="60" rx="2"/><rect class="inner" x="24" y="434" width="832" height="52"/>
           <text class="k" x="40" y="455">while idle</text>
           <g>
             <text x="130" y="455">it forms a memory of each stretch, names the facts, people and projects in it,</text>
@@ -644,8 +626,8 @@
       </div>
 
       <figure class="plate zoom band">
-            <span class="frame"><img src="art/foundation.webp" width="1536" height="800" loading="lazy" decoding="async" alt="An engraving of a young tree whose roots spread down into layered bedrock, one fine root tip deep in the stone in amber."></span>
-            <figcaption><i>Pl. IV</i> Roots in ground that holds still</figcaption>
+            <span class="frame"><img src="art/foundation.webp" width="1500" height="840" loading="lazy" decoding="async" alt="An engraving of a butterfly resting on top of a large cluster of clear quartz crystals growing from bedrock, one crystal edge in amber."></span>
+            <figcaption><i>Pl. IV</i> Resting on ground that holds still</figcaption>
           </figure>
 
       <div class="grid">
@@ -685,19 +667,19 @@
         <div>
           <p class="label"><i>03</i> Anatomy</p>
           <h2>One repository, laid out as the organism it holds.</h2>
-          <div class="modelwrap anatomy-model"><svg class="model" viewBox="0 -34 520 520" role="img" aria-label="One individual. At the bottom the stem, a dark rounded base. Above it two soft translucent forms: the body, with the soul as a light inside it, and over the body the smaller brain, with a dark crystal inside it, RayforceDB. Between them is the heart, a small form that beats. Around them all is the immune layer, a thin clear membrane with one opening."><defs>
-<radialGradient id="gbody" cx="36%" cy="28%" r="80%"><stop offset="0" style="stop-color:#fff;stop-opacity:.95"/><stop offset=".5" style="stop-color:var(--soft);stop-opacity:.12"/><stop offset="1" style="stop-color:var(--soft);stop-opacity:.42"/></radialGradient>
-<radialGradient id="gsoul" cx="38%" cy="32%" r="70%"><stop offset="0" style="stop-color:#fff"/><stop offset=".55" style="stop-color:var(--accent);stop-opacity:.9"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:0"/></radialGradient>
-<linearGradient id="gsheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></linearGradient>
-<filter id="blur8" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8"/></filter>
-<filter id="blur12" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="12"/></filter>
-<filter id="blur3" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
-<radialGradient id="gmem" cx="50%" cy="50%" r="50%"><stop offset="0" style="stop-color:var(--soft);stop-opacity:0"/><stop offset=".78" style="stop-color:var(--soft);stop-opacity:0"/><stop offset="1" style="stop-color:var(--soft);stop-opacity:.2"/></radialGradient></defs><ellipse class="shadow" cx="158" cy="446" rx="150" ry="34"/><g class="puck"><path class="side" d="M8 384A150 62 0 0 0 308 384L308 418A150 62 0 0 1 8 418Z"/><ellipse class="top" cx="158" cy="384" rx="150" ry="62"/><ellipse class="sheen" cx="158" cy="384" rx="150" ry="62"/></g><ellipse class="mem" cx="156" cy="140" rx="134" ry="156"/><path class="memhi" d="M44 86A134 156 0 0 1 150 -15"/><ellipse class="shadow soft" cx="158" cy="372" rx="84" ry="24"/><g class="float"><ellipse class="halo" cx="186" cy="192" rx="40" ry="34"/><circle class="soulc" cx="186" cy="192" r="15"/><path class="gel" d="M54 186C50 140 96 104 150 108C190 111 204 128 232 138C262 149 270 176 256 204C240 238 190 252 140 248C92 244 58 226 54 186Z"/><ellipse class="spec" cx="112" cy="142" rx="24" ry="10" transform="rotate(-30 112 142)"/></g><g class="float late"><g class="slab base"><polygon class="l" points="136,53 158,64 158,75 136,64"/><polygon class="r" points="180,53 158,64 158,75 180,64"/><polygon class="t" points="158,42 180,53 158,64 136,53"/></g><path class="gel thin" transform="translate(256 -56) scale(-.62 .62)" d="M54 186C50 140 96 104 150 108C190 111 204 128 232 138C262 149 270 176 256 204C240 238 190 252 140 248C92 244 58 226 54 186Z"/><path class="fold" d="M112 44C128 28 148 32 158 20M146 86C168 90 188 76 200 56"/><ellipse class="spec" cx="187" cy="30" rx="13" ry="5.5" transform="rotate(28 187 30)"/></g><g class="float mid"><circle class="beat" cx="238" cy="101" r="14"/><circle class="gel heart" cx="238" cy="101" r="14"/><circle class="core" cx="238" cy="101" r="4.4"/><ellipse class="spec" cx="232" cy="94" rx="5" ry="2.4" transform="rotate(-30 232 94)"/></g><circle class="pore" cx="247" cy="255" r="7"/><path class="lead" d="M212 36L322 -4"/><circle class="dot" cx="212" cy="36" r="2.6"/><text class="nm" x="332" y="4">Brain</text><text class="ds" x="332" y="25">Thinks and remembers: its</text><text class="ds" x="332" y="44">journal, on RayforceDB.</text><path class="lead" d="M250 94L322 76"/><circle class="dot" cx="250" cy="94" r="2.6"/><text class="nm" x="332" y="84">Heart</text><text class="ds" x="332" y="105">Decides what it does when</text><text class="ds" x="332" y="124">nothing is asked of it.</text><path class="lead" d="M250 166L322 156"/><circle class="dot" cx="250" cy="166" r="2.6"/><text class="nm" x="332" y="164">Body</text><text class="ds" x="332" y="185">Acts and senses.</text><text class="ds" x="332" y="204">Soft: its own to rewrite.</text><path class="lead" d="M204 194L322 236"/><circle class="dot" cx="204" cy="194" r="2.6"/><text class="nm" x="332" y="244">Soul</text><text class="ds" x="332" y="265">Who it is. Written by</text><text class="ds" x="332" y="284">itself, never shared.</text><path class="lead" d="M254 257L322 316"/><circle class="dot" cx="254" cy="257" r="2.6"/><text class="nm" x="332" y="324">Immune</text><text class="ds" x="332" y="345">Every new generation</text><text class="ds" x="332" y="364">must pass through it.</text><path class="lead" d="M306 392L322 396"/><circle class="dot" cx="306" cy="392" r="2.6"/><text class="nm" x="332" y="404">Stem</text><text class="ds" x="332" y="425">Keeps it alive: wakes it,</text><text class="ds" x="332" y="444">and puts it back.</text></svg></div>
         </div>
         <div>
           <p>Every part of an individual is a directory of its code, and every part is its own to change. What it changes in its brain, body and heart it mutates into by itself. Anything else is the species', and it changes it by offering the change.</p>
         </div>
       </div>
+
+      <figure class="specimen">
+        <svg viewBox="0 0 1800 1024" role="img" aria-label="One butterfly, seen from above with its wings spread, labelled with the parts of an individual. Brain: its head; it thinks and remembers, its journal on RayforceDB. Stem: the core of its thorax; it keeps it alive, wakes it and puts it back. Heart: the amber line along its back; it decides what it does when nothing is asked of it. Body: its wings; it acts and senses, soft and its own to rewrite. Soul: the eyespot on its wing; who it is, written by itself and never shared. Immune: the edge of its wing; every new generation must pass through it.">
+          <image href="art/anatomy.webp" x="388" y="0" width="1024" height="1024"/>
+          <path class="halo" d="M878 370L420 300H380"/><path class="lead" d="M878 370L420 300H380"/><circle class="dot" cx="878" cy="370" r="6"/><text class="nm" x="360" y="308" text-anchor="end">Brain</text><text x="360" y="344" text-anchor="end">Thinks and remembers:</text><text x="360" y="376" text-anchor="end">its journal, on RayforceDB.</text><path class="halo" d="M860 470L420 512H380"/><path class="lead" d="M860 470L420 512H380"/><circle class="dot" cx="860" cy="470" r="6"/><text class="nm" x="360" y="520" text-anchor="end">Stem</text><text x="360" y="556" text-anchor="end">Keeps it alive: wakes it,</text><text x="360" y="588" text-anchor="end">and puts it back.</text><path class="halo" d="M900 650L420 724H380"/><path class="lead" d="M900 650L420 724H380"/><circle class="dot beat" cx="900" cy="650" r="6"/><text class="nm" x="360" y="732" text-anchor="end">Heart</text><text x="360" y="768" text-anchor="end">Decides what it does when</text><text x="360" y="800" text-anchor="end">nothing is asked of it.</text><path class="halo" d="M1168 330L1380 300H1420"/><path class="lead" d="M1168 330L1380 300H1420"/><circle class="dot" cx="1168" cy="330" r="6"/><text class="nm" x="1440" y="308">Body</text><text x="1440" y="344">Acts and senses.</text><text x="1440" y="376">Soft: its own to rewrite.</text><path class="halo" d="M1140 690L1380 540H1420"/><path class="lead" d="M1140 690L1380 540H1420"/><circle class="dot" cx="1140" cy="690" r="6"/><text class="nm" x="1440" y="548">Soul</text><text x="1440" y="584">Who it is. Written by</text><text x="1440" y="616">itself, never shared.</text><path class="halo" d="M1262 790L1380 780H1420"/><path class="lead" d="M1262 790L1380 780H1420"/><circle class="dot" cx="1262" cy="790" r="6"/><text class="nm" x="1440" y="788">Immune</text><text x="1440" y="824">Every new generation</text><text x="1440" y="856">must pass through it.</text>
+        </svg>
+        <figcaption class="figcap"><i>Pl. V</i> One individual, and where each of its parts lives</figcaption>
+      </figure>
 
       <div class="grid three">
         <div class="card">
@@ -752,20 +734,20 @@
       </div>
 
       <figure class="plate zoom band drift" data-drift>
-            <span class="frame"><img src="art/mutation.webp" width="1536" height="740" loading="lazy" decoding="async" alt="An engraving of five stages of a seedling in a row, from a seed with its first root to a young plant with several leaves, the empty seed coat dropped beside the third; the newest leaf of the last is in amber."></span>
-            <figcaption><i>Pl. V</i> Five stages, one plant</figcaption>
+            <span class="frame"><img src="art/mutation.webp" width="1485" height="475" loading="lazy" decoding="async" alt="An engraving of a butterfly's life along one branch: an egg on a leaf, a small caterpillar, a grown caterpillar, a hanging chrysalis, and the butterfly just emerged, its wings in amber."></span>
+            <figcaption><i>Pl. VI</i> Five forms, one individual</figcaption>
           </figure>
 
             <div class="life" role="img" aria-label="A running generation asks to mutate; the gates check the candidate; it is promoted to a new generation on probation, or rejected; a generation that cannot stand is rolled back.">
         <svg viewBox="0 -84 880 284" fill="none">
-          <path class="node solid" d="M70.3 76H109.7a14.3 14.3 0 0 1 14.3 14.3V144H70.3a14.3 14.3 0 0 1 -14.3 -14.3V90.3a14.3 14.3 0 0 1 14.3 -14.3z"/>
+          <circle class="cell lit" cx="90" cy="110" r="34"/><circle class="ring" cx="90" cy="110" r="30"/>
           <path d="M132 110 H262"/><path d="M254 104 l8 6 -8 6"/>
-          <rect x="270" y="72" width="240" height="76"/>
+          <rect x="270" y="72" width="240" height="76" rx="2"/><rect class="inner" x="274" y="76" width="232" height="68"/>
           <path d="M390 72 C390 22 112 18 100 70" stroke-dasharray="5 6"/><path d="M93 61 l7 10 8 -8"/>
           <path d="M518 110 H648"/><path d="M640 104 l8 6 -8 6"/>
-          <path class="node" d="M680.3 76H719.7a14.3 14.3 0 0 1 14.3 14.3V144H680.3a14.3 14.3 0 0 1 -14.3 -14.3V90.3a14.3 14.3 0 0 1 14.3 -14.3z" stroke-dasharray="3 6"/>
+          <circle class="cell" cx="700" cy="110" r="34" stroke-dasharray="3 6"/><circle class="ring" cx="700" cy="110" r="30"/>
           <path d="M742 110 H790"/><path d="M782 104 l8 6 -8 6"/>
-          <path class="node solid" d="M814.4 90H837.6a8.4 8.4 0 0 1 8.4 8.4V130H814.4a8.4 8.4 0 0 1 -8.4 -8.4V98.4a8.4 8.4 0 0 1 8.4 -8.4z"/>
+          <circle class="cell lit" cx="826" cy="110" r="20"/><circle class="ring" cx="826" cy="110" r="16"/>
           <path d="M700 72 C700 -92 76 -92 76 70" stroke-dasharray="5 6"/><path d="M69 61 l7 10 7 -10"/>
           <g text-anchor="middle">
             <text x="480" y="-62">silent or crashing: rolled back, and told why</text>
@@ -804,8 +786,8 @@
           <p class="label"><i>05</i> Kits</p>
           <h2>The body is what every individual lives by. The rest is equipment.</h2>
           <figure class="plate zoom">
-            <span class="frame"><img src="art/kits.webp" width="605" height="993" loading="lazy" decoding="async" alt="An engraving of a young pea plant whose tendrils coil around a thin brass wire and a brass peg in the soil, the brass in amber."></span>
-            <figcaption><i>Pl. VI</i> It climbs on what it was given</figcaption>
+            <span class="frame"><img src="art/kits.webp" width="900" height="888" loading="lazy" decoding="async" alt="An engraving of a butterfly on an open flower, its long proboscis uncoiled into it, and beside it the same proboscis coiled up again like a spring, both in amber."></span>
+            <figcaption><i>Pl. VII</i> Uncoiled when needed, coiled again after</figcaption>
           </figure>
         </div>
         <div>
@@ -852,23 +834,23 @@
       </div>
 
       <figure class="plate zoom band narrow grow" data-grow>
-            <span class="frame"><img src="art/species.webp" width="1457" height="955" loading="lazy" decoding="async" alt="An engraving of a branching tree of descent: one trunk splits again and again, and at the tip of every stem a small flower, each a little different. One line from trunk to flower is in amber."></span>
-            <figcaption><i>Pl. VII</i> One family, and each its own</figcaption>
+            <span class="frame"><img src="art/species.webp" width="1400" height="755" loading="lazy" decoding="async" alt="An engraving of an entomologist's drawer: fifteen butterflies of one kind in three rows, the same shape, each with slightly different markings; the one in the middle in amber."></span>
+            <figcaption><i>Pl. VIII</i> One kind, and each its own</figcaption>
           </figure>
 
             <div class="life" role="img" aria-label="The loop between an individual and its species. Your individual mutates around your work. A change worth sharing becomes an offer: one change, signed, checked and scanned. It is pushed to its fork and opened as a pull request on the species, where it is reviewed and merged. From the species it comes back to your individual and to every other one, each taking it by a merge.">
         <svg viewBox="-24 0 904 322" fill="none">
-          <path class="node solid" d="M60.3 56H99.7a14.3 14.3 0 0 1 14.3 14.3V124H60.3a14.3 14.3 0 0 1 -14.3 -14.3V70.3a14.3 14.3 0 0 1 14.3 -14.3z"/>
+          <circle class="cell lit" cx="80" cy="90" r="34"/><circle class="ring" cx="80" cy="90" r="30"/>
           <path d="M122 90 H190"/><path d="M182 84 l8 6 -8 6"/>
-          <rect x="198" y="56" width="170" height="68"/>
+          <rect x="198" y="56" width="170" height="68" rx="2"/><rect class="inner" x="202" y="60" width="162" height="60"/>
           <path d="M376 90 H486"/><path d="M478 84 l8 6 -8 6"/>
-          <rect x="494" y="56" width="130" height="68"/>
+          <rect x="494" y="56" width="130" height="68" rx="2"/><rect class="inner" x="498" y="60" width="122" height="60"/>
           <path d="M632 90 H708"/><path d="M700 84 l8 6 -8 6"/>
-          <path class="node solid" d="M735.3 44H788.7a19.3 19.3 0 0 1 19.3 19.3V136H735.3a19.3 19.3 0 0 1 -19.3 -19.3V63.3a19.3 19.3 0 0 1 19.3 -19.3z"/>
+          <circle class="cell lit" cx="762" cy="90" r="46"/><circle class="ring" cx="762" cy="90" r="42"/>
           <text x="762" y="95" text-anchor="middle" class="k on">the species</text>
           <path d="M762 144 C762 250 700 250 640 250 H180 C110 250 80 220 80 138" stroke-dasharray="5 6"/><path d="M73 148 l7 -10 7 10"/>
           <path d="M360 250 V278M440 250 V278M520 250 V278" stroke-dasharray="5 6"/>
-          <path class="node" d="M352.5 279H367.5a5.5 5.5 0 0 1 5.5 5.5V305H352.5a5.5 5.5 0 0 1 -5.5 -5.5V284.5a5.5 5.5 0 0 1 5.5 -5.5z"/><path class="node" d="M432.5 279H447.5a5.5 5.5 0 0 1 5.5 5.5V305H432.5a5.5 5.5 0 0 1 -5.5 -5.5V284.5a5.5 5.5 0 0 1 5.5 -5.5z"/><path class="node" d="M512.5 279H527.5a5.5 5.5 0 0 1 5.5 5.5V305H512.5a5.5 5.5 0 0 1 -5.5 -5.5V284.5a5.5 5.5 0 0 1 5.5 -5.5z"/>
+          <circle class="cell" cx="360" cy="292" r="13"/><circle class="cell" cx="440" cy="292" r="13"/><circle class="cell" cx="520" cy="292" r="13"/>
           <g text-anchor="middle">
             <text x="80" y="20">mutates around your work</text>
             <text x="283" y="144">one change · signed · checked · scanned</text>
@@ -922,8 +904,8 @@
           <p style="margin-top:22px">You need Docker and git. The first start asks which model to use, then the agent wakes for the first time, reads the letter written to it, looks at itself, and says hello.</p>
           <p>It keeps running whether or not anyone is watching. It is woken by your words, a clock, messages from other individuals, what its kits bring in from outside, and whatever senses it builds for itself.</p>
           <figure class="plate zoom">
-            <span class="frame"><img src="art/start.webp" width="900" height="635" loading="lazy" decoding="async" alt="An engraving of a seed in a cross-section of soil, its first root reaching down and its first shoot, in amber, just breaking the surface."></span>
-            <figcaption><i>Pl. VIII</i> The first one up</figcaption>
+            <span class="frame"><img src="art/start.webp" width="900" height="611" loading="lazy" decoding="async" alt="An engraving of the underside of a leaf with a tiny egg and, beside an empty eggshell, a very small caterpillar just hatched, in amber."></span>
+            <figcaption><i>Pl. IX</i> The first one out</figcaption>
           </figure>
         </div>
         <div>
@@ -970,7 +952,7 @@ cd teneral
 
 <script>
 // Motion for the page. Without this script everything stands in place; a reader who asks for less motion
-// gets the ground drawn once, still, and nothing else moves.
+// gets the flights drawn once, still, and nothing else moves.
 (() => {
   const d = document, root = d.documentElement;
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1004,7 +986,7 @@ cd teneral
   d.querySelectorAll('table.versus tbody tr').forEach((tr, i) => tr.style.setProperty('--r', i));
 
   // Everything else comes in as it is reached; a grid's items one after another.
-  const els = [...d.querySelectorAll('.head > div, .grid .card, .life, .figcap, main figure.plate, ol.steps li, ul.plain li, table.versus, main pre, .feat, h3.built, p.wide, .coda')]
+  const els = [...d.querySelectorAll('.head > div, .grid .card, .life, .specimen, .figcap, main figure.plate, ol.steps li, ul.plain li, table.versus, main pre, .feat, h3.built, p.wide, .coda')]
     .filter(el => !hero.contains(el));
   els.forEach(el => el.classList.add('rv'));
   d.querySelectorAll('.grid, ol.steps, ul.plain, .feats .wrap').forEach(g => [...g.children].forEach((c, i) => c.style.setProperty('--d', (i % 4) * 80 + 'ms')));
@@ -1027,7 +1009,7 @@ cd teneral
   // and its dashed lines keep moving the way they point.
   const SVGNS = 'http://www.w3.org/2000/svg';
   function draw(el) {
-    if (!el.matches('.life, .coda')) return;
+    if (!el.matches('.life, .coda, .specimen')) return;
     let k = 0;
     el.querySelectorAll('path').forEach((p, i) => {
       if (p.hasAttribute('stroke-dasharray') || getComputedStyle(p).stroke === 'none') return;
@@ -1118,18 +1100,18 @@ cd teneral
     frameEl.addEventListener('pointerleave', () => lens.classList.remove('on'));
   });
 
-  // The ground. Stems grow behind the page from its lower edge and its sides, lean toward the light,
-  // fork, end in a leaf, and fade. They belong to the page, so they scroll with it, at a third of its pace;
-  // scrolling feeds them. Now and then light runs along one stem, root to tip.
+  // The ground. Behind the page a few butterflies wander, each leaving a dotted line of its flight that fades
+  // after it. They belong to the page, so they scroll with it at a third of its pace, and scrolling quickens them.
+  // Now and then light runs along a finished flight, from where it began to where it ended.
   function ground() {
     const cv = d.createElement('canvas');
     cv.className = 'ground';
     cv.setAttribute('aria-hidden', 'true');
     d.body.prepend(cv);
     const g = cv.getContext('2d');
-    const K = .33, FADE = 1100, ACCENT = '242, 178, 51';
+    const K = .33, FADE = 900, ACCENT = '242, 178, 51';
     let W = 0, H = 0, dpr = 1, t = 0, energy = 0, lastY = scrollY;
-    const stems = [], pulses = [];
+    const flights = [], pulses = [];
     const view = () => scrollY * K;
     function size() {
       const w = innerWidth;
@@ -1138,71 +1120,83 @@ cd teneral
       dpr = Math.min(devicePixelRatio || 1, 1.5);
       cv.width = W * dpr; cv.height = H * dpr;
     }
-    const most = () => W < 700 ? 9 : 18;
-    function sprout(x, y, a, w, life, from) {
-      stems.push({ pts: [x, y], x, y, a, w, life, bend: (Math.random() - .5) * .012, born: t, died: 0, from, leaf: Math.random() < .16 ? 2 : Math.random() < .7 ? 1 : 0 });
-    }
-    function seed() {
+    const most = () => W < 700 ? 3 : 6;
+    function launch() {
       const top = view(), r = Math.random();
-      if (r < .6) sprout(Math.random() * W, top + H + 6, -Math.PI / 2 + (Math.random() - .5) * .7, 1.2 + Math.random() * .5, 420 + Math.random() * 420);
-      else if (r < .8) sprout(-6, top + H * (.35 + Math.random() * .65), -Math.PI / 4 + (Math.random() - .5) * .5, 1.1, 300 + Math.random() * 300);
-      else sprout(W + 6, top + H * (.35 + Math.random() * .65), -3 * Math.PI / 4 + (Math.random() - .5) * .5, 1.1, 300 + Math.random() * 300);
+      let x, y, a;
+      if (r < .4) { x = -10; y = top + H * (.2 + Math.random() * .7); a = (Math.random() - .5) * .8; }
+      else if (r < .8) { x = W + 10; y = top + H * (.2 + Math.random() * .7); a = Math.PI + (Math.random() - .5) * .8; }
+      else { x = Math.random() * W; y = top + H + 10; a = -Math.PI / 2 + (Math.random() - .5) * .8; }
+      flights.push({ pts: [x, y], x, y, a, turn: 0, life: 700 + Math.random() * 700, born: t, died: 0,
+        size: 5 + Math.random() * 3, phase: Math.random() * 6, amber: Math.random() < .18 });
     }
-    function growAll(speed) {
+    function fly(speed) {
       let alive = 0;
-      for (let i = 0; i < stems.length; i++) {
-        const s = stems[i];
-        if (s.died) continue;
+      const top = view();
+      for (const f of flights) {
+        if (f.died) continue;
         alive++;
-        s.a += s.bend + (Math.random() - .5) * .16 + (-Math.PI / 2 - s.a) * .006;
-        s.x += Math.cos(s.a) * speed; s.y += Math.sin(s.a) * speed; s.life -= speed;
-        s.pts.push(s.x, s.y);
-        if (Math.random() < .012 * speed && s.w > .5 && stems.length < 320) {
-          sprout(s.x, s.y, s.a + (Math.random() < .5 ? -1 : 1) * (.4 + Math.random() * .5), s.w * .72, s.life * .75, s);
-          s.w *= .92;
-        }
-        const top = view();
-        if (s.life <= 0 || s.x < -60 || s.x > W + 60 || s.y < top - 200) {
-          s.died = t;
-          if (s.pts.length > 120 && Math.random() < .35) pulses.push({ s, i: 0 });
+        f.turn = Math.max(-.07, Math.min(.07, f.turn + (Math.random() - .5) * .03));
+        f.a += f.turn + Math.sin((t + f.phase * 40) * .05) * .04;
+        f.x += Math.cos(f.a) * speed; f.y += Math.sin(f.a) * speed - .12 * speed;
+        f.life -= speed;
+        f.pts.push(f.x, f.y);
+        if (f.life <= 0 || f.x < -80 || f.x > W + 80 || f.y < top - 120 || f.y > top + H + 120) {
+          f.died = t;
+          if (f.pts.length > 200 && Math.random() < .5) pulses.push({ f, i: 0 });
         }
       }
-      if (alive < most()) seed();
+      if (alive < most() && Math.random() < .05) launch();
     }
-    function leaf(x, y, a, L) {
-      g.moveTo(x, y);
-      g.quadraticCurveTo(x + Math.cos(a + .55) * L * .6, y + Math.sin(a + .55) * L * .6, x + Math.cos(a) * L, y + Math.sin(a) * L);
-      g.quadraticCurveTo(x + Math.cos(a - .55) * L * .6, y + Math.sin(a - .55) * L * .6, x, y);
+    // A butterfly seen from above, its wings opening and closing.
+    function butterfly(f) {
+      const open = .25 + .75 * Math.abs(Math.sin(t * .32 + f.phase)), s = f.size;
+      g.save();
+      g.translate(f.x, f.y);
+      g.rotate(f.a + Math.PI / 2);
+      g.scale(open, 1);
+      g.beginPath();
+      for (const side of [-1, 1]) {
+        g.moveTo(0, -s * .2);
+        g.bezierCurveTo(side * s * 1.3, -s * 1.5, side * s * 1.6, -s * .1, 0, 0);
+        g.moveTo(0, 0);
+        g.bezierCurveTo(side * s * 1.1, s * .2, side * s * .8, s * 1.2, 0, s * .45);
+      }
+      g.restore();
+      g.fillStyle = f.amber ? `rgba(${ACCENT}, .55)` : 'rgba(255, 255, 255, .1)';
+      g.fill();
+      g.lineWidth = .8;
+      g.strokeStyle = f.amber ? `rgba(${ACCENT}, .9)` : 'rgba(255, 255, 255, .45)';
+      g.stroke();
     }
     function paint() {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, W, H);
-      const top = view();
-      g.translate(0, -top);
+      g.translate(0, -view());
       g.lineCap = 'round'; g.lineJoin = 'round';
-      for (let i = stems.length - 1; i >= 0; i--) {
-        const s = stems[i];
-        const fade = s.died ? 1 - (t - s.died) / FADE : 1;
-        if (fade <= 0) { stems.splice(i, 1); continue; }
-        const al = .15 * Math.min(1, (t - s.born) / 40) * fade * (s.w > .8 ? 1 : .8);
-        const p = s.pts;
-        g.strokeStyle = `rgba(255, 255, 255, ${al.toFixed(3)})`;
-        g.lineWidth = s.w;
+      g.setLineDash([1, 5]);
+      g.lineWidth = 1.1;
+      for (let i = flights.length - 1; i >= 0; i--) {
+        const f = flights[i];
+        const fade = f.died ? 1 - (t - f.died) / FADE : 1;
+        if (fade <= 0) { flights.splice(i, 1); continue; }
+        const p = f.pts;
+        g.strokeStyle = `rgba(255, 255, 255, ${(.3 * fade).toFixed(3)})`;
         g.beginPath();
         g.moveTo(p[0], p[1]);
         for (let j = 2; j < p.length; j += 4) g.lineTo(p[j], p[j + 1]);
-        g.lineTo(s.x, s.y);
-        if (s.died && s.leaf) leaf(s.x, s.y, s.a, 9 + s.w * 4);
+        g.lineTo(f.x, f.y);
         g.stroke();
-        if (s.died && s.leaf === 2) { g.fillStyle = `rgba(${ACCENT}, ${(fade * .5).toFixed(3)})`; g.beginPath(); leaf(s.x, s.y, s.a, 9 + s.w * 4); g.fill(); }
       }
+      g.setLineDash([]);
+      for (const f of flights) if (!f.died) butterfly(f);
       for (let i = pulses.length - 1; i >= 0; i--) {
-        const q = pulses[i], p = q.s.pts;
-        q.i += 6;
+        const q = pulses[i], p = q.f.pts;
+        q.i += 8;
         if (q.i >= p.length - 2) { pulses.splice(i, 1); continue; }
-        const from = Math.max(0, q.i - 60);
-        g.lineWidth = 1.4;
-        g.strokeStyle = `rgba(${ACCENT}, .55)`;
+        const from = Math.max(0, q.i - 80);
+        g.lineWidth = 1.3;
+        g.strokeStyle = `rgba(${ACCENT}, .6)`;
         g.beginPath(); g.moveTo(p[from], p[from + 1]);
         for (let j = from + 2; j <= q.i; j += 2) g.lineTo(p[j], p[j + 1]);
         g.stroke();
@@ -1212,13 +1206,13 @@ cd teneral
     }
     size();
     addEventListener('resize', () => { size(); paint(); });
+    for (let i = 0; i < 4; i++) launch();
+    for (let i = 0; i < 260; i++) { t++; fly(1.2); }
     if (still) {
-      for (let i = 0; i < 900; i++) { t++; growAll(1.4); }
       paint();
       addEventListener('scroll', () => requestAnimationFrame(paint), { passive: true });
       return;
     }
-    for (let i = 0; i < 160; i++) { t++; growAll(1.4); }
     let prev = 0;
     (function live(now) {
       requestAnimationFrame(live);
@@ -1227,8 +1221,8 @@ cd teneral
       const dy = scrollY - lastY; lastY = scrollY;
       energy = Math.min(3, energy * .9 + Math.abs(dy) * .012);
       t++;
-      growAll(.9 + energy);
-      if (!pulses.length && t % 90 === 0) { const s = stems.filter(s => s.pts.length > 160); if (s.length) pulses.push({ s: s[(Math.random() * s.length) | 0], i: 0 }); }
+      fly(1 + energy);
+      if (!pulses.length && t % 120 === 0) { const c = flights.filter(f => f.pts.length > 300); if (c.length) pulses.push({ f: c[(Math.random() * c.length) | 0], i: 0 }); }
       paint();
     })(0);
   }
