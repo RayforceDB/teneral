@@ -100,14 +100,23 @@
   .meta { margin: 26px 0 0; font-size: 13px; color: var(--dim); }
   .meta a { color: var(--soft); }
 
-  .strip { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-  .strip .wrap { display: grid; grid-template-columns: repeat(4, 1fr); padding: 0; }
-  .strip div { padding: 22px 28px; border-left: 1px solid var(--line); }
-  .strip div:first-child { border-left: 0; }
-  .strip b { display: block; font-size: 12px; font-weight: 500; color: var(--accent); margin-bottom: 8px; }
-  .strip span { color: var(--soft); font-size: 14.5px; line-height: 1.5; display: block; }
-  @media (max-width: 900px) { .strip .wrap { grid-template-columns: 1fr 1fr; } .strip div:nth-child(3) { border-left: 0; } .strip div:nth-child(n+3) { border-top: 1px solid var(--line); } }
-  @media (max-width: 520px) { .strip .wrap { grid-template-columns: 1fr; } .strip div { border-left: 0; } .strip div:nth-child(n+2) { border-top: 1px solid var(--line); } }
+  /* What it does, a row a feature: each row leads to its section, and shows its plate under the pointer. */
+  section.feats { padding: 0; }
+  .feat { display: grid; grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1.05fr) 20px; gap: 24px; align-items: center; padding: 30px 0; border-bottom: 1px solid var(--line); text-decoration: none; color: var(--ink); transition: opacity .35s; }
+  .feat:hover { color: var(--ink); }
+  .feat .no { font-family: var(--mono); font-size: 12px; color: var(--accent); letter-spacing: .04em; }
+  .feat .t { font-family: var(--display); text-transform: uppercase; font-weight: 800; font-size: clamp(24px, 3.4vw, 46px); line-height: 1; letter-spacing: -.01em; transition: transform .55s cubic-bezier(.2, .8, .1, 1); }
+  .feat .d { color: var(--soft); font-size: 15px; line-height: 1.55; max-width: 46ch; }
+  .feat::after { content: ""; width: 16px; height: 16px; background: var(--dim); -webkit-mask: var(--arrow) center / 16px no-repeat; mask: var(--arrow) center / 16px no-repeat; transition: transform .35s, background .35s; }
+  .feat::after { --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 8h11M9.5 4l4 4-4 4'/%3E%3C/svg%3E"); }
+  .feat:hover .t { transform: translateX(14px); }
+  .feat:hover::after { background: var(--accent); transform: translateX(4px); }
+  @media (hover: hover) { .feats .wrap:hover .feat:not(:hover) { opacity: .3; } }
+  @media (max-width: 800px) { .feat { grid-template-columns: 40px minmax(0, 1fr); gap: 10px 14px; padding: 24px 0; } .feat .d { grid-column: 2; } .feat::after { display: none; } }
+  .peek { position: fixed; left: 0; top: 0; width: 280px; pointer-events: none; z-index: 20; translate: 40px -50%; }
+  .peek img { display: block; width: 100%; height: auto; background: #000; border: 1px solid var(--line); clip-path: inset(50% 0 50% 0); opacity: 0; transition: clip-path .55s cubic-bezier(.7, 0, .2, 1), opacity .3s; }
+  .peek.on img { clip-path: inset(0); opacity: 1; }
+  @media not all and (hover: hover) and (pointer: fine) { .peek { display: none; } }
 
   .modelwrap { display: block; text-decoration: none; }
   .model { display: block; width: 100%; height: auto; max-width: 540px; margin: 0 auto; overflow: visible; }
@@ -222,6 +231,61 @@
   footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 28px; justify-content: space-between; align-items: center; }
   footer a { color: var(--soft); text-decoration: none; }
   footer .mark { width: 18px; height: 18px; vertical-align: -4px; margin-right: 10px; }
+
+  /* The plates: engravings in white ink, one detail in the accent, each captioned as a naturalist's plate is. */
+  figure.plate { margin: 0; position: relative; }
+  figure.plate .frame { display: block; position: relative; overflow: hidden; }
+  figure.plate img { display: block; width: 100%; height: auto; }
+  figure.plate figcaption { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin-top: 14px; display: flex; gap: 12px; }
+  figure.plate figcaption i { font-style: normal; color: var(--accent); white-space: nowrap; }
+  .head .plate { margin-top: 44px; max-width: 420px; }
+  .band { margin: 56px 0 0; }
+  .band.narrow { max-width: 880px; margin-left: auto; margin-right: auto; }
+  .band.drift img { width: 112%; max-width: none; translate: calc(var(--p, .5) * -10.7%) 0; }
+  .band.grow .frame { clip-path: inset(0 calc(100% - var(--p, 1) * 100%) 0 0); }
+  .hero .plate { justify-self: end; width: fit-content; max-width: 100%; }
+  .hero .plate img { width: auto; max-width: 100%; max-height: min(80vh, 720px); translate: 0 var(--py, 0); }
+  @media (max-width: 900px) { .hero .plate { justify-self: center; } .hero .plate img { max-height: 62vh; } }
+  .anatomy-model { margin-top: 44px; }
+  .anatomy-model .model { margin: 0; }
+
+  /* A loupe over a plate, for a pointer that can hover. */
+  .loupe { position: absolute; left: 0; top: 0; width: 180px; height: 180px; margin: -90px 0 0 -90px; border-radius: 50%; border: 1px solid var(--soft); background: #000 no-repeat; pointer-events: none; opacity: 0; scale: .6; transition: opacity .2s, scale .25s cubic-bezier(.2, .8, .1, 1); z-index: 2; }
+  .loupe.on { opacity: 1; scale: 1; }
+  figure.plate.zoom .frame { cursor: crosshair; }
+
+  /* The ink at the foot of the page: the wordmark, drawn once it is in view. */
+  .coda { padding-top: 96px; padding-bottom: 48px; }
+  .coda svg { display: block; width: 100%; height: auto; color: #3a3a3a; }
+  .coda svg path:nth-child(3) { stroke: var(--accent); }
+
+  header.top .progress { position: absolute; left: 0; bottom: -1px; width: 100%; height: 1px; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+  header.top nav a[aria-current] { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 6px; }
+
+  /* Motion, only when the script runs and the reader has not asked for less. */
+  .moving .rv { opacity: 0; transform: translateY(28px); transition: opacity .9s ease var(--d, 0ms), transform 1.1s cubic-bezier(.2, .75, .15, 1) var(--d, 0ms); }
+  .moving .rv.in { opacity: 1; transform: none; }
+  .moving figure.plate.rv { opacity: 1; transform: none; }
+  .moving figure.plate.rv img { clip-path: inset(0 0 100% 0); scale: 1.06; transition: clip-path 1.5s cubic-bezier(.7, 0, .2, 1), scale 2.2s cubic-bezier(.2, .7, .1, 1); }
+  .moving figure.plate.rv.in img { clip-path: inset(0); scale: 1; }
+  .moving figure.plate.rv figcaption { opacity: 0; transition: opacity .8s ease 1s; }
+  .moving figure.plate.rv.in figcaption { opacity: 1; }
+  .moving .hero h1 .w { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: .06em; margin-bottom: -.06em; }
+  .moving .hero h1 .w > span { display: inline-block; transform: translateY(110%); transition: transform 1.1s cubic-bezier(.2, .8, .1, 1) calc(var(--i) * 70ms + 150ms); }
+  .moving .hero.in h1 .w > span { transform: none; }
+  .moving .hero .rule { transform: scaleX(0); transform-origin: 0 50%; transition: transform 1.4s cubic-bezier(.7, 0, .2, 1); }
+  .moving .hero.in .rule { transform: none; }
+  .moving .hero .label, .moving .hero .lede, .moving .hero .actions, .moving .hero .meta { opacity: 0; transform: translateY(16px); transition: opacity .9s ease, transform 1s cubic-bezier(.2, .75, .15, 1); }
+  .moving .hero .label { transition-delay: .1s; } .moving .hero .lede { transition-delay: .55s; } .moving .hero .actions { transition-delay: .7s; } .moving .hero .meta { transition-delay: .85s; }
+  .moving .hero.in .label, .moving .hero.in .lede, .moving .hero.in .actions, .moving .hero.in .meta { opacity: 1; transform: none; }
+  .moving .hero figure.plate img { clip-path: inset(100% 0 0 0); scale: 1.06; transition: clip-path 1.9s cubic-bezier(.7, 0, .2, 1) .2s, scale 2.6s cubic-bezier(.2, .7, .1, 1) .2s; }
+  .moving .hero.in figure.plate img { clip-path: inset(0); scale: 1; }
+  .moving .hero figure.plate figcaption { opacity: 0; transition: opacity .8s ease 1.6s; }
+  .moving .hero.in figure.plate figcaption { opacity: 1; }
+  .card { position: relative; }
+  .card::before { content: ""; position: absolute; left: -1px; top: -1px; width: 0; height: 1px; background: var(--accent); transition: width .45s cubic-bezier(.2, .8, .1, 1); }
+  .card:hover::before { width: calc(100% + 1px); }
+  @media (prefers-reduced-motion: reduce) { .loupe { display: none; } }
 </style>
 </head>
 <body>
@@ -241,6 +305,7 @@
       <a class="btn solid" href="#start">Raise one</a>
     </nav>
   </div>
+  <span class="progress" aria-hidden="true"></span>
 </header>
 
 <main id="top">
@@ -257,30 +322,32 @@
       <p class="meta">Built on <a href="https://rayforcedb.com/">RayforceDB</a> · MIT</p>
     </div>
 
-    <a class="modelwrap" href="#anatomy"><svg class="model" viewBox="0 -34 520 520" role="img" aria-label="One individual. At the bottom the stem, a dark rounded base. Above it two soft translucent forms: the body, with the soul as a light inside it, and over the body the smaller brain, with a dark crystal inside it, RayforceDB. Between them is the heart, a small form that beats. Around them all is the immune layer, a thin clear membrane with one opening."><defs>
-<radialGradient id="gbody" cx="36%" cy="28%" r="80%"><stop offset="0" style="stop-color:#fff;stop-opacity:.95"/><stop offset=".5" style="stop-color:var(--soft);stop-opacity:.12"/><stop offset="1" style="stop-color:var(--soft);stop-opacity:.42"/></radialGradient>
-<radialGradient id="gsoul" cx="38%" cy="32%" r="70%"><stop offset="0" style="stop-color:#fff"/><stop offset=".55" style="stop-color:var(--accent);stop-opacity:.9"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:0"/></radialGradient>
-<linearGradient id="gsheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></linearGradient>
-<filter id="blur8" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8"/></filter>
-<filter id="blur12" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="12"/></filter>
-<filter id="blur3" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
-<radialGradient id="gmem" cx="50%" cy="50%" r="50%"><stop offset="0" style="stop-color:var(--soft);stop-opacity:0"/><stop offset=".78" style="stop-color:var(--soft);stop-opacity:0"/><stop offset="1" style="stop-color:var(--soft);stop-opacity:.2"/></radialGradient></defs><ellipse class="shadow" cx="158" cy="446" rx="150" ry="34"/><g class="puck"><path class="side" d="M8 384A150 62 0 0 0 308 384L308 418A150 62 0 0 1 8 418Z"/><ellipse class="top" cx="158" cy="384" rx="150" ry="62"/><ellipse class="sheen" cx="158" cy="384" rx="150" ry="62"/></g><ellipse class="mem" cx="156" cy="140" rx="134" ry="156"/><path class="memhi" d="M44 86A134 156 0 0 1 150 -15"/><ellipse class="shadow soft" cx="158" cy="372" rx="84" ry="24"/><g class="float"><ellipse class="halo" cx="186" cy="192" rx="40" ry="34"/><circle class="soulc" cx="186" cy="192" r="15"/><path class="gel" d="M54 186C50 140 96 104 150 108C190 111 204 128 232 138C262 149 270 176 256 204C240 238 190 252 140 248C92 244 58 226 54 186Z"/><ellipse class="spec" cx="112" cy="142" rx="24" ry="10" transform="rotate(-30 112 142)"/></g><g class="float late"><g class="slab base"><polygon class="l" points="136,53 158,64 158,75 136,64"/><polygon class="r" points="180,53 158,64 158,75 180,64"/><polygon class="t" points="158,42 180,53 158,64 136,53"/></g><path class="gel thin" transform="translate(256 -56) scale(-.62 .62)" d="M54 186C50 140 96 104 150 108C190 111 204 128 232 138C262 149 270 176 256 204C240 238 190 252 140 248C92 244 58 226 54 186Z"/><path class="fold" d="M112 44C128 28 148 32 158 20M146 86C168 90 188 76 200 56"/><ellipse class="spec" cx="187" cy="30" rx="13" ry="5.5" transform="rotate(28 187 30)"/></g><g class="float mid"><circle class="beat" cx="238" cy="101" r="14"/><circle class="gel heart" cx="238" cy="101" r="14"/><circle class="core" cx="238" cy="101" r="4.4"/><ellipse class="spec" cx="232" cy="94" rx="5" ry="2.4" transform="rotate(-30 232 94)"/></g><circle class="pore" cx="247" cy="255" r="7"/><path class="lead" d="M212 36L322 -4"/><circle class="dot" cx="212" cy="36" r="2.6"/><text class="nm" x="332" y="4">Brain</text><text class="ds" x="332" y="25">Thinks and remembers: its</text><text class="ds" x="332" y="44">journal, on RayforceDB.</text><path class="lead" d="M250 94L322 76"/><circle class="dot" cx="250" cy="94" r="2.6"/><text class="nm" x="332" y="84">Heart</text><text class="ds" x="332" y="105">Decides what it does when</text><text class="ds" x="332" y="124">nothing is asked of it.</text><path class="lead" d="M250 166L322 156"/><circle class="dot" cx="250" cy="166" r="2.6"/><text class="nm" x="332" y="164">Body</text><text class="ds" x="332" y="185">Acts and senses.</text><text class="ds" x="332" y="204">Soft: its own to rewrite.</text><path class="lead" d="M204 194L322 236"/><circle class="dot" cx="204" cy="194" r="2.6"/><text class="nm" x="332" y="244">Soul</text><text class="ds" x="332" y="265">Who it is. Written by</text><text class="ds" x="332" y="284">itself, never shared.</text><path class="lead" d="M254 257L322 316"/><circle class="dot" cx="254" cy="257" r="2.6"/><text class="nm" x="332" y="324">Immune</text><text class="ds" x="332" y="345">Every new generation</text><text class="ds" x="332" y="364">must pass through it.</text><path class="lead" d="M306 392L322 396"/><circle class="dot" cx="306" cy="392" r="2.6"/><text class="nm" x="332" y="404">Stem</text><text class="ds" x="332" y="425">Keeps it alive: wakes it,</text><text class="ds" x="332" y="444">and puts it back.</text></svg></a>
+    <figure class="plate zoom">
+      <span class="frame"><img src="art/hero.webp" width="1000" height="1500" fetchpriority="high" alt="An engraving in white ink on black: a cicada climbing out of its split skin on a bare twig. The new body is pale and soft, its wings still crumpled, their veins in amber. The empty husk below still grips the twig."></span>
+      <figcaption><i>Pl. I</i> Leaving the last skin</figcaption>
+    </figure>
   </div>
 
-  <div class="strip">
+  <section class="feats" aria-label="What it does">
     <div class="wrap">
-      <div><b>01 Remembers</b><span>Its whole life, from the first day: briefer the further back, and every word still on disk.</span></div>
-      <div><b>02 Mutates</b><span>One commit at a time, through gates, and on probation until it has answered.</span></div>
-      <div><b>03 Is put back</b><span>A generation that cannot stand is rolled back, with the very library it ran on.</span></div>
-      <div><b>04 Gives back</b><span>What would serve any individual is offered to the species, and taken by all.</span></div>
+      <a class="feat" href="#memory" data-img="art/memory.webp"><span class="no">01</span><span class="t">Remembers</span><span class="d">Its whole life, from the first day: briefer the further back, and every word still on disk.</span></a>
+      <a class="feat" href="#foundation" data-img="art/foundation.webp"><span class="no">02</span><span class="t">Stands on RayforceDB</span><span class="d">A columnar engine in pure C runs beside it. A look into its past takes about a millisecond, however long it has lived.</span></a>
+      <a class="feat" href="#how" data-img="art/mutation.webp"><span class="no">03</span><span class="t">Mutates</span><span class="d">One commit at a time, through gates, and on probation until it has answered. A generation that cannot stand is put back.</span></a>
+      <a class="feat" href="#kits" data-img="art/kits.webp"><span class="no">04</span><span class="t">Takes kits</span><span class="d">A mailbox, a chat, a drive: equipment taken when the work needs it and dropped when it does not. No gate, no mutation.</span></a>
+      <a class="feat" href="#species" data-img="art/species.webp"><span class="no">05</span><span class="t">Gives back</span><span class="d">What would serve any individual is offered to the species, and taken by all.</span></a>
     </div>
-  </div>
+  </section>
+  <div class="peek" aria-hidden="true"><img alt=""></div>
 
   <section id="what">
     <div class="wrap head">
       <div>
         <p class="label"><i>00</i> The name</p>
         <h2>Soft, and already itself.</h2>
+        <figure class="plate zoom">
+            <span class="frame"><img src="art/anatomy.webp" width="960" height="939" loading="lazy" decoding="async" alt="An engraving of one winged insect taken apart: head, thorax, abdomen, wings and legs spread symmetrically around an empty centre, with a small heart in amber in the middle."></span>
+            <figcaption><i>Pl. II</i> One animal, its parts laid apart</figcaption>
+          </figure>
       </div>
       <div>
         <p><strong>Teneral</strong> is what entomologists call an insect that has just shed its old skin: the new body is there, but it has not hardened yet. Here it is a generation of the agent's code that was just switched on and has not yet proven it works.</p>
@@ -295,6 +362,10 @@
         <div>
           <p class="label"><i>01</i> Memory</p>
           <h2>It remembers its own life, and is examined on it.</h2>
+          <figure class="plate zoom">
+            <span class="frame"><img src="art/memory.webp" width="900" height="754" loading="lazy" decoding="async" alt="An engraving of a nautilus shell cut in half: chambers spiral inward, each smaller than the last, all of them still there, threaded by one amber tube."></span>
+            <figcaption><i>Pl. III</i> Every chamber still there, the oldest the smallest</figcaption>
+          </figure>
         </div>
         <div>
           <p>Most agents remember by cutting: when the conversation outgrows the model, the beginning goes. A teneral lives in episodes and forms a memory of each one once it is over, in its own words, while nothing else is asked of it.</p>
@@ -548,6 +619,11 @@
         </div>
       </div>
 
+      <figure class="plate zoom band">
+            <span class="frame"><img src="art/foundation.webp" width="1536" height="593" loading="lazy" decoding="async" alt="An engraving of dark basalt columns and crystals rising from bedrock, one crystal edge in amber."></span>
+            <figcaption><i>Pl. IV</i> Ground that holds still while everything above it changes</figcaption>
+          </figure>
+
       <div class="grid">
         <div class="card">
           <span class="n">tables</span>
@@ -585,6 +661,14 @@
         <div>
           <p class="label"><i>03</i> Anatomy</p>
           <h2>One repository, laid out as the organism it holds.</h2>
+          <div class="modelwrap anatomy-model"><svg class="model" viewBox="0 -34 520 520" role="img" aria-label="One individual. At the bottom the stem, a dark rounded base. Above it two soft translucent forms: the body, with the soul as a light inside it, and over the body the smaller brain, with a dark crystal inside it, RayforceDB. Between them is the heart, a small form that beats. Around them all is the immune layer, a thin clear membrane with one opening."><defs>
+<radialGradient id="gbody" cx="36%" cy="28%" r="80%"><stop offset="0" style="stop-color:#fff;stop-opacity:.95"/><stop offset=".5" style="stop-color:var(--soft);stop-opacity:.12"/><stop offset="1" style="stop-color:var(--soft);stop-opacity:.42"/></radialGradient>
+<radialGradient id="gsoul" cx="38%" cy="32%" r="70%"><stop offset="0" style="stop-color:#fff"/><stop offset=".55" style="stop-color:var(--accent);stop-opacity:.9"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:0"/></radialGradient>
+<linearGradient id="gsheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<filter id="blur8" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8"/></filter>
+<filter id="blur12" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="12"/></filter>
+<filter id="blur3" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+<radialGradient id="gmem" cx="50%" cy="50%" r="50%"><stop offset="0" style="stop-color:var(--soft);stop-opacity:0"/><stop offset=".78" style="stop-color:var(--soft);stop-opacity:0"/><stop offset="1" style="stop-color:var(--soft);stop-opacity:.2"/></radialGradient></defs><ellipse class="shadow" cx="158" cy="446" rx="150" ry="34"/><g class="puck"><path class="side" d="M8 384A150 62 0 0 0 308 384L308 418A150 62 0 0 1 8 418Z"/><ellipse class="top" cx="158" cy="384" rx="150" ry="62"/><ellipse class="sheen" cx="158" cy="384" rx="150" ry="62"/></g><ellipse class="mem" cx="156" cy="140" rx="134" ry="156"/><path class="memhi" d="M44 86A134 156 0 0 1 150 -15"/><ellipse class="shadow soft" cx="158" cy="372" rx="84" ry="24"/><g class="float"><ellipse class="halo" cx="186" cy="192" rx="40" ry="34"/><circle class="soulc" cx="186" cy="192" r="15"/><path class="gel" d="M54 186C50 140 96 104 150 108C190 111 204 128 232 138C262 149 270 176 256 204C240 238 190 252 140 248C92 244 58 226 54 186Z"/><ellipse class="spec" cx="112" cy="142" rx="24" ry="10" transform="rotate(-30 112 142)"/></g><g class="float late"><g class="slab base"><polygon class="l" points="136,53 158,64 158,75 136,64"/><polygon class="r" points="180,53 158,64 158,75 180,64"/><polygon class="t" points="158,42 180,53 158,64 136,53"/></g><path class="gel thin" transform="translate(256 -56) scale(-.62 .62)" d="M54 186C50 140 96 104 150 108C190 111 204 128 232 138C262 149 270 176 256 204C240 238 190 252 140 248C92 244 58 226 54 186Z"/><path class="fold" d="M112 44C128 28 148 32 158 20M146 86C168 90 188 76 200 56"/><ellipse class="spec" cx="187" cy="30" rx="13" ry="5.5" transform="rotate(28 187 30)"/></g><g class="float mid"><circle class="beat" cx="238" cy="101" r="14"/><circle class="gel heart" cx="238" cy="101" r="14"/><circle class="core" cx="238" cy="101" r="4.4"/><ellipse class="spec" cx="232" cy="94" rx="5" ry="2.4" transform="rotate(-30 232 94)"/></g><circle class="pore" cx="247" cy="255" r="7"/><path class="lead" d="M212 36L322 -4"/><circle class="dot" cx="212" cy="36" r="2.6"/><text class="nm" x="332" y="4">Brain</text><text class="ds" x="332" y="25">Thinks and remembers: its</text><text class="ds" x="332" y="44">journal, on RayforceDB.</text><path class="lead" d="M250 94L322 76"/><circle class="dot" cx="250" cy="94" r="2.6"/><text class="nm" x="332" y="84">Heart</text><text class="ds" x="332" y="105">Decides what it does when</text><text class="ds" x="332" y="124">nothing is asked of it.</text><path class="lead" d="M250 166L322 156"/><circle class="dot" cx="250" cy="166" r="2.6"/><text class="nm" x="332" y="164">Body</text><text class="ds" x="332" y="185">Acts and senses.</text><text class="ds" x="332" y="204">Soft: its own to rewrite.</text><path class="lead" d="M204 194L322 236"/><circle class="dot" cx="204" cy="194" r="2.6"/><text class="nm" x="332" y="244">Soul</text><text class="ds" x="332" y="265">Who it is. Written by</text><text class="ds" x="332" y="284">itself, never shared.</text><path class="lead" d="M254 257L322 316"/><circle class="dot" cx="254" cy="257" r="2.6"/><text class="nm" x="332" y="324">Immune</text><text class="ds" x="332" y="345">Every new generation</text><text class="ds" x="332" y="364">must pass through it.</text><path class="lead" d="M306 392L322 396"/><circle class="dot" cx="306" cy="392" r="2.6"/><text class="nm" x="332" y="404">Stem</text><text class="ds" x="332" y="425">Keeps it alive: wakes it,</text><text class="ds" x="332" y="444">and puts it back.</text></svg></div>
         </div>
         <div>
           <p>Every part of an individual is a directory of its code, and every part is its own to change. What it changes in its brain, body and heart it mutates into by itself. Anything else is the species', and it changes it by offering the change.</p>
@@ -643,6 +727,11 @@
         </div>
       </div>
 
+      <figure class="plate zoom band drift" data-drift>
+            <span class="frame"><img src="art/mutation.webp" width="1529" height="525" loading="lazy" decoding="async" alt="An engraving of five stages of a dragonfly nymph in a row, each larger than the last, each beside the skin it shed; the fifth climbs out as an adult with wet amber wings."></span>
+            <figcaption><i>Pl. V</i> Five skins, one animal</figcaption>
+          </figure>
+
             <div class="life" role="img" aria-label="A running generation asks to mutate; the gates check the candidate; it is promoted to a new generation on probation, or rejected; a generation that cannot stand is rolled back.">
         <svg viewBox="0 -84 880 284" fill="none">
           <path class="node solid" d="M70.3 76H109.7a14.3 14.3 0 0 1 14.3 14.3V144H70.3a14.3 14.3 0 0 1 -14.3 -14.3V90.3a14.3 14.3 0 0 1 14.3 -14.3z"/>
@@ -689,6 +778,10 @@
         <div>
           <p class="label"><i>05</i> Kits</p>
           <h2>The body is what every individual lives by. The rest is equipment.</h2>
+          <figure class="plate zoom">
+            <span class="frame"><img src="art/kits.webp" width="900" height="572" loading="lazy" decoding="async" alt="An engraving of a caddisfly larva looking out of the case it built from sand, tiny shells and twigs; among them a small screw and a gear, in amber."></span>
+            <figcaption><i>Pl. VI</i> A case built of what was at hand</figcaption>
+          </figure>
         </div>
         <div>
           <p>A chat service, a mailbox, a drive, a code index or a worker of another kind is of use to one agent and of none to the next. None of it is in the body. It comes as a <strong>kit</strong>: tools, senses and programs kept apart from the organism, taken when the work needs them and dropped when it does not. Taking a kit is no mutation and passes no gate.</p>
@@ -732,6 +825,11 @@
           <p>The published <code>main</code> is the <strong>species</strong>. Every individual lives on a lineage of its own and diverges: in its body, brain and heart. Its stem stays the species'. What the species gains later, an individual takes in by itself, and what an individual learns, it can offer back.</p>
         </div>
       </div>
+
+      <figure class="plate zoom band narrow grow" data-grow>
+            <span class="frame"><img src="art/species.webp" width="1424" height="1024" loading="lazy" decoding="async" alt="An engraving of a branching tree of descent: one trunk splits again and again, and at the tip of every branch sits a small beetle, each a little different. One line from trunk to tip is in amber."></span>
+            <figcaption><i>Pl. VII</i> One kind, and each its own</figcaption>
+          </figure>
 
             <div class="life" role="img" aria-label="The loop between an individual and its species. Your individual mutates around your work. A change worth sharing becomes an offer: one change, signed, checked and scanned. It is pushed to its fork and opened as a pull request on the species, where it is reviewed and merged. From the species it comes back to your individual and to every other one, each taking it by a merge.">
         <svg viewBox="-24 0 904 322" fill="none">
@@ -797,6 +895,10 @@
           <h2>Raise one.</h2>
           <p style="margin-top:22px">You need Docker and git. The first start asks which model to use, then the agent wakes for the first time, reads the letter written to it, looks at itself, and says hello.</p>
           <p>It keeps running whether or not anyone is watching. It is woken by your words, a clock, messages from other individuals, what its kits bring in from outside, and whatever senses it builds for itself.</p>
+          <figure class="plate zoom">
+            <span class="frame"><img src="art/start.webp" width="900" height="546" loading="lazy" decoding="async" alt="An engraving of insect eggs in rows on the underside of a leaf; one has opened, and a tiny nymph in amber steps out."></span>
+            <figcaption><i>Pl. VIII</i> The first one out</figcaption>
+          </figure>
         </div>
         <div>
 <pre><span class="c"># a clone is a new individual</span>
@@ -830,6 +932,7 @@ cd teneral
       </div>
     </div>
   </section>
+  <div class="wrap coda" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="263 362 1144 182" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M275 428H330Q366 428 366 464V532"/><path d="M366 470C366 447 373 433 387 428"/><path d="M387 428C384 396 410 376 446 374C447 408 422 431 387 428Z"/><path d="M522 430H595M558.500 430V513"/><path d="M722 430H664V513H722M664 471.500H712"/><path d="M791 513V430L865 513V430"/><path d="M996 430H938V513H996M938 471.500H986"/><path d="M1080 430H1108A21 21 0 0 1 1108 472H1080M1104 472L1130 513"/><path d="M1195 513L1236.500 430L1278 513M1209 486H1264"/><path d="M1345 430V513H1395"/></svg></div>
 </main>
 
 <footer>
@@ -838,6 +941,127 @@ cd teneral
     <span><a href="blog/">Blog</a> · <a href="https://github.com/RayforceDB/teneral">GitHub</a> · <a href="https://kits.teneral.ai/">Kits</a> · <a href="https://rayforcedb.com/">RayforceDB</a></span>
   </div>
 </footer>
+
+<script>
+// Motion for the page. Without this script, or for a reader who asks for less motion, everything stands still and in place.
+(() => {
+  const d = document, root = d.documentElement;
+
+  // The section in view is marked in the header.
+  const links = new Map([...d.querySelectorAll('header.top nav a[href^="#"]')].map(a => [a.getAttribute('href').slice(1), a]));
+  const here = new IntersectionObserver(es => es.forEach(e => {
+    const a = links.get(e.target.id);
+    if (!e.isIntersecting) { if (a) a.removeAttribute('aria-current'); return; }
+    links.forEach(x => x.removeAttribute('aria-current'));
+    if (a) a.setAttribute('aria-current', 'true');
+  }), { rootMargin: '-45% 0px -50% 0px' });
+  d.querySelectorAll('main section[id]').forEach(s => here.observe(s));
+
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  root.classList.add('moving');
+
+  // The hero: the title rises word by word, and the plate is uncovered from below.
+  const hero = d.querySelector('.hero'), h1 = hero.querySelector('h1');
+  h1.innerHTML = h1.textContent.split(' ').map((w, i) => `<span class="w"><span style="--i:${i}">${w}</span></span>`).join(' ');
+  requestAnimationFrame(() => requestAnimationFrame(() => hero.classList.add('in')));
+
+  // Everything else comes in as it is reached; a grid's items one after another.
+  const els = [...d.querySelectorAll('.head > div, .grid .card, .life, main figure.plate, ol.steps li, ul.plain li, table.versus, .feat, h3.built, p.wide, .coda')]
+    .filter(el => !hero.contains(el));
+  els.forEach(el => el.classList.add('rv'));
+  d.querySelectorAll('.grid, ol.steps, ul.plain, .feats .wrap').forEach(g => [...g.children].forEach((c, i) => c.style.setProperty('--d', (i % 4) * 80 + 'ms')));
+  const seen = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    const el = e.target;
+    draw(el);
+    el.classList.add('in');
+    seen.unobserve(el);
+    // Once in, an element gives its own transitions (hover, dimming) back.
+    if (!el.matches('figure.plate')) el.addEventListener('transitionend', function done(t) {
+      if (t.target !== el || t.propertyName !== 'transform') return;
+      el.classList.remove('rv', 'in');
+      el.removeEventListener('transitionend', done);
+    });
+  }), { rootMargin: '0px 0px -8% 0px', threshold: .06 });
+  els.forEach(el => seen.observe(el));
+
+  // A drawing is drawn: each solid line runs from its start; the dashed ones only fade in with it.
+  function draw(el) {
+    if (!el.matches('.life, .coda')) return;
+    el.querySelectorAll('path').forEach((p, i) => {
+      if (p.hasAttribute('stroke-dasharray') || getComputedStyle(p).stroke === 'none') return;
+      const n = p.getTotalLength();
+      if (!n) return;
+      p.style.strokeDasharray = n;
+      p.style.strokeDashoffset = n;
+      p.getBoundingClientRect();
+      p.style.transition = `stroke-dashoffset ${el.matches('.coda') ? 2.4 : 1.4}s cubic-bezier(.6, 0, .2, 1) ${Math.min(i * 40, 700)}ms`;
+      p.style.strokeDashoffset = 0;
+    });
+  }
+
+  // As the page scrolls: a hairline under the header, the hero plate a little slower than the page,
+  // the row of instars drifting by, and the tree of descent growing out to its tips.
+  const bar = d.querySelector('header.top .progress');
+  const heroImg = hero.querySelector('figure.plate img');
+  const drift = [...d.querySelectorAll('[data-drift]')], grow = [...d.querySelectorAll('[data-grow]')];
+  const clamp = x => Math.min(1, Math.max(0, x));
+  let queued = false;
+  function frame() {
+    queued = false;
+    const vh = innerHeight, y = scrollY;
+    bar.style.transform = `scaleX(${clamp(y / Math.max(1, root.scrollHeight - vh))})`;
+    if (y < vh * 1.5) heroImg.style.setProperty('--py', (y * .1).toFixed(1) + 'px');
+    for (const el of drift) { const r = el.getBoundingClientRect(); el.style.setProperty('--p', clamp((vh - r.top) / (vh + r.height)).toFixed(4)); }
+    for (const el of grow) { const r = el.getBoundingClientRect(); el.style.setProperty('--p', clamp((vh * .95 - r.top) / (vh * .7)).toFixed(4)); }
+  }
+  addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(frame); } }, { passive: true });
+  addEventListener('resize', frame);
+  frame();
+
+  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+
+  // Over the list of what it does, the plate of the row under the pointer follows it, a little behind.
+  const peek = d.querySelector('.peek'), shot = peek.querySelector('img'), list = d.querySelector('.feats');
+  let x = 0, y = 0, tx = 0, ty = 0, follow = 0;
+  const step = () => {
+    x += (tx - x) * .16; y += (ty - y) * .16;
+    peek.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    follow = Math.abs(tx - x) + Math.abs(ty - y) > .4 ? requestAnimationFrame(step) : 0;
+  };
+  list.querySelectorAll('.feat').forEach(a => {
+    new Image().src = a.dataset.img;
+    a.addEventListener('mouseenter', () => { shot.src = a.dataset.img; peek.classList.add('on'); });
+    a.addEventListener('mouseleave', () => peek.classList.remove('on'));
+  });
+  list.addEventListener('mousemove', e => {
+    if (!peek.classList.contains('on')) { x = e.clientX; y = e.clientY; }
+    tx = e.clientX; ty = e.clientY;
+    if (!follow) follow = requestAnimationFrame(step);
+  });
+
+  // A loupe over each plate, to read the engraving's lines.
+  const Z = 2.4, R = 90;
+  d.querySelectorAll('figure.plate.zoom').forEach(f => {
+    const frameEl = f.querySelector('.frame'), img = f.querySelector('img'), lens = d.createElement('span');
+    lens.className = 'loupe';
+    lens.setAttribute('aria-hidden', 'true');
+    f.appendChild(lens);
+    frameEl.addEventListener('pointermove', e => {
+      const r = img.getBoundingClientRect(), fr = f.getBoundingClientRect();
+      const px = e.clientX - r.left, py = e.clientY - r.top;
+      if (px < 0 || py < 0 || px > r.width || py > r.height) { lens.classList.remove('on'); return; }
+      if (!lens.style.backgroundImage) lens.style.backgroundImage = `url("${img.currentSrc || img.src}")`;
+      lens.style.left = (e.clientX - fr.left) + 'px';
+      lens.style.top = (e.clientY - fr.top) + 'px';
+      lens.style.backgroundSize = `${r.width * Z}px ${r.height * Z}px`;
+      lens.style.backgroundPosition = `${R - px * Z}px ${R - py * Z}px`;
+      lens.classList.add('on');
+    });
+    frameEl.addEventListener('pointerleave', () => lens.classList.remove('on'));
+  });
+})();
+</script>
 
 </body>
 </html>
