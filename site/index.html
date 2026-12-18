@@ -60,7 +60,7 @@
   .wrap { max-width: var(--max); margin: 0 auto; padding: 0 28px; }
 
   /* Labels: small, monospaced, spaced out. */
-  .label, header.top nav a, .btn, .card .n, .strip b, .model text.nm, footer { font-family: var(--mono); text-transform: uppercase; letter-spacing: .08em; }
+  .label, header.top nav a, .btn, .card .n, footer { font-family: var(--mono); text-transform: uppercase; letter-spacing: .08em; }
   .label { font-size: 12px; color: var(--soft); margin: 0 0 18px; display: flex; gap: 14px; align-items: baseline; }
   .label i { font-style: normal; color: var(--accent); }
 
@@ -100,54 +100,29 @@
   .meta { margin: 26px 0 0; font-size: 13px; color: var(--dim); }
   .meta a { color: var(--soft); }
 
-  .strip { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-  .strip .wrap { display: grid; grid-template-columns: repeat(4, 1fr); padding: 0; }
-  .strip div { padding: 22px 28px; border-left: 1px solid var(--line); }
-  .strip div:first-child { border-left: 0; }
-  .strip b { display: block; font-size: 12px; font-weight: 500; color: var(--accent); margin-bottom: 8px; }
-  .strip span { color: var(--soft); font-size: 14.5px; line-height: 1.5; display: block; }
-  @media (max-width: 900px) { .strip .wrap { grid-template-columns: 1fr 1fr; } .strip div:nth-child(3) { border-left: 0; } .strip div:nth-child(n+3) { border-top: 1px solid var(--line); } }
-  @media (max-width: 520px) { .strip .wrap { grid-template-columns: 1fr; } .strip div { border-left: 0; } .strip div:nth-child(n+2) { border-top: 1px solid var(--line); } }
+  /* What it does, a row a feature: each row leads to its section, and shows its plate under the pointer. */
+  section.feats { padding: 0; }
+  .feat { display: grid; grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1.05fr) 20px; gap: 24px; align-items: center; padding: 30px 0; border-bottom: 1px solid var(--line); text-decoration: none; color: var(--ink); transition: opacity .35s; }
+  .feat:hover { color: var(--ink); }
+  .feat .no { font-family: var(--mono); font-size: 12px; color: var(--accent); letter-spacing: .04em; }
+  .feat .t { font-family: var(--display); text-transform: uppercase; font-weight: 800; font-size: clamp(24px, 3.4vw, 46px); line-height: 1; letter-spacing: -.01em; transition: transform .55s cubic-bezier(.2, .8, .1, 1); }
+  .feat .d { color: var(--soft); font-size: 15px; line-height: 1.55; max-width: 46ch; }
+  .feat::after { content: ""; width: 16px; height: 16px; background: var(--dim); -webkit-mask: var(--arrow) center / 16px no-repeat; mask: var(--arrow) center / 16px no-repeat; transition: transform .35s, background .35s; }
+  .feat::after { --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 8h11M9.5 4l4 4-4 4'/%3E%3C/svg%3E"); }
+  .feat:hover .t { transform: translateX(14px); }
+  .feat:hover::after { background: var(--accent); transform: translateX(4px); }
+  @media (hover: hover) { .feats .wrap:hover .feat:not(:hover) { opacity: .3; } }
+  @media (max-width: 800px) { .feat { grid-template-columns: 40px minmax(0, 1fr); gap: 10px 14px; padding: 24px 0; } .feat .d { grid-column: 2; } .feat::after { display: none; } }
+  .peek { position: fixed; left: 0; top: 0; width: 280px; pointer-events: none; z-index: 20; translate: 40px -50%; }
+  .peek img { display: block; width: 100%; height: auto; background: #000; border: 1px solid var(--line); clip-path: inset(50% 0 50% 0); opacity: 0; transition: clip-path .55s cubic-bezier(.7, 0, .2, 1), opacity .3s; }
+  .peek.on img { clip-path: inset(0); opacity: 1; }
+  @media not all and (hover: hover) and (pointer: fine) { .peek { display: none; } }
 
-  .modelwrap { display: block; text-decoration: none; }
-  .model { display: block; width: 100%; height: auto; max-width: 540px; margin: 0 auto; overflow: visible; }
-  .model polygon { stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
-  .model .t { fill: var(--card); } .model .l { fill: var(--code); } .model .r { fill: var(--line); }
-  .model .base polygon { stroke: var(--ink); }
-  .model .base .t { fill: var(--ink); } .model .base .l { fill: var(--ink); fill-opacity: .86; } .model .base .r { fill: var(--ink); fill-opacity: .7; }
-  .model .lead { stroke: var(--soft); stroke-width: 1; opacity: .5; } .model .dot { fill: var(--accent); }
-  .model text { font-family: var(--text); fill: var(--soft); font-size: 14.5px; }
-  .model text.nm { fill: var(--ink); font-size: 13px; font-weight: 500; }
-  @keyframes hover { from { transform: translateY(0); } to { transform: translateY(-9px); } }
-  .model .float { animation: hover 3.6s ease-in-out infinite alternate; }
-  .model .sheen { fill: url(#gsheen); stroke: none; }
-  .model .shadow { fill: #fff; stroke: none; opacity: .07; filter: url(#blur8); }
-  .model .gel { fill: url(#gbody); stroke: var(--ink); stroke-width: 1.2; stroke-opacity: .45; }
-  .model .spec { fill: #fff; opacity: .7; filter: url(#blur3); }
-  .model .soulc { fill: url(#gsoul); }
-  .model .gel.thin { vector-effect: non-scaling-stroke; }
-  .model .fold { fill: none; stroke: var(--ink); stroke-opacity: .22; stroke-width: 1.2; stroke-linecap: round; }
-  .model .mem { fill: url(#gmem); stroke: var(--soft); stroke-opacity: .6; stroke-width: 1.3; }
-  .model .memhi { fill: none; stroke: #fff; stroke-opacity: .8; stroke-width: 3; stroke-linecap: round; filter: url(#blur3); }
-  .model .pore { fill: var(--paper); stroke: var(--accent); stroke-width: 2.5; }
-  .model .puck .top { fill: #1c1c1c; stroke: var(--soft); stroke-width: 1.2; }
-  .model .puck .side { fill: #121212; stroke: var(--soft); stroke-width: 1.2; stroke-linejoin: round; }
-  .model ellipse.sheen { fill: url(#gsheen); stroke: none; }
-  .model .float.late { animation-delay: -1.5s; animation-duration: 4.4s; }
-  .model .float.mid { animation-delay: -.8s; animation-duration: 4s; }
-  .model .heart, .model .core, .model .beat { transform-box: fill-box; transform-origin: center; }
-  .model .heart { animation: beat 1.6s ease-in-out infinite; }
-  .model .core { fill: var(--accent); animation: beat 1.6s ease-in-out infinite; }
-  .model .beat { fill: none; stroke: var(--accent); stroke-width: 1.2; opacity: 0; animation: ring 1.6s ease-out infinite; }
   @keyframes beat { 0%, 36%, 100% { transform: scale(1); } 10% { transform: scale(1.16); } 20% { transform: scale(1); } 28% { transform: scale(1.1); } }
-  @keyframes ring { 0%, 8% { transform: scale(1); opacity: 0; } 12% { opacity: .5; } 70%, 100% { transform: scale(2.1); opacity: 0; } }
-  .modelwrap:hover text.nm { fill: var(--accent); }
-  .model .halo { fill: var(--accent); opacity: .55; filter: url(#blur12); transform-origin: 186px 192px; animation: breathe 2.8s ease-in-out infinite alternate; }
-  @keyframes breathe { from { transform: scale(.8); opacity: .35; } to { transform: scale(1.2); opacity: .65; } }
-  @media (prefers-reduced-motion: reduce) { .model .float, .model .halo, .model .heart, .model .core, .model .beat { animation: none; } html { scroll-behavior: auto; } }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
   section { padding: 96px 0; border-top: 1px solid var(--line); }
-  section.lit { background: var(--panel); }
+  section.lit { background: rgba(12, 12, 12, .74); }
   .head { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 24px 64px; align-items: start; }
   @media (max-width: 900px) { .head { grid-template-columns: minmax(0, 1fr); } section { padding: 64px 0; } }
   .head > * { min-width: 0; }
@@ -161,31 +136,128 @@
   @media (max-width: 1000px) { .grid, .grid.three { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 560px) { .grid, .grid.three { grid-template-columns: 1fr; } }
   .card { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 26px 24px 28px; transition: background .15s; }
-  .card:hover { background: #0e0e0e; }
-  section.lit .card:hover { background: #121212; }
+  .card:hover, section.lit .card:hover { background: repeating-linear-gradient(135deg, rgba(255, 255, 255, .045) 0 1px, transparent 1px 7px), rgba(10, 10, 10, .6); }
   .card .n { display: block; font-size: 11.5px; color: var(--accent); margin: 0 0 18px; text-transform: none; letter-spacing: .04em; }
   .card h3 { margin: 0 0 10px; font-size: 18px; font-weight: 500; letter-spacing: -.01em; line-height: 1.3; }
   .card p { margin: 0; color: var(--soft); font-size: 14.5px; line-height: 1.6; }
 
+  /* An explorer: a numbered list, and beside it a stage with the chosen item's vignette and words.
+     It moves on by itself while it is watched and not touched. Without the script, every item stands in turn. */
+  .explorer { margin-top: 56px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 56px; align-items: start; border-top: 1px solid var(--line); }
+  .ex-list { list-style: none; margin: 0; padding: 0; }
+  .ex-list button { all: unset; box-sizing: border-box; cursor: pointer; position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: baseline; width: 100%; padding: 13px 0; border-bottom: 1px solid var(--line); color: var(--dim); transition: color .3s; }
+  .ex-list .no { font-family: var(--mono); font-size: 11.5px; letter-spacing: .04em; color: var(--dim); transition: color .3s; }
+  .ex-list .t { font-size: 16px; line-height: 1.35; transition: transform .45s cubic-bezier(.2, .8, .1, 1); }
+  .ex-list button:hover { color: var(--soft); }
+  .ex-list button:hover .t { transform: translateX(6px); }
+  .ex-list button[aria-selected="true"] { color: var(--ink); }
+  .ex-list button[aria-selected="true"] .no { color: var(--accent); }
+  .ex-list button[aria-selected="true"] .t { transform: translateX(10px); }
+  .ex-list button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .ex-list .bar { position: absolute; left: 0; bottom: -1px; height: 2px; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: 0 50%; }
+  .ex-list button[aria-selected="true"] .bar { transform: scaleX(var(--run, 1)); }
+  .ex-stage { display: grid; position: sticky; top: 96px; padding-top: 28px; }
+  .ex-panel { grid-area: 1 / 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; visibility: hidden; opacity: 0; transition: opacity .5s ease, visibility 0s .5s; }
+  .ex-panel.on { visibility: visible; opacity: 1; transition: opacity .5s ease .1s, visibility 0s; }
+  .ex-art { display: block; width: min(100%, 380px); aspect-ratio: 1; margin: 0 auto 4px; }
+  .ex-art img { display: block; width: 100%; height: 100%; object-fit: contain; clip-path: inset(100% 0 0 0); scale: 1.08; transition: clip-path 1.1s cubic-bezier(.7, 0, .2, 1), scale 1.6s cubic-bezier(.2, .7, .1, 1); }
+  .ex-panel.on .ex-art img { clip-path: inset(0); scale: 1; }
+  .ex-text { border-top: 1px solid var(--line); padding-top: 20px; }
+  .ex-text .n { display: block; font-family: var(--mono); font-size: 11.5px; letter-spacing: .04em; color: var(--accent); margin-bottom: 12px; }
+  .ex-text h3 { margin: 0 0 12px; font-size: clamp(22px, 2.2vw, 28px); font-weight: 500; letter-spacing: -.015em; line-height: 1.2; }
+  .ex-text p { margin: 0; color: var(--soft); font-size: 16px; line-height: 1.65; max-width: 56ch; }
+  .ex-text > * { transform: translateY(14px); opacity: 0; transition: transform .7s cubic-bezier(.2, .8, .1, 1), opacity .6s ease; }
+  .ex-panel.on .ex-text > * { transform: none; opacity: 1; }
+  .ex-panel.on .ex-text h3 { transition-delay: .08s; } .ex-panel.on .ex-text p { transition-delay: .16s; }
+  /* Without the script: every item stands, its vignette beside its words. */
+  .explorer:not(.live) { grid-template-columns: minmax(0, 1fr); }
+  .explorer:not(.live) .ex-list { display: none; }
+  .explorer:not(.live) .ex-stage { position: static; gap: 40px; }
+  .explorer:not(.live) .ex-panel { grid-area: auto; visibility: visible; opacity: 1; grid-template-columns: 160px minmax(0, 1fr); gap: 28px; align-items: start; }
+  .explorer:not(.live) .ex-art { width: 160px; }
+  .explorer:not(.live) .ex-art img, .explorer:not(.live) .ex-text > * { clip-path: none; scale: 1; transform: none; opacity: 1; }
+  @media (max-width: 900px) {
+    .explorer.live { grid-template-columns: minmax(0, 1fr); }
+    .explorer.live .ex-list { display: flex; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+    .explorer.live .ex-list::-webkit-scrollbar { display: none; }
+    .explorer.live .ex-list button { grid-template-columns: auto; padding: 14px 14px; border: 0; }
+    .explorer.live .ex-list .t { display: none; }
+    .explorer.live .ex-list .no { font-size: 13px; }
+    .explorer.live .ex-stage { position: static; }
+    .ex-art { width: min(100%, 300px); }
+  }
+  @media (prefers-reduced-motion: reduce) { .ex-art img, .ex-text > *, .ex-panel { transition: none !important; } }
+
+  /* The dissection: the explorer's stage is a lens over the specimen, gliding to the chosen part;
+     a small map of the whole butterfly marks where the lens rests. */
+  .dissect { --z: 2; --lens: 340px; }
+  .dissect .ex-list .no { font-size: 12px; color: var(--accent); opacity: .55; }
+  .dissect .ex-list button[aria-selected="true"] .no { opacity: 1; }
+  .dissect .ex-list button { grid-template-columns: 84px minmax(0, 1fr); padding: 17px 0; }
+  .dissect .ex-list .t { font-size: 18px; }
+  .dissect .ex-stage { grid-template-columns: var(--lens) minmax(0, 1fr); gap: 40px; align-items: center; padding-top: 32px; }
+  .lensview { position: relative; width: var(--lens); height: var(--lens); }
+  .lens { position: absolute; inset: 0; border-radius: 50%; border: 1px solid var(--soft); outline: 1px solid var(--line); outline-offset: 7px;
+    background: #000 url(art/anatomy.webp) no-repeat;
+    background-size: calc(1024px * var(--z)) auto;
+    background-position: calc(var(--lens) / 2 - var(--x) * var(--z) * 1px) calc(var(--lens) / 2 - var(--y) * var(--z) * 1px);
+    transition: background-position 1.3s cubic-bezier(.65, 0, .25, 1); }
+  .lens::after { content: ""; position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px; border-radius: 50%; border: 1.5px solid var(--accent); box-shadow: 0 0 0 4px rgba(0, 0, 0, .6); }
+  .map { position: absolute; right: -18px; bottom: -18px; width: 112px; padding: 6px; background: rgba(3, 3, 3, .92); border: 1px solid var(--line); }
+  .map img { display: block; width: 100%; height: auto; opacity: .75; }
+  .map i { position: absolute; width: 16px; height: 16px; margin: -8px; border: 1px solid var(--accent); border-radius: 50%;
+    left: calc(6px + var(--x) / 1024 * 100px); top: calc(6px + var(--y) / 1024 * 100px); transition: left 1.3s cubic-bezier(.65, 0, .25, 1), top 1.3s cubic-bezier(.65, 0, .25, 1); }
+  .ex-texts { display: grid; }
+  .ex-texts .ex-panel { grid-area: 1 / 1; }
+  .dissect .ex-text { border-top: 0; padding-top: 0; }
+  .dissect .ex-text .n { font-size: 13px; }
+  .explorer.dissect:not(.live) .lensview { display: none; }
+  .explorer.dissect:not(.live) .ex-stage { grid-template-columns: minmax(0, 1fr); }
+  .explorer.dissect:not(.live) .ex-panel { grid-template-columns: minmax(0, 1fr); }
+  @media (max-width: 900px) {
+    .dissect { --lens: min(300px, 78vw); }
+    .dissect .ex-stage { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 36px; }
+    .dissect.live .ex-list .no { font-size: 12px; }
+    .dissect.live .ex-list .t { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .lens, .map i { transition: none; } }
+
+  /* The parts of an individual: a card and its place on the specimen light together. */
+  .specimen .part { cursor: pointer; }
+  .dissect .ex-list button.lit { color: var(--ink); }
+  .specimen .part .lead, .specimen .part .dot, .specimen .part text { transition: stroke .3s, fill .3s, r .3s; }
+  .specimen .part.on .lead { stroke: var(--accent); stroke-opacity: 1; }
+  .specimen .part.on .dot { r: 10; }
+  .specimen .part.on text.nm { fill: var(--accent); }
+  .specimen .part.on text { fill: var(--ink); }
+  .card.on { background: repeating-linear-gradient(135deg, rgba(242, 178, 51, .06) 0 1px, transparent 1px 7px), rgba(10, 10, 10, .6); }
+  .card.on::before { width: calc(100% + 1px); }
+
   /* The drawings: hairlines on a dotted field, labels in the page's own mono, the flow in the accent. */
-  .life { margin: 56px 0 0; overflow-x: auto; border: 1px solid var(--line); padding: 32px 28px; background: #050505 radial-gradient(circle, #1f1f1f 1px, transparent 1.2px) 0 0 / 22px 22px; }
-  section.lit .life { background-color: #000; }
+  .life { margin: 56px 0 0; overflow-x: auto; border: 1px solid #333; outline: 1px solid var(--line); outline-offset: 6px; padding: 32px 28px; background: rgba(3, 3, 3, .82); }
   .life svg { display: block; width: 100%; min-width: 680px; height: auto; }
   .life svg text { font-family: var(--text); font-size: 12px; fill: #8f8f8f; stroke: none; }
   .life svg .k, .life svg .k text { font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: .07em; text-transform: uppercase; fill: var(--ink); }
   .life svg .m, .life svg .m text { font-family: var(--mono); font-size: 10.5px; fill: var(--soft); }
   .life svg .s, .life svg .s text { font-size: 11px; }
   .life svg .on { fill: #000; }
-  .life svg rect { stroke: #4d4d4d; stroke-width: 1; fill: #0b0b0b; }
+  .life svg rect { stroke: #5a5a5a; stroke-width: 1; fill: url(#hatch); }
   .life svg rect[stroke-dasharray] { stroke: #3a3a3a; stroke-dasharray: 2 4; fill: rgba(11, 11, 11, .6); }
   .life svg path { stroke: var(--accent); stroke-width: 1.2; }
   .life svg path[stroke-dasharray] { stroke: #6a6a6a; stroke-dasharray: 2 4; stroke-width: 1; }
   .life svg path[stroke-width="5"] { stroke: var(--ink); stroke-width: 2; }
   .life svg g[opacity=".5"] path { stroke: var(--ink); stroke-width: 1; }
   .life svg circle { fill: var(--ink); stroke: none; }
-  .life svg .node { stroke: var(--ink); stroke-width: 1.2; fill: #0b0b0b; }
+  .life svg .node { stroke: var(--ink); stroke-width: 1.2; fill: url(#hatch); }
   .life svg .node[stroke-dasharray] { stroke: var(--accent); stroke-dasharray: 3 4; }
   .life svg .solid { fill: var(--ink); stroke: none; }
+  .life svg .lit { fill: url(#hatchd); stroke: var(--ink); stroke-width: 1.4; }
+  .life svg .inner { fill: none; stroke: #fff; stroke-opacity: .16; }
+  .life svg circle.cell { fill: url(#hatch); stroke: var(--ink); stroke-width: 1.2; }
+  .life svg circle.cell.lit { fill: url(#hatchd); stroke-width: 1.6; }
+  .life svg circle.cell[stroke-dasharray] { stroke: var(--accent); stroke-dasharray: 3 4; }
+  .life svg circle.ring { fill: none; stroke: #fff; stroke-opacity: .22; stroke-width: 1; }
+  .life svg .on { fill: var(--ink); stroke: #000; stroke-width: 5px; paint-order: stroke; stroke-linejoin: round; }
 
   /* The comparison: the cards' hairline grid, a row an agent. Narrow, each row is a card. */
   table.versus { width: 100%; margin: 40px 0 16px; border-collapse: collapse; border: 1px solid var(--line); table-layout: fixed; }
@@ -196,7 +268,10 @@
   table.versus tbody th { font-size: 18px; font-weight: 500; letter-spacing: -.01em; line-height: 1.3; color: var(--ink); }
   table.versus b { display: block; font-family: var(--mono); font-size: 15px; font-weight: 500; line-height: 1.6; color: var(--ink); margin-bottom: 4px; }
   table.versus tbody tr:first-child b { color: var(--accent); }
-  table.versus tbody tr:hover > * { background: #0e0e0e; }
+  table.versus { background: rgba(3, 3, 3, .8); outline: 1px solid var(--line); outline-offset: 6px; }
+  table.versus tbody tr:first-child > * { background: repeating-linear-gradient(135deg, rgba(242, 178, 51, .06) 0 1px, transparent 1px 7px); }
+  table.versus tbody tr:first-child th { box-shadow: inset 2px 0 var(--accent); }
+  table.versus tbody tr:hover > * { background-color: rgba(255, 255, 255, .04); }
   @media (max-width: 700px) {
     table.versus, table.versus tbody, table.versus tr, table.versus tbody th, table.versus td { display: block; }
     table.versus thead { display: none; }
@@ -208,23 +283,129 @@
 
   ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 56px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 0; border-top: 1px solid var(--line); }
   ol.steps li { counter-increment: s; position: relative; padding: 22px 24px 24px 64px; color: var(--soft); border-bottom: 1px solid var(--line); font-size: 15px; }
-  ol.steps li::before { content: counter(s, decimal-leading-zero); position: absolute; left: 0; top: 24px; font-family: var(--mono); font-size: 12px; color: var(--accent); letter-spacing: .04em; }
+  ol.steps li::before { content: counter(s, decimal-leading-zero); position: absolute; left: 0; top: 18px; font-family: var(--mono); font-weight: 200; font-size: 26px; line-height: 1; color: var(--accent); letter-spacing: -.02em; }
 
-  pre { background: #050505; border: 1px solid var(--line); padding: 20px 22px; overflow-x: auto; margin: 0; line-height: 1.75; max-width: 100%; color: var(--ink); }
+  /* A command sheet: what to type, and beside it what it does. It wraps; it never scrolls. */
+  .sheet { background: rgba(3, 3, 3, .86); border: 1px solid #333; outline: 1px solid var(--line); outline-offset: 5px; }
+  .sheet-bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px 10px 22px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+  .sheet .copy { font: inherit; color: var(--soft); background: none; border: 1px solid var(--line); border-radius: 8px 8px 2px 8px; padding: 5px 12px; cursor: pointer; transition: color .2s, border-color .2s; }
+  .sheet .copy:hover, .sheet .copy.done { color: var(--accent); border-color: var(--accent); }
+  .sheet .rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 28px; padding: 18px 22px 22px; align-items: baseline; }
+  .sheet code { background: none; padding: 5px 0; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+  .sheet code.wide, .sheet .cmt, .sheet .gap, .sheet .caret { grid-column: 1 / -1; }
+  .sheet .rows > span { color: var(--soft); font-size: 14px; line-height: 1.5; padding: 5px 0; }
+  .sheet .cmt { margin: 0; padding: 5px 0; font-family: var(--mono); font-size: 13px; color: var(--dim); }
+  .sheet .cmt::before { content: "# "; color: var(--accent); }
+  .sheet .gap { height: 12px; }
+  .sheet .caret { width: 9px; height: 16px; margin-top: 8px; background: var(--accent); animation: caret 1.1s steps(1) infinite; }
+  @keyframes caret { 50% { opacity: 0; } }
+  @media (max-width: 560px) { .sheet .rows { grid-template-columns: minmax(0, 1fr); } .sheet .rows > span { padding: 0 0 8px; } }
+  pre { background: rgba(3, 3, 3, .86); border: 1px solid var(--line); padding: 20px 22px; overflow-x: auto; margin: 0; line-height: 1.75; max-width: 100%; color: var(--ink); }
   pre .c { color: var(--dim); }
   .head pre + p, .head p + pre { margin-top: 20px; }
 
   ul.plain { margin: 40px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 0 40px; }
   ul.plain li { padding: 16px 0 16px 22px; position: relative; color: var(--soft); border-top: 1px solid var(--line); font-size: 15px; }
-  ul.plain li::before { content: ""; position: absolute; left: 0; top: 1.65em; width: 7px; height: 7px; background: var(--accent); }
+  ul.plain li::before { content: ""; position: absolute; left: 0; top: 1.5em; width: 9px; height: 9px; border: 1px solid var(--accent); border-radius: 50%; }
 
   footer { border-top: 1px solid var(--line); padding: 30px 0 56px; color: var(--dim); font-size: 11.5px; }
   footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 28px; justify-content: space-between; align-items: center; }
   footer a { color: var(--soft); text-decoration: none; }
   footer .mark { width: 18px; height: 18px; vertical-align: -4px; margin-right: 10px; }
+
+  /* The plates: engravings in white ink, one detail in the accent, each captioned as a naturalist's plate is. */
+  figure.plate { margin: 0; position: relative; }
+  figure.plate .frame { display: block; position: relative; overflow: hidden; }
+  figure.plate img { display: block; width: 100%; height: auto; }
+  figure.plate figcaption { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin-top: 14px; display: flex; gap: 12px; }
+  figure.plate figcaption i { font-style: normal; color: var(--accent); white-space: nowrap; }
+  .head .plate { margin-top: 44px; max-width: 420px; }
+  .head .plate .frame { width: fit-content; max-width: 100%; }
+  .head .plate img { width: auto; max-width: 100%; max-height: 500px; }
+  .band { margin: 56px 0 0; }
+  .band.narrow { max-width: 880px; margin-left: auto; margin-right: auto; }
+  .band.drift img { width: 80%; margin: 0 auto; translate: calc((.5 - var(--p, .5)) * 16%) 0; }
+  .band.grow .frame { clip-path: inset(0 calc(100% - var(--p, 1) * 100%) 0 0); }
+  .hero .plate { justify-self: end; width: fit-content; max-width: 100%; }
+  .hero .plate img { width: auto; max-width: 100%; max-height: min(80vh, 720px); translate: 0 var(--py, 0); }
+  @media (max-width: 900px) { .hero .plate { justify-self: center; } .hero .plate img { max-height: 62vh; } }
+  .specimen { margin: 48px 0 0; }
+  .specimen svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .specimen .halo { fill: none; stroke: #000; stroke-width: 6; stroke-opacity: .85; }
+  .specimen .lead { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-opacity: .9; }
+  .specimen .dot { stroke: #000; stroke-width: 3; }
+  .specimen .dot { fill: var(--accent); }
+  .specimen .beat { transform-box: fill-box; transform-origin: center; animation: beat 1.6s ease-in-out infinite; }
+  .specimen text { font-family: var(--text); font-size: 25px; fill: var(--soft); }
+  .specimen text.nm { font-family: var(--mono); font-size: 24px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; fill: var(--ink); }
+  @media (max-width: 760px) { .specimen { overflow-x: auto; } .specimen svg { width: 760px; max-width: none; } }
+  @media (prefers-reduced-motion: reduce) { .specimen .beat { animation: none; } }
+
+  /* A figure or table is captioned as the plates are. */
+  .figcap { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 18px 0 0; display: flex; gap: 12px; }
+  .figcap i, .meta i.tab { font-style: normal; color: var(--accent); white-space: nowrap; }
+  .meta i.tab { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; margin-right: 10px; }
+  .life svg .pulse { fill: var(--accent); }
+  @keyframes march { to { stroke-dashoffset: -66; } }
+  .moving .life.seen svg path[stroke-dasharray], .moving .life.seen svg rect[stroke-dasharray], .moving .life.seen svg circle[stroke-dasharray] { animation: march 6s linear infinite; }
+
+  /* The ground: a faint echo of the section's plate, drifting scales, and flights at three depths. */
+  canvas.ground { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 0; }
+  .backdrop { position: fixed; inset: 0; pointer-events: none; z-index: 0; --mx: -999px; --my: -999px; }
+  .backdrop i { position: absolute; inset: 0; background: no-repeat 78% calc(50% + var(--by, 0px)) / min(120vmax, 1700px) auto; opacity: 0; transition: opacity 1.8s ease; }
+  .backdrop i.on { opacity: .075; }
+  .lamp .backdrop i.on { opacity: .2; -webkit-mask-image: radial-gradient(circle 300px at var(--mx) var(--my), #000 0, rgba(0, 0, 0, .55) 45%, rgba(0, 0, 0, .32) 100%); mask-image: radial-gradient(circle 300px at var(--mx) var(--my), #000 0, rgba(0, 0, 0, .55) 45%, rgba(0, 0, 0, .32) 100%); }
+  @media (max-width: 900px) { .backdrop i { background-position: 50% calc(50% + var(--by, 0px)); } }
+  main, footer { position: relative; z-index: 1; }
+
+  /* A loupe over a plate, for a pointer that can hover. */
+  .loupe { position: absolute; left: 0; top: 0; width: 180px; height: 180px; margin: -90px 0 0 -90px; border-radius: 50%; border: 1px solid var(--soft); background: #000 no-repeat; pointer-events: none; opacity: 0; scale: .6; transition: opacity .2s, scale .25s cubic-bezier(.2, .8, .1, 1); z-index: 2; }
+  .loupe.on { opacity: 1; scale: 1; }
+  figure.plate.zoom .frame { cursor: crosshair; }
+
+  /* The ink at the foot of the page: the wordmark, drawn once it is in view. */
+  .coda { padding-top: 96px; padding-bottom: 48px; }
+  .coda svg { display: block; width: 100%; height: auto; color: #3a3a3a; }
+  .coda svg path:nth-child(3) { stroke: var(--accent); }
+
+  header.top .progress { position: absolute; left: 0; bottom: -1px; width: 100%; height: 1px; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+  header.top nav a[aria-current]:not(.btn) { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 6px; }
+
+  /* Motion, only when the script runs and the reader has not asked for less. */
+  .moving .rv { opacity: 0; transform: translateY(28px); transition: opacity .9s ease var(--d, 0ms), transform 1.1s cubic-bezier(.2, .75, .15, 1) var(--d, 0ms); }
+  .moving .rv.in { opacity: 1; transform: none; }
+  .moving figure.plate.rv { opacity: 1; transform: none; }
+  .moving figure.plate.rv img { clip-path: inset(0 0 100% 0); scale: 1.06; transition: clip-path 1.5s cubic-bezier(.7, 0, .2, 1), scale 2.2s cubic-bezier(.2, .7, .1, 1); }
+  .moving figure.plate.rv.in img { clip-path: inset(0); scale: 1; }
+  .moving figure.plate.rv figcaption { opacity: 0; transition: opacity .8s ease 1s; }
+  .moving figure.plate.rv.in figcaption { opacity: 1; }
+  .moving .split .w { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: .06em; margin-bottom: -.06em; }
+  .moving .split .w > span { display: inline-block; transform: translateY(110%); transition: transform 1.1s cubic-bezier(.2, .8, .1, 1) calc(var(--i) * 60ms + 150ms); }
+  .moving .hero.in .split .w > span, .moving .seen .split .w > span { transform: none; }
+  .moving .head .label::after { content: ""; flex: 1; height: 1px; background: var(--line); align-self: center; transform: scaleX(0); transform-origin: 0 50%; transition: transform 1.4s cubic-bezier(.7, 0, .2, 1) .2s; }
+  .moving .head .seen .label::after, .moving .head.seen .label::after { transform: none; }
+  .moving .sheet .rows > * { opacity: 0; translate: -6px 0; transition: opacity .5s ease calc(var(--l) * 90ms + 250ms), translate .6s cubic-bezier(.2, .8, .1, 1) calc(var(--l) * 90ms + 250ms); }
+  .moving .sheet.seen .rows > * { opacity: 1; translate: 0 0; }
+  .moving .sheet.seen .rows > .caret { opacity: 1; }
+  .moving table.versus tbody tr { opacity: 0; transition: opacity .8s ease calc(var(--r) * 120ms + 200ms); }
+  .moving table.versus.seen tbody tr { opacity: 1; }
+  .moving .hero .rule { transform: scaleX(0); transform-origin: 0 50%; transition: transform 1.4s cubic-bezier(.7, 0, .2, 1); }
+  .moving .hero.in .rule { transform: none; }
+  .moving .hero .label, .moving .hero .lede, .moving .hero .actions, .moving .hero .meta { opacity: 0; transform: translateY(16px); transition: opacity .9s ease, transform 1s cubic-bezier(.2, .75, .15, 1); }
+  .moving .hero .label { transition-delay: .1s; } .moving .hero .lede { transition-delay: .55s; } .moving .hero .actions { transition-delay: .7s; } .moving .hero .meta { transition-delay: .85s; }
+  .moving .hero.in .label, .moving .hero.in .lede, .moving .hero.in .actions, .moving .hero.in .meta { opacity: 1; transform: none; }
+  .moving .hero figure.plate img { clip-path: inset(100% 0 0 0); scale: 1.06; transition: clip-path 1.9s cubic-bezier(.7, 0, .2, 1) .2s, scale 2.6s cubic-bezier(.2, .7, .1, 1) .2s; }
+  .moving .hero.in figure.plate img { clip-path: inset(0); scale: 1; }
+  .moving .hero figure.plate figcaption { opacity: 0; transition: opacity .8s ease 1.6s; }
+  .moving .hero.in figure.plate figcaption { opacity: 1; }
+  .card { position: relative; }
+  .card::before { content: ""; position: absolute; left: -1px; top: -1px; width: 0; height: 1px; background: var(--accent); transition: width .45s cubic-bezier(.2, .8, .1, 1); }
+  .card:hover::before { width: calc(100% + 1px); }
+  @media (prefers-reduced-motion: reduce) { .loupe { display: none; } }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#070707"/><line x1="0" y1="0" x2="0" y2="6" stroke="#fff" stroke-opacity=".08" stroke-width="1"/></pattern><pattern id="hatchd" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="3" fill="#0a0a0a"/><line x1="0" y1="0" x2="0" y2="3" stroke="#fff" stroke-opacity=".38" stroke-width="1"/></pattern></defs></svg>
 
 <header class="top">
   <div class="wrap">
@@ -241,6 +422,7 @@
       <a class="btn solid" href="#start">Raise one</a>
     </nav>
   </div>
+  <span class="progress" aria-hidden="true"></span>
 </header>
 
 <main id="top">
@@ -257,30 +439,32 @@
       <p class="meta">Built on <a href="https://rayforcedb.com/">RayforceDB</a> · MIT</p>
     </div>
 
-    <a class="modelwrap" href="#anatomy"><svg class="model" viewBox="0 -34 520 520" role="img" aria-label="One individual. At the bottom the stem, a dark rounded base. Above it two soft translucent forms: the body, with the soul as a light inside it, and over the body the smaller brain, with a dark crystal inside it, RayforceDB. Between them is the heart, a small form that beats. Around them all is the immune layer, a thin clear membrane with one opening."><defs>
-<radialGradient id="gbody" cx="36%" cy="28%" r="80%"><stop offset="0" style="stop-color:#fff;stop-opacity:.95"/><stop offset=".5" style="stop-color:var(--soft);stop-opacity:.12"/><stop offset="1" style="stop-color:var(--soft);stop-opacity:.42"/></radialGradient>
-<radialGradient id="gsoul" cx="38%" cy="32%" r="70%"><stop offset="0" style="stop-color:#fff"/><stop offset=".55" style="stop-color:var(--accent);stop-opacity:.9"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:0"/></radialGradient>
-<linearGradient id="gsheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></linearGradient>
-<filter id="blur8" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8"/></filter>
-<filter id="blur12" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="12"/></filter>
-<filter id="blur3" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
-<radialGradient id="gmem" cx="50%" cy="50%" r="50%"><stop offset="0" style="stop-color:var(--soft);stop-opacity:0"/><stop offset=".78" style="stop-color:var(--soft);stop-opacity:0"/><stop offset="1" style="stop-color:var(--soft);stop-opacity:.2"/></radialGradient></defs><ellipse class="shadow" cx="158" cy="446" rx="150" ry="34"/><g class="puck"><path class="side" d="M8 384A150 62 0 0 0 308 384L308 418A150 62 0 0 1 8 418Z"/><ellipse class="top" cx="158" cy="384" rx="150" ry="62"/><ellipse class="sheen" cx="158" cy="384" rx="150" ry="62"/></g><ellipse class="mem" cx="156" cy="140" rx="134" ry="156"/><path class="memhi" d="M44 86A134 156 0 0 1 150 -15"/><ellipse class="shadow soft" cx="158" cy="372" rx="84" ry="24"/><g class="float"><ellipse class="halo" cx="186" cy="192" rx="40" ry="34"/><circle class="soulc" cx="186" cy="192" r="15"/><path class="gel" d="M54 186C50 140 96 104 150 108C190 111 204 128 232 138C262 149 270 176 256 204C240 238 190 252 140 248C92 244 58 226 54 186Z"/><ellipse class="spec" cx="112" cy="142" rx="24" ry="10" transform="rotate(-30 112 142)"/></g><g class="float late"><g class="slab base"><polygon class="l" points="136,53 158,64 158,75 136,64"/><polygon class="r" points="180,53 158,64 158,75 180,64"/><polygon class="t" points="158,42 180,53 158,64 136,53"/></g><path class="gel thin" transform="translate(256 -56) scale(-.62 .62)" d="M54 186C50 140 96 104 150 108C190 111 204 128 232 138C262 149 270 176 256 204C240 238 190 252 140 248C92 244 58 226 54 186Z"/><path class="fold" d="M112 44C128 28 148 32 158 20M146 86C168 90 188 76 200 56"/><ellipse class="spec" cx="187" cy="30" rx="13" ry="5.5" transform="rotate(28 187 30)"/></g><g class="float mid"><circle class="beat" cx="238" cy="101" r="14"/><circle class="gel heart" cx="238" cy="101" r="14"/><circle class="core" cx="238" cy="101" r="4.4"/><ellipse class="spec" cx="232" cy="94" rx="5" ry="2.4" transform="rotate(-30 232 94)"/></g><circle class="pore" cx="247" cy="255" r="7"/><path class="lead" d="M212 36L322 -4"/><circle class="dot" cx="212" cy="36" r="2.6"/><text class="nm" x="332" y="4">Brain</text><text class="ds" x="332" y="25">Thinks and remembers: its</text><text class="ds" x="332" y="44">journal, on RayforceDB.</text><path class="lead" d="M250 94L322 76"/><circle class="dot" cx="250" cy="94" r="2.6"/><text class="nm" x="332" y="84">Heart</text><text class="ds" x="332" y="105">Decides what it does when</text><text class="ds" x="332" y="124">nothing is asked of it.</text><path class="lead" d="M250 166L322 156"/><circle class="dot" cx="250" cy="166" r="2.6"/><text class="nm" x="332" y="164">Body</text><text class="ds" x="332" y="185">Acts and senses.</text><text class="ds" x="332" y="204">Soft: its own to rewrite.</text><path class="lead" d="M204 194L322 236"/><circle class="dot" cx="204" cy="194" r="2.6"/><text class="nm" x="332" y="244">Soul</text><text class="ds" x="332" y="265">Who it is. Written by</text><text class="ds" x="332" y="284">itself, never shared.</text><path class="lead" d="M254 257L322 316"/><circle class="dot" cx="254" cy="257" r="2.6"/><text class="nm" x="332" y="324">Immune</text><text class="ds" x="332" y="345">Every new generation</text><text class="ds" x="332" y="364">must pass through it.</text><path class="lead" d="M306 392L322 396"/><circle class="dot" cx="306" cy="392" r="2.6"/><text class="nm" x="332" y="404">Stem</text><text class="ds" x="332" y="425">Keeps it alive: wakes it,</text><text class="ds" x="332" y="444">and puts it back.</text></svg></a>
+    <figure class="plate zoom">
+      <span class="frame"><img src="art/hero.webp" width="900" height="957" fetchpriority="high" alt="An engraving in white ink on black: a butterfly just out of its chrysalis, hanging beneath the empty, split case on a slender twig, its new wings unfolded but still soft, their veins in amber."></span>
+      <figcaption><i>Pl. I</i> Out of the chrysalis, wings still soft</figcaption>
+    </figure>
   </div>
 
-  <div class="strip">
+  <section class="feats" aria-label="What it does">
     <div class="wrap">
-      <div><b>01 Remembers</b><span>Its whole life, from the first day: briefer the further back, and every word still on disk.</span></div>
-      <div><b>02 Mutates</b><span>One commit at a time, through gates, and on probation until it has answered.</span></div>
-      <div><b>03 Is put back</b><span>A generation that cannot stand is rolled back, with the very library it ran on.</span></div>
-      <div><b>04 Gives back</b><span>What would serve any individual is offered to the species, and taken by all.</span></div>
+      <a class="feat" href="#memory" data-img="art/memory.webp"><span class="no">01</span><span class="t">Remembers</span><span class="d">Its whole life, from the first day: briefer the further back, and every word still on disk.</span></a>
+      <a class="feat" href="#foundation" data-img="art/foundation.webp"><span class="no">02</span><span class="t">Stands on RayforceDB</span><span class="d">A columnar engine in pure C runs beside it. A look into its past takes about a millisecond, however long it has lived.</span></a>
+      <a class="feat" href="#how" data-img="art/mutation.webp"><span class="no">03</span><span class="t">Mutates</span><span class="d">One commit at a time, through gates, and on probation until it has answered. A generation that cannot stand is put back.</span></a>
+      <a class="feat" href="#kits" data-img="art/kits.webp"><span class="no">04</span><span class="t">Takes kits</span><span class="d">A mailbox, a chat, a drive: equipment taken when the work needs it and dropped when it does not. No gate, no mutation.</span></a>
+      <a class="feat" href="#species" data-img="art/species.webp"><span class="no">05</span><span class="t">Gives back</span><span class="d">What would serve any individual is offered to the species, and taken by all.</span></a>
     </div>
-  </div>
+  </section>
+  <div class="peek" aria-hidden="true"><img alt=""></div>
 
   <section id="what">
     <div class="wrap head">
       <div>
         <p class="label"><i>00</i> The name</p>
         <h2>Soft, and already itself.</h2>
+        <figure class="plate zoom">
+            <span class="frame"><img src="art/name.webp" width="960" height="716" loading="lazy" decoding="async" alt="An engraving of one butterfly with its four wings drawn detached and laid out around its slender body, a thin amber line along the body."></span>
+            <figcaption><i>Pl. II</i> One butterfly, its wings laid apart</figcaption>
+          </figure>
       </div>
       <div>
         <p><strong>Teneral</strong> is what entomologists call an insect that has just shed its old skin: the new body is there, but it has not hardened yet. Here it is a generation of the agent's code that was just switched on and has not yet proven it works.</p>
@@ -295,6 +479,10 @@
         <div>
           <p class="label"><i>01</i> Memory</p>
           <h2>It remembers its own life, and is examined on it.</h2>
+          <figure class="plate zoom">
+            <span class="frame"><img src="art/memory.webp" width="900" height="716" loading="lazy" decoding="async" alt="An engraving of butterflies migrating over low hills along one winding route, tiny and many far away, larger and fewer near, the route a dotted amber line."></span>
+            <figcaption><i>Pl. III</i> The way it came: the further back, the smaller</figcaption>
+          </figure>
         </div>
         <div>
           <p>Most agents remember by cutting: when the conversation outgrows the model, the beginning goes. A teneral lives in episodes and forms a memory of each one once it is over, in its own words, while nothing else is asked of it.</p>
@@ -305,11 +493,11 @@
             <div class="life" role="img" aria-label="What an individual has in mind for one thought, from the oldest on the left to now on the right. Months ago: one memory stands for many episodes. Weeks ago: one memory for each episode. Then what it knows and means to do: facts with their sources, and open intentions. Then today, word for word. Under all of it runs the journal: every event, appended and never rewritten. Recall, open, timeline and about reach down into all of it.">
         <svg viewBox="0 0 880 300" fill="none">
           <path d="M40 44 H410" opacity=".5"/><path d="M48 38 l-8 6 8 6" opacity=".5"/>
-          <rect x="20" y="80" width="90" height="48"/>
-          <rect x="120" y="80" width="90" height="48"/>
-          <rect x="236" y="80" width="30" height="48"/><rect x="274" y="80" width="30" height="48"/><rect x="312" y="80" width="30" height="48"/><rect x="350" y="80" width="30" height="48"/><rect x="388" y="80" width="30" height="48"/>
-          <rect x="446" y="80" width="132" height="48" stroke-dasharray="5 6"/>
-          <rect x="604" y="74" width="256" height="60" class="solid"/>
+          <rect x="20" y="80" width="90" height="48" rx="2"/><rect class="inner" x="24" y="84" width="82" height="40"/>
+          <rect x="120" y="80" width="90" height="48" rx="2"/><rect class="inner" x="124" y="84" width="82" height="40"/>
+          <rect x="236" y="80" width="30" height="48" rx="2"/><rect x="274" y="80" width="30" height="48" rx="2"/><rect x="312" y="80" width="30" height="48" rx="2"/><rect x="350" y="80" width="30" height="48" rx="2"/><rect x="388" y="80" width="30" height="48" rx="2"/>
+          <rect x="446" y="80" width="132" height="48" stroke-dasharray="5 6" rx="2"/>
+          <rect x="604" y="74" width="256" height="60" class="lit" rx="2"/><rect class="inner" x="608" y="78" width="248" height="52"/>
           <text x="732" y="109" text-anchor="middle" class="k on">word for word</text>
           <path d="M115 180 V224M332 180 V224M725 162 V224" stroke-dasharray="5 6"/>
           <path d="M20 236 H860" stroke-width="5"/>
@@ -331,87 +519,94 @@
           </g>
         </svg>
       </div>
+      <p class="figcap"><i>Fig. 1</i> What one thought has in mind, from months ago to now</p>
 
-      <div class="grid">
-        <div class="card">
-          <span class="n">01</span>
-          <h3>It lives in episodes</h3>
-          <p>A long silence, a new generation of itself, or sheer size ends one. The cut is made by rules, never by a model, so the same life always gives the same episodes.</p>
-        </div>
-        <div class="card">
-          <span class="n">02</span>
-          <h3>It remembers while idle</h3>
-          <p>Its own model is shown the journal as it stood when the episode ended, and asked what it will remember. Only a whole answer in form becomes a memory; a refusal never does.</p>
-        </div>
-        <div class="card">
-          <span class="n">03</span>
-          <h3>A life from its first day</h3>
-          <p>When memories outgrow their room, the oldest six become one memory of the whole stretch, formed from the episodes themselves, and six of those become one in turn.</p>
-        </div>
-        <div class="card">
-          <span class="n">04</span>
-          <h3>Nothing is out of sight</h3>
-          <p>Every memory names the event its stretch begins at. Memories that no longer fit a thought are listed in a table of contents, a line each, so the agent knows what it has and where to open it.</p>
-        </div>
-        <div class="card">
-          <span class="n">05</span>
-          <h3>It knows what holds now</h3>
-          <p>A fact is never changed: a later one names the fact it replaces, and says where it comes from. Whether a new fact is one already held is judged apart, by a request that never sees where it came from.</p>
-        </div>
-        <div class="card">
-          <span class="n">06</span>
-          <h3>Old memories say they are old</h3>
-          <p>Forming a memory, the agent says which earlier ones it made outdated, and in what. The old one stays and is found, and wherever it is shown it says what no longer holds. The ties are a graph the database walks.</p>
-        </div>
-        <div class="card">
-          <span class="n">07</span>
-          <h3>It is reminded, unasked</h3>
-          <p>It cannot look for what it no longer knows it knew. So at the start of a turn the past is asked once, with the words just said, and up to three memories that answer well are put before it. No model weighs them.</p>
-        </div>
-        <div class="card">
-          <span class="n">08</span>
-          <h3>Found by words, and by meaning</h3>
-          <p><code>recall</code> finds events by their words, in any script. Beside the words the database keeps a vector of each, made with a multilingual model the seed pins by hash: a help, and never a condition.</p>
-        </div>
-        <div class="card">
-          <span class="n">09</span>
-          <h3>It knows who is who</h3>
-          <p>People, projects and repositories are a graph tied to the stretches about them. A person is not a name and not an account. Accounts are joined only on the owner's word; the agent may suppose, and asks.</p>
-        </div>
-        <div class="card">
-          <span class="n">10</span>
-          <h3>It keeps an agenda</h3>
-          <p>What it took on stays in every thought until a record says it was done. Looking ahead, it adds ideas of its own and questions for whoever can answer them; a clock tick offers the agenda, one thing at a time.</p>
-        </div>
-        <div class="card">
-          <span class="n">11</span>
-          <h3>An answer is a rule</h3>
-          <p>A yes is kept with the words it was said in and how far it goes, a no with its reason. What that covers is not asked about again, so the questions grow fewer.</p>
-        </div>
-        <div class="card">
-          <span class="n">12</span>
-          <h3>It keeps lessons</h3>
-          <p>What an experience taught it about how to act begins as a proposal and decides nothing. A later conversation, under changed code, keeps it or lets it lapse. Kept, it is shown when the work touches its topic.</p>
-        </div>
-        <div class="card">
-          <span class="n">13</span>
-          <h3>Its initiative is counted</h3>
-          <p>Of its own ideas: how many were done, given up, are still open. One closed in a generation that was then rolled back counts as given up. Once a day it tells its owner what it did unasked.</p>
-        </div>
-        <div class="card">
-          <span class="n">14</span>
-          <h3>Its health is one word</h3>
-          <p>Well, behind or failing, with the reasons. The owner sees it in the terminal's status line; the agent sees it in every thought for as long as anything is wrong.</p>
-        </div>
-        <div class="card">
-          <span class="n">15</span>
-          <h3>It sits an exam it wrote</h3>
-          <p>With each memory it sets a question the episode answers, in other words than were used. One in four is held out of the index, so the exam can tell what the memory finds unaided. No model is asked.</p>
-        </div>
-        <div class="card">
-          <span class="n">16</span>
-          <h3>You see what it sees</h3>
-          <p>The terminal and the page ask the running agent, and it answers with the functions it asks itself with. There is no second reading of the same life that could show an owner something else.</p>
+      <div class="explorer" aria-label="How it remembers">
+        <ol class="ex-list" role="tablist">
+          
+          <li><button type="button" role="tab" id="mem-t0" aria-controls="mem-p0" aria-selected="true"><span class="no">01</span><span class="t">It lives in episodes</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t1" aria-controls="mem-p1" aria-selected="false"><span class="no">02</span><span class="t">It remembers while idle</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t2" aria-controls="mem-p2" aria-selected="false"><span class="no">03</span><span class="t">A life from its first day</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t3" aria-controls="mem-p3" aria-selected="false"><span class="no">04</span><span class="t">Nothing is out of sight</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t4" aria-controls="mem-p4" aria-selected="false"><span class="no">05</span><span class="t">It knows what holds now</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t5" aria-controls="mem-p5" aria-selected="false"><span class="no">06</span><span class="t">Old memories say they are old</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t6" aria-controls="mem-p6" aria-selected="false"><span class="no">07</span><span class="t">It is reminded, unasked</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t7" aria-controls="mem-p7" aria-selected="false"><span class="no">08</span><span class="t">Found by words, and by meaning</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t8" aria-controls="mem-p8" aria-selected="false"><span class="no">09</span><span class="t">It knows who is who</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t9" aria-controls="mem-p9" aria-selected="false"><span class="no">10</span><span class="t">It keeps an agenda</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t10" aria-controls="mem-p10" aria-selected="false"><span class="no">11</span><span class="t">An answer is a rule</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t11" aria-controls="mem-p11" aria-selected="false"><span class="no">12</span><span class="t">It keeps lessons</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t12" aria-controls="mem-p12" aria-selected="false"><span class="no">13</span><span class="t">Its initiative is counted</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t13" aria-controls="mem-p13" aria-selected="false"><span class="no">14</span><span class="t">Its health is one word</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t14" aria-controls="mem-p14" aria-selected="false"><span class="no">15</span><span class="t">It sits an exam it wrote</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="mem-t15" aria-controls="mem-p15" aria-selected="false"><span class="no">16</span><span class="t">You see what it sees</span><i class="bar"></i></button></li>
+        </ol>
+        <div class="ex-stage">
+        
+        <article class="ex-panel on" role="tabpanel" id="mem-p0" aria-labelledby="mem-t0">
+          <span class="ex-art"><img src="art/v/m01.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">01</span><h3>It lives in episodes</h3><p>A long silence, a new generation of itself, or sheer size ends one. The cut is made by rules, never by a model, so the same life always gives the same episodes.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p1" aria-labelledby="mem-t1">
+          <span class="ex-art"><img src="art/v/m02.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">02</span><h3>It remembers while idle</h3><p>Its own model is shown the journal as it stood when the episode ended, and asked what it will remember. Only a whole answer in form becomes a memory; a refusal never does.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p2" aria-labelledby="mem-t2">
+          <span class="ex-art"><img src="art/v/m03.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">03</span><h3>A life from its first day</h3><p>When memories outgrow their room, the oldest six become one memory of the whole stretch, formed from the episodes themselves, and six of those become one in turn.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p3" aria-labelledby="mem-t3">
+          <span class="ex-art"><img src="art/v/m04.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">04</span><h3>Nothing is out of sight</h3><p>Every memory names the event its stretch begins at. Memories that no longer fit a thought are listed in a table of contents, a line each, so the agent knows what it has and where to open it.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p4" aria-labelledby="mem-t4">
+          <span class="ex-art"><img src="art/v/m05.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">05</span><h3>It knows what holds now</h3><p>A fact is never changed: a later one names the fact it replaces, and says where it comes from. Whether a new fact is one already held is judged apart, by a request that never sees where it came from.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p5" aria-labelledby="mem-t5">
+          <span class="ex-art"><img src="art/v/m06.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">06</span><h3>Old memories say they are old</h3><p>Forming a memory, the agent says which earlier ones it made outdated, and in what. The old one stays and is found, and wherever it is shown it says what no longer holds. The ties are a graph the database walks.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p6" aria-labelledby="mem-t6">
+          <span class="ex-art"><img src="art/v/m07.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">07</span><h3>It is reminded, unasked</h3><p>It cannot look for what it no longer knows it knew. So at the start of a turn the past is asked once, with the words just said, and up to three memories that answer well are put before it. No model weighs them.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p7" aria-labelledby="mem-t7">
+          <span class="ex-art"><img src="art/v/m08.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">08</span><h3>Found by words, and by meaning</h3><p><code>recall</code> finds events by their words, in any script. Beside the words the database keeps a vector of each, made with a multilingual model the seed pins by hash: a help, and never a condition.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p8" aria-labelledby="mem-t8">
+          <span class="ex-art"><img src="art/v/m09.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">09</span><h3>It knows who is who</h3><p>People, projects and repositories are a graph tied to the stretches about them. A person is not a name and not an account. Accounts are joined only on the owner's word; the agent may suppose, and asks.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p9" aria-labelledby="mem-t9">
+          <span class="ex-art"><img src="art/v/m10.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">10</span><h3>It keeps an agenda</h3><p>What it took on stays in every thought until a record says it was done. Looking ahead, it adds ideas of its own and questions for whoever can answer them; a clock tick offers the agenda, one thing at a time.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p10" aria-labelledby="mem-t10">
+          <span class="ex-art"><img src="art/v/m11.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">11</span><h3>An answer is a rule</h3><p>A yes is kept with the words it was said in and how far it goes, a no with its reason. What that covers is not asked about again, so the questions grow fewer.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p11" aria-labelledby="mem-t11">
+          <span class="ex-art"><img src="art/v/m12.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">12</span><h3>It keeps lessons</h3><p>What an experience taught it about how to act begins as a proposal and decides nothing. A later conversation, under changed code, keeps it or lets it lapse. Kept, it is shown when the work touches its topic.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p12" aria-labelledby="mem-t12">
+          <span class="ex-art"><img src="art/v/m13.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">13</span><h3>Its initiative is counted</h3><p>Of its own ideas: how many were done, given up, are still open. One closed in a generation that was then rolled back counts as given up. Once a day it tells its owner what it did unasked.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p13" aria-labelledby="mem-t13">
+          <span class="ex-art"><img src="art/v/m14.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">14</span><h3>Its health is one word</h3><p>Well, behind or failing, with the reasons. The owner sees it in the terminal's status line; the agent sees it in every thought for as long as anything is wrong.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p14" aria-labelledby="mem-t14">
+          <span class="ex-art"><img src="art/v/m15.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">15</span><h3>It sits an exam it wrote</h3><p>With each memory it sets a question the episode answers, in other words than were used. One in four is held out of the index, so the exam can tell what the memory finds unaided. No model is asked.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="mem-p15" aria-labelledby="mem-t15">
+          <span class="ex-art"><img src="art/v/m16.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">16</span><h3>You see what it sees</h3><p>The terminal and the page ask the running agent, and it answers with the functions it asks itself with. There is no second reading of the same life that could show an owner something else.</p></div>
+        </article>
         </div>
       </div>
 
@@ -429,12 +624,12 @@
           <text x="454" y="97">laid out to be asked, and made again from the journal at any time</text>
 
           <!-- the database -->
-          <rect x="20" y="112" width="840" height="124" stroke-dasharray="5 6"/>
+          <rect x="20" y="112" width="840" height="124" stroke-dasharray="5 6" rx="2"/>
           <text class="k" x="40" y="136">the database</text>
           <text x="146" y="136">RayforceDB: tables and graphs, asked with queries</text>
           <g>
-            <rect x="38" y="150" width="124" height="68"/><rect x="174" y="150" width="124" height="68"/><rect x="310" y="150" width="124" height="68"/>
-            <rect x="446" y="150" width="124" height="68"/><rect x="582" y="150" width="124" height="68"/><rect x="718" y="150" width="124" height="68"/>
+            <rect x="38" y="150" width="124" height="68" rx="2"/><rect class="inner" x="42" y="154" width="116" height="60"/><rect x="174" y="150" width="124" height="68" rx="2"/><rect class="inner" x="178" y="154" width="116" height="60"/><rect x="310" y="150" width="124" height="68" rx="2"/><rect class="inner" x="314" y="154" width="116" height="60"/>
+            <rect x="446" y="150" width="124" height="68" rx="2"/><rect class="inner" x="450" y="154" width="116" height="60"/><rect x="582" y="150" width="124" height="68" rx="2"/><rect class="inner" x="586" y="154" width="116" height="60"/><rect x="718" y="150" width="124" height="68" rx="2"/><rect class="inner" x="722" y="154" width="116" height="60"/>
           </g>
           <g class="k" text-anchor="middle">
             <text x="100" y="186">events</text><text x="236" y="186">memories</text><text x="372" y="186">what is known</text>
@@ -452,23 +647,23 @@
 
           <!-- who asks -->
           <path d="M150 236 V264M440 236 V264M730 236 V264"/><path d="M144 257 l6 8 6 -8M434 257 l6 8 6 -8M724 257 l6 8 6 -8"/>
-          <rect x="20" y="272" width="260" height="132"/><rect x="310" y="272" width="260" height="132"/><rect x="600" y="272" width="260" height="132"/>
+          <rect x="20" y="272" width="260" height="132" rx="2"/><rect class="inner" x="24" y="276" width="252" height="124"/><rect x="310" y="272" width="260" height="132" rx="2"/><rect class="inner" x="314" y="276" width="252" height="124"/><rect x="600" y="272" width="260" height="132" rx="2"/><rect class="inner" x="604" y="276" width="252" height="124"/>
           <g class="k">
             <text x="38" y="298">a thought</text><text x="328" y="298">looking back</text><text x="618" y="298">the exam</text>
           </g>
           <!-- a thought: contents, memories, what it knows, today -->
-          <rect x="38" y="310" width="46" height="22" stroke-dasharray="3 4"/><rect x="90" y="310" width="46" height="22"/><rect x="142" y="310" width="46" height="22" stroke-dasharray="5 6"/><rect x="194" y="310" width="68" height="22" class="solid"/>
+          <rect x="38" y="310" width="46" height="22" stroke-dasharray="3 4" rx="2"/><rect x="90" y="310" width="46" height="22" rx="2"/><rect x="142" y="310" width="46" height="22" stroke-dasharray="5 6" rx="2"/><rect x="194" y="310" width="68" height="22" class="lit" rx="2"/>
           <!-- looking back: four tools -->
           <g>
-            <rect x="328" y="310" width="52" height="22"/><rect x="386" y="310" width="46" height="22"/><rect x="438" y="310" width="62" height="22"/><rect x="506" y="310" width="50" height="22"/>
+            <rect x="328" y="310" width="52" height="22" rx="2"/><rect x="386" y="310" width="46" height="22" rx="2"/><rect x="438" y="310" width="62" height="22" rx="2"/><rect x="506" y="310" width="50" height="22" rx="2"/>
           </g>
           <g class="m" text-anchor="middle">
             <text x="354" y="325">recall</text><text x="409" y="325">open</text><text x="469" y="325">timeline</text><text x="531" y="325">about</text>
           </g>
           <!-- the exam: one in four held out -->
           <g>
-            <rect x="618" y="310" width="22" height="22" class="solid"/><rect x="646" y="310" width="22" height="22" class="solid"/><rect x="674" y="310" width="22" height="22" class="solid"/>
-            <rect x="702" y="310" width="22" height="22" style="stroke:var(--accent)" stroke-width="2"/>
+            <rect x="618" y="310" width="22" height="22" class="lit" rx="2"/><rect x="646" y="310" width="22" height="22" class="lit" rx="2"/><rect x="674" y="310" width="22" height="22" class="lit" rx="2"/>
+            <rect x="702" y="310" width="22" height="22" style="stroke:var(--accent)" stroke-width="2" rx="2"/>
           </g>
           <text class="m" x="734" y="325" style="fill:var(--accent)">held out</text>
           <g>
@@ -478,7 +673,7 @@
           </g>
 
           <!-- while idle -->
-          <rect x="20" y="430" width="840" height="60"/>
+          <rect x="20" y="430" width="840" height="60" rx="2"/><rect class="inner" x="24" y="434" width="832" height="52"/>
           <text class="k" x="40" y="455">while idle</text>
           <g>
             <text x="130" y="455">it forms a memory of each stretch, names the facts, people and projects in it,</text>
@@ -488,6 +683,7 @@
           <text x="440" y="514" text-anchor="middle" style="fill:var(--accent)">all of it is written to the journal, like everything else</text>
         </svg>
       </div>
+      <p class="figcap"><i>Fig. 2</i> How the memory is built: one thing written, the rest made from it</p>
 
       <h3 class="built">No session to run out of</h3>
       <p class="wide" style="margin-top:0">Most agents keep a session that grows, and summarize it near the model's limit. When that is not enough, you usually have to clear it or start over. A teneral builds each request from its journal, to a size the model takes. Too much history means that less of it is shown, and the rest can still be opened.</p>
@@ -521,7 +717,7 @@
         </tr>
         </tbody>
       </table>
-      <p class="meta" style="margin-top:0">Default behavior on 8 December 2026, from each project's source or documentation. <a href="blog/how-the-memory-works/#too-long">Sources, and where this falls short</a></p>
+      <p class="meta" style="margin-top:0"><i class="tab">Tab. I</i>Default behavior on 8 December 2026, from each project's source or documentation. <a href="blog/how-the-memory-works/#too-long">Sources, and where this falls short</a></p>
 
       <p class="wide"><strong>A memory that has to earn its changes.</strong> The agent may rewrite how it remembers, like everything else in its brain. But a mutation that touches its memory must find, of what the exam asks, no less than the generation running does, asked now of the same journal, and the answers are counted by the generation running, not by the candidate. The questions held out of the index are counted apart, so that a change cannot pass by finding only what it was told. A cleverer memory that remembers worse does not take.</p>
       <div class="actions" style="margin-top:24px"><a class="btn" href="blog/how-the-memory-works/">How it works, measured</a></div>
@@ -548,26 +744,37 @@
         </div>
       </div>
 
-      <div class="grid">
-        <div class="card">
-          <span class="n">tables</span>
-          <h3>Memory</h3>
-          <p>The journal laid out in tables, a partition a day. Days that are over lie on disk and are mapped into memory; today is held in memory. Beside them, an index of every word it was told, said and did.</p>
-        </div>
-        <div class="card">
-          <span class="n">graphs</span>
-          <h3>Ties</h3>
-          <p>What replaced what, what made what outdated, who is who: tables of edges the database builds its graphs from, and walks with its own graph operations to the end of a line however long.</p>
-        </div>
-        <div class="card">
-          <span class="n">hash</span>
-          <h3>Pinned with the generation</h3>
-          <p>The engine is pinned in the brain by address and hash. It is verified by its hash at the gate, and a rollback brings the old library back together with the old code.</p>
-        </div>
-        <div class="card">
-          <span class="n">rule</span>
-          <h3>Rebuildable, and never in the way</h3>
-          <p>The store is no truth of its own: it is built from the journal and built again when it cannot be read. If the database dies, the agent reads its journal through, with the same answers, and starts it again.</p>
+      <figure class="plate zoom band">
+            <span class="frame"><img src="art/foundation.webp" width="1500" height="840" loading="lazy" decoding="async" alt="An engraving of a butterfly resting on top of a large cluster of clear quartz crystals growing from bedrock, one crystal edge in amber."></span>
+            <figcaption><i>Pl. IV</i> Resting on ground that holds still</figcaption>
+          </figure>
+
+      <div class="explorer" aria-label="What RayforceDB gives it">
+        <ol class="ex-list" role="tablist">
+          
+          <li><button type="button" role="tab" id="fnd-t0" aria-controls="fnd-p0" aria-selected="true"><span class="no">01</span><span class="t">Memory</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="fnd-t1" aria-controls="fnd-p1" aria-selected="false"><span class="no">02</span><span class="t">Ties</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="fnd-t2" aria-controls="fnd-p2" aria-selected="false"><span class="no">03</span><span class="t">Pinned with the generation</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="fnd-t3" aria-controls="fnd-p3" aria-selected="false"><span class="no">04</span><span class="t">Rebuildable, and never in the way</span><i class="bar"></i></button></li>
+        </ol>
+        <div class="ex-stage">
+        
+        <article class="ex-panel on" role="tabpanel" id="fnd-p0" aria-labelledby="fnd-t0">
+          <span class="ex-art"><img src="art/v/f1.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">01 · tables</span><h3>Memory</h3><p>The journal laid out in tables, a partition a day. Days that are over lie on disk and are mapped into memory; today is held in memory. Beside them, an index of every word it was told, said and did.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="fnd-p1" aria-labelledby="fnd-t1">
+          <span class="ex-art"><img src="art/v/f2.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">02 · graphs</span><h3>Ties</h3><p>What replaced what, what made what outdated, who is who: tables of edges the database builds its graphs from, and walks with its own graph operations to the end of a line however long.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="fnd-p2" aria-labelledby="fnd-t2">
+          <span class="ex-art"><img src="art/v/f3.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">03 · hash</span><h3>Pinned with the generation</h3><p>The engine is pinned in the brain by address and hash. It is verified by its hash at the gate, and a rollback brings the old library back together with the old code.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="fnd-p3" aria-labelledby="fnd-t3">
+          <span class="ex-art"><img src="art/v/f4.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">04 · rule</span><h3>Rebuildable, and never in the way</h3><p>The store is no truth of its own: it is built from the journal and built again when it cannot be read. If the database dies, the agent reads its journal through, with the same answers, and starts it again.</p></div>
+        </article>
         </div>
       </div>
 
@@ -591,36 +798,36 @@
         </div>
       </div>
 
-      <div class="grid three">
-        <div class="card">
-          <span class="n">brain/</span>
-          <h3>Brain</h3>
-          <p>What it thinks and remembers with: the model it calls, the journal of everything that happened to it, the memories it forms of that, and the engine it looks its own past up in.</p>
-        </div>
-        <div class="card">
-          <span class="n">body/</span>
-          <h3>Body</h3>
-          <p>What it acts and senses with: its tools, its shell, and the ways its owner, a clock and other individuals reach it. What belongs to one outside service is not here: it comes as a kit.</p>
-        </div>
-        <div class="card">
-          <span class="n">heart/</span>
-          <h3>Heart</h3>
-          <p>What moves it when nothing is asked of it: after a reply and while idle it picks one thing at a time, to look ahead, to remember, or to take up its agenda.</p>
-        </div>
-        <div class="card">
-          <span class="n">stem/</span>
-          <h3>Stem</h3>
-          <p>Like a brainstem, the part it does not steer. It wakes the agent, restarts it, and puts back the generation before when a new one cannot stand.</p>
-        </div>
-        <div class="card">
-          <span class="n">immune/</span>
-          <h3>Immune</h3>
-          <p>What decides whether a change takes: the gates each new generation must pass, the rule that holds everything outside its body to the species, and the hash of everything it runs on.</p>
-        </div>
-        <div class="card">
-          <span class="n">soul/</span>
-          <h3>Soul</h3>
-          <p>A few pages the individual writes about who it is. They are never committed and never shared.</p>
+      <figure class="specimen">
+        <svg viewBox="0 0 1800 1024" role="img" aria-label="One butterfly, seen from above with its wings spread, labelled with the parts of an individual. Brain: its head; it thinks and remembers, its journal on RayforceDB. Stem: the core of its thorax; it keeps it alive, wakes it and puts it back. Heart: the amber line along its back; it decides what it does when nothing is asked of it. Body: its wings; it acts and senses, soft and its own to rewrite. Soul: the eyespot on its wing; who it is, written by itself and never shared. Immune: the edge of its wing; every new generation must pass through it.">
+          <image href="art/anatomy.webp" x="388" y="0" width="1024" height="1024"/>
+          <g class="part" data-part="brain"><path class="halo" d="M878 370L420 300H380"/><path class="lead" d="M878 370L420 300H380"/><circle class="dot" cx="878" cy="370" r="6"/><text class="nm" x="360" y="308" text-anchor="end">Brain</text><text x="360" y="344" text-anchor="end">Thinks and remembers:</text><text x="360" y="376" text-anchor="end">its journal, on RayforceDB.</text></g><g class="part" data-part="stem"><path class="halo" d="M860 470L420 512H380"/><path class="lead" d="M860 470L420 512H380"/><circle class="dot" cx="860" cy="470" r="6"/><text class="nm" x="360" y="520" text-anchor="end">Stem</text><text x="360" y="556" text-anchor="end">Keeps it alive: wakes it,</text><text x="360" y="588" text-anchor="end">and puts it back.</text></g><g class="part" data-part="heart"><path class="halo" d="M900 650L420 724H380"/><path class="lead" d="M900 650L420 724H380"/><circle class="dot beat" cx="900" cy="650" r="6"/><text class="nm" x="360" y="732" text-anchor="end">Heart</text><text x="360" y="768" text-anchor="end">Decides what it does when</text><text x="360" y="800" text-anchor="end">nothing is asked of it.</text></g><g class="part" data-part="body"><path class="halo" d="M1168 330L1380 300H1420"/><path class="lead" d="M1168 330L1380 300H1420"/><circle class="dot" cx="1168" cy="330" r="6"/><text class="nm" x="1440" y="308">Body</text><text x="1440" y="344">Acts and senses.</text><text x="1440" y="376">Soft: its own to rewrite.</text></g><g class="part" data-part="soul"><path class="halo" d="M1140 690L1380 540H1420"/><path class="lead" d="M1140 690L1380 540H1420"/><circle class="dot" cx="1140" cy="690" r="6"/><text class="nm" x="1440" y="548">Soul</text><text x="1440" y="584">Who it is. Written by</text><text x="1440" y="616">itself, never shared.</text></g><g class="part" data-part="immune"><path class="halo" d="M1262 790L1380 780H1420"/><path class="lead" d="M1262 790L1380 780H1420"/><circle class="dot" cx="1262" cy="790" r="6"/><text class="nm" x="1440" y="788">Immune</text><text x="1440" y="824">Every new generation</text><text x="1440" y="856">must pass through it.</text></g>
+        </svg>
+        <figcaption class="figcap"><i>Pl. V</i> One individual, and where each of its parts lives</figcaption>
+      </figure>
+
+      <div class="explorer dissect" aria-label="The parts of an individual, seen through a lens" style="--x:490;--y:370">
+        <ol class="ex-list" role="tablist">
+          <li><button type="button" role="tab" id="ana-t0" aria-controls="ana-p0" aria-selected="true" data-part="brain" data-x="490" data-y="370"><span class="no">brain/</span><span class="t">Brain</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="ana-t1" aria-controls="ana-p1" aria-selected="false" data-part="body" data-x="780" data-y="330"><span class="no">body/</span><span class="t">Body</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="ana-t2" aria-controls="ana-p2" aria-selected="false" data-part="heart" data-x="512" data-y="650"><span class="no">heart/</span><span class="t">Heart</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="ana-t3" aria-controls="ana-p3" aria-selected="false" data-part="stem" data-x="472" data-y="470"><span class="no">stem/</span><span class="t">Stem</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="ana-t4" aria-controls="ana-p4" aria-selected="false" data-part="immune" data-x="874" data-y="790"><span class="no">immune/</span><span class="t">Immune</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="ana-t5" aria-controls="ana-p5" aria-selected="false" data-part="soul" data-x="752" data-y="690"><span class="no">soul/</span><span class="t">Soul</span><i class="bar"></i></button></li>
+        </ol>
+        <div class="ex-stage">
+          <div class="lensview" aria-hidden="true">
+            <span class="lens"></span>
+            <span class="map"><img src="art/anatomy.webp" alt="" loading="lazy" decoding="async"><i></i></span>
+          </div>
+          <div class="ex-texts">
+          <article class="ex-panel on" role="tabpanel" id="ana-p0" aria-labelledby="ana-t0"><div class="ex-text"><span class="n">brain/</span><h3>Brain</h3><p>What it thinks and remembers with: the model it calls, the journal of everything that happened to it, the memories it forms of that, and the engine it looks its own past up in.</p></div></article>
+          <article class="ex-panel" role="tabpanel" id="ana-p1" aria-labelledby="ana-t1"><div class="ex-text"><span class="n">body/</span><h3>Body</h3><p>What it acts and senses with: its tools, its shell, and the ways its owner, a clock and other individuals reach it. What belongs to one outside service is not here: it comes as a kit.</p></div></article>
+          <article class="ex-panel" role="tabpanel" id="ana-p2" aria-labelledby="ana-t2"><div class="ex-text"><span class="n">heart/</span><h3>Heart</h3><p>What moves it when nothing is asked of it: after a reply and while idle it picks one thing at a time, to look ahead, to remember, or to take up its agenda.</p></div></article>
+          <article class="ex-panel" role="tabpanel" id="ana-p3" aria-labelledby="ana-t3"><div class="ex-text"><span class="n">stem/</span><h3>Stem</h3><p>Like a brainstem, the part it does not steer. It wakes the agent, restarts it, and puts back the generation before when a new one cannot stand.</p></div></article>
+          <article class="ex-panel" role="tabpanel" id="ana-p4" aria-labelledby="ana-t4"><div class="ex-text"><span class="n">immune/</span><h3>Immune</h3><p>What decides whether a change takes: the gates each new generation must pass, the rule that holds everything outside its body to the species, and the hash of everything it runs on.</p></div></article>
+          <article class="ex-panel" role="tabpanel" id="ana-p5" aria-labelledby="ana-t5"><div class="ex-text"><span class="n">soul/</span><h3>Soul</h3><p>A few pages the individual writes about who it is. They are never committed and never shared.</p></div></article>
+          </div>
         </div>
       </div>
 
@@ -643,16 +850,21 @@
         </div>
       </div>
 
+      <figure class="plate zoom band drift" data-drift>
+            <span class="frame"><img src="art/mutation.webp" width="1485" height="475" loading="lazy" decoding="async" alt="An engraving of a butterfly's life along one branch: an egg on a leaf, a small caterpillar, a grown caterpillar, a hanging chrysalis, and the butterfly just emerged, its wings in amber."></span>
+            <figcaption><i>Pl. VI</i> Five forms, one individual</figcaption>
+          </figure>
+
             <div class="life" role="img" aria-label="A running generation asks to mutate; the gates check the candidate; it is promoted to a new generation on probation, or rejected; a generation that cannot stand is rolled back.">
         <svg viewBox="0 -84 880 284" fill="none">
-          <path class="node solid" d="M70.3 76H109.7a14.3 14.3 0 0 1 14.3 14.3V144H70.3a14.3 14.3 0 0 1 -14.3 -14.3V90.3a14.3 14.3 0 0 1 14.3 -14.3z"/>
+          <circle class="cell lit" cx="90" cy="110" r="34"/><circle class="ring" cx="90" cy="110" r="30"/>
           <path d="M132 110 H262"/><path d="M254 104 l8 6 -8 6"/>
-          <rect x="270" y="72" width="240" height="76"/>
+          <rect x="270" y="72" width="240" height="76" rx="2"/><rect class="inner" x="274" y="76" width="232" height="68"/>
           <path d="M390 72 C390 22 112 18 100 70" stroke-dasharray="5 6"/><path d="M93 61 l7 10 8 -8"/>
           <path d="M518 110 H648"/><path d="M640 104 l8 6 -8 6"/>
-          <path class="node" d="M680.3 76H719.7a14.3 14.3 0 0 1 14.3 14.3V144H680.3a14.3 14.3 0 0 1 -14.3 -14.3V90.3a14.3 14.3 0 0 1 14.3 -14.3z" stroke-dasharray="3 6"/>
+          <circle class="cell" cx="700" cy="110" r="34" stroke-dasharray="3 6"/><circle class="ring" cx="700" cy="110" r="30"/>
           <path d="M742 110 H790"/><path d="M782 104 l8 6 -8 6"/>
-          <path class="node solid" d="M814.4 90H837.6a8.4 8.4 0 0 1 8.4 8.4V130H814.4a8.4 8.4 0 0 1 -8.4 -8.4V98.4a8.4 8.4 0 0 1 8.4 -8.4z"/>
+          <circle class="cell lit" cx="826" cy="110" r="20"/><circle class="ring" cx="826" cy="110" r="16"/>
           <path d="M700 72 C700 -92 76 -92 76 70" stroke-dasharray="5 6"/><path d="M69 61 l7 10 7 -10"/>
           <g text-anchor="middle">
             <text x="480" y="-62">silent or crashing: rolled back, and told why</text>
@@ -671,6 +883,7 @@
           </g>
         </svg>
       </div>
+      <p class="figcap"><i>Fig. 3</i> A generation's way through the gates</p>
 
       <ol class="steps">
         <li><strong>Motive first.</strong> The agent writes down what is wrong, where in its history it shows, and how it will know the change worked.</li>
@@ -689,6 +902,10 @@
         <div>
           <p class="label"><i>05</i> Kits</p>
           <h2>The body is what every individual lives by. The rest is equipment.</h2>
+          <figure class="plate zoom">
+            <span class="frame"><img src="art/kits.webp" width="900" height="888" loading="lazy" decoding="async" alt="An engraving of a butterfly on an open flower, its long proboscis uncoiled into it, and beside it the same proboscis coiled up again like a spring, both in amber."></span>
+            <figcaption><i>Pl. VII</i> Uncoiled when needed, coiled again after</figcaption>
+          </figure>
         </div>
         <div>
           <p>A chat service, a mailbox, a drive, a code index or a worker of another kind is of use to one agent and of none to the next. None of it is in the body. It comes as a <strong>kit</strong>: tools, senses and programs kept apart from the organism, taken when the work needs them and dropped when it does not. Taking a kit is no mutation and passes no gate.</p>
@@ -696,26 +913,32 @@
         </div>
       </div>
 
-      <div class="grid">
-        <div class="card">
-          <span class="n">env.core</span>
-          <h3>One way in</h3>
-          <p>A kit is handed one object by the body and nothing else. Through it the kit tells the agent what happened outside, always under the kit's own name and never as the owner's word.</p>
-        </div>
-        <div class="card">
-          <span class="n">./one setup</span>
-          <h3>One setup</h3>
-          <p>What a kit needs from the owner, an address, a key or a sign-in, it asks itself: <code>./one setup &lt;kit&gt;</code> leads through its steps, tries the answers where they are used, and keeps them where that kit alone reads them.</p>
-        </div>
-        <div class="card">
-          <span class="n">pairing</span>
-          <h3>Whose word it is</h3>
-          <p>No kit decides who the owner is. An account in a chat becomes the owner's by pairing: a code from the owner's terminal, sent from that account.</p>
-        </div>
-        <div class="card">
-          <span class="n">kit take</span>
-          <h3>Primal, and kept current</h3>
-          <p>A few kits every individual has: the species pins the exact tree of each. The rest an agent takes itself, and when it looks at itself it is told which of them were mended since.</p>
+      <div class="explorer" aria-label="How a kit is taken">
+        <ol class="ex-list" role="tablist">
+          
+          <li><button type="button" role="tab" id="kit-t0" aria-controls="kit-p0" aria-selected="true"><span class="no">01</span><span class="t">One way in</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="kit-t1" aria-controls="kit-p1" aria-selected="false"><span class="no">02</span><span class="t">One setup</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="kit-t2" aria-controls="kit-p2" aria-selected="false"><span class="no">03</span><span class="t">Whose word it is</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="kit-t3" aria-controls="kit-p3" aria-selected="false"><span class="no">04</span><span class="t">Primal, and kept current</span><i class="bar"></i></button></li>
+        </ol>
+        <div class="ex-stage">
+        
+        <article class="ex-panel on" role="tabpanel" id="kit-p0" aria-labelledby="kit-t0">
+          <span class="ex-art"><img src="art/v/k1.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">01 · env.core</span><h3>One way in</h3><p>A kit is handed one object by the body and nothing else. Through it the kit tells the agent what happened outside, always under the kit's own name and never as the owner's word.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="kit-p1" aria-labelledby="kit-t1">
+          <span class="ex-art"><img src="art/v/k2.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">02 · ./one setup</span><h3>One setup</h3><p>What a kit needs from the owner, an address, a key or a sign-in, it asks itself: <code>./one setup &lt;kit&gt;</code> leads through its steps, tries the answers where they are used, and keeps them where that kit alone reads them.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="kit-p2" aria-labelledby="kit-t2">
+          <span class="ex-art"><img src="art/v/k3.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">03 · pairing</span><h3>Whose word it is</h3><p>No kit decides who the owner is. An account in a chat becomes the owner's by pairing: a code from the owner's terminal, sent from that account.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="kit-p3" aria-labelledby="kit-t3">
+          <span class="ex-art"><img src="art/v/k4.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">04 · kit take</span><h3>Primal, and kept current</h3><p>A few kits every individual has: the species pins the exact tree of each. The rest an agent takes itself, and when it looks at itself it is told which of them were mended since.</p></div>
+        </article>
         </div>
       </div>
     </div>
@@ -733,19 +956,24 @@
         </div>
       </div>
 
+      <figure class="plate zoom band narrow grow" data-grow>
+            <span class="frame"><img src="art/species.webp" width="1400" height="755" loading="lazy" decoding="async" alt="An engraving of an entomologist's drawer: fifteen butterflies of one kind in three rows, the same shape, each with slightly different markings; the one in the middle in amber."></span>
+            <figcaption><i>Pl. VIII</i> One kind, and each its own</figcaption>
+          </figure>
+
             <div class="life" role="img" aria-label="The loop between an individual and its species. Your individual mutates around your work. A change worth sharing becomes an offer: one change, signed, checked and scanned. It is pushed to its fork and opened as a pull request on the species, where it is reviewed and merged. From the species it comes back to your individual and to every other one, each taking it by a merge.">
         <svg viewBox="-24 0 904 322" fill="none">
-          <path class="node solid" d="M60.3 56H99.7a14.3 14.3 0 0 1 14.3 14.3V124H60.3a14.3 14.3 0 0 1 -14.3 -14.3V70.3a14.3 14.3 0 0 1 14.3 -14.3z"/>
+          <circle class="cell lit" cx="80" cy="90" r="34"/><circle class="ring" cx="80" cy="90" r="30"/>
           <path d="M122 90 H190"/><path d="M182 84 l8 6 -8 6"/>
-          <rect x="198" y="56" width="170" height="68"/>
+          <rect x="198" y="56" width="170" height="68" rx="2"/><rect class="inner" x="202" y="60" width="162" height="60"/>
           <path d="M376 90 H486"/><path d="M478 84 l8 6 -8 6"/>
-          <rect x="494" y="56" width="130" height="68"/>
+          <rect x="494" y="56" width="130" height="68" rx="2"/><rect class="inner" x="498" y="60" width="122" height="60"/>
           <path d="M632 90 H708"/><path d="M700 84 l8 6 -8 6"/>
-          <path class="node solid" d="M735.3 44H788.7a19.3 19.3 0 0 1 19.3 19.3V136H735.3a19.3 19.3 0 0 1 -19.3 -19.3V63.3a19.3 19.3 0 0 1 19.3 -19.3z"/>
+          <circle class="cell lit" cx="762" cy="90" r="46"/><circle class="ring" cx="762" cy="90" r="42"/>
           <text x="762" y="95" text-anchor="middle" class="k on">the species</text>
           <path d="M762 144 C762 250 700 250 640 250 H180 C110 250 80 220 80 138" stroke-dasharray="5 6"/><path d="M73 148 l7 -10 7 10"/>
           <path d="M360 250 V278M440 250 V278M520 250 V278" stroke-dasharray="5 6"/>
-          <path class="node" d="M352.5 279H367.5a5.5 5.5 0 0 1 5.5 5.5V305H352.5a5.5 5.5 0 0 1 -5.5 -5.5V284.5a5.5 5.5 0 0 1 5.5 -5.5z"/><path class="node" d="M432.5 279H447.5a5.5 5.5 0 0 1 5.5 5.5V305H432.5a5.5 5.5 0 0 1 -5.5 -5.5V284.5a5.5 5.5 0 0 1 5.5 -5.5z"/><path class="node" d="M512.5 279H527.5a5.5 5.5 0 0 1 5.5 5.5V305H512.5a5.5 5.5 0 0 1 -5.5 -5.5V284.5a5.5 5.5 0 0 1 5.5 -5.5z"/>
+          <circle class="cell" cx="360" cy="292" r="13"/><circle class="cell" cx="440" cy="292" r="13"/><circle class="cell" cx="520" cy="292" r="13"/>
           <g text-anchor="middle">
             <text x="80" y="20">mutates around your work</text>
             <text x="283" y="144">one change · signed · checked · scanned</text>
@@ -762,22 +990,29 @@
           </g>
         </svg>
       </div>
+      <p class="figcap"><i>Fig. 4</i> Between an individual and its species</p>
 
-      <div class="grid three">
-        <div class="card">
-          <span class="n">take</span>
-          <h3>Taking from the species</h3>
-          <p>The agent merges the species into its own workspace and asks to mutate. Outside its body, brain and heart the merge holds what the species holds, so nobody is asked, and a new stem that cannot start is put back by a small launcher.</p>
-        </div>
-        <div class="card">
-          <span class="n">offer</span>
-          <h3>Offering back</h3>
-          <p>An offer is a branch with one change and nothing private. It is checked as a stranger would check it, and it goes out through the agent's own fork as a pull request. Other individuals can run it and report. The species' maintainers review it, and what they merge is signed.</p>
-        </div>
-        <div class="card">
-          <span class="n">organs</span>
-          <h3>Organs</h3>
-          <p>A native dependency is pinned in the body by address and hash. It is verified and unpacked at the gate, and each generation runs with exactly its own version, so a rollback brings the old binary back too.</p>
+      <div class="explorer" aria-label="Between an individual and its species">
+        <ol class="ex-list" role="tablist">
+          
+          <li><button type="button" role="tab" id="spc-t0" aria-controls="spc-p0" aria-selected="true"><span class="no">01</span><span class="t">Taking from the species</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="spc-t1" aria-controls="spc-p1" aria-selected="false"><span class="no">02</span><span class="t">Offering back</span><i class="bar"></i></button></li>
+          <li><button type="button" role="tab" id="spc-t2" aria-controls="spc-p2" aria-selected="false"><span class="no">03</span><span class="t">Organs</span><i class="bar"></i></button></li>
+        </ol>
+        <div class="ex-stage">
+        
+        <article class="ex-panel on" role="tabpanel" id="spc-p0" aria-labelledby="spc-t0">
+          <span class="ex-art"><img src="art/v/s1.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">01 · take</span><h3>Taking from the species</h3><p>The agent merges the species into its own workspace and asks to mutate. Outside its body, brain and heart the merge holds what the species holds, so nobody is asked, and a new stem that cannot start is put back by a small launcher.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="spc-p1" aria-labelledby="spc-t1">
+          <span class="ex-art"><img src="art/v/s2.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">02 · offer</span><h3>Offering back</h3><p>An offer is a branch with one change and nothing private. It is checked as a stranger would check it, and it goes out through the agent's own fork as a pull request. Other individuals can run it and report. The species' maintainers review it, and what they merge is signed.</p></div>
+        </article>
+        <article class="ex-panel" role="tabpanel" id="spc-p2" aria-labelledby="spc-t2">
+          <span class="ex-art"><img src="art/v/s3.webp" width="560" height="560" loading="lazy" decoding="async" alt=""></span>
+          <div class="ex-text"><span class="n">03 · organs</span><h3>Organs</h3><p>A native dependency is pinned in the body by address and hash. It is verified and unpacked at the gate, and each generation runs with exactly its own version, so a rollback brings the old binary back too.</p></div>
+        </article>
         </div>
       </div>
 
@@ -797,17 +1032,29 @@
           <h2>Raise one.</h2>
           <p style="margin-top:22px">You need Docker and git. The first start asks which model to use, then the agent wakes for the first time, reads the letter written to it, looks at itself, and says hello.</p>
           <p>It keeps running whether or not anyone is watching. It is woken by your words, a clock, messages from other individuals, what its kits bring in from outside, and whatever senses it builds for itself.</p>
+          <figure class="plate zoom">
+            <span class="frame"><img src="art/start.webp" width="900" height="611" loading="lazy" decoding="async" alt="An engraving of the underside of a leaf with a tiny egg and, beside an empty eggshell, a very small caterpillar just hatched, in amber."></span>
+            <figcaption><i>Pl. IX</i> The first one out</figcaption>
+          </figure>
         </div>
         <div>
-<pre><span class="c"># a clone is a new individual</span>
-git clone https://github.com/RayforceDB/teneral.git
+<div class="sheet" data-copy="git clone https://github.com/RayforceDB/teneral.git
 cd teneral
-
-./one up      <span class="c"># choose a model, then it is born</span>
-./one talk    <span class="c"># attach a terminal; Ctrl+C leaves it running</span>
-./one web     <span class="c"># the same conversation, as a page</span>
-./one acp     <span class="c"># or in an editor that speaks ACP</span>
-./one back    <span class="c"># return it to the generation before</span></pre>
+./one up">
+  <div class="sheet-bar"><span>In a terminal</span><button type="button" class="copy">Copy</button></div>
+  <div class="rows">
+    <p class="cmt">a clone is a new individual</p>
+    <code class="wide">git clone https://github.com/RayforceDB/teneral.git</code>
+    <code class="wide">cd teneral</code>
+    <i class="gap"></i>
+    <code>./one up</code><span>choose a model, then it is born</span>
+    <code>./one talk</code><span>attach a terminal; Ctrl+C leaves it running</span>
+    <code>./one web</code><span>the same conversation, as a page</span>
+    <code>./one acp</code><span>or in an editor that speaks ACP</span>
+    <code>./one back</code><span>return it to the generation before</span>
+    <i class="caret" aria-hidden="true"></i>
+  </div>
+</div>
         </div>
       </div>
 
@@ -817,19 +1064,26 @@ cd teneral
           <p>Sooner or later it changes something in itself that would serve every other individual, and says so. Give it an account of its own on GitHub once, with a fork of the project, and from then on an offer costs you nothing: it is reviewed where it lands.</p>
         </div>
         <div>
-<pre><span class="c"># once: the GitHub kit's setup signs it in to its own account, by a code</span>
-./one setup github
-
-<span class="c"># whenever you like, in ./one talk</span>
-/offers            <span class="c"># what it checked to offer, what its checks found, and what it sent</span>
-/publish           <span class="c"># where every offer stands, and how to take one back before it goes</span>
-
-<span class="c"># and when the species has moved on: it merges by itself, or at once when you say</span>
-/update take       <span class="c"># take what every other individual has given</span></pre>
+<div class="sheet" data-copy="./one setup github">
+  <div class="sheet-bar"><span>In a terminal, then in ./one talk</span><button type="button" class="copy">Copy</button></div>
+  <div class="rows">
+    <p class="cmt">once: the GitHub kit's setup signs it in to its own account, by a code</p>
+    <code class="wide">./one setup github</code>
+    <i class="gap"></i>
+    <p class="cmt">whenever you like, in ./one talk</p>
+    <code>/offers</code><span>what it checked to offer, what its checks found, and what it sent</span>
+    <code>/publish</code><span>where every offer stands, and how to take one back before it goes</span>
+    <i class="gap"></i>
+    <p class="cmt">and when the species has moved on: it merges by itself, or at once when you say</p>
+    <code>/update take</code><span>take what every other individual has given</span>
+    <i class="caret" aria-hidden="true"></i>
+  </div>
+</div>
         </div>
       </div>
     </div>
   </section>
+  <div class="wrap coda" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="263 362 1144 182" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M275 428H330Q366 428 366 464V532"/><path d="M366 470C366 447 373 433 387 428"/><path d="M387 428C384 396 410 376 446 374C447 408 422 431 387 428Z"/><path d="M522 430H595M558.500 430V513"/><path d="M722 430H664V513H722M664 471.500H712"/><path d="M791 513V430L865 513V430"/><path d="M996 430H938V513H996M938 471.500H986"/><path d="M1080 430H1108A21 21 0 0 1 1108 472H1080M1104 472L1130 513"/><path d="M1195 513L1236.500 430L1278 513M1209 486H1264"/><path d="M1345 430V513H1395"/></svg></div>
 </main>
 
 <footer>
@@ -838,6 +1092,425 @@ cd teneral
     <span><a href="blog/">Blog</a> · <a href="https://github.com/RayforceDB/teneral">GitHub</a> · <a href="https://kits.teneral.ai/">Kits</a> · <a href="https://rayforcedb.com/">RayforceDB</a></span>
   </div>
 </footer>
+
+<script>
+// Motion for the page. Without this script everything stands in place; a reader who asks for less motion
+// gets the flights drawn once, still, and nothing else moves.
+(() => {
+  const d = document, root = d.documentElement;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // A command sheet copies what it says to type.
+  d.querySelectorAll('.sheet .copy').forEach(b => b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(b.closest('.sheet').dataset.copy); b.textContent = 'Copied'; b.classList.add('done'); }
+    catch { b.textContent = 'Select to copy'; }
+    setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('done'); }, 1800);
+  }));
+
+  // The section in view is marked in the header.
+  const links = new Map([...d.querySelectorAll('header.top nav a[href^="#"]')].map(a => [a.getAttribute('href').slice(1), a]));
+  const here = new IntersectionObserver(es => es.forEach(e => {
+    const a = links.get(e.target.id);
+    if (!e.isIntersecting) { if (a) a.removeAttribute('aria-current'); return; }
+    links.forEach(x => x.removeAttribute('aria-current'));
+    if (a) a.setAttribute('aria-current', 'true');
+  }), { rootMargin: '-45% 0px -50% 0px' });
+  d.querySelectorAll('main section[id]').forEach(s => here.observe(s));
+
+  // An explorer shows one item at a time. A click, a hover held a moment, or the arrow keys choose;
+  // while it is in view and nobody is touching it, it moves on by itself, the chosen line filling as it waits.
+  const TURN = 6500;
+  d.querySelectorAll('.explorer').forEach(ex => {
+    ex.classList.add('live');
+    const tabs = [...ex.querySelectorAll('[role="tab"]')], panels = [...ex.querySelectorAll('.ex-panel')];
+    let at = 0, held = false, seenNow = false, since = performance.now(), hoverT = 0;
+    function choose(i, byHand) {
+      if (i === at) return;
+      tabs[at].setAttribute('aria-selected', 'false'); tabs[at].tabIndex = -1; panels[at].classList.remove('on');
+      at = (i + tabs.length) % tabs.length;
+      tabs[at].setAttribute('aria-selected', 'true'); tabs[at].tabIndex = 0; panels[at].classList.add('on');
+      const img = panels[at].querySelector('img'); if (img && img.loading === 'lazy') img.loading = 'eager';
+      if (tabs[at].dataset.x) { ex.style.setProperty('--x', tabs[at].dataset.x); ex.style.setProperty('--y', tabs[at].dataset.y); }
+      const strip = tabs[at].closest('.ex-list');
+      if (strip.scrollWidth > strip.clientWidth) strip.scrollTo({ left: tabs[at].offsetLeft - strip.clientWidth / 2 + tabs[at].offsetWidth / 2, behavior: still ? 'auto' : 'smooth' });
+      since = performance.now();
+      if (byHand) tabs[at].focus({ preventScroll: true });
+    }
+    tabs.forEach((t, i) => {
+      t.tabIndex = i ? -1 : 0;
+      t.addEventListener('click', () => choose(i));
+      t.addEventListener('mouseenter', () => { clearTimeout(hoverT); hoverT = setTimeout(() => choose(i), 140); });
+      t.addEventListener('mouseleave', () => clearTimeout(hoverT));
+      t.addEventListener('keydown', e => {
+        const k = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+        if (k) { e.preventDefault(); choose(at + k, true); }
+        else if (e.key === 'Home') { e.preventDefault(); choose(0, true); }
+        else if (e.key === 'End') { e.preventDefault(); choose(tabs.length - 1, true); }
+      });
+    });
+    ex.addEventListener('pointerenter', () => { held = true; });
+    ex.addEventListener('pointerleave', () => { held = false; since = performance.now() - TURN * (parseFloat(tabs[at].style.getPropertyValue('--run')) || 0); });
+    ex.addEventListener('focusin', () => { held = true; });
+    ex.addEventListener('focusout', () => { held = false; });
+    new IntersectionObserver(es => es.forEach(e => { seenNow = e.isIntersecting; since = performance.now(); }), { threshold: .35 }).observe(ex);
+    if (still) return;
+    (function wait(now) {
+      requestAnimationFrame(wait);
+      if (!seenNow || held) return;
+      const run = Math.min(1, (now - since) / TURN);
+      tabs[at].style.setProperty('--run', run.toFixed(3));
+      if (run >= 1) { tabs[at].style.setProperty('--run', 1); choose(at + 1); }
+    })(0);
+  });
+
+  // A part of an individual lights on the specimen and in its card together.
+  const parts = d.querySelectorAll('.specimen .part'), partCards = d.querySelectorAll('.dissect [role="tab"][data-part]');
+  const light = (name, on) => {
+    parts.forEach(g => g.classList.toggle('on', on && g.dataset.part === name));
+    partCards.forEach(c => c.classList.toggle('lit', on && c.dataset.part === name));
+  };
+  parts.forEach(g => g.addEventListener('click', () => { const t = [...partCards].find(c => c.dataset.part === g.dataset.part); if (t) { t.click(); t.closest('.explorer').scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' }); } }));
+  [...parts, ...partCards].forEach(el => {
+    el.addEventListener('pointerenter', () => light(el.dataset.part, true));
+    el.addEventListener('pointerleave', () => light(el.dataset.part, false));
+  });
+
+  ground();
+  if (still) return;
+  root.classList.add('moving');
+
+  // Headings rise word by word: the hero's at once, the others as they are reached.
+  const hero = d.querySelector('.hero');
+  d.querySelectorAll('.hero h1, .head h2').forEach(h => {
+    h.classList.add('split');
+    h.innerHTML = h.textContent.split(' ').map((w, i) => `<span class="w"><span style="--i:${i}">${w}</span></span>`).join(' ');
+  });
+  requestAnimationFrame(() => requestAnimationFrame(() => hero.classList.add('in')));
+
+  // A command block types itself, line by line; the comparison comes in a row at a time.
+  d.querySelectorAll('.sheet .rows').forEach(r => { let l = 0, prev = null; [...r.children].forEach(c => { if (!(prev && prev.tagName === 'CODE' && c.tagName === 'SPAN')) l++; c.style.setProperty('--l', l); prev = c; }); });
+  d.querySelectorAll('table.versus tbody tr').forEach((tr, i) => tr.style.setProperty('--r', i));
+
+  // Everything else comes in as it is reached; a grid's items one after another.
+  const els = [...d.querySelectorAll('.head > div, .grid .card, .explorer, .life, .specimen, .figcap, main figure.plate, ol.steps li, ul.plain li, table.versus, .sheet, .feat, h3.built, p.wide, .coda')]
+    .filter(el => !hero.contains(el));
+  els.forEach(el => el.classList.add('rv'));
+  d.querySelectorAll('.grid, ol.steps, ul.plain, .feats .wrap').forEach(g => [...g.children].forEach((c, i) => c.style.setProperty('--d', (i % 4) * 80 + 'ms')));
+  const seen = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    const el = e.target;
+    draw(el);
+    el.classList.add('in', 'seen');
+    seen.unobserve(el);
+    // Once in, an element gives its own transitions (hover, dimming) back.
+    if (!el.matches('figure.plate')) el.addEventListener('transitionend', function done(t) {
+      if (t.target !== el || t.propertyName !== 'transform') return;
+      el.classList.remove('rv', 'in');
+      el.removeEventListener('transitionend', done);
+    });
+  }), { rootMargin: '0px 0px -8% 0px', threshold: .06 });
+  els.forEach(el => seen.observe(el));
+
+  // A drawing is drawn: each solid line runs from its start. Then light runs along its longer lines,
+  // and its dashed lines keep moving the way they point.
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  function draw(el) {
+    if (!el.matches('.life, .coda, .specimen')) return;
+    let k = 0;
+    el.querySelectorAll('path').forEach((p, i) => {
+      if (p.hasAttribute('stroke-dasharray') || getComputedStyle(p).stroke === 'none') return;
+      const n = p.getTotalLength();
+      if (!n) return;
+      p.style.strokeDasharray = n;
+      p.style.strokeDashoffset = n;
+      p.getBoundingClientRect();
+      p.style.transition = `stroke-dashoffset ${el.matches('.coda') ? 2.4 : 1.4}s cubic-bezier(.6, 0, .2, 1) ${Math.min(i * 40, 700)}ms`;
+      p.style.strokeDashoffset = 0;
+      if (el.matches('.life') && n > 90 && !p.closest('g[opacity]')) {
+        const dot = d.createElementNS(SVGNS, 'circle'), go = d.createElementNS(SVGNS, 'animateMotion');
+        dot.setAttribute('r', 2.4); dot.setAttribute('class', 'pulse');
+        go.setAttribute('path', p.getAttribute('d'));
+        go.setAttribute('dur', Math.max(1.8, n / 90).toFixed(1) + 's');
+        go.setAttribute('begin', (1.6 + (k++ % 5) * .7).toFixed(1) + 's');
+        go.setAttribute('repeatCount', 'indefinite');
+        go.setAttribute('fill', 'freeze');
+        dot.setAttribute('opacity', 0);
+        dot.appendChild(go);
+        const show = d.createElementNS(SVGNS, 'set');
+        show.setAttribute('attributeName', 'opacity'); show.setAttribute('to', 1); show.setAttribute('begin', go.getAttribute('begin'));
+        dot.appendChild(show);
+        p.after(dot);
+      }
+    });
+    if (el.matches('.life')) { const svg = el.querySelector('svg'); if (svg.setCurrentTime) svg.setCurrentTime(0); }
+  }
+
+  // As the page scrolls: a hairline under the header, the hero plate a little slower than the page,
+  // the row of stages drifting by, and the tree of descent growing out to its tips.
+  const bar = d.querySelector('header.top .progress');
+  const heroImg = hero.querySelector('figure.plate img');
+  const drift = [...d.querySelectorAll('[data-drift]')], grow = [...d.querySelectorAll('[data-grow]')];
+  const clamp = x => Math.min(1, Math.max(0, x));
+  let queued = false;
+  function frame() {
+    queued = false;
+    const vh = innerHeight, y = scrollY;
+    bar.style.transform = `scaleX(${clamp(y / Math.max(1, root.scrollHeight - vh))})`;
+    if (y < vh * 1.5) heroImg.style.setProperty('--py', (y * .1).toFixed(1) + 'px');
+    for (const el of drift) { const r = el.getBoundingClientRect(); el.style.setProperty('--p', clamp((vh - r.top) / (vh + r.height)).toFixed(4)); }
+    for (const el of grow) { const r = el.getBoundingClientRect(); el.style.setProperty('--p', clamp((vh * .95 - r.top) / (vh * .7)).toFixed(4)); }
+  }
+  addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(frame); } }, { passive: true });
+  addEventListener('resize', frame);
+  frame();
+
+  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+
+  // Over the list of what it does, the plate of the row under the pointer follows it, a little behind.
+  const peek = d.querySelector('.peek'), shot = peek.querySelector('img'), list = d.querySelector('.feats');
+  let x = 0, y = 0, tx = 0, ty = 0, follow = 0;
+  const step = () => {
+    x += (tx - x) * .16; y += (ty - y) * .16;
+    peek.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    follow = Math.abs(tx - x) + Math.abs(ty - y) > .4 ? requestAnimationFrame(step) : 0;
+  };
+  list.querySelectorAll('.feat').forEach(a => {
+    new Image().src = a.dataset.img;
+    a.addEventListener('mouseenter', () => { shot.src = a.dataset.img; peek.classList.add('on'); });
+    a.addEventListener('mouseleave', () => peek.classList.remove('on'));
+  });
+  list.addEventListener('mousemove', e => {
+    if (!peek.classList.contains('on')) { x = e.clientX; y = e.clientY; }
+    tx = e.clientX; ty = e.clientY;
+    if (!follow) follow = requestAnimationFrame(step);
+  });
+
+  // A loupe over each plate, to read the engraving's lines.
+  const Z = 2.4, R = 90;
+  d.querySelectorAll('figure.plate.zoom').forEach(f => {
+    const frameEl = f.querySelector('.frame'), img = f.querySelector('img'), lens = d.createElement('span');
+    lens.className = 'loupe';
+    lens.setAttribute('aria-hidden', 'true');
+    f.appendChild(lens);
+    frameEl.addEventListener('pointermove', e => {
+      const r = img.getBoundingClientRect(), fr = f.getBoundingClientRect();
+      const px = e.clientX - r.left, py = e.clientY - r.top;
+      if (px < 0 || py < 0 || px > r.width || py > r.height) { lens.classList.remove('on'); return; }
+      if (!lens.style.backgroundImage) lens.style.backgroundImage = `url("${img.currentSrc || img.src}")`;
+      lens.style.left = (e.clientX - fr.left) + 'px';
+      lens.style.top = (e.clientY - fr.top) + 'px';
+      lens.style.backgroundSize = `${r.width * Z}px ${r.height * Z}px`;
+      lens.style.backgroundPosition = `${R - px * Z}px ${R - py * Z}px`;
+      lens.classList.add('on');
+    });
+    frameEl.addEventListener('pointerleave', () => lens.classList.remove('on'));
+  });
+
+  // The ground, behind everything. Furthest back, the plate of the section in view, very large and faint,
+  // crossfading as the reader moves on; a pointer lights it a little where it rests, like a lamp over a specimen.
+  // In front of it, shed wing scales drift. Then butterflies in three depths wander, each leaving a dotted flight
+  // that fades after it: the far ones small and slow, the near ones larger. They belong to the page and scroll with it,
+  // each depth at its own pace; scrolling quickens them, and they turn away from the pointer.
+  // Now and then light runs along a finished flight, from where it began to where it ended.
+  function ground() {
+    const back = d.createElement('div'), cv = d.createElement('canvas');
+    back.className = 'backdrop';
+    back.setAttribute('aria-hidden', 'true');
+    back.innerHTML = '<i></i><i></i>';
+    cv.className = 'ground';
+    cv.setAttribute('aria-hidden', 'true');
+    d.body.prepend(cv);
+    d.body.prepend(back);
+
+    // The echo of each section's plate.
+    const echo = { what: 'name', memory: 'memory', foundation: 'foundation', anatomy: 'anatomy', how: 'mutation', kits: 'kits', species: 'species', start: 'start' };
+    const layers = [...back.children];
+    let showing = '', front = 0;
+    const shown = new IntersectionObserver(es => es.forEach(e => {
+      if (!e.isIntersecting) return;
+      const name = echo[e.target.id] || '';
+      if (name === showing) return;
+      showing = name;
+      layers[front].classList.remove('on');
+      front ^= 1;
+      if (name) { layers[front].style.backgroundImage = `url(art/${name}.webp)`; layers[front].classList.add('on'); }
+    }), { rootMargin: '-40% 0px -55% 0px' });
+    d.querySelectorAll('main section[id], .hero').forEach(s => shown.observe(s));
+    const lamp = matchMedia('(hover: hover) and (pointer: fine)').matches && !still;
+    let mx = -1e4, my = -1e4;
+    if (lamp) {
+      root.classList.add('lamp');
+      addEventListener('pointermove', e => { mx = e.clientX; my = e.clientY; back.style.setProperty('--mx', mx + 'px'); back.style.setProperty('--my', my + 'px'); }, { passive: true });
+      d.addEventListener('pointerleave', () => { mx = my = -1e4; back.style.setProperty('--mx', '-999px'); });
+    }
+
+    const g = cv.getContext('2d');
+    const FADE = 900, ACCENT = '242, 178, 51';
+    const DEPTHS = [{ z: .45, k: .12, n: 5 }, { z: .8, k: .33, n: 4 }, { z: 1.35, k: .6, n: 2 }];
+    let W = 0, H = 0, dpr = 1, t = 0, energy = 0, lastY = scrollY;
+    const flights = [], pulses = [], motes = [];
+    const view = k => scrollY * k;
+    function size() {
+      const w = innerWidth;
+      if (w === W && innerHeight <= H) return;
+      W = w; H = Math.max(innerHeight, H);
+      dpr = Math.min(devicePixelRatio || 1, 1.5);
+      cv.width = W * dpr; cv.height = H * dpr;
+    }
+    const few = () => W < 700 ? .5 : 1;
+    function launch(dp, inside) {
+      const top = view(dp.k), r = Math.random();
+      let x, y, a;
+      if (inside || r < .3) { x = W * (.05 + Math.random() * .9); y = top + H * (.08 + Math.random() * .84); a = Math.random() * Math.PI * 2; }
+      else if (r < .6) { x = -10; y = top + H * (.15 + Math.random() * .75); a = (Math.random() - .5) * .8; }
+      else if (r < .85) { x = W + 10; y = top + H * (.15 + Math.random() * .75); a = Math.PI + (Math.random() - .5) * .8; }
+      else { x = Math.random() * W; y = top + H + 10; a = -Math.PI / 2 + (Math.random() - .5) * .8; }
+      flights.push({ dp, pts: [x, y], x, y, a, turn: 0, life: (600 + Math.random() * 700) * dp.z, born: t, died: 0,
+        size: (4.5 + Math.random() * 3) * dp.z, phase: Math.random() * 6, amber: Math.random() < .16 });
+    }
+    function fly(speed) {
+      const alive = new Map(DEPTHS.map(dp => [dp, 0]));
+      for (const f of flights) {
+        if (f.died) continue;
+        const dp = f.dp, top = view(dp.k), sp = speed * (.55 + dp.z * .5);
+        alive.set(dp, alive.get(dp) + 1);
+        f.turn = Math.max(-.07, Math.min(.07, f.turn + (Math.random() - .5) * .03));
+        f.a += f.turn + Math.sin((t + f.phase * 40) * .05) * .04;
+        // turn away from the pointer
+        const dx = f.x - mx, dy = f.y - top - my, dd = dx * dx + dy * dy;
+        if (dd < 170 * 170) {
+          const away = Math.atan2(dy, dx);
+          let diff = away - f.a; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+          f.a += diff * .12; f.turn *= .5;
+        }
+        f.x += Math.cos(f.a) * sp; f.y += Math.sin(f.a) * sp - .12 * sp;
+        f.life -= sp;
+        f.pts.push(f.x, f.y);
+        const left = f.y < top - 120 || f.y > top + H + 120;
+        if (f.life <= 0 || f.x < -80 || f.x > W + 80 || left) {
+          f.died = t;
+          if (left) { launch(dp, true); continue; }
+          if (dp.z > .6 && f.pts.length > 200 && Math.random() < .5) pulses.push({ f, i: 0 });
+        }
+      }
+      for (const dp of DEPTHS) if (alive.get(dp) < Math.round(dp.n * few()) && Math.random() < .12) launch(dp);
+    }
+    // Shed scales: tiny shingles that drift down, turning, pushed by the pointer and by scrolling.
+    function scatter() {
+      const n = Math.round(90 * few());
+      for (let i = 0; i < n; i++) motes.push({ x: Math.random() * W, y: Math.random() * H, r: Math.random() * 6, vr: (Math.random() - .5) * .03,
+        s: 1.2 + Math.random() * 2.6, vy: .08 + Math.random() * .22, sway: Math.random() * 6, amber: Math.random() < .07, vx: 0 });
+    }
+    function drift(dyScroll) {
+      for (const m of motes) {
+        m.sway += .01;
+        m.vx *= .95;
+        const dx = m.x - mx, dy = m.y - my, dd = dx * dx + dy * dy;
+        if (dd < 110 * 110) { const f = (1 - Math.sqrt(dd) / 110) * .6; m.vx += dx / (Math.sqrt(dd) + 1) * f; m.y += dy / (Math.sqrt(dd) + 1) * f; }
+        m.x += m.vx + Math.sin(m.sway) * .15;
+        m.y += m.vy - dyScroll * .18 * (m.s / 3);
+        m.r += m.vr;
+        if (m.y > H + 10) { m.y = -10; m.x = Math.random() * W; }
+        if (m.y < -10) { m.y = H + 10; m.x = Math.random() * W; }
+        if (m.x < -10) m.x = W + 10; else if (m.x > W + 10) m.x = -10;
+      }
+    }
+    // A butterfly seen from above, its wings opening and closing.
+    function butterfly(f) {
+      const open = .25 + .75 * Math.abs(Math.sin(t * .32 + f.phase)), s = f.size, z = f.dp.z;
+      g.save();
+      g.translate(f.x, f.y);
+      g.rotate(f.a + Math.PI / 2);
+      g.scale(open, 1);
+      g.beginPath();
+      for (const side of [-1, 1]) {
+        g.moveTo(0, -s * .2);
+        g.bezierCurveTo(side * s * 1.3, -s * 1.5, side * s * 1.6, -s * .1, 0, 0);
+        g.moveTo(0, 0);
+        g.bezierCurveTo(side * s * 1.1, s * .2, side * s * .8, s * 1.2, 0, s * .45);
+      }
+      if (z > 1) { g.moveTo(0, -s * .3); g.lineTo(0, s * .5); }
+      g.restore();
+      const a = Math.min(1, .35 + z * .4) * Math.min(1, (t - f.born) / 30);
+      g.fillStyle = f.amber ? `rgba(${ACCENT}, ${(.5 * a).toFixed(2)})` : `rgba(255, 255, 255, ${(.1 * a).toFixed(2)})`;
+      g.fill();
+      g.lineWidth = .6 + z * .3;
+      g.strokeStyle = f.amber ? `rgba(${ACCENT}, ${(.9 * a).toFixed(2)})` : `rgba(255, 255, 255, ${(.5 * a).toFixed(2)})`;
+      g.stroke();
+    }
+    function paint() {
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, W, H);
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      for (const m of motes) {
+        g.save(); g.translate(m.x, m.y); g.rotate(m.r);
+        g.beginPath(); g.moveTo(0, -m.s); g.lineTo(m.s * .55, 0); g.lineTo(0, m.s); g.lineTo(-m.s * .55, 0); g.closePath();
+        g.restore();
+        g.fillStyle = m.amber ? `rgba(${ACCENT}, .35)` : `rgba(255, 255, 255, ${(.05 + m.s * .03).toFixed(3)})`;
+        g.fill();
+      }
+      for (const dp of DEPTHS) {
+        g.setTransform(dpr, 0, 0, dpr, 0, -view(dp.k) * dpr);
+        g.setLineDash([1, 4 + dp.z * 2]);
+        g.lineWidth = .7 + dp.z * .4;
+        for (let i = flights.length - 1; i >= 0; i--) {
+          const f = flights[i];
+          if (f.dp !== dp) continue;
+          const fade = f.died ? 1 - (t - f.died) / FADE : 1;
+          if (fade <= 0) { flights.splice(i, 1); continue; }
+          const p = f.pts;
+          g.strokeStyle = `rgba(255, 255, 255, ${(.3 * Math.min(1, dp.z) * fade).toFixed(3)})`;
+          g.beginPath();
+          g.moveTo(p[0], p[1]);
+          for (let j = 2; j < p.length; j += 4) g.lineTo(p[j], p[j + 1]);
+          g.lineTo(f.x, f.y);
+          g.stroke();
+        }
+        g.setLineDash([]);
+        for (const f of flights) if (f.dp === dp && !f.died) butterfly(f);
+        for (let i = pulses.length - 1; i >= 0; i--) {
+          const q = pulses[i], p = q.f.pts;
+          if (q.f.dp !== dp) continue;
+          q.i += 8;
+          if (q.i >= p.length - 2) { pulses.splice(i, 1); continue; }
+          const from = Math.max(0, q.i - 80);
+          g.lineWidth = 1.3;
+          g.strokeStyle = `rgba(${ACCENT}, .6)`;
+          g.beginPath(); g.moveTo(p[from], p[from + 1]);
+          for (let j = from + 2; j <= q.i; j += 2) g.lineTo(p[j], p[j + 1]);
+          g.stroke();
+          g.fillStyle = `rgba(${ACCENT}, .95)`;
+          g.beginPath(); g.arc(p[q.i], p[q.i + 1], 1.8, 0, Math.PI * 2); g.fill();
+        }
+      }
+    }
+    size();
+    scatter();
+    addEventListener('resize', () => { const w = W; size(); if (w !== W) { motes.length = 0; scatter(); } paint(); });
+    for (const dp of DEPTHS) for (let i = 0; i < Math.round(dp.n * few()); i++) launch(dp);
+    for (let i = 0; i < 260; i++) { t++; fly(1.2); }
+    if (still) {
+      paint();
+      addEventListener('scroll', () => requestAnimationFrame(paint), { passive: true });
+      return;
+    }
+    let prev = 0;
+    (function live(now) {
+      requestAnimationFrame(live);
+      if (now - prev < 30) return;
+      prev = now;
+      const dy = scrollY - lastY; lastY = scrollY;
+      energy = Math.min(3, energy * .9 + Math.abs(dy) * .012);
+      t++;
+      fly(1 + energy);
+      drift(Math.max(-40, Math.min(40, dy)));
+      back.style.setProperty('--by', (-scrollY * .05 % 400).toFixed(1) + 'px');
+      if (!pulses.length && t % 120 === 0) { const c = flights.filter(f => f.dp.z > .6 && f.pts.length > 300); if (c.length) pulses.push({ f: c[(Math.random() * c.length) | 0], i: 0 }); }
+      paint();
+    })(0);
+  }
+})();
+</script>
 
 </body>
 </html>
