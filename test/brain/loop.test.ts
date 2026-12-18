@@ -58,6 +58,22 @@ test('a first turn still answers when tool schemas exhaust the request budget', 
   expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'hello' });
 });
 
+for (const count of [1, 2]) {
+  test(`exact fit retains ${count} tool schemas after skipping an oversized one`, async () => {
+    const oversized = { ...echo, spec: { ...echo.spec, name: 'large', description: 'x'.repeat(100_000) } };
+    const kept = Array.from({ length: count }, (_, i) => ({ ...echo, spec: { ...echo.spec, name: 'small' + i } }));
+    const expected = kept.map(t => t.spec);
+    expected[0]!.description += 'x'.repeat(50_000 - JSON.stringify(expected).length);
+    const s = setup([{ text: 'hello', toolCalls: [] }], [oversized, ...kept]);
+    const provider: Provider = async (messages, specs, options) => {
+      expect(specs.map(t => t.name)).toEqual(expected.map(t => t.name));
+      expect(JSON.stringify(specs).length).toBe(50_000);
+      return s.deps.provider(messages, specs, options);
+    };
+    expect(await runTurn({ ...s.deps, provider, budgetChars: 100_000 })).toBe('done');
+  });
+}
+
 test('a plain reply is journaled and ends the turn', async () => {
   const s = setup([{ text: 'hello', toolCalls: [] }]);
   const shown: string[] = [];

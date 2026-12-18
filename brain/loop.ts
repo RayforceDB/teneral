@@ -312,10 +312,12 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     let specsSize = JSON.stringify(specs).length;
     if (specsSize >= budget) {
       let left = Math.floor(budget / 2) - 2;
+      let comma = 0;
       tools = tools.filter(({ spec }) => {
-        const size = JSON.stringify(spec).length + 1;
+        const size = JSON.stringify(spec).length + comma;
         if (size > left) return false;
         left -= size;
+        comma = 1;
         return true;
       });
       specs = tools.map(t => t.spec);
