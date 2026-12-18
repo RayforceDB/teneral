@@ -242,8 +242,13 @@
   @keyframes march { to { stroke-dashoffset: -66; } }
   .moving .life.seen svg path[stroke-dasharray], .moving .life.seen svg rect[stroke-dasharray], .moving .life.seen svg circle[stroke-dasharray] { animation: march 6s linear infinite; }
 
-  /* The ground: flights that wander behind the page. */
+  /* The ground: a faint echo of the section's plate, drifting scales, and flights at three depths. */
   canvas.ground { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 0; }
+  .backdrop { position: fixed; inset: 0; pointer-events: none; z-index: 0; --mx: -999px; --my: -999px; }
+  .backdrop i { position: absolute; inset: 0; background: no-repeat 78% calc(50% + var(--by, 0px)) / min(120vmax, 1700px) auto; opacity: 0; transition: opacity 1.8s ease; }
+  .backdrop i.on { opacity: .075; }
+  .lamp .backdrop i.on { opacity: .2; -webkit-mask-image: radial-gradient(circle 300px at var(--mx) var(--my), #000 0, rgba(0, 0, 0, .55) 45%, rgba(0, 0, 0, .32) 100%); mask-image: radial-gradient(circle 300px at var(--mx) var(--my), #000 0, rgba(0, 0, 0, .55) 45%, rgba(0, 0, 0, .32) 100%); }
+  @media (max-width: 900px) { .backdrop i { background-position: 50% calc(50% + var(--by, 0px)); } }
   main, footer { position: relative; z-index: 1; }
 
   /* A loupe over a plate, for a pointer that can hover. */
@@ -1100,19 +1105,50 @@ cd teneral
     frameEl.addEventListener('pointerleave', () => lens.classList.remove('on'));
   });
 
-  // The ground. Behind the page a few butterflies wander, each leaving a dotted line of its flight that fades
-  // after it. They belong to the page, so they scroll with it at a third of its pace, and scrolling quickens them.
+  // The ground, behind everything. Furthest back, the plate of the section in view, very large and faint,
+  // crossfading as the reader moves on; a pointer lights it a little where it rests, like a lamp over a specimen.
+  // In front of it, shed wing scales drift. Then butterflies in three depths wander, each leaving a dotted flight
+  // that fades after it: the far ones small and slow, the near ones larger. They belong to the page and scroll with it,
+  // each depth at its own pace; scrolling quickens them, and they turn away from the pointer.
   // Now and then light runs along a finished flight, from where it began to where it ended.
   function ground() {
-    const cv = d.createElement('canvas');
+    const back = d.createElement('div'), cv = d.createElement('canvas');
+    back.className = 'backdrop';
+    back.setAttribute('aria-hidden', 'true');
+    back.innerHTML = '<i></i><i></i>';
     cv.className = 'ground';
     cv.setAttribute('aria-hidden', 'true');
     d.body.prepend(cv);
+    d.body.prepend(back);
+
+    // The echo of each section's plate.
+    const echo = { what: 'name', memory: 'memory', foundation: 'foundation', anatomy: 'anatomy', how: 'mutation', kits: 'kits', species: 'species', start: 'start' };
+    const layers = [...back.children];
+    let showing = '', front = 0;
+    const shown = new IntersectionObserver(es => es.forEach(e => {
+      if (!e.isIntersecting) return;
+      const name = echo[e.target.id] || '';
+      if (name === showing) return;
+      showing = name;
+      layers[front].classList.remove('on');
+      front ^= 1;
+      if (name) { layers[front].style.backgroundImage = `url(art/${name}.webp)`; layers[front].classList.add('on'); }
+    }), { rootMargin: '-40% 0px -55% 0px' });
+    d.querySelectorAll('main section[id], .hero').forEach(s => shown.observe(s));
+    const lamp = matchMedia('(hover: hover) and (pointer: fine)').matches && !still;
+    let mx = -1e4, my = -1e4;
+    if (lamp) {
+      root.classList.add('lamp');
+      addEventListener('pointermove', e => { mx = e.clientX; my = e.clientY; back.style.setProperty('--mx', mx + 'px'); back.style.setProperty('--my', my + 'px'); }, { passive: true });
+      d.addEventListener('pointerleave', () => { mx = my = -1e4; back.style.setProperty('--mx', '-999px'); });
+    }
+
     const g = cv.getContext('2d');
-    const K = .33, FADE = 900, ACCENT = '242, 178, 51';
+    const FADE = 900, ACCENT = '242, 178, 51';
+    const DEPTHS = [{ z: .45, k: .12, n: 5 }, { z: .8, k: .33, n: 4 }, { z: 1.35, k: .6, n: 2 }];
     let W = 0, H = 0, dpr = 1, t = 0, energy = 0, lastY = scrollY;
-    const flights = [], pulses = [];
-    const view = () => scrollY * K;
+    const flights = [], pulses = [], motes = [];
+    const view = k => scrollY * k;
     function size() {
       const w = innerWidth;
       if (w === W && innerHeight <= H) return;
@@ -1120,37 +1156,64 @@ cd teneral
       dpr = Math.min(devicePixelRatio || 1, 1.5);
       cv.width = W * dpr; cv.height = H * dpr;
     }
-    const most = () => W < 700 ? 3 : 6;
-    function launch() {
-      const top = view(), r = Math.random();
+    const few = () => W < 700 ? .5 : 1;
+    function launch(dp) {
+      const top = view(dp.k), r = Math.random();
       let x, y, a;
-      if (r < .4) { x = -10; y = top + H * (.2 + Math.random() * .7); a = (Math.random() - .5) * .8; }
-      else if (r < .8) { x = W + 10; y = top + H * (.2 + Math.random() * .7); a = Math.PI + (Math.random() - .5) * .8; }
+      if (r < .4) { x = -10; y = top + H * (.15 + Math.random() * .75); a = (Math.random() - .5) * .8; }
+      else if (r < .8) { x = W + 10; y = top + H * (.15 + Math.random() * .75); a = Math.PI + (Math.random() - .5) * .8; }
       else { x = Math.random() * W; y = top + H + 10; a = -Math.PI / 2 + (Math.random() - .5) * .8; }
-      flights.push({ pts: [x, y], x, y, a, turn: 0, life: 700 + Math.random() * 700, born: t, died: 0,
-        size: 5 + Math.random() * 3, phase: Math.random() * 6, amber: Math.random() < .18 });
+      flights.push({ dp, pts: [x, y], x, y, a, turn: 0, life: (600 + Math.random() * 700) * dp.z, born: t, died: 0,
+        size: (4.5 + Math.random() * 3) * dp.z, phase: Math.random() * 6, amber: Math.random() < .16 });
     }
     function fly(speed) {
-      let alive = 0;
-      const top = view();
+      const alive = new Map(DEPTHS.map(dp => [dp, 0]));
       for (const f of flights) {
         if (f.died) continue;
-        alive++;
+        const dp = f.dp, top = view(dp.k), sp = speed * (.55 + dp.z * .5);
+        alive.set(dp, alive.get(dp) + 1);
         f.turn = Math.max(-.07, Math.min(.07, f.turn + (Math.random() - .5) * .03));
         f.a += f.turn + Math.sin((t + f.phase * 40) * .05) * .04;
-        f.x += Math.cos(f.a) * speed; f.y += Math.sin(f.a) * speed - .12 * speed;
-        f.life -= speed;
+        // turn away from the pointer
+        const dx = f.x - mx, dy = f.y - top - my, dd = dx * dx + dy * dy;
+        if (dd < 170 * 170) {
+          const away = Math.atan2(dy, dx);
+          let diff = away - f.a; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+          f.a += diff * .12; f.turn *= .5;
+        }
+        f.x += Math.cos(f.a) * sp; f.y += Math.sin(f.a) * sp - .12 * sp;
+        f.life -= sp;
         f.pts.push(f.x, f.y);
         if (f.life <= 0 || f.x < -80 || f.x > W + 80 || f.y < top - 120 || f.y > top + H + 120) {
           f.died = t;
-          if (f.pts.length > 200 && Math.random() < .5) pulses.push({ f, i: 0 });
+          if (dp.z > .6 && f.pts.length > 200 && Math.random() < .5) pulses.push({ f, i: 0 });
         }
       }
-      if (alive < most() && Math.random() < .05) launch();
+      for (const dp of DEPTHS) if (alive.get(dp) < Math.round(dp.n * few()) && Math.random() < .06) launch(dp);
+    }
+    // Shed scales: tiny shingles that drift down, turning, pushed by the pointer and by scrolling.
+    function scatter() {
+      const n = Math.round(90 * few());
+      for (let i = 0; i < n; i++) motes.push({ x: Math.random() * W, y: Math.random() * H, r: Math.random() * 6, vr: (Math.random() - .5) * .03,
+        s: 1.2 + Math.random() * 2.6, vy: .08 + Math.random() * .22, sway: Math.random() * 6, amber: Math.random() < .07, vx: 0 });
+    }
+    function drift(dyScroll) {
+      for (const m of motes) {
+        m.sway += .01;
+        m.vx *= .95;
+        const dx = m.x - mx, dy = m.y - my, dd = dx * dx + dy * dy;
+        if (dd < 110 * 110) { const f = (1 - Math.sqrt(dd) / 110) * .6; m.vx += dx / (Math.sqrt(dd) + 1) * f; m.y += dy / (Math.sqrt(dd) + 1) * f; }
+        m.x += m.vx + Math.sin(m.sway) * .15;
+        m.y += m.vy - dyScroll * .18 * (m.s / 3);
+        m.r += m.vr;
+        if (m.y > H + 10) { m.y = -10; m.x = Math.random() * W; }
+        if (m.y < -10) { m.y = H + 10; m.x = Math.random() * W; }
+        if (m.x < -10) m.x = W + 10; else if (m.x > W + 10) m.x = -10;
+      }
     }
     // A butterfly seen from above, its wings opening and closing.
     function butterfly(f) {
-      const open = .25 + .75 * Math.abs(Math.sin(t * .32 + f.phase)), s = f.size;
+      const open = .25 + .75 * Math.abs(Math.sin(t * .32 + f.phase)), s = f.size, z = f.dp.z;
       g.save();
       g.translate(f.x, f.y);
       g.rotate(f.a + Math.PI / 2);
@@ -1162,51 +1225,65 @@ cd teneral
         g.moveTo(0, 0);
         g.bezierCurveTo(side * s * 1.1, s * .2, side * s * .8, s * 1.2, 0, s * .45);
       }
+      if (z > 1) { g.moveTo(0, -s * .3); g.lineTo(0, s * .5); }
       g.restore();
-      g.fillStyle = f.amber ? `rgba(${ACCENT}, .55)` : 'rgba(255, 255, 255, .1)';
+      const a = Math.min(1, .35 + z * .4);
+      g.fillStyle = f.amber ? `rgba(${ACCENT}, ${(.5 * a).toFixed(2)})` : `rgba(255, 255, 255, ${(.1 * a).toFixed(2)})`;
       g.fill();
-      g.lineWidth = .8;
-      g.strokeStyle = f.amber ? `rgba(${ACCENT}, .9)` : 'rgba(255, 255, 255, .45)';
+      g.lineWidth = .6 + z * .3;
+      g.strokeStyle = f.amber ? `rgba(${ACCENT}, ${(.9 * a).toFixed(2)})` : `rgba(255, 255, 255, ${(.5 * a).toFixed(2)})`;
       g.stroke();
     }
     function paint() {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, W, H);
-      g.translate(0, -view());
       g.lineCap = 'round'; g.lineJoin = 'round';
-      g.setLineDash([1, 5]);
-      g.lineWidth = 1.1;
-      for (let i = flights.length - 1; i >= 0; i--) {
-        const f = flights[i];
-        const fade = f.died ? 1 - (t - f.died) / FADE : 1;
-        if (fade <= 0) { flights.splice(i, 1); continue; }
-        const p = f.pts;
-        g.strokeStyle = `rgba(255, 255, 255, ${(.3 * fade).toFixed(3)})`;
-        g.beginPath();
-        g.moveTo(p[0], p[1]);
-        for (let j = 2; j < p.length; j += 4) g.lineTo(p[j], p[j + 1]);
-        g.lineTo(f.x, f.y);
-        g.stroke();
+      for (const m of motes) {
+        g.save(); g.translate(m.x, m.y); g.rotate(m.r);
+        g.beginPath(); g.moveTo(0, -m.s); g.lineTo(m.s * .55, 0); g.lineTo(0, m.s); g.lineTo(-m.s * .55, 0); g.closePath();
+        g.restore();
+        g.fillStyle = m.amber ? `rgba(${ACCENT}, .35)` : `rgba(255, 255, 255, ${(.05 + m.s * .03).toFixed(3)})`;
+        g.fill();
       }
-      g.setLineDash([]);
-      for (const f of flights) if (!f.died) butterfly(f);
-      for (let i = pulses.length - 1; i >= 0; i--) {
-        const q = pulses[i], p = q.f.pts;
-        q.i += 8;
-        if (q.i >= p.length - 2) { pulses.splice(i, 1); continue; }
-        const from = Math.max(0, q.i - 80);
-        g.lineWidth = 1.3;
-        g.strokeStyle = `rgba(${ACCENT}, .6)`;
-        g.beginPath(); g.moveTo(p[from], p[from + 1]);
-        for (let j = from + 2; j <= q.i; j += 2) g.lineTo(p[j], p[j + 1]);
-        g.stroke();
-        g.fillStyle = `rgba(${ACCENT}, .95)`;
-        g.beginPath(); g.arc(p[q.i], p[q.i + 1], 1.8, 0, Math.PI * 2); g.fill();
+      for (const dp of DEPTHS) {
+        g.setTransform(dpr, 0, 0, dpr, 0, -view(dp.k) * dpr);
+        g.setLineDash([1, 4 + dp.z * 2]);
+        g.lineWidth = .7 + dp.z * .4;
+        for (let i = flights.length - 1; i >= 0; i--) {
+          const f = flights[i];
+          if (f.dp !== dp) continue;
+          const fade = f.died ? 1 - (t - f.died) / FADE : 1;
+          if (fade <= 0) { flights.splice(i, 1); continue; }
+          const p = f.pts;
+          g.strokeStyle = `rgba(255, 255, 255, ${(.3 * Math.min(1, dp.z) * fade).toFixed(3)})`;
+          g.beginPath();
+          g.moveTo(p[0], p[1]);
+          for (let j = 2; j < p.length; j += 4) g.lineTo(p[j], p[j + 1]);
+          g.lineTo(f.x, f.y);
+          g.stroke();
+        }
+        g.setLineDash([]);
+        for (const f of flights) if (f.dp === dp && !f.died) butterfly(f);
+        for (let i = pulses.length - 1; i >= 0; i--) {
+          const q = pulses[i], p = q.f.pts;
+          if (q.f.dp !== dp) continue;
+          q.i += 8;
+          if (q.i >= p.length - 2) { pulses.splice(i, 1); continue; }
+          const from = Math.max(0, q.i - 80);
+          g.lineWidth = 1.3;
+          g.strokeStyle = `rgba(${ACCENT}, .6)`;
+          g.beginPath(); g.moveTo(p[from], p[from + 1]);
+          for (let j = from + 2; j <= q.i; j += 2) g.lineTo(p[j], p[j + 1]);
+          g.stroke();
+          g.fillStyle = `rgba(${ACCENT}, .95)`;
+          g.beginPath(); g.arc(p[q.i], p[q.i + 1], 1.8, 0, Math.PI * 2); g.fill();
+        }
       }
     }
     size();
-    addEventListener('resize', () => { size(); paint(); });
-    for (let i = 0; i < 4; i++) launch();
+    scatter();
+    addEventListener('resize', () => { const w = W; size(); if (w !== W) { motes.length = 0; scatter(); } paint(); });
+    for (const dp of DEPTHS) for (let i = 0; i < Math.round(dp.n * few()); i++) launch(dp);
     for (let i = 0; i < 260; i++) { t++; fly(1.2); }
     if (still) {
       paint();
@@ -1222,7 +1299,9 @@ cd teneral
       energy = Math.min(3, energy * .9 + Math.abs(dy) * .012);
       t++;
       fly(1 + energy);
-      if (!pulses.length && t % 120 === 0) { const c = flights.filter(f => f.pts.length > 300); if (c.length) pulses.push({ f: c[(Math.random() * c.length) | 0], i: 0 }); }
+      drift(Math.max(-40, Math.min(40, dy)));
+      back.style.setProperty('--by', (-scrollY * .05 % 400).toFixed(1) + 'px');
+      if (!pulses.length && t % 120 === 0) { const c = flights.filter(f => f.dp.z > .6 && f.pts.length > 300); if (c.length) pulses.push({ f: c[(Math.random() * c.length) | 0], i: 0 }); }
       paint();
     })(0);
   }
