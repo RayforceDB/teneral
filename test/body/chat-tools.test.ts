@@ -313,6 +313,12 @@ test('terminal request: one exact verified result, no confirmation or guessed ci
   await expect(chatSend.run({ service: 'parley', user: 'alice.72', content: 'Lunch?' }, ctx)).rejects.toThrow();
   await chatSend.run({ service: 'parley', user: 'alice.27', content: 'Lunch?' }, ctx);
   expect(await contact.run({who: 'parley:alice.27'}, ctx)).toContain('in no circle');
+  const confirm = (words: string) => contact.run({who: "parley:alice.27", circle: "friend", words}, ctx);
+  for (const text of ["Alice Chen is my friend", "parley:alice.27 is my friend"]) {
+    appendEvent(ctx.journal, "g", { type: "stimulus", source: "terminal", text });
+  }
+  await expect(confirm("Alice Chen is my friend")).rejects.toThrow("directory match alone");
+  expect(await confirm("parley:alice.27 is my friend")).toContain("by your owner");
 });
 
 test('verified Zulip-shaped owner turns: several matches are asked about; an answer on the same route counts, and so does a correction', async () => {
@@ -347,7 +353,10 @@ test('verified Zulip-shaped owner turns: several matches are asked about; an ans
   }
   // A new request is not an answer to the old question.
   await ask(); say('The second one, my colleague.'); await dm('702');
-  await contact.run({who:'zulip:702', circle:'colleague', words:'The second one, my colleague.'},ctx);
+  const confirm = (who: string, words: string) => contact.run({who, circle:'colleague', words},ctx);
+  await expect(confirm('zulip:701','The second one, my colleague.')).rejects.toThrow('latest answer must select this account');
+  await expect(confirm('zulip:702','my colleague')).rejects.toThrow('Copy the full answer');
+  await confirm('zulip:702','The second one, my colleague.');
   say('unrelated'); await dm('702');
 });
 
