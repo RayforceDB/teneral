@@ -5,7 +5,7 @@ import { RESULT_KIND, lastResult } from './exam';
 import { countsOf, healthOf } from './health';
 import { KNOWN_NOTES, knownOf, knownStart, knownStep, type Known } from './known';
 import { putsFrom } from './known-table';
-import { RECENT, lessonPlaces, lessonTextOf, lessonsOf, windowWhole } from './lessons';
+import { lessonPlaces, lessonTextOf, lessonsOf } from './lessons';
 import { conversationBefore, lessonsBefore, lessonsFrom } from './lessons-table';
 import type { Placed } from './memory-table';
 import { LATER_NOTES, LINK_NOTES, laterNoteOf, outdatedStretches } from './links';
@@ -85,28 +85,19 @@ function framed(past: Past, room: number, chosen: Sizes, sees: boolean, end: num
 
   const last = events.at(-1)?.ts ?? '';
   const known = past.known();
-  const lessons = process.env.TENERAL_LESSONS === '0' ? null : lessonsText(past, ray, events, first === 0, last, end);
+  const lessons = process.env.TENERAL_LESSONS === '0' ? null : lessonsText(past, ray, last);
   const health = healthOf({ ...past.counts(), known, exam: lastResult(past.notes([RESULT_KIND])), idle: first === 0 ? idleTicks(events) : idleFrom(ray) }, Date.parse(last) || 0);
   const head: Head = { last, knowing: knowingOf(known, last, lessons, health), told, kept, whole, pinned: held, outdated: outdatedStretches(past.notes(LINK_NOTES), told) };
   return { events, first, before, usedBefore: (id) => used.has(id), head };
 }
 
-/** The lessons that bear on now, as they are shown (`lessonText` in brain/lessons.ts), from the notes about them the tables hold. */
-function lessonsText(past: Past, ray: Ray, events: JournalEvent[], whole: boolean, last: string, end: number | undefined): string | null {
+/** The lessons as they are shown (`lessonText` in brain/lessons.ts), from the notes about them the tables hold. */
+function lessonsText(past: Past, ray: Ray, last: string): string | null {
   const { records, conversation } = lessonsFrom(ray);
   if (records.length === 0) return null;
   const ids = lessonPlaces(records);
   const places = ids.length === 0 ? new Map<string, number>() : past.places(ids);
-  const all = lessonsOf(records, (id) => places.get(id), Date.parse(last) || Date.now());
-  // What the agent is at is read in the events up to the latest thing said to it (`lessonWindow`): more of them are asked for when the part at hand does not reach that far back.
-  let latest = events;
-  // Only as many more as the window can need; what the owner took back is not among them, so the count is tried again larger when it falls short.
-  for (let back = events.length + 2 * RECENT; !windowWhole(latest) && !whole; back += Math.max(4 * RECENT, back)) {
-    const from = Math.max(0, (end ?? past.count()) - back);
-    latest = past.standingFrom(from, end);
-    if (from === 0) break;
-  }
-  return lessonTextOf(all, conversation, latest, MEMORY_MARK);
+  return lessonTextOf(lessonsOf(records, (id) => places.get(id), Date.parse(last) || Date.now()), conversation, MEMORY_MARK);
 }
 
 /**
@@ -232,13 +223,7 @@ export function frameAsOf(past: Past, episode: Placed, room: number, chosen: Siz
     if (records.length > 0) {
       const ids = lessonPlaces(records);
       const at = ids.length === 0 ? new Map<string, number>() : past.places(ids);
-      let latest = events;
-      for (let back = 4 * RECENT; latest.length < RECENT && first > 0; back *= 4) {
-        const from = Math.max(0, end - back);
-        latest = [...past.standingFrom(from, end), ...earlier];
-        if (from === 0) break;
-      }
-      lessons = lessonTextOf(lessonsOf(records, (id) => at.get(id), Date.parse(last) || Date.now()), conversationBefore(ray, end), latest, MEMORY_MARK);
+      lessons = lessonTextOf(lessonsOf(records, (id) => at.get(id), Date.parse(last) || Date.now()), conversationBefore(ray, end), MEMORY_MARK);
     }
   }
   const head: Head = { last, knowing: knowingOf(known, last, lessons, health), told, kept, whole, pinned: held, outdated: outdatedStretches(notes, told) };

@@ -223,7 +223,7 @@ export interface Logbook {
   /** What stands before the part shown as it happened: the memories of what no longer fits. Empty when there are none. */
   head: ChatMessage[];
   /**
-   * What the agent knows and means to do, the lessons that bear on now and how its memory stands: shown after the
+   * What the agent knows and means to do, the lessons and how its memory stands: shown after the
    * conversation, not before it. It changes with every `work`, `done` or fact, and a provider reuses a request only up
    * to the first thing that changed: placed before the conversation it made the whole conversation new each time.
    * Its size is counted in the room all the same.
@@ -247,7 +247,7 @@ export interface Logbook {
 export interface Head {
   /** The time of the journal's last event: "today" is its day, so the same journal always gives the same request. */
   last: string;
-  /** What the agent knows and means to do, the lessons that bear on now, and how its memory stands, as it is shown; '' when there is nothing to show. */
+  /** What the agent knows and means to do, the lessons, and how its memory stands, as it is shown; '' when there is nothing to show. */
   knowing: string;
   told: Remembered;
   /** The remembered episodes, in order; `lies` is what everything up to the end of each counts for (`shownChars`), from the journal's first event. */
@@ -260,9 +260,10 @@ export interface Head {
   outdated: Map<string, { why: string; since: string }>;
 }
 
-/** What the agent knows, the lessons that bear on now and how its memory stands, as one text; '' when there is nothing to show. */
+/** What the agent knows, the lessons and how its memory stands, as one text; '' when there is nothing to show. */
 export function knowingOf(known: Known, last: string, lessons: string | null, health: Health): string {
-  return [knownText(known, last.slice(0, 10), MEMORY_MARK), lessons, healthNote(health, MEMORY_MARK)].filter((text) => text !== null).join('\n');
+  // The lessons last: where what is known is cut to its share, they are what is cut.
+  return [knownText(known, last.slice(0, 10), MEMORY_MARK), healthNote(health, MEMORY_MARK), lessons].filter((text) => text !== null).join('\n');
 }
 
 /**
