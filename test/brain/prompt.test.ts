@@ -64,7 +64,8 @@ test('every tool the agent would not find by its work alone is named in the prom
 
 test('mending itself does not take the place of the work the agent took on', () => {
   expect(core).toContain('What you took on for your owner and for others comes first');
-  expect(core).toContain('mending it comes first among your own ideas');
+  // Nor of what its own time is for: one measure or another is always bad, and mending came first in every look.
+  expect(core).toContain('mend it where it keeps you from a goal, somebody felt it or it grew worse');
 });
 
 test('the prompt says what a worker of another kind is for, and what becomes of workers after a restart and after a promotion', () => {

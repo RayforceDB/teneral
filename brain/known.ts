@@ -100,6 +100,8 @@ export interface IntentionData {
   /** The day it is due, as YYYY-MM-DD, when it has one. */
   due?: string;
   episode?: string;
+  /** Of an idea of its own: the goal it leads to, in the goal's words (brain/direction.ts). */
+  goal?: string;
 }
 export interface Intention extends IntentionData {
   id: string;
@@ -269,6 +271,7 @@ function step(state: KnownState, e: JournalEvent): boolean {
       ...(origin === undefined ? {} : { origin }), ...(unsure ? { unsure: true as const } : {}),
       ...((origin === 'ask' || unsure) && text(d.to) ? { to: d.to.trim().slice(0, 200) } : {}),
       ...(typeof d.due === 'string' && DAY.test(d.due) ? { due: d.due } : {}), ...(text(d.episode) ? { episode: d.episode } : {}),
+      ...(origin === 'own' && short(d.goal, 300) ? { goal: d.goal } : {}),
       ...(workState(d) === undefined ? {} : { work: { ...workState(d)!, at: e.ts } }),
     });
     // Both records derive from one complete journal line. A second stable mark names the goal.

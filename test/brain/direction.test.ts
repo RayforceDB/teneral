@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { offered, parseLook, reflect } from '../../brain/agenda';
+import { offered, parseLook, reflect, reflectQuestion } from '../../brain/agenda';
 import { GOALS_KIND, GOALS_MAX, goalsOf, ownerLately, towardTick } from '../../brain/direction';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { INTENTION_KIND, known } from '../../brain/known';
@@ -40,7 +40,7 @@ test('the goals a look sets down hold until another list replaces them, and a lo
   expect(goalsOf(first.after)).toEqual(['No node of the hub stands idle while work waits', 'Rayforce releases weekly']);
   expect(first.after.filter((e) => e.type === 'note' && e.kind === INTENTION_KIND)).toHaveLength(1);
   const second = await look(first.after, 'Nothing');
-  expect(second.asked).toContain('- Rayforce releases weekly');
+  expect(second.asked).toContain('2. Rayforce releases weekly');
   expect(goalsOf(second.after)).toHaveLength(2);
   expect(second.after.filter((e) => e.type === 'note' && e.kind === GOALS_KIND)).toHaveLength(1);
 });
@@ -94,4 +94,29 @@ test('what the owner said is not shown when the writer of memories refused a dia
 
 test('a line that ends as another did is still told', () => {
   expect(ownerLately([ev(zulip('the answer: ok')), ev(zulip('ok'))], NOW).split('\n')).toHaveLength(2);
+});
+
+test('an idea is held with the goal it leads to, and those that lead to one are offered first', async () => {
+  const held = ev({ type: 'note', kind: GOALS_KIND, data: { goals: ['Free nodes have work', 'Answers can be reproduced'] } });
+  const { asked, after } = await look([held], 'Agenda:\n- [] Count how often I was woken in vain\n- [] (goal 2) Rerun the BLAS answer given in #Discuss\n- [2026-12-30] (goal 9) Look at a goal that is not there');
+  expect(asked).toContain('1. Free nodes have work\n2. Answers can be reproduced');
+  const own = known(after).intentions;
+  expect(own.map((i) => [i.text, i.goal])).toEqual([['Count how often I was woken in vain', undefined], ['Rerun the BLAS answer given in #Discuss', 'Answers can be reproduced'], ['Look at a goal that is not there', undefined]]);
+  const tick = offered(known(after), NOW);
+  expect(tick).toContain('[your own idea, towards: Answers can be reproduced] Rerun the BLAS answer');
+  expect(tick.indexOf('Rerun the BLAS')).toBeLessThan(tick.indexOf('Count how often'));
+  expect(tick).toContain('Count how often');
+});
+
+test('the number of a goal is read from the list of the same look when it says one', async () => {
+  const { after } = await look([ev({ type: 'note', kind: GOALS_KIND, data: { goals: ['An older goal'] } })], 'Goals:\n- Releases come weekly\nAgenda:\n- [] (goal 1) Tag the release that waits');
+  expect(known(after).intentions[0]!.goal).toBe('Releases come weekly');
+});
+
+test('a bad measure is told after the rest and does not turn the look to the agent itself', () => {
+  const asked = reflectQuestion(known([]), '', NOW, 'Three calls failed the same way.', { review: true }, '', '', '', 'TOWARD');
+  expect(asked.indexOf('TOWARD')).toBeLessThan(asked.indexOf('Three calls failed the same way.'));
+  expect(asked.indexOf('Agenda is for what')).toBeLessThan(asked.indexOf('Three calls failed the same way.'));
+  expect(asked).not.toContain('begins with yourself');
+  expect(asked).toContain('Mend one only where');
 });

@@ -22,7 +22,7 @@ import { boundAs, type Projection } from './store';
 
 export const KNOWN = 'known';
 /** Changed with the step in brain/known.ts or with the columns below. */
-export const KNOWN_VERSION = 8;
+export const KNOWN_VERSION = 9;
 
 
 /** What is known, kept in tables. The store drives it (brain/store.ts). */

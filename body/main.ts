@@ -454,7 +454,7 @@ function heardOn(service: string): (m: ChatMessage, how: How) => void {
 // A glance reads the overheard talk and what was decided of it, what the agent last said, and its agenda: each asked of the past.
 const glanceDeps = () => ({
   journal, gen, provider: glanceProvider, who: soulHead, emit,
-  asks: { said: saidLately, agenda: (now: number) => agendaByDay(now), waiting: () => waitingTalk(past), ignored: () => ignoredTalk(past) },
+  asks: { said: saidLately, agenda: (now: number) => agendaNow(now), waiting: () => waitingTalk(past), ignored: () => ignoredTalk(past) },
 });
 /** What the agent last said in words (`lastSaid` in heart/glance.ts): looked for from the journal's end, further back while too few are found. */
 function saidLately(): string[] {
@@ -763,10 +763,8 @@ const report = (now: number, everyMs: number | undefined = reportHours * 3_600_0
 /** Where the agent is among people, and with its goals what its own time is for (brain/direction.ts). */
 const placesNow = (now: number): string => whereabouts(past.notes([HEARD_KIND]), now);
 const toward = (now: number): string => towardTick(goalsOf(past.notes([GOALS_KIND])), placesNow(now));
-/** The agenda as a tick offers it (`agendaFor` in heart/coordinator.ts), from what the past holds. */
+/** The agenda as a tick offers it (`agendaFor` in heart/coordinator.ts), a pulse asked for by hand and a glance read it: with a report asked for only as often as the owner set, and never when they set none. */
 const agendaNow = (now: number): string => offered(past.known(), now, past.stands().idle, report(now), toward(now));
-/** The same as a pulse asked for by hand and a glance have always read it (`agendaPulse`, `glanceText`): with a report asked for once a day, whatever the owner set for the clock's own ticks. */
-const agendaByDay = (now: number): string => offered(past.known(), now, past.stands().idle, reportAsk(sinceReport(), now, undefined, past.known()), toward(now));
 /** When the next tick of the clock is due; undefined with no clock. */
 function nextTickAt(): number | undefined {
   const s = past.stands();
@@ -832,7 +830,7 @@ function endings(now: number): ReturnType<typeof together> {
 }
 const heart = new Heart({
   // What the heart reads for itself, asked of the past.
-  asks: { owed: () => turnOwed(past, journal), owner: () => past.stands().owner, known: () => past.known(), pulse: (now) => ({ source: 'clock', text: `${clockText(new Date(now))} ${agendaByDay(now)}` }) },
+  asks: { owed: () => turnOwed(past, journal), owner: () => past.stands().owner, known: () => past.known(), pulse: (now) => ({ source: 'clock', text: `${clockText(new Date(now))} ${agendaNow(now)}` }) },
   born: () => loadSoul(soulDir).trim() !== '',
   emit,
   overheard: () => GLANCE && (past.states('overheard', { state: 'waiting' }).length > 0 || past.states('overheard', { state: 'ignored' }).length > 0),

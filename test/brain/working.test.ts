@@ -61,23 +61,22 @@ test('which of its tools the agent never calls is counted once there are calls e
   const held = known([]);
   expect(reflectQuestion(held, '', NOW)).not.toContain('How you work');
   const asked = reflectQuestion(held, '', NOW, 'You hold no lesson.');
-  expect(asked).toContain('How you work, counted from your journal: You hold no lesson.');
+  expect(asked).toContain('How you work, counted from your journal, for you to know: You hold no lesson.');
   expect(asked).toContain('mending it is work of your own');
 });
 
-test('the look ahead asks about the agent itself every time, and turns to it before all else when a measure is bad', () => {
+test('the look ahead asks about the agent itself every time, and a bad measure does not put it before all else', () => {
   const held = known([]);
   const plain = reflectQuestion(held);
   // With no measure bad the look still asks it of what it has just lived, and owes nothing: neither clamped to a bad number nor owed to the day.
   expect(plain).toContain('where did how you are made stand in your way, or could serve you better?');
   expect(plain).toContain('where nothing did, leave it out');
   expect(plain).not.toContain('begins with yourself');
-  const review = reflectQuestion(held, '', NOW, '', { review: true });
-  expect(review).toContain('This look begins with yourself, before your other ideas');
-  expect(review).toContain('others have met it before you: while you mend it, look how they solve it');
-  expect(review).not.toContain('where nothing did, leave it out');
-  // A thing that measures badly is changed on the measure, and leaving it is what needs the reason.
-  expect(review).toContain('leaving it as it is needs a reason');
+  // A bad measure is something to know, told last, and no order: the question of what it lived is asked all the same.
+  const review = reflectQuestion(held, '', NOW, 'Three calls failed.', { review: true });
+  expect(review).toContain('where nothing did, leave it out');
+  expect(review.indexOf('Three calls failed.')).toBeGreaterThan(review.indexOf('And yourself:'));
+  expect(review).toContain('Mend one only where it keeps you from a goal');
   // Nothing in it weighs cost or says that nothing is owed.
   for (const q of [plain, review]) expect(q).not.toMatch(/\b(cost|budget|owe)\b/);
 });
