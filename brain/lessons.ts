@@ -3,7 +3,9 @@ import { ruleStart, ruleStep, slimOf, type RuleState } from './episodes';
 
 // A lesson is a hypothesis from one conversation, not a new owner rule. Only a later
 // conversation can accept it; changing code is unrelated to the quality of a lesson. The journal remains the
-// store; expiry and the single switch affect both reading and writing.
+// store; expiry and the single switch affect both reading and writing. How many are held is bounded by
+// expiry alone: a count would refuse what was learned today for the sake of what was learned first, and
+// a request shows a few of them however many there are.
 //
 // A proposal comes from the agent while it lives a conversation (the `lesson` tool), or from the
 // forming of a memory of a stretch that is over (brain/sleep.ts): that one says `by: 'sleep'`, and
@@ -13,7 +15,6 @@ import { ruleStart, ruleStep, slimOf, type RuleState } from './episodes';
 export const LESSON_KIND = 'memory.lesson.v1';
 export const LESSON_ACCEPT_KIND = 'memory.lesson.accept.v1';
 export const LESSON_CHECK_KIND = 'memory.lesson.check.v1';
-export const LESSON_LIMIT = 64;
 export const PROPOSED_DAYS = 7;
 export const ACCEPTED_DAYS = 90;
 const CONTEXT_CHARS = 4000;
