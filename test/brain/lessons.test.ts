@@ -208,3 +208,16 @@ test('the lesson tool accepts evidence from a later conversation without any mut
     expect(readEvents(f.ctx.journal).some(e => e.type === 'generation.promoted')).toBe(false);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
+
+test('a lesson is taken however many are held', async () => {
+  const f = await fixture();
+  try {
+    const source = f.add({ type: 'stimulus', source: 'terminal', text: 'learn much' });
+    for (let i = 0; i < 100; i++) f.add({ type: 'note', kind: LESSON_KIND, data: { text: `Lesson number ${i}.`, topic: `topic ${i}`, conversation: source.id, evidence: [source.id], version: 1 } });
+    expect(await f.tool.run({ action: 'propose', topic: 'one more', text: 'There is room for this one too.' }, f.ctx)).toContain('Proposed lesson');
+    // The notes' own time is the moment they were written, so they are read as of a little later.
+    const held = lessons(readEvents(f.ctx.journal), Date.now() + 60_000);
+    expect(held).toHaveLength(101);
+    expect(held.at(-1)!.topic).toBe('one more');
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
