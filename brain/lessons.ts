@@ -165,7 +165,7 @@ export const WAITING = 3;
 /**
  * The same from the lessons themselves and the conversation being lived (the first event of it).
  *
- * Every kept lesson is shown, oldest first, not a few chosen by what is being talked of. Chosen by
+ * Every kept lesson is shown, the one kept longest first, not a few chosen by what is being talked of. Chosen by
  * shared words they were chosen badly: of one individual's 64 lessons 97% shared a word with any
  * moment, and taking only rare words, or words rare in its whole journal, brought lessons that had
  * nothing to do with what was said. Each choice also changed the text before the conversation, and a
@@ -176,8 +176,9 @@ export function lessonTextOf(all: Lesson[], current: string | undefined, mark = 
   const local = all.filter(l => !l.accepted && l.conversation === current).slice(-3);
   // A later conversation must see the proposal to assess it, whether or not the code changed.
   const waits = all.filter(l => !l.accepted && l.conversation !== current).slice(-WAITING);
+  const kept = all.filter(l => l.accepted).sort((a, b) => a.accepted!.at.localeCompare(b.accepted!.at));
   const lines: string[] = [];
-  for (const l of [...all.filter(l => l.accepted), ...waits, ...local]) {
+  for (const l of [...kept, ...waits, ...local]) {
     const status = l.accepted ? `accepted; v${l.version}`
       : l.conversation === current ? `local to ${l.conversation}; separate acceptance required`
       : `proposed ${l.at.slice(0, 10)} in an earlier conversation, waits until ${l.expiresAt.slice(0, 10)}; if it still seems right to you, keep it: lesson with action accept and lesson ${l.mark}; if not, leave it and it runs out`;

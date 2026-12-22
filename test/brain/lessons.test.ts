@@ -168,6 +168,13 @@ test('every kept lesson is shown, whatever is being talked of, and the text does
   expect(lessonText([...kept, ...talk])).toBe(shown);
 });
 
+test('a lesson kept last is shown last, however long ago it was proposed', () => {
+  const kept = keptLessons(3);
+  const accepts = kept.splice(-3);
+  const shown = lessonText([...kept, accepts[1]!, accepts[2]!, { ...accepts[0]!, ts: at(700) }])!;
+  expect(shown.indexOf('Lesson number 0.')).toBeGreaterThan(shown.indexOf('Lesson number 2.'));
+});
+
 test('when kept lessons outgrow their room the oldest are left out, never a proposal that waits', () => {
   const kept = keptLessons(200, 400);
   const waits = ev({ type: 'note', kind: LESSON_KIND, data: { text: 'Look twice.', topic: 'waits', conversation: kept[202]!.id, evidence: [kept[202]!.id], version: 1 } }, at(603));
