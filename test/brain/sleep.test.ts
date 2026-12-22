@@ -426,6 +426,16 @@ test('a stretch of talk is not asked for a procedure, nor is one whose body know
 });
 
 
+test('a stretch is asked what it taught however many lessons are held', async () => {
+  const { first, events } = twoEpisodes();
+  const many = Array.from({ length: 100 }, (_, i) => ev({ type: 'note', kind: LESSON_KIND, data: { text: `Lesson number ${i}.`, topic: `topic ${i}`, evidence: [first[0]!.id], conversation: first[0]!.id, version: 1, by: 'sleep' } }));
+  const s = setup([...events, ...many], [answer(`${MEMORY}\n\nLessons:\n- sending mail: Send a test message to myself before telling my owner that the mail works. => It is set up and`)]);
+  expect(journalPast(s.journal).lessons().held.length).toBeGreaterThanOrEqual(64);
+  expect(await sleep(s.deps)).toBe('remembered');
+  expect(String(s.seen[0]!.at(-1)!.content)).toContain('Lessons:\n- <a few words');
+  expect(readEvents(s.journal).filter((e) => e.type === 'note' && e.kind === LESSON_KIND && (e.data as { topic: string }).topic === 'sending mail')).toHaveLength(1);
+});
+
 test('a stretch may teach a lesson: it is set down as a proposal of that stretch, shown to a later conversation without requiring a code change, and with lessons off nothing is asked', async () => {
   const { first, second, events } = twoEpisodes();
   const LESSON = `${MEMORY}\n\nLessons:\n- sending mail: Send a test message to myself before telling my owner that the mail works. => It is set up and\n- a second one: This line is over the one a stretch may give and is left out. => please set up`;

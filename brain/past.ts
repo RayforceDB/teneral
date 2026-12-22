@@ -262,6 +262,33 @@ function finder(
   };
 }
 
+/**
+ * The share of the finds that memories are sure of when nothing narrows the search. Calls and their
+ * outputs are most of a journal and repeat one another, so on a question put in other words than
+ * its answer they took every place, though the memory of the right stretch was easily found among
+ * memories. Measured on 35 questions one individual wrote in its first five days, put to a journal
+ * of 71,183 events with their keys left out: the answer, or a memory of its stretch, was among the
+ * first five for 5 with no share and for 10 with this one; the answer itself for 3 either way.
+ */
+const MEMORIES_SHARE = 0.4;
+
+/** `find`, with the last of its finds given up for memories until those have their share. What it found best keeps its place. */
+function withMemories(find: Past['find']): Past['find'] {
+  return (question, options) => {
+    const found = find(question, options);
+    if (options?.kinds !== undefined) return found;
+    const limit = options?.limit ?? 10;
+    const missing = Math.round(limit * MEMORIES_SHARE) - found.filter((hit) => hit.kind === 'memory').length;
+    if (missing <= 0) return found;
+    const had = new Set(found.map((hit) => hit.doc));
+    const more = find(question, { ...options, kinds: ['memory'], limit }).filter((hit) => !had.has(hit.doc)).slice(0, missing);
+    const over = Math.max(0, found.length + more.length - limit);
+    const others = found.filter((hit) => hit.kind !== 'memory');
+    const leave = new Set(others.slice(others.length - over));
+    return [...found.filter((hit) => !leave.has(hit)), ...more];
+  };
+}
+
 /** What the events' column `source` holds of an event: for a stimulus where it came from, for a note its kind, for a call of a tool its name. */
 const columnSource = (e: JournalEvent): string => (e.type === 'stimulus' ? e.source : e.type === 'note' ? e.kind : e.type === 'tool.intent' ? e.name : '').slice(0, 64);
 /** Whether an event is one a selection chooses: the same rule the database is asked by, for a journal read through. */
@@ -429,13 +456,13 @@ export function journalPast(journal: string): Past {
       if (tied?.seen !== now.length) tied = { seen: now.length, ties: tiesOf(links(now.map((line) => line.event))) };
       return tied.ties.since(id);
     },
-    find: finder(scanIndex(lines), (off) => readLine(journal, off), (ids) => {
+    find: withMemories(finder(scanIndex(lines), (off) => readLine(journal, off), (ids) => {
       const wanted = new Set(ids);
       return new Map(lines().filter((line) => wanted.has(line.event.id)).map((line) => [line.event.id, line.off]));
     }, (from, to) => lines().filter((line) => line.off >= from && line.off <= to).findLast((line) => {
       const text = (line.event as { text?: unknown }).text;
       return line.event.type === 'assistant' && typeof text === 'string' && text.trim() !== '';
-    })?.off ?? null, () => usedOf(lines().map((line) => line.event))),
+    })?.off ?? null, () => usedOf(lines().map((line) => line.event)))),
     // As the database answers both: the latest thing said is the latest, whatever became of it, and the event asked
     // for is shown whatever became of it, with only what still stands around it.
     asked: () => lines.all().findLast((line) => line.event.type === 'stimulus')?.off ?? null,
@@ -734,7 +761,7 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
         ...(parts === undefined ? {} : { parts }),
       };
     },
-    find(question, options) {
+    find: withMemories((question, options) => {
       store.sync();
       const ranges = aside();
       const limit = options?.limit ?? 10;
@@ -756,7 +783,7 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
       });
       for (const hit of near) if (!held.has(hit.doc)) held.set(hit.doc, hit);
       return placed(byWords.map((hit) => hit.doc), near.map((hit) => hit.doc), limit).map(({ doc, score }) => ({ ...held.get(doc)!, score }));
-    },
+    }),
     asked() {
       store.sync();
       return offsets("(select {from: events where: (== type 'stimulus) desc: off take: 1 off: off})")[0] ?? null;

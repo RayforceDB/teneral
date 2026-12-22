@@ -618,9 +618,10 @@ const recallTool: Tool = {
     if (!Object.hasOwn(IN, where)) throw new Error(`in must be one of: ${Object.keys(IN).join(', ')}`);
     const past = ctx.past;
     const limit = count(args, 'limit', 8, 20);
-    // What the agent is answering right now holds the words it looks for and is in front of it already: one more is asked for, and that one left out.
+    // What the agent is answering right now holds the words it looks for and is in front of it already: when that is found, one more is asked for and that one left out.
     const asking = past.asked();
-    const found = past.find(query, { kinds: IN[where], limit: limit + 1 }).filter((hit) => hit.doc !== asking).slice(0, limit);
+    let found = past.find(query, { kinds: IN[where], limit });
+    if (found.some((hit) => hit.doc === asking)) found = past.find(query, { kinds: IN[where], limit: limit + 1 }).filter((hit) => hit.doc !== asking).slice(0, limit);
     if (found.length === 0) return `Nothing in your journal holds these words${where === 'everything' ? '' : ` in "${where}"`}. Try other words, or the words another language would use for it.`;
     // A memory says what was so then: what a later one made of it stands under it.
     return cap(found.map((hit) => [shown(hit.event, FOUND_CHARS), ...sinceLines(past, hit.event)].join('\n')).join('\n\n'));
@@ -956,13 +957,13 @@ const lesson: Tool = {
     strict: false, // Keep evidence and other action-specific fields optional in Responses.
     description: 'Keep what an experience taught you about how to act: a mistake and what avoids it, a correction of your judgement, something you would do differently next time. '
       + 'Not what is so (`know`) nor the steps of a task (a skill). Propose one when it happens, in a sentence that makes sense months later: action propose with topic and text. '
-      + 'A proposal lasts a week. A later conversation is shown it and keeps it with action accept and its mark; kept, it is shown whenever what you are at touches its topic, for ninety days. '
+      + 'A proposal lasts a week. A later conversation is shown it and keeps it with action accept and its mark; kept, it is shown to you for ninety days. '
       + 'If you gave an expected effect, action check with outcome records later whether it was seen.',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['propose', 'accept', 'check'] },
-        topic: { type: 'string', description: 'For propose: a few words naming what it is about; the lesson is shown again when these words come up' },
+        topic: { type: 'string', description: 'For propose: a few words naming what it is about' },
         text: { type: 'string', description: 'For propose: the lesson itself' },
         expected: { type: 'string', description: 'For propose, optional: what should be seen later if the lesson is right' },
         evidence: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'string' }, description: 'If supplied, give 1–16 journal event IDs that support the lesson. Do not send an empty list. Proposal evidence must come from this conversation. Optional for propose and accept: left out, the conversation you are in stands for it. A check must name events after the acceptance' },
@@ -986,7 +987,6 @@ const lesson: Tool = {
     if (record.basedOn !== undefined && record.basedOn !== 0 && (!Number.isSafeInteger(record.basedOn) || (record.basedOn as number) < 1)) throw new Error('basedOn must be 0 for a proposal or the positive version last read');
     if (action === 'propose') {
       if (record.basedOn !== 0) throw new Error('a new lesson has basedOn 0');
-      if (held.length >= 64) throw new Error('lesson store is full (64); let old lessons expire before proposing more');
       // The conversation being lived, as the rules alone cut the journal, is always open: it is the last. The body knows which it is.
       if (living === undefined) throw new Error('there is no conversation to propose a lesson in');
       const conversation = living;

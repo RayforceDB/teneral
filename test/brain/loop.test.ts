@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { runTurn, noOpCall, NO_OP_RESULT } from '../../brain/loop';
 import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, ROUND_LIMIT_REPLY, QUIET_REPLY, SAME_REQUEST_REPLY } from '../../brain/quiet';
 import { HANDED_OVER } from '../../brain/loop';
-import { ProviderError, type ChatMessage, type Provider, type Reply } from '../../brain/provider';
+import { ProviderError, openAiProvider, type ChatMessage, type Provider, type Reply } from '../../brain/provider';
 import type { Tool, ToolContext } from '../../body/tools';
 import { ARRIVED, owes } from '../../brain/memory';
 import { standing } from '../../brain/owned';
@@ -1197,4 +1197,50 @@ test('a call that failed is not run again unchanged, and the same answer twice r
   expect(results[2]).toBe('patched');
   expect(results[3]).toBe('1');
   expect(results[4]).toBe('1\n[The same call as the one just before, and the same answer: asking again gives nothing new.]');
+});
+
+test('a call that changes what the agent knows leaves the start of the next request as it was sent, across turns; a change made at rest does not', async () => {
+  const bodies: { messages: unknown[] }[] = [];
+  const replies = [
+    { content: null, tool_calls: [{ id: 'k1', type: 'function', function: { name: 'intend', arguments: '{}' } }] },
+    { content: 'planned' }, { content: 'still here' }, { content: 'rested' },
+  ];
+  const send = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return Response.json({ choices: [{ message: replies.shift(), finish_reason: 'stop' }] });
+  }) as typeof fetch;
+  const intend = (journal: string, text: string) => appendEvent(journal, 'g1', { type: 'note', kind: INTENTION_KIND, data: { text } });
+  const plan: Tool = { spec: { name: 'intend', description: '', parameters: {} }, async run(_args, ctx) { intend(ctx.journal, 'water the plants'); return 'Kept: water the plants'; } };
+  const s = setup([], [plan]);
+  const provider = openAiProvider({ baseUrl: 'https://example.invalid/v1', apiKey: 'k', model: 'm', fetch: send });
+  intend(s.journal, 'sweep the floor');
+  await runTurn({ ...s.deps, provider });
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'and now?' });
+  await runTurn({ ...s.deps, provider });
+  const start = JSON.stringify(bodies[0]!.messages);
+  for (const later of [bodies[1]!, bodies[2]!]) expect(JSON.stringify(later.messages.slice(0, bodies[0]!.messages.length))).toBe(start);
+  expect(start).not.toContain('water the plants');
+  // Set down with no call running: the conversation does not tell it, so what is known is sent as it stands now.
+  intend(s.journal, 'close the window');
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'good morning' });
+  await runTurn({ ...s.deps, provider });
+  const first = JSON.stringify(bodies[3]!.messages.slice(0, 2));
+  expect(first).toContain('close the window');
+  expect(first).toContain('water the plants');
+});
+
+test('a question the body sets down while a long call runs is in the next request', async () => {
+  const bodies: { messages: unknown[] }[] = [];
+  const replies = [{ content: null, tool_calls: [{ id: 'b1', type: 'function', function: { name: 'build', arguments: '{}' } }] }, { content: 'built' }];
+  const send = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return Response.json({ choices: [{ message: replies.shift(), finish_reason: 'stop' }] });
+  }) as typeof fetch;
+  const intend = (journal: string, data: Record<string, unknown>) => appendEvent(journal, 'g1', { type: 'note', kind: INTENTION_KIND, data });
+  const build: Tool = { spec: { name: 'build', description: '', parameters: {} }, async run(_args, ctx) { intend(ctx.journal, { text: 'Is Ann the same person as ann-gh?', origin: 'ask' }); return 'build ok'; } };
+  const s = setup([], [build]);
+  intend(s.journal, { text: 'sweep the floor' });
+  await runTurn({ ...s.deps, provider: openAiProvider({ baseUrl: 'https://example.invalid/v1', apiKey: 'k', model: 'm', fetch: send }) });
+  expect(JSON.stringify(bodies[0]!.messages)).not.toContain('ann-gh');
+  expect(JSON.stringify(bodies[1]!.messages)).toContain('ann-gh');
 });

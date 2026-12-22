@@ -3,7 +3,9 @@ import { ruleStart, ruleStep, slimOf, type RuleState } from './episodes';
 
 // A lesson is a hypothesis from one conversation, not a new owner rule. Only a later
 // conversation can accept it; changing code is unrelated to the quality of a lesson. The journal remains the
-// store; expiry and the single switch affect both reading and writing.
+// store; expiry and the single switch affect both reading and writing. How many are held is bounded by
+// expiry alone: a count would refuse what was learned today for the sake of what was learned first, and
+// a request shows a few of them however many there are.
 //
 // A proposal comes from the agent while it lives a conversation (the `lesson` tool), or from the
 // forming of a memory of a stretch that is over (brain/sleep.ts): that one says `by: 'sleep'`, and
@@ -13,10 +15,12 @@ import { ruleStart, ruleStep, slimOf, type RuleState } from './episodes';
 export const LESSON_KIND = 'memory.lesson.v1';
 export const LESSON_ACCEPT_KIND = 'memory.lesson.accept.v1';
 export const LESSON_CHECK_KIND = 'memory.lesson.check.v1';
-export const LESSON_LIMIT = 64;
+/** One lesson in place of several kept ones that say the same: `{ of, topic, text }`, `of` the ids it stands for (brain/lesson-merge.ts). */
+export const LESSON_MERGE_KIND = 'memory.lesson.merge.v1';
 export const PROPOSED_DAYS = 7;
 export const ACCEPTED_DAYS = 90;
-const CONTEXT_CHARS = 4000;
+/** The room of all lessons in a request: about eighty of them. */
+const CONTEXT_CHARS = 24_000;
 
 export interface Lesson {
   id: string;
@@ -28,6 +32,8 @@ export interface Lesson {
   conversation: string;
   expected?: string;
   version: number;
+  /** How many lessons it was made of, when it was made of several. */
+  taught?: number;
   proposedGen: string;
   at: string;
   expiresAt: string;
@@ -40,7 +46,7 @@ const validIds = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0
 const future = (at: string, days: number): string => new Date(Date.parse(at) + days * 86_400_000).toISOString();
 
 /** The kinds of notes lessons are made from. */
-export const LESSON_NOTES: readonly string[] = [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND];
+export const LESSON_NOTES: readonly string[] = [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_MERGE_KIND];
 
 /**
  * A note about a lesson, with what could be said of it when it was written: the conversation it
@@ -111,6 +117,20 @@ export function lessonsOf(records: LessonRecord[], placeOf: (id: string) => numb
       lesson.expiresAt = future(e.ts, ACCEPTED_DAYS);
       // Acceptance is another reader's act, not a content edit by the proposer.
       lesson.version = 1;
+    } else if (e.kind === LESSON_MERGE_KIND) {
+      if (!validText(d.text) || !validText(d.topic, 120) || !Array.isArray(d.of)) continue;
+      const parts = [...new Set(d.of as unknown[])].flatMap((id) => (typeof id === 'string' && held.has(id) ? [held.get(id)!] : []));
+      // Whole or not at all: one of them may have been merged elsewhere since.
+      if (parts.length < 2 || parts.length !== d.of.length || parts.some((l) => !l.accepted)) continue;
+      for (const l of parts) held.delete(l.id);
+      held.set(e.id, {
+        id: e.id, mark: `L${e.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}`, text: d.text.trim(), topic: d.topic.trim(),
+        evidence: [...new Set(parts.flatMap((l) => l.evidence))].slice(-16), conversation: parts.at(-1)!.conversation,
+        version: 1, taught: parts.reduce((sum, l) => sum + (l.taught ?? 1), 0), proposedGen: e.gen, at: e.ts,
+        // Said again is not learned again: it lasts as long as the longest of them.
+        expiresAt: parts.map((l) => l.expiresAt).sort().at(-1)!,
+        accepted: { id: e.id, at: e.ts, gen: e.gen, conversation }, checks: [],
+      });
     } else if (e.kind === LESSON_CHECK_KIND && typeof d.lesson === 'string') {
       const lesson = held.get(d.lesson);
       if (!lesson?.accepted || !lesson.expected || d.basedOn !== lesson.version || (d.outcome !== 'observed' && d.outcome !== 'not_observed') || !validIds(d.evidence)) continue;
@@ -144,65 +164,49 @@ export function lessons(events: JournalEvent[], now = Date.parse(events.at(-1)?.
   return lessonsOf(state.records, (id) => byEvent.get(id), now);
 }
 
-const words = (text: string): Set<string> => new Set(text.toLowerCase().match(/[a-z0-9_./-]{4,}/g) ?? []);
-
-/** Relevant accepted lessons, proposals local to the conversation now being lived, and proposals of earlier conversations that wait to be accepted. */
+/** Every kept lesson, proposals local to the conversation now being lived, and proposals of earlier conversations that wait to be accepted. */
 export function lessonText(events: JournalEvent[], enabled = process.env.TENERAL_LESSONS !== '0', mark = '[memory]'): string | null {
   if (!enabled) return null;
   const state = lessonStart();
   for (const e of events) lessonStep(state, e);
   if (state.records.length === 0) return null;
   const byEvent = new Map(events.map((e, i) => [e.id, i]));
-  return lessonTextOf(lessonsOf(state.records, (id) => byEvent.get(id), Date.parse(events.at(-1)?.ts ?? '') || Date.now()), state.conversation === '' ? undefined : state.conversation, events, mark);
+  return lessonTextOf(lessonsOf(state.records, (id) => byEvent.get(id), Date.parse(events.at(-1)?.ts ?? '') || Date.now()), state.conversation === '' ? undefined : state.conversation, mark);
 }
 
-/** How many of the latest events say what the agent is at now. */
-export const RECENT = 30;
+/** The marks of the lessons a text of `lessonTextOf` shows. */
+export const lessonsShown = (text: string): string[] => [...text.matchAll(/^(L[a-zA-Z0-9]{1,8}) \[/gm)].map((found) => found[1]!);
+
 /** How many proposals that wait are shown at once: the latest. */
 export const WAITING = 3;
 
 /**
- * How much of `latest` says what the agent was at when it was last spoken to: the `RECENT` events
- * that end with the latest thing said to it. Not the events after that. The lessons stand before
- * the conversation in a request, and chosen by the steps of the turn in progress they would change
- * from one step to the next, as a command happened to name a topic and thirty events later no
- * longer did; everything after them would then be read by the provider anew each time. Chosen
- * as of what was said, they stay for the turn. With nothing said among them, the latest `RECENT`.
+ * The same from the lessons themselves and the conversation being lived (the first event of it).
+ *
+ * Every kept lesson is shown, the one kept longest first, not a few chosen by what is being talked of. Chosen by
+ * shared words they were chosen badly: of one individual's 64 lessons 97% shared a word with any
+ * moment, and taking only rare words, or words rare in its whole journal, brought lessons that had
+ * nothing to do with what was said. Each choice also changed the text before the conversation, and a
+ * provider read what follows anew. All 64 take 3% of that individual's request and change only when
+ * one is learned. Past their room the oldest are left out.
  */
-export function lessonWindow(latest: JournalEvent[]): JournalEvent[] {
-  const said = latest.findLastIndex(e => e.type === 'stimulus');
-  return said === -1 ? latest.slice(-RECENT) : latest.slice(Math.max(0, said + 1 - RECENT), said + 1);
-}
-
-/** Whether `latest` reaches back far enough for `lessonWindow` to be the same as from the whole journal. */
-export const windowWhole = (latest: JournalEvent[]): boolean => latest.findLastIndex(e => e.type === 'stimulus') >= RECENT - 1;
-
-/**
- * The same from the lessons themselves, the conversation being lived (the first event of it) and
- * the latest events: as many as reach `RECENT` back from the latest thing said (`lessonWindow`).
- */
-export function lessonTextOf(all: Lesson[], current: string | undefined, latest: JournalEvent[], mark = '[memory]'): string | null {
-  if (all.length === 0) return null;
-  const recent = lessonWindow(latest).filter(e => e.type === 'stimulus' || e.type === 'tool.intent').map(e => {
-    const r = e as { text?: unknown; name?: unknown; args?: unknown };
-    return `${typeof r.text === 'string' ? r.text : ''} ${typeof r.name === 'string' ? r.name : ''} ${r.args === undefined ? '' : JSON.stringify(r.args)}`;
-  }).join(' ');
-  const context = words(recent);
-  const relevant = all.filter(l => l.accepted && [...words(`${l.topic} ${l.text}`)].some(w => context.has(w)))
-    .sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3);
+export function lessonTextOf(all: Lesson[], current: string | undefined, mark = '[memory]'): string | null {
   const local = all.filter(l => !l.accepted && l.conversation === current).slice(-3);
   // A later conversation must see the proposal to assess it, whether or not the code changed.
   const waits = all.filter(l => !l.accepted && l.conversation !== current).slice(-WAITING);
+  const kept = all.filter(l => l.accepted).sort((a, b) => a.accepted!.at.localeCompare(b.accepted!.at));
   const lines: string[] = [];
-  for (const l of [...local, ...waits, ...relevant]) {
-    const status = l.accepted ? `accepted; v${l.version}; expires ${l.expiresAt.slice(0, 10)}`
+  for (const l of [...kept, ...waits, ...local]) {
+    const status = l.accepted ? `accepted; v${l.version}${l.taught === undefined ? '' : `; taught ${l.taught} times`}`
       : l.conversation === current ? `local to ${l.conversation}; separate acceptance required`
       : `proposed ${l.at.slice(0, 10)} in an earlier conversation, waits until ${l.expiresAt.slice(0, 10)}; if it still seems right to you, keep it: lesson with action accept and lesson ${l.mark}; if not, leave it and it runs out`;
     const expected = l.expected ? ` Expected effect: ${l.expected} [${l.checks.length === 0 ? 'verification due' : `checked ${l.checks.at(-1)!.at.slice(0, 10)}: ${l.checks.at(-1)!.outcome}`}]` : '';
-    lines.push(`${l.mark} [${status}] ${l.topic}: ${l.text} Evidence: ${l.evidence.join(', ')}.${expected}`);
+    // What a kept lesson rests on was weighed when it was kept.
+    lines.push(`${l.mark} [${status}] ${l.topic}: ${l.text}${l.accepted ? '' : ` Evidence: ${l.evidence.join(', ')}.`}${expected}`);
   }
   if (lines.length === 0) return null;
-  let text = `${mark} Lessons are evidence-linked working hypotheses, not owner rules:\n${lines.join('\n')}`;
-  while (text.length > CONTEXT_CHARS && lines.length > 1) { lines.shift(); text = `${mark} Lessons are evidence-linked working hypotheses, not owner rules:\n${lines.join('\n')}`; }
-  return text.slice(0, CONTEXT_CHARS);
+  const head = `${mark} Lessons are evidence-linked working hypotheses, not owner rules:`;
+  let chars = head.length + lines.reduce((sum, line) => sum + line.length + 1, 0);
+  while (chars > CONTEXT_CHARS && lines.length > 1) chars -= lines.shift()!.length + 1;
+  return [head, ...lines].join('\n').slice(0, CONTEXT_CHARS);
 }

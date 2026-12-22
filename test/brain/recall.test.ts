@@ -123,6 +123,24 @@ for (const [name, open] of ways) {
   });
 }
 
+for (const [name, open] of ways) test(`${name}: a memory is among the finds though many calls and outputs share more words with the question`, () => {
+  clock = Date.parse('2026-11-11T08:00:00.000Z');
+  const start = said('take the billing deploy');
+  const end = replied('Staging is over its quota.');
+  const memory = ev({ type: 'note', kind: EPISODE_KIND, data: { from: start.id, to: end.id, start: start.ts, end: end.ts, title: 'Staging ran out of room', text: `The billing service could not start: the namespace was over its quota. ${'I looked at every pod, volume and limit there before I saw it. '.repeat(12)}`, outcome: 'done' } });
+  const noise = Array.from({ length: 12 }, (_, i) => ev({ type: 'tool.result', callId: `n${i}`, ok: true, output: 'billing deploy failed check: why billing deploy failed, billing deploy failed again' }));
+  const past = open(journalOf([start, end, memory, ...noise]));
+  const plain = past.find('why billing deploy failed', { kinds: ['tool'], limit: 5 }).map((hit) => hit.event.id);
+  const found = past.find('why billing deploy failed', { limit: 5 });
+  expect(found.map((hit) => hit.event.id)).toContain(memory.id);
+  // Nothing found better loses its place: only the last of the finds give way.
+  expect(found[0]!.event.id).toBe(plain[0]!);
+  expect(found).toHaveLength(5);
+  // A search narrowed to a kind stays narrowed.
+  expect(past.find('why billing deploy failed', { kinds: ['tool'], limit: 5 }).every((hit) => hit.kind === 'tool')).toBe(true);
+  past.close();
+});
+
 test('the database and the journal read through give the same answers in the same order', () => {
   if (library === null) return;
   const { journal } = life();
@@ -293,6 +311,18 @@ test('the recall tool gives what it found as events with their ids, and says so 
   expect(await tool('recall').run({ query: 'zzzzqqqq' }, ctx)).toContain('Nothing in your journal holds these words');
   await expect(tool('recall').run({ query: 'x', in: 'dreams' }, ctx)).rejects.toThrow('in must be one of');
   await expect(tool('recall').run({ query: 'x', limit: 'many' }, ctx)).rejects.toThrow('whole number');
+});
+
+test('the recall tool asked for only two finds still gives a memory among them', async () => {
+  clock = Date.parse('2026-11-11T08:00:00.000Z');
+  const start = said('take the billing deploy');
+  const end = replied('Staging is over its quota.');
+  const memory = ev({ type: 'note', kind: EPISODE_KIND, data: { from: start.id, to: end.id, start: start.ts, end: end.ts, title: 'Staging ran out of room', text: `The billing service could not start: the namespace was over its quota. ${'I looked at every pod, volume and limit there before I saw it. '.repeat(12)}`, outcome: 'done' } });
+  const noise = Array.from({ length: 12 }, (_, i) => ev({ type: 'tool.result', callId: `n${i}`, ok: true, output: 'billing deploy failed check: why billing deploy failed, billing deploy failed again' }));
+  const journal = journalOf([start, end, memory, ...noise, said('hello')]);
+  const out = await tool('recall').run({ query: 'why billing deploy failed', limit: '2' }, context(journal));
+  expect(out).toContain('Staging ran out of room');
+  expect(out.match(/^\[2026/gm)).toHaveLength(2);
 });
 
 test('what the agent is answering right now is not given back to it as a find', async () => {
