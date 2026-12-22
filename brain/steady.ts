@@ -1,4 +1,4 @@
-import { FACT_KIND, INTENTION_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, CONFIRMED_KIND, QUESTION_SENT_KIND } from './known';
+import { FACT_KIND, INTENTION_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, QUESTION_SENT_KIND } from './known';
 import { healthSaid } from './health';
 import { LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_KIND, lessonsShown } from './lessons';
 import type { JournalEvent } from './journal';
@@ -21,19 +21,24 @@ import { REMINDED_KIND } from './reminded';
 /** Said under what is known on those wires, always, so that it is itself no change. */
 export const HELD_LINE = '[memory] What you changed after this was written stands in your calls below, and holds over it.';
 
-/** What a call of the agent's own sets down about what it knows. Every other note of the memory is made beside the conversation. */
-const BY_CALLS = new Set<string>([
-  FACT_KIND, INTENTION_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, CONFIRMED_KIND, QUESTION_SENT_KIND,
-  LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND,
-]);
+/**
+ * What each tool sets down about what the agent knows. A note is told only while a tool that writes
+ * its kind runs: the body writes some of the same kinds itself, on a timer (a question for the owner
+ * about whom it met, body/participants.ts), and may do so in the middle of a long command.
+ */
+const WRITES: Record<string, readonly string[]> = {
+  work: [INTENTION_KIND, WORK_KIND, DONE_KIND], intend: [INTENTION_KIND],
+  done: [DONE_KIND, FACT_KIND], allowed: [ALLOWED_KIND, FACT_KIND], know: [FACT_KIND], forget: [FORGET_KIND],
+  lesson: [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND], chat_send: [QUESTION_SENT_KIND],
+};
 
-/** Whether every change to what is known among `events` was made while a call of the agent's was running. */
+/** Whether every change to what is known among `events` was made by a call of the agent's. */
 export function changesTold(events: readonly JournalEvent[]): boolean {
-  const running = new Set<string>();
+  const running = new Map<string, string>();
   for (const e of events) {
-    if (e.type === 'tool.intent') running.add(e.callId);
+    if (e.type === 'tool.intent') running.set(e.callId, e.name);
     else if (e.type === 'tool.result') running.delete(e.callId);
-    else if (e.type === 'note' && e.kind.startsWith('memory.') && e.kind !== REMINDED_KIND && (running.size === 0 || !BY_CALLS.has(e.kind))) return false;
+    else if (e.type === 'note' && e.kind.startsWith('memory.') && e.kind !== REMINDED_KIND && ![...running.values()].some((name) => WRITES[name]?.includes(e.kind))) return false;
   }
   return true;
 }

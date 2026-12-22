@@ -1174,7 +1174,7 @@ test('a call that failed is not run again unchanged, and the same answer twice r
 test('a call that changes what the agent knows leaves the start of the next request as it was sent, across turns; a change made at rest does not', async () => {
   const bodies: { messages: unknown[] }[] = [];
   const replies = [
-    { content: null, tool_calls: [{ id: 'k1', type: 'function', function: { name: 'plan', arguments: '{}' } }] },
+    { content: null, tool_calls: [{ id: 'k1', type: 'function', function: { name: 'intend', arguments: '{}' } }] },
     { content: 'planned' }, { content: 'still here' }, { content: 'rested' },
   ];
   const send = (async (_url: RequestInfo | URL, init?: RequestInit) => {
@@ -1182,7 +1182,7 @@ test('a call that changes what the agent knows leaves the start of the next requ
     return Response.json({ choices: [{ message: replies.shift(), finish_reason: 'stop' }] });
   }) as typeof fetch;
   const intend = (journal: string, text: string) => appendEvent(journal, 'g1', { type: 'note', kind: INTENTION_KIND, data: { text } });
-  const plan: Tool = { spec: { name: 'plan', description: '', parameters: {} }, async run(_args, ctx) { intend(ctx.journal, 'water the plants'); return 'Kept: water the plants'; } };
+  const plan: Tool = { spec: { name: 'intend', description: '', parameters: {} }, async run(_args, ctx) { intend(ctx.journal, 'water the plants'); return 'Kept: water the plants'; } };
   const s = setup([], [plan]);
   const provider = openAiProvider({ baseUrl: 'https://example.invalid/v1', apiKey: 'k', model: 'm', fetch: send });
   intend(s.journal, 'sweep the floor');
@@ -1199,4 +1199,20 @@ test('a call that changes what the agent knows leaves the start of the next requ
   const first = JSON.stringify(bodies[3]!.messages.slice(0, 2));
   expect(first).toContain('close the window');
   expect(first).toContain('water the plants');
+});
+
+test('a question the body sets down while a long call runs is in the next request', async () => {
+  const bodies: { messages: unknown[] }[] = [];
+  const replies = [{ content: null, tool_calls: [{ id: 'b1', type: 'function', function: { name: 'build', arguments: '{}' } }] }, { content: 'built' }];
+  const send = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return Response.json({ choices: [{ message: replies.shift(), finish_reason: 'stop' }] });
+  }) as typeof fetch;
+  const intend = (journal: string, data: Record<string, unknown>) => appendEvent(journal, 'g1', { type: 'note', kind: INTENTION_KIND, data });
+  const build: Tool = { spec: { name: 'build', description: '', parameters: {} }, async run(_args, ctx) { intend(ctx.journal, { text: 'Is Ann the same person as ann-gh?', origin: 'ask' }); return 'build ok'; } };
+  const s = setup([], [build]);
+  intend(s.journal, { text: 'sweep the floor' });
+  await runTurn({ ...s.deps, provider: openAiProvider({ baseUrl: 'https://example.invalid/v1', apiKey: 'k', model: 'm', fetch: send }) });
+  expect(JSON.stringify(bodies[0]!.messages)).not.toContain('ann-gh');
+  expect(JSON.stringify(bodies[1]!.messages)).toContain('ann-gh');
 });

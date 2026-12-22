@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { JournalEvent } from '../../brain/journal';
+import { DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND } from '../../brain/known';
+import { LESSON_ACCEPT_KIND } from '../../brain/lessons';
 import type { ChatMessage } from '../../brain/provider';
 import { healthNote, type Health } from '../../brain/health';
 import { HELD_LINE, changesTold, steadyKnown, type KnownAsOf } from '../../brain/steady';
@@ -19,6 +21,17 @@ test('a change is told when a call of the agent made it, and not when it was mad
   expect(changesTold([call, result, note('memory.fact.v1')])).toBe(false);
   // Forming memories is no call's doing, whatever runs meanwhile.
   expect(changesTold([call, note('memory.episode.v1'), result])).toBe(false);
+});
+
+test('what the body sets down of itself while a call runs is not told: only the tool that writes such a note tells it', () => {
+  const build = ev({ type: 'tool.intent', callId: 'c2', name: 'bash', args: {} });
+  const built = ev({ type: 'tool.result', callId: 'c2', ok: true, output: 'build ok' });
+  // A question for the owner, asked by a timer in the middle of a long build (body/participants.ts).
+  expect(changesTold([build, note(INTENTION_KIND), built])).toBe(false);
+  expect(changesTold([call, note('memory.fact.v1'), result])).toBe(false);
+  for (const [name, kind] of [['intend', INTENTION_KIND], ['done', DONE_KIND], ['know', FACT_KIND], ['forget', FORGET_KIND], ['lesson', LESSON_ACCEPT_KIND]] as const) {
+    expect(changesTold([build, ev({ type: 'tool.intent', callId: 'c3', name, args: {} }), note(kind), built])).toBe(true);
+  }
 });
 
 const system: ChatMessage = { role: 'system', content: 'S' };
