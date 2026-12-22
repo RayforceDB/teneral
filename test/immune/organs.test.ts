@@ -14,7 +14,7 @@ import {
   ENGINES_FILE, fetchMissing, MAX_ARCHIVE_BYTES, MAX_ENTRIES, MAX_ORGANS, MAX_UNPACKED_BYTES, ORGANS_FILE, archivePath, organCache, parseOrgans,
   parsePins, provideOrgans, treePath, type Organ, archiveOf } from '../../immune/organs';
 import { init, paths, supervise } from '../../stem/supervisor';
-import { commitAll, makeLineage, makeRepo, writeFiles } from '../helpers';
+import { commitAll, expectUnpackedMode, makeLineage, makeRepo, writeFiles } from '../helpers';
 
 const OK: GateResult = { ok: true, gate: 'all', output: '' };
 const NO_CHECKS: never[] = [];
@@ -166,7 +166,8 @@ test('a candidate whose organ is in the cache under its hash passes; the organ i
   const r = await gateOne(tool(), { dir: 'tool', check: ['bin/check'] });
   expect(r.result).toEqual(OK);
   expect(readFileSync(join(r.tree, 'tool', 'hello.txt'), 'utf8')).toBe('hello\n');
-  expect(statSync(join(r.tree, 'tool', 'bin', 'check')).mode & 0o111).not.toBe(0);
+  expectUnpackedMode(join(r.tree, 'tool', 'bin', 'check'), 0o755);
+  expectUnpackedMode(join(r.tree, 'tool', 'hello.txt'), 0o644);
   expect(readlinkSync(join(r.tree, 'tool', 'current'))).toBe('bin/check');
   expect(unpackedIn(r.dir)).toEqual([r.hash]);
   // The archive stays where the agent put it.
@@ -176,6 +177,17 @@ test('a candidate whose organ is in the cache under its hash passes; the organ i
   const before = statSync(join(r.tree, 'tool', 'hello.txt')).ino;
   expect(await runGates(r.dir, r.seed, r.next, NO_CHECKS)).toEqual(OK);
   expect(statSync(join(r.tree, 'tool', 'hello.txt')).ino).toBe(before);
+});
+
+test('an unpacked file keeps its mode less the mask, is readable and writable by its owner, and never keeps setuid, setgid or sticky', async () => {
+  const r = await gateOne([
+    { name: 'su', data: 'x', mode: 0o6755 }, { name: 'tmp', data: 'x', mode: 0o1777 }, { name: 'closed', data: 'x', mode: 0o000 }, { name: 'plain', data: 'x' },
+  ]);
+  expect(r.result).toEqual(OK);
+  expectUnpackedMode(join(r.tree, 'su'), 0o6755);
+  expectUnpackedMode(join(r.tree, 'tmp'), 0o1777);
+  expectUnpackedMode(join(r.tree, 'closed'), 0o000);
+  expectUnpackedMode(join(r.tree, 'plain'), 0o644);
 });
 
 test('pins that cannot be read reject the mutation at gate organs, before anything is looked for', async () => {
@@ -494,7 +506,9 @@ test('an archive written by tar itself unpacks: long names, links, modes, in the
     expect(readFileSync(join(tree, 'bin', 'README'), 'utf8')).toBe('read me\n');
     expect(readFileSync(join(tree, 'empty'), 'utf8')).toBe('');
     expect(lstatSync(join(tree, 'run')).isSymbolicLink()).toBe(true);
-    expect(statSync(join(tree, 'bin', 'run')).mode & 0o777).toBe(0o755);
+    // tar records the modes the files were made with, which the mask has already narrowed.
+    expectUnpackedMode(join(tree, 'bin', 'run'), statSync(join(src, 'pkg-1.0', 'bin', 'run')).mode);
+    expectUnpackedMode(join(tree, 'README'), statSync(join(src, 'pkg-1.0', 'README')).mode);
     expect(Bun.spawnSync([join(tree, 'run')]).stdout.toString()).toBe('ran\n');
   }
 }, SLOW);
