@@ -1,5 +1,6 @@
 import { FACT_KIND, INTENTION_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, CONFIRMED_KIND, QUESTION_SENT_KIND } from './known';
-import { LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_KIND } from './lessons';
+import { healthSaid } from './health';
+import { LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_KIND, lessonsShown } from './lessons';
 import type { JournalEvent } from './journal';
 import type { ChatMessage } from './provider';
 import { REMINDED_KIND } from './reminded';
@@ -11,9 +12,10 @@ import { REMINDED_KIND } from './reminded';
 // made most of the tokens its provider had not read before.
 //
 // Yet the agent has seen the change: it made it with a call, and the call and its answer stand in
-// the conversation. So what is known is left as it was sent while three things are so: the
-// conversation has only grown since, it is the same day (what is due is told by the day), and
-// whatever changed was changed by calls it shows. Anything else, a memory formed at rest, a cut, a
+// the conversation. So what is known is left as it was sent while four things are so: the
+// conversation has only grown since, it is the same day (what is due is told by the day),
+// whatever changed was changed by calls it shows, and it lacks nothing the body chose since: a
+// lesson that bears on what was just said, or word of how the memory stands. Anything else, a memory formed at rest, a cut, a
 // shortened output, and it is sent as it stands now. The cache is mostly lost then anyway.
 
 /** Said under what is known on those wires, always, so that it is itself no change. */
@@ -66,6 +68,15 @@ function placedFirst(messages: ChatMessage[], known: ChatMessage[]): ChatMessage
   return [...rest.slice(0, where), ...known, ...rest.slice(where)];
 }
 
+const textOf = (messages: ChatMessage[]): string => messages.map((m) => m.content ?? '').join('\n');
+
+/** Whether what is held shows every lesson chosen now, and says of the memory's health what is said now. */
+function lacksNothing(held: ChatMessage[], now: ChatMessage[]): boolean {
+  const [had, has] = [textOf(held), textOf(now)];
+  const shown = new Set(lessonsShown(had));
+  return lessonsShown(has).every((mark) => shown.has(mark)) && healthSaid(had) === healthSaid(has);
+}
+
 /**
  * `knownFirst` for one provider, which keeps what is known as it was sent for as long as that is
  * right. A request with no `asOf` is no part of the agent's conversation (forming a memory, a
@@ -80,7 +91,7 @@ export function steadyKnown(): (messages: ChatMessage[], asOf?: KnownAsOf) => Ch
     if (now.length === 0) return messages;
     const rest = messages.filter((m) => m.place !== 'known').map((m) => JSON.stringify(m));
     const before = held;
-    if (before !== null && before.day === asOf.day && before.rest.length <= rest.length && before.rest.every((m, i) => m === rest[i]) && asOf.told(before.at)) {
+    if (before !== null && before.day === asOf.day && before.rest.length <= rest.length && before.rest.every((m, i) => m === rest[i]) && lacksNothing(before.known, now) && asOf.told(before.at)) {
       held = { ...before, rest };
     } else {
       held = { known: now.map((m, i) => (i === now.length - 1 ? { ...m, content: `${m.content ?? ''}\n${HELD_LINE}` } : m)), rest, at: asOf.at, day: asOf.day };

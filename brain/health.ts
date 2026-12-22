@@ -107,6 +107,9 @@ export function healthNote(h: Health, mark: string): string | null {
   return `${mark} Your memory is ${h.state}: ${h.reasons.join('; ')}.`;
 }
 
+/** What `healthNote` says in a text that holds it, without its numbers, which move by the hour; empty where it says nothing. */
+export const healthSaid = (text: string): string => (/^\S+ Your memory is .*$/m.exec(text)?.[0] ?? '').replace(/\d+/g, '');
+
 /**
  * The memory in a few characters, for a status line: its state, and the two numbers of the last
  * exam. `event` is the share of the questions for which `recall` found the very event that

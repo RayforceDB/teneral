@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { JournalEvent } from '../../brain/journal';
 import type { ChatMessage } from '../../brain/provider';
+import { healthNote, type Health } from '../../brain/health';
 import { HELD_LINE, changesTold, steadyKnown, type KnownAsOf } from '../../brain/steady';
 
 let n = 0;
@@ -76,4 +77,26 @@ test('a turn that knows nothing, a worker\'s beside the conversation, does not l
   expect(texts(place([system, { role: 'user', content: 'a task' }], asOf(3)))).toEqual(['S', 'a task']);
   const after = place([system, memory, hello, ...used, known('two')], asOf(14));
   expect(JSON.stringify(after.slice(0, first.length))).toBe(JSON.stringify(first));
+});
+
+const lessonLine = (mark: string): string => `${mark} [accepted; v1; expires 2027-03-01] a topic: do it so. Evidence: e1.`;
+
+test('a lesson chosen for what was just said is shown, though the conversation only grew', () => {
+  const place = steadyKnown();
+  place([system, memory, hello, known(`one\n${lessonLine('Laaaaaaa1')}\n${lessonLine('Laaaaaaa2')}`)], asOf(10));
+  // One that is no longer chosen costs nothing where it stands.
+  const fewer = place([system, memory, hello, ...used, known(`two\n${lessonLine('Laaaaaaa2')}`)], asOf(14));
+  expect(fewer[2]!.content).toContain('Laaaaaaa1');
+  const other = place([system, memory, hello, ...used, hello, known(`three\n${lessonLine('Laaaaaaa3')}`)], asOf(16));
+  expect(other[2]!.content).toBe(`three\n${lessonLine('Laaaaaaa3')}\n${HELD_LINE}`);
+});
+
+test('the agent is told when its memory falls ill or is well again, and not of every number in between', () => {
+  const place = steadyKnown();
+  const ill = (hours: number): string => `\n${healthNote({ state: 'behind', reasons: [`the oldest has waited ${hours} hours`] } as unknown as Health, '[memory]')}`;
+  const shown = (content: string): string => place([system, memory, hello, known(content)], asOf(10))[2]!.content!;
+  expect(shown('one')).toStartWith('one');
+  expect(shown(`two${ill(3)}`)).toStartWith('two');
+  expect(shown(`three${ill(4)}`)).toStartWith('two');
+  expect(shown('four')).toStartWith('four');
 });
