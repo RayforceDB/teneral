@@ -59,8 +59,8 @@ export const ownStart = (): OwnState => ({ own: false, started: [], marks: [] })
 
 /** The most marks of its own commitments that are held: the newest, which are the ones a reminder can still name. */
 const OWN_MARKS = 256;
-/** The notes of what the agent asks of its model with nobody asking it to: a memory formed, memories made into one, the judge of what is the same, a look ahead. */
-const UNASKED_NOTES: readonly string[] = ['memory.episode.v1', 'memory.merge.v1', 'memory.identity.v1', 'memory.reflection.v1'];
+/** The notes of what the agent asks of its model with nobody asking it to: a memory formed, memories made into one, lessons made into one, the judge of what is the same, a look ahead. */
+const UNASKED_NOTES: readonly string[] = ['memory.episode.v1', 'memory.merge.v1', 'memory.lesson.looked.v1', 'memory.identity.v1', 'memory.reflection.v1'];
 /** The note of what a turn left behind (brain/agenda.ts). It belongs to the turn it settles: the agent's own time when that turn was. */
 const SETTLE_NOTE = 'memory.settle.v1';
 /** The mark of an intention as the agent is shown it: `markOf` in brain/known.ts, said again here so that this file needs nothing else. */

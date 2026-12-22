@@ -531,7 +531,9 @@ so) and a skill (the steps of a task). It begins as a proposal: the agent makes 
 `lesson` tool, giving a topic and the lesson, or the forming of a memory names one for the stretch
 it is of. A proposal lasts a week and decides nothing. A later independent conversation is shown the proposals that wait and keeps one with `lesson` and its mark; kept, a
 lesson is shown for ninety days. Any number may stand at once; a request shows them all, up to
-24,000 characters, about eighty, and past that the newest. `TENERAL_LESSONS=0` turns the whole of it off.
+24,000 characters, about eighty, and past that the newest. At rest, whenever a dozen more are
+kept, the agent looks for those that say the same and makes one of them, which counts how many times it
+was taught (`brain/lesson-merge.ts`); what it was made from stays in the journal. `TENERAL_LESSONS=0` turns the whole of it off.
 
 ### Scripts
 
