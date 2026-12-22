@@ -3,6 +3,7 @@
 // nothing on this page is asked of a model, and nothing here writes to the journal itself.
 
 import { initiativeOf, initiativeText } from '../brain/agenda';
+import { GOALS_KIND, goalsOf } from '../brain/direction';
 import { healthFrom } from '../brain/health';
 import { MEASURES, ownerLines } from '../brain/measures';
 import { MEASURE_NOTES, ownList } from '../brain/own-measures';
@@ -70,6 +71,8 @@ function page(past: Past, now: number): string[] {
     lines.push('', 'Questions the agent has for others:');
     lines.push(...others.map((i) => `  ${i.mark}  ${asked(i).padEnd(16)}  for ${brief(i.to!, 40)}: ${brief(i.text, 70)}`));
   }
+  const goals = goalsOf(past.notes([GOALS_KIND]));
+  if (goals.length > 0) lines.push('', 'What it means its own time to come to, as it last set it down. Tell it where you want something else:', ...goals.map((g) => `  ${brief(g, 200)}`));
   const measured = initiativeText(initiativeOf(held, past.ofType('generation.rolledback'), past.stands().idle));
   if (measured !== '') lines.push('', `What has come of the agent's initiative (said as it is said to the agent): ${measured}.`);
   // How it works, as it was last counted for the agent itself: the same counts, from the same list (brain/measures.ts).

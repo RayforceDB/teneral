@@ -51,6 +51,8 @@ import { GATHER_MS, gathered, together } from './gather';
 import { foregroundPrompt } from './prompt';
 import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce, enter, meet, supposeAll, whoLines } from './participants';
 import type { ChatMessage, Mode, Speaker } from './chat';
+import { GOALS_KIND, goalsOf, towardTick } from '../brain/direction';
+import { whereabouts } from './whereabouts';
 import { HEARD_KIND, communityReads, openCommunity, type Heard, type How } from './community';
 import { QUIET_RUN, attentionChosen, ensureHeard, modeFrom, typingFor } from './chat-tools';
 import { Heart, REST_MINUTES, heartCommand, restInOf } from '../heart/coordinator';
@@ -694,6 +696,7 @@ async function rest(): Promise<boolean> {
       append: (bodies) => { if (working) formed.push(bodies); else appendEvents(journal, gen, bodies); },
       asked: past,
       species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind }); },
+      places: () => placesNow(Date.now()),
       own: () => { const ref = speciesRef(workspace, process.env.TENERAL_UPSTREAM); const own = ownChanges(workspace, process.env.TENERAL_UPSTREAM); return 'problem' in ref || own === null ? '' : ownText(ref.name, own); },
       // A kit taken from another place, before kits came only from the species and the agent itself, cannot be taken again: it is not told as behind.
       kits: async () => kitsText((await kitsBehind(kitsDir, { primal })).filter((k) => k.source === (process.env.TENERAL_KITS_REPOSITORY ?? KITS_REPOSITORY) || k.source === ownKitsOf(kitsDir))),
@@ -757,10 +760,13 @@ function sinceReport(): JournalEvent[] {
 }
 /** What a tick asks when it is time to tell the owner what the agent did on its own; '' when it is not. */
 const report = (now: number, everyMs: number | undefined = reportHours * 3_600_000): string => reportAsk(sinceReport(), now, everyMs, past.known());
+/** Where the agent is among people, and with its goals what its own time is for (brain/direction.ts). */
+const placesNow = (now: number): string => whereabouts(past.notes([HEARD_KIND]), now);
+const toward = (now: number): string => towardTick(goalsOf(past.notes([GOALS_KIND])), placesNow(now));
 /** The agenda as a tick offers it (`agendaFor` in heart/coordinator.ts), from what the past holds. */
-const agendaNow = (now: number): string => offered(past.known(), now, past.stands().idle, report(now));
+const agendaNow = (now: number): string => offered(past.known(), now, past.stands().idle, report(now), toward(now));
 /** The same as a pulse asked for by hand and a glance have always read it (`agendaPulse`, `glanceText`): with a report asked for once a day, whatever the owner set for the clock's own ticks. */
-const agendaByDay = (now: number): string => offered(past.known(), now, past.stands().idle, reportAsk(sinceReport(), now, undefined, past.known()));
+const agendaByDay = (now: number): string => offered(past.known(), now, past.stands().idle, reportAsk(sinceReport(), now, undefined, past.known()), toward(now));
 /** When the next tick of the clock is due; undefined with no clock. */
 function nextTickAt(): number | undefined {
   const s = past.stands();

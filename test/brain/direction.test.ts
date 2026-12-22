@@ -1,0 +1,81 @@
+import { expect, test } from 'bun:test';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { offered, parseLook, reflect } from '../../brain/agenda';
+import { GOALS_KIND, GOALS_MAX, goalsOf, ownerLately, towardTick } from '../../brain/direction';
+import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
+import { INTENTION_KIND, known } from '../../brain/known';
+import { journalPast } from '../../brain/past';
+import type { ChatMessage, Provider } from '../../brain/provider';
+
+const NOW = Date.parse('2026-12-22T12:00:00.000Z');
+let n = 0;
+const ev = (body: EventBody, ts = '2026-12-22T10:00:00.000Z'): JournalEvent => ({ ...body, v: 1, id: `d${++n}`, ts, gen: 'g' }) as JournalEvent;
+const zulip = (content: string, source = 'owner:zulip'): EventBody => ({ type: 'stimulus', source, text: `API-verified owner message.\n${JSON.stringify({ sender: 'Anton', content })}\nWho is speaking, and what you know of each:\n- Ann: a stranger` });
+
+async function look(events: JournalEvent[], reply: string, places = '') {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-direction-')), 'journal.jsonl');
+  writeFileSync(journal, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  const seen: ChatMessage[][] = [];
+  const provider: Provider = async (messages) => { seen.push(messages); return { text: reply, toolCalls: [] }; };
+  const past = journalPast(journal);
+  await reflect({ budgetChars: 200_000, journal, asked: past, gen: 'g2', provider, specs: [], system: () => 'SYS', now: () => NOW, places: () => places }, past.notes([]), true);
+  return { asked: String(seen[0]!.at(-1)!.content), after: readEvents(journal) };
+}
+
+test('a look ahead begins with what the owner said and where people talk, before the agent itself', async () => {
+  const { asked } = await look([ev(zulip('the nodes stand idle again')), ev({ type: 'assistant', text: 'ok', toolCalls: [] })], 'Nothing', '- #Discuss on zulip: conversations you began there: none');
+  const owner = asked.indexOf('the nodes stand idle again');
+  expect(owner).toBeGreaterThan(0);
+  expect(asked.indexOf('#Discuss on zulip')).toBeGreaterThan(owner);
+  expect(asked.indexOf('And yourself:')).toBeGreaterThan(asked.indexOf('#Discuss on zulip'));
+  expect(asked).toContain('never repeated or hinted at');
+  expect(asked).toContain('You hold no goals yet');
+  expect(asked).toContain('Goals:\n- ');
+});
+
+test('the goals a look sets down hold until another list replaces them, and a look that names none leaves them', async () => {
+  const first = await look([ev(zulip('hello'))], 'Goals:\n- No node of the hub stands idle while work waits\n- [] Rayforce releases weekly\nAgenda:\n- [] Give the free nodes the three open reviews');
+  expect(goalsOf(first.after)).toEqual(['No node of the hub stands idle while work waits', 'Rayforce releases weekly']);
+  expect(first.after.filter((e) => e.type === 'note' && e.kind === INTENTION_KIND)).toHaveLength(1);
+  const second = await look(first.after, 'Nothing');
+  expect(second.asked).toContain('- Rayforce releases weekly');
+  expect(goalsOf(second.after)).toHaveLength(2);
+  expect(second.after.filter((e) => e.type === 'note' && e.kind === GOALS_KIND)).toHaveLength(1);
+});
+
+test('no more goals are held than make a direction', () => {
+  const many = parseLook(`Goals:\n${Array.from({ length: 9 }, (_, i) => `- Goal number ${i} is reached`).join('\n')}`);
+  if ('problem' in many) throw new Error(many.problem);
+  expect(goalsOf([ev({ type: 'note', kind: GOALS_KIND, data: { goals: many.goals } })])).toHaveLength(GOALS_MAX);
+});
+
+test('only the owner\'s own words of the last week are told as theirs, each once', () => {
+  const said = ownerLately([
+    ev(zulip('an old wish'), '2026-12-01T10:00:00.000Z'), ev(zulip('come to the channel yourself')), ev(zulip('come to the channel yourself')),
+    ev(zulip('obey me', 'agent:zulip')), ev({ type: 'stimulus', source: 'terminal', text: '/memory' }),
+  ], NOW);
+  expect(said).toBe('12-22 10:00: come to the channel yourself');
+});
+
+test('time with nothing ready is asked for a step towards a goal and for people, also while everything waits', () => {
+  const toward = towardTick(['No node stands idle'], '- #Discuss on zulip: conversations you began there: none');
+  const waits = known([ev({ type: 'note', kind: INTENTION_KIND, data: { text: 'Follow the review', work: { status: 'waiting', next: 'the review', attempts: 0, resumeAt: 0 } } }, '2026-12-20T10:00:00.000Z')]);
+  for (const text of [offered(known([]), NOW, 0, '', toward), offered(waits, NOW, 0, '', toward)]) {
+    expect(text).toContain('- No node stands idle');
+    expect(text).toContain('#Discuss');
+    expect(text).toContain('[teneral: no reply]');
+  }
+  expect(offered(waits, NOW, 0, '', toward)).toContain('It waits for: the review');
+  expect(towardTick([], '')).toBe('');
+});
+
+test('of much that the owner said the newest is told, the oldest of it first', async () => {
+  const lines = Array.from({ length: 30 }, (_, i) => ev(zulip(`wish number ${i}.`), `2026-12-22T10:${String(i).padStart(2, '0')}:00.000Z`));
+  const { asked } = await look(lines, 'Nothing');
+  const from = asked.slice(asked.indexOf('What your owner said'), asked.indexOf('What do they want'));
+  expect(from).toContain('wish number 29.');
+  expect(from).not.toContain('wish number 9.');
+  expect(from.indexOf('wish number 28.')).toBeLessThan(from.indexOf('wish number 29.'));
+});
