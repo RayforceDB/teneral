@@ -19,3 +19,11 @@ test('a topic the agent spoke in first is one it began; a channel gone quiet is 
   expect(whereabouts([heard('2026-12-01T10:00', '5 / idea', '#Discuss', 'own'), heard('2026-12-01T11:00', '5 / idea', '#Discuss', 'quote')], NOW)).toBe('- #Discuss on zulip: quiet since 2026-12-01; conversations you began there: 1');
   expect(whereabouts([heard('2026-12-21T10:00', 'dm:9', 'a direct message', 'dm')], NOW)).toBe('');
 });
+
+test('where a service never told the agent of its own messages, nothing is said of how much it spoke', () => {
+  expect(whereabouts([heard('2026-12-21T10:00', '5 / idea', '#Board', 'none')], NOW)).toBe('- #Board on zulip: in the last week 1 message of others that reached you; topics: "idea" (last 12-21 10:00, someone else)');
+});
+
+test('a direct message is no channel, whatever its place is called', () => {
+  expect(whereabouts([heard('2026-12-21T10:00', 'ann-and-me', 'Ann', 'dm'), heard('2026-12-21T10:01', 'ann-and-me', 'Ann', 'own')], NOW)).toBe('');
+});

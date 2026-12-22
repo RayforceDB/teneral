@@ -14,13 +14,13 @@ let n = 0;
 const ev = (body: EventBody, ts = '2026-12-22T10:00:00.000Z'): JournalEvent => ({ ...body, v: 1, id: `d${++n}`, ts, gen: 'g' }) as JournalEvent;
 const zulip = (content: string, source = 'owner:zulip'): EventBody => ({ type: 'stimulus', source, text: `API-verified owner message.\n${JSON.stringify({ sender: 'Anton', content })}\nWho is speaking, and what you know of each:\n- Ann: a stranger` });
 
-async function look(events: JournalEvent[], reply: string, places = '') {
+async function look(events: JournalEvent[], reply: string, places = '', formation?: { skipped: boolean }) {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-direction-')), 'journal.jsonl');
   writeFileSync(journal, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
   const seen: ChatMessage[][] = [];
   const provider: Provider = async (messages) => { seen.push(messages); return { text: reply, toolCalls: [] }; };
   const past = journalPast(journal);
-  await reflect({ budgetChars: 200_000, journal, asked: past, gen: 'g2', provider, specs: [], system: () => 'SYS', now: () => NOW, places: () => places }, past.notes([]), true);
+  await reflect({ budgetChars: 200_000, journal, asked: past, gen: 'g2', provider, specs: [], system: () => 'SYS', now: () => NOW, places: () => places }, past.notes([]), true, formation);
   return { asked: String(seen[0]!.at(-1)!.content), after: readEvents(journal) };
 }
 
@@ -78,4 +78,20 @@ test('of much that the owner said the newest is told, the oldest of it first', a
   expect(from).toContain('wish number 29.');
   expect(from).not.toContain('wish number 9.');
   expect(from.indexOf('wish number 28.')).toBeLessThan(from.indexOf('wish number 29.'));
+});
+
+test('goals can be laid down altogether, by saying there are none', async () => {
+  const held = ev({ type: 'note', kind: GOALS_KIND, data: { goals: ['Rayforce releases weekly'] } });
+  expect(goalsOf((await look([held], 'Goals:\n- None')).after)).toEqual([]);
+  expect(goalsOf((await look([held], 'Goals:\nAgenda:\n- [] Look at the open review')).after)).toEqual(['Rayforce releases weekly']);
+});
+
+test('what the owner said is not shown when the writer of memories refused a dialogue', async () => {
+  const said = [ev(zulip('a word of the refused talk'))];
+  expect((await look(said, 'Nothing')).asked).toContain('a word of the refused talk');
+  expect((await look(said, 'Nothing', '', { skipped: true })).asked).not.toContain('a word of the refused talk');
+});
+
+test('a line that ends as another did is still told', () => {
+  expect(ownerLately([ev(zulip('the answer: ok')), ev(zulip('ok'))], NOW).split('\n')).toHaveLength(2);
 });

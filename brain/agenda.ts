@@ -276,6 +276,8 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
 export interface Looked {
   /** The whole list of goals, when the look said one. */
   goals: string[];
+  /** The look said that it holds no goals now. */
+  noGoals?: true;
   own: { text: string; due?: string }[];
   /** Ideas that wait for the owner's word. */
   unsure: string[];
@@ -309,6 +311,7 @@ export function parseLook(reply: string): Looked | { problem: string } {
     if (list === 'goals' && found.goals.length < LIST_MAX) {
       const m = ASK_LINE.exec(item.replace(/^-\s*\[[^\]]*\]\s*/, '- '));
       if (m && m[1]!.trim().length >= 8) found.goals.push(m[1]!.trim());
+      else if (m && /^none\.?$/i.test(m[1]!.trim())) found.noGoals = true;
     } else if (list === 'own' && found.own.length < LIST_MAX) {
       const m = OWN_LINE.exec(item);
       if (m && m[2]!.trim().length >= 8) found.own.push({ text: m[2]!.trim(), ...(m[1] ? { due: m[1] } : {}) });
@@ -452,7 +455,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       const unsure = looked.unsure.filter(fresh);
       const asks = looked.asks.filter((ask) => fresh(ask.text));
       const aims = goalsKept(looked.goals);
-      if (aims.length > 0 && aims.join('\n') !== goals.join('\n')) put(d, { type: 'note', kind: GOALS_KIND, data: { goals: aims } });
+      if ((aims.length > 0 || looked.noGoals) && aims.join('\n') !== goals.join('\n')) put(d, { type: 'note', kind: GOALS_KIND, data: { goals: aims } });
       for (const i of own) put(d, { type: 'note', kind: INTENTION_KIND, data: { ...i, origin: 'own' } satisfies IntentionData });
       for (const text of unsure) put(d, { type: 'note', kind: INTENTION_KIND, data: { text, origin: 'own', unsure: true } satisfies IntentionData });
       for (const ask of asks) put(d, { type: 'note', kind: INTENTION_KIND, data: { ...ask, origin: 'ask' } satisfies IntentionData });

@@ -16,10 +16,20 @@ export function whereabouts(heard: readonly JournalEvent[], now: number): string
   interface Channel { service: string; name: string; last: string; others: number; own: number; topics: Map<string, { last: string; own: boolean }>; began: number }
   const all = new Map<string, Channel>();
   const known = new Set<string>();
+  // A place with a direct message in it is no channel, whatever the service calls it. And a service that never told the agent
+  // of its own messages cannot say how much it spoke: "none" there would be a guess, and would have it speak again.
+  const direct = new Set<string>();
+  const tells = new Set<string>();
   for (const e of heard) {
     if (e.type !== 'note' || e.kind !== HEARD_KIND || typeof e.data !== 'object' || e.data === null) continue;
     const d = e.data as Partial<Heard>;
-    if (typeof d.service !== 'string' || typeof d.place !== 'string' || typeof d.where !== 'string' || d.place.startsWith('dm:')) continue;
+    if (d.how === 'dm') direct.add(`${d.service}:${d.place}`);
+    if (d.how === 'own' && typeof d.service === 'string') tells.add(d.service);
+  }
+  for (const e of heard) {
+    if (e.type !== 'note' || e.kind !== HEARD_KIND || typeof e.data !== 'object' || e.data === null) continue;
+    const d = e.data as Partial<Heard>;
+    if (typeof d.service !== 'string' || typeof d.place !== 'string' || typeof d.where !== 'string' || d.place.startsWith('dm:') || direct.has(`${d.service}:${d.place}`)) continue;
     const at = d.place.indexOf(' / ');
     const [id, topic] = at < 0 ? [d.place, ''] : [d.place.slice(0, at), d.place.slice(at + 3)];
     const place = `${d.service}:${d.place}`;
@@ -40,7 +50,7 @@ export function whereabouts(heard: readonly JournalEvent[], now: number): string
   return [...all.values()].sort((a, b) => b.last.localeCompare(a.last)).slice(0, CHANNELS).map((c) => {
     const topics = [...c.topics].reverse().slice(0, TOPICS).filter(([t]) => t !== '')
       .map(([t, s]) => `"${clean(t)}" (last ${s.last.slice(5, 16).replace('T', ' ')}, ${s.own ? 'you' : 'someone else'})`);
-    return `- ${clean(c.name)} on ${c.service}: ${c.others + c.own === 0 ? `quiet since ${c.last.slice(0, 10)}` : `in the last week ${c.others} messages of others that reached you and ${c.own} of yours`}`
-      + `${topics.length > 0 ? `; topics: ${topics.join(', ')}` : ''}; conversations you began there: ${c.began === 0 ? 'none' : c.began}`;
+    return `- ${clean(c.name)} on ${c.service}: ${c.others + c.own === 0 ? `quiet since ${c.last.slice(0, 10)}` : `in the last week ${c.others} ${c.others === 1 ? 'message' : 'messages'} of others that reached you${tells.has(c.service) ? ` and ${c.own} of yours` : ''}`}`
+      + `${topics.length > 0 ? `; topics: ${topics.join(', ')}` : ''}${tells.has(c.service) ? `; conversations you began there: ${c.began === 0 ? 'none' : c.began}` : ''}`;
   }).join('\n');
 }
