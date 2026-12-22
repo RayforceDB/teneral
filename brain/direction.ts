@@ -58,7 +58,7 @@ export function towardQuestion(goals: readonly string[], owner: string, places: 
     ...(places === '' ? [] : [`Where you are among people:\n${places}\nWhat was talked of there that you could take further: a question left open that you can now answer, something you found or finished that bears on it, a thing you wonder and they would know? You need nobody's mention to come back to it or to begin a conversation. Put it under Agenda, with the channel and the topic; what came to you in private stays out of it.`]),
     goals.length === 0
       ? `You hold no goals yet. Under Goals, set down up to ${GOALS_MAX}: what is to be true for your owner or their projects when you have done well, not what you do for it.`
-      : `Your goals:\n${goals.map((g) => `- ${g}`).join('\n')}\nIf one is reached, or your owner wants something else now, write the whole list anew under Goals, or "- None" to hold none; left out, it stays as it is.`,
+      : `Your goals:\n${goals.map((g, i) => `${i + 1}. ${g}`).join('\n')}\nIf one is reached, or your owner wants something else now, write the whole list anew under Goals, or "- None" to hold none; left out, it stays as it is.`,
     'An idea is worth the more the nearer it brings a goal, and the sooner somebody besides you would notice it done. Checking yourself once more, when nothing went wrong, is not one.',
   ].join('\n\n');
 }

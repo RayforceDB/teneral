@@ -244,26 +244,26 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
     + 'What would your owner be glad to find done without having asked? A way of doing something that you worked out, and would have to work out again next time, is worth setting down as a skill of your own.',
     // Between a look at itself only when a measure is bad, which left it nothing to make better while every number was fine, and one owed to the day,
     // which had something mended whether or not anything was wrong: each look asks it of what it has just lived, and owes nothing.
-    ...(turned.review ? [] : ['And yourself: in what you did since you last looked, where did how you are made stand in your way, or could serve you better? '
+    'And yourself: in what you did since you last looked, where did how you are made stand in your way, or could serve you better? '
       + 'A step you take by hand every time, a tool that hid what you needed, a thing you looked up twice, something your owner had to say again. '
-      + 'What you would change there goes under Agenda as a change to your body, and is yours to carry out; where nothing did, leave it out.']),
+      + 'What you would change there goes under Agenda as a change to your body, and is yours to carry out; where nothing did, leave it out.',
     'Set each down so that it can be understood on its own, weeks from now, with what it came from. What adds to a line already in your list is a step of that one, not a new line.'
     + (own >= OWN_OPEN_MANY ? ` You already hold ${own} ideas of your own that are open: close under Done those that no longer matter.` : ''),
-    ...(working === '' ? [] : [`How you work, counted from your journal: ${working} `
-      + 'Take the one that stands in your way most and put its mending on your agenda. '
-      + 'Where the fault is in how you are made, the description of a tool, a word of your prompt, a share fixed in your code, mending it is work of your own and belongs on your agenda like any other.']),
-    ...(!turned.review ? [] : ['This look begins with yourself, before your other ideas. Name the one thing that is worst, and put mending it on your agenda as a change to your body: a thing that measures badly needs no more proof than the measure, and leaving it as it is needs a reason, which you set down. '
-      + 'Where it is a way of doing something that others do too, and not a slip of your own, others have met it before you: while you mend it, look how they solve it, reading or asking someone you know; an answer that comes later you try then. '
-      + 'Then look at how you were with people, as closely as at how you work: where someone had to ask what you meant or say the same thing twice, and where you made someone glad. The one lesson of it you set down with `lesson`.']),
+    'Agenda is for what you carry out yourself, in your owner\'s world as in your own: everything that does not speak for your owner, write in private to people they did not ask you to reach or open what is theirs. A channel you are a member of is yours to speak in. '
+    + 'Offer is for what needs their word, put so that they can take it up or leave it in a word: you put it to them where you judge they will see it, and go on with the rest. Ask is for what only someone else can tell you.',
+    // How it works comes last, as something to know. It stood before its other ideas, with the worst of it to be mended first, whenever a measure was bad;
+    // one always is, so all of Morsel's first 37 looks (17 to 22 Dec 2026) turned to itself, and what it set down did too.
+    ...(working === '' ? [] : [`How you work, counted from your journal, for you to know: ${working} `
+      + 'Mend one only where it keeps you from a goal, or somebody has felt it, or it has grown worse; then it goes on your agenda like any other, and where the fault is in how you are made, the description of a tool, a word of your prompt, a share fixed in your code, mending it is work of your own. '
+      + 'Others may have met it before you: while you mend it, look how they solve it. Otherwise leave it: the measure goes on counting.']),
     ...(!turned.review || species === '' ? [] : [`Where you stand with your species: ${species}`]),
     ...(!turned.review || kits === '' ? [] : [`Kits of yours that are behind: ${kits}`]),
     ...(lain === '' ? [] : [lain]),
     ...(measured === '' ? [] : [`What has come of your ideas so far: ${measured}.`]),
-    'Agenda is for what you carry out yourself, in your owner\'s world as in your own: everything that does not speak for your owner, write in private to people they did not ask you to reach or open what is theirs. A channel you are a member of is yours to speak in. '
-    + 'Offer is for what needs their word, put so that they can take it up or leave it in a word: you put it to them where you judge they will see it, and go on with the rest. Ask is for what only someone else can tell you.',
     'Call no tool. Reply with these lists and nothing else, each only when there is something for it:',
     'Goals:\n- <what is to be true>',
-    'Agenda:\n- [] <a thing you mean to do, that nobody asked for>\n- [YYYY-MM-DD] <the same, when it has a day>',
+    'Under Agenda put what leads to a goal first, with the number of that goal; what leads to none goes after, without a number.',
+    'Agenda:\n- [] (goal 1) <a thing you mean to do, that nobody asked for>\n- [YYYY-MM-DD] (goal 2) <the same, when it has a day>\n- [] <a thing that leads to no goal>',
     'Offer:\n- <what you would do for your owner, said so that they can take it up or leave it in a word>',
     'Ask:\n- [whom it is for, and where you will reach them] <a question, put so that it can be answered in a line>\n- [] <the same, when it is for your owner>',
     'Done:\n- I1a2b3c4 [done] <how it ended>\n- I1a2b3c4 [dropped] <why it is given up>\n'
@@ -278,7 +278,8 @@ export interface Looked {
   goals: string[];
   /** The look said that it holds no goals now. */
   noGoals?: true;
-  own: { text: string; due?: string }[];
+  /** `goal` is the number of the goal it leads to, as the look gave it. */
+  own: { text: string; due?: string; goal?: number }[];
   /** Ideas that wait for the owner's word. */
   unsure: string[];
   asks: { text: string; to?: string }[];
@@ -314,7 +315,9 @@ export function parseLook(reply: string): Looked | { problem: string } {
       else if (m && /^none\.?$/i.test(m[1]!.trim())) found.noGoals = true;
     } else if (list === 'own' && found.own.length < LIST_MAX) {
       const m = OWN_LINE.exec(item);
-      if (m && m[2]!.trim().length >= 8) found.own.push({ text: m[2]!.trim(), ...(m[1] ? { due: m[1] } : {}) });
+      const to = /^\(goal\s+(\d+)\)\s*(.*)$/i.exec(m?.[2]?.trim() ?? '');
+      const text = to?.[2] ?? m?.[2]?.trim() ?? '';
+      if (m && text.length >= 8) found.own.push({ text, ...(m[1] ? { due: m[1] } : {}), ...(to ? { goal: Number(to[1]) } : {}) });
     } else if (list === 'unsure' && found.unsure.length < LIST_MAX) {
       // A model may bracket these as it does the others; the brackets are no part of the idea.
       const m = ASK_LINE.exec(item.replace(/^-\s*\[[^\]]*\]\s*/, '- '));
@@ -456,7 +459,12 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       const asks = looked.asks.filter((ask) => fresh(ask.text));
       const aims = goalsKept(looked.goals);
       if ((aims.length > 0 || looked.noGoals) && aims.join('\n') !== goals.join('\n')) put(d, { type: 'note', kind: GOALS_KIND, data: { goals: aims } });
-      for (const i of own) put(d, { type: 'note', kind: INTENTION_KIND, data: { ...i, origin: 'own' } satisfies IntentionData });
+      // A goal is held by its words: its number is only its place in the list this look went by.
+      const by = aims.length > 0 ? aims : goals;
+      for (const { goal, ...i } of own) {
+        const leads = goal === undefined ? undefined : by[goal - 1];
+        put(d, { type: 'note', kind: INTENTION_KIND, data: { ...i, origin: 'own', ...(leads === undefined ? {} : { goal: leads }) } satisfies IntentionData });
+      }
       for (const text of unsure) put(d, { type: 'note', kind: INTENTION_KIND, data: { text, origin: 'own', unsure: true } satisfies IntentionData });
       for (const ask of asks) put(d, { type: 'note', kind: INTENTION_KIND, data: { ...ask, origin: 'ask' } satisfies IntentionData });
       let closed = 0;
@@ -681,7 +689,9 @@ export function offered(held: Known, now: number, idle = 0, report = '', toward 
   const rest = whole.filter((i) => !come.includes(i));
   const waiting = followUps(held, now);
   const commitments = rest.filter(i => i.origin !== 'own');
-  const ideas = rest.filter(i => i.origin === 'own');
+  // Of its own ideas, those that lead to a goal come first; the others are kept, and come round as before.
+  const mine = rest.filter(i => i.origin === 'own');
+  const ideas = [...mine.filter(i => i.goal !== undefined), ...mine.filter(i => i.goal === undefined)];
   const capacity = Math.max(0, OFFERED - come.length);
   const round = Math.floor(idle / PASSED_TICKS);
   const ideaSlots = Math.min(ideas.length, Math.max(capacity - commitments.length, round > 0 && capacity >= 2 ? 1 : 0, 0));
@@ -719,7 +729,7 @@ export function offered(held: Known, now: number, idle = 0, report = '', toward 
     return `${report}${ask}${toward === '' ? '' : `Nothing on your agenda is ready now, so this is time of your own as well. ${toward}`}${look(waiting, line)}`;
   }
   const rows = todo.map((i) => {
-    const why = i.due !== undefined && i.due <= today ? `[due ${i.due}, which has come] ` : i.origin === 'own' ? '[your own idea] ' : '';
+    const why = i.due !== undefined && i.due <= today ? `[due ${i.due}, which has come] ` : i.origin === 'own' ? `[your own idea${i.goal === undefined ? '' : `, towards: ${line(i.goal)}`}] ` : '';
     return `${i.mark} ${why}${line(i.text)}`;
   });
   return report + ask + (waiting.length === 0 ? '' : `${look(waiting, line)}\n`) + [
