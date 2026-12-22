@@ -165,6 +165,56 @@ for (const echo of [false, true]) test('peer-only wakes stop after three replies
   }
 });
 
+test('what follows a question the agent asked there goes to the agent itself, not to a glance: once, whoever answers and in whatever spelling', async () => {
+  const skein = { sender: { id: '8', name: 'Skein' } };
+  const r = room();
+  const first = r.said('what are you working on?', skein);
+  await r.c.take(first);
+  r.after(60_000);
+  expect(r.got[0]!.overheard).toBeDefined();
+  // It asks back, naming them in other letters than the service does.
+  spokeIn('parley', first.id, 'Скейн, I mend the idle clock. Where do you get stuck more often?');
+  await r.c.take(r.said('mostly in silence, waiting for a word', skein));
+  r.after(0);
+  expect(r.got).toHaveLength(2);
+  expect(r.got[1]!.overheard).toBeUndefined();
+  expect(r.got[1]!.text).toContain('It follows a question you asked there, so it may well be the answer: "Скейн, I mend the idle clock. Where do you get stuck more often?"');
+  // Answered: what comes after is talk like any other.
+  await r.c.take(r.said('anyway, lunch', skein));
+  r.after(60_000);
+  expect(r.got[2]!.overheard).toBeDefined();
+  // A question asked long ago is not what this answers; nor is an address with a query in it a question.
+  spokeIn('parley', first.id, 'shall I go on?');
+  r.after(61 * 60_000);
+  await r.c.take(r.said('build is green', skein));
+  r.after(60_000);
+  expect(r.got[3]!.overheard).toBeDefined();
+  spokeIn('parley', first.id, 'see https://x.test/log?t=12 for the run');
+  await r.c.take(r.said('thanks', skein));
+  r.after(60_000);
+  expect(r.got[4]!.overheard).toBeDefined();
+});
+
+test('a glance is told why the talk may concern the agent and what the agent last said there, also where the place has no name', async () => {
+  const r = room();
+  const first = r.said('which port is it?');
+  await r.c.take(first);
+  r.after(60_000);
+  expect(r.got[0]!.overheard).not.toContain('You last said there');
+  spokeIn('parley', first.id, 'It is 8080 now.');
+  await r.c.take(r.said('no, that one is taken'));
+  r.after(0);
+  expect(r.got[1]!.overheard).toStartWith('It follows something you said there.\nYou last said there: "It is 8080 now."\nroom 2\n');
+  await r.c.take(r.said('plan for tomorrow', { owner: true }));
+  r.after(0);
+  expect(r.got[2]!.overheard).toStartWith('Your owner wrote here.\n');
+  // Said too long ago to be what this is about.
+  r.after(61 * 60_000);
+  await r.c.take(r.said('lunch?'));
+  r.after(60_000);
+  expect(r.got[3]!.overheard).not.toContain('You last said there');
+});
+
 test('talk that addressed nobody is marked as overheard, with its lines alone, the owner\'s too; what addresses the agent is not', async () => {
   const r = room();
   await r.c.take(r.said('which port is it?', { channel: { id: 'c1', name: '#build' }, place: 'c1' }));
