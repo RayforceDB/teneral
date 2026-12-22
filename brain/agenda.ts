@@ -110,6 +110,7 @@ export function ownWake(source: string, text: string, held: Pick<Known, 'intenti
   return item?.origin === 'own' && (item.unsure !== true || item.allowed !== undefined);
 }
 
+import { GOALS_KIND, OWNER_LATELY_MS, goalsKept, goalsOf, ownerLately, towardQuestion } from './direction';
 export { idleOf, idleStart, idleStep, idleTicks, type IdleState } from './idle';
 import { REPORT_MARK, SUBAGENT_KIND, idleTicks } from './idle';
 
@@ -234,10 +235,11 @@ export function kitsText(behind: { name: string; yours: string; published: strin
 }
 
 /** What the agent is asked, after everything a turn would show it. */
-export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false }, species = '', kits = '', lain = ''): string {
+export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false }, species = '', kits = '', lain = '', toward = ''): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
   return [
     `${MEMORY_MARK} Nothing is asked of you at this moment. Look over your memories, what you know and what you mean to do, all above. Think ahead, not back: what follows from it?`,
+    ...(toward === '' ? [] : [toward]),
     'What was left unfinished that nobody is holding? What keeps coming back, the same failure, the same request, the same detour, and could be dealt with once? '
     + 'What would your owner be glad to find done without having asked? A way of doing something that you worked out, and would have to work out again next time, is worth setting down as a skill of your own.',
     // Between a look at itself only when a measure is bad, which left it nothing to make better while every number was fine, and one owed to the day,
@@ -257,9 +259,10 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
     ...(!turned.review || kits === '' ? [] : [`Kits of yours that are behind: ${kits}`]),
     ...(lain === '' ? [] : [lain]),
     ...(measured === '' ? [] : [`What has come of your ideas so far: ${measured}.`]),
-    'Agenda is for what you carry out yourself, in your owner\'s world as in your own: everything that does not speak for your owner, reach people they did not ask you to reach or open what is theirs. '
+    'Agenda is for what you carry out yourself, in your owner\'s world as in your own: everything that does not speak for your owner, write in private to people they did not ask you to reach or open what is theirs. A channel you are a member of is yours to speak in. '
     + 'Offer is for what needs their word, put so that they can take it up or leave it in a word: you put it to them where you judge they will see it, and go on with the rest. Ask is for what only someone else can tell you.',
     'Call no tool. Reply with these lists and nothing else, each only when there is something for it:',
+    'Goals:\n- <what is to be true>',
     'Agenda:\n- [] <a thing you mean to do, that nobody asked for>\n- [YYYY-MM-DD] <the same, when it has a day>',
     'Offer:\n- <what you would do for your owner, said so that they can take it up or leave it in a word>',
     'Ask:\n- [whom it is for, and where you will reach them] <a question, put so that it can be answered in a line>\n- [] <the same, when it is for your owner>',
@@ -271,6 +274,10 @@ export function reflectQuestion(held: Known, measured = '', now = Date.now(), wo
 }
 
 export interface Looked {
+  /** The whole list of goals, when the look said one. */
+  goals: string[];
+  /** The look said that it holds no goals now. */
+  noGoals?: true;
   own: { text: string; due?: string }[];
   /** Ideas that wait for the owner's word. */
   unsure: string[];
@@ -280,7 +287,7 @@ export interface Looked {
 
 const plain = (line: string): string => line.replace(/^[\s#*_>-]+/, '').replace(/[*_]+/g, '').trim();
 // `unsure:` is the older name of `offer:`, still read from a look written for it.
-const HEADINGS: Record<string, keyof Looked> = { 'agenda:': 'own', 'offer:': 'unsure', 'unsure:': 'unsure', 'ask:': 'asks', 'done:': 'done' };
+const HEADINGS: Record<string, keyof Looked> = { 'goals:': 'goals', 'agenda:': 'own', 'offer:': 'unsure', 'unsure:': 'unsure', 'ask:': 'asks', 'done:': 'done' };
 const OWN_LINE = /^-\s*\[\s*(\d{4}-\d{2}-\d{2})?\s*\]\s*(.+)$/;
 const ASK_LINE = /^-\s*(.+)$/;
 const TO_LINE = /^-\s*\[([^\]]*)\]\s*(.+)$/;
@@ -289,7 +296,7 @@ const DONE_LINE = /^-\s*(I[0-9a-zA-Z]{4,12})\b[\s:,-]*(.*)$/;
 /** What a reply sets down, or the reason it is not in form. A line that is not in form is left out. */
 export function parseLook(reply: string): Looked | { problem: string } {
   const lines = reply.replaceAll('\r', '').split('\n');
-  const found: Looked = { own: [], unsure: [], asks: [], done: [] };
+  const found: Looked = { goals: [], own: [], unsure: [], asks: [], done: [] };
   if (/^nothing\.?$/i.test(plain(reply.trim()))) return found;
   let list: keyof Looked | null = null;
   let headed = false;
@@ -301,7 +308,11 @@ export function parseLook(reply: string): Looked | { problem: string } {
       continue;
     }
     const item = line.trim();
-    if (list === 'own' && found.own.length < LIST_MAX) {
+    if (list === 'goals' && found.goals.length < LIST_MAX) {
+      const m = ASK_LINE.exec(item.replace(/^-\s*\[[^\]]*\]\s*/, '- '));
+      if (m && m[1]!.trim().length >= 8) found.goals.push(m[1]!.trim());
+      else if (m && /^none\.?$/i.test(m[1]!.trim())) found.noGoals = true;
+    } else if (list === 'own' && found.own.length < LIST_MAX) {
       const m = OWN_LINE.exec(item);
       if (m && m[2]!.trim().length >= 8) found.own.push({ text: m[2]!.trim(), ...(m[1] ? { due: m[1] } : {}) });
     } else if (list === 'unsure' && found.unsure.length < LIST_MAX) {
@@ -318,7 +329,7 @@ export function parseLook(reply: string): Looked | { problem: string } {
       if (m) found.done.push({ mark: m[1]!, how: (how?.[2] ?? m[2]!).trim(), ...(how?.[1]?.toLowerCase() === 'dropped' ? { ended: 'dropped' as const } : {}) });
     }
   }
-  return headed ? found : { problem: 'it had none of the lists "Agenda:", "Offer:", "Ask:", "Done:" and was not the one word "Nothing"' };
+  return headed ? found : { problem: 'it had none of the lists "Goals:", "Agenda:", "Offer:", "Ask:", "Done:" and was not the one word "Nothing"' };
 }
 
 /** The most events one measure is handed of its own kinds over its stretch: a busy week of calls and their results is under this. */
@@ -390,7 +401,16 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   // At every look, not only the one that turns to the agent itself: a change that waits is no fault of a measure.
   let own = '';
   try { own = d.own?.() ?? ''; } catch { /* asked at the next look */ }
-  const question = [reflectQuestion(held, initiativeText(counted), at, all.text, turned, species, kits, own), quota.text].filter(Boolean).join('\n\n');
+  // What the owner said and where people talk come first. Dialogue the writer of memories refused is not put before it here either.
+  const goals = goalsOf(asked.notes([GOALS_KIND]));
+  let toward = '';
+  try {
+    const since = new Date(at - OWNER_LATELY_MS).toISOString();
+    toward = towardQuestion(goals, formation?.skipped ? '' : ownerLately(asked.chosen({ type: 'stimulus', since }, true, MEASURED_MOST), at), d.places?.() ?? '');
+  } catch (err) {
+    console.error(`[memory] what the owner said and where people talk was not read for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const question = [reflectQuestion(held, initiativeText(counted), at, all.text, turned, species, kits, own, toward), quota.text].filter(Boolean).join('\n\n');
   // The ordinary frame can contain the very dialogue (or component memories) the writer refused.
   // When anything is skipped, send the agenda and measured metadata, not that frame.
   const system = d.system();
@@ -434,6 +454,8 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       const own = looked.own.filter((i) => fresh(i.text));
       const unsure = looked.unsure.filter(fresh);
       const asks = looked.asks.filter((ask) => fresh(ask.text));
+      const aims = goalsKept(looked.goals);
+      if ((aims.length > 0 || looked.noGoals) && aims.join('\n') !== goals.join('\n')) put(d, { type: 'note', kind: GOALS_KIND, data: { goals: aims } });
       for (const i of own) put(d, { type: 'note', kind: INTENTION_KIND, data: { ...i, origin: 'own' } satisfies IntentionData });
       for (const text of unsure) put(d, { type: 'note', kind: INTENTION_KIND, data: { text, origin: 'own', unsure: true } satisfies IntentionData });
       for (const ask of asks) put(d, { type: 'note', kind: INTENTION_KIND, data: { ...ask, origin: 'ask' } satisfies IntentionData });
@@ -644,7 +666,7 @@ export function tickDueAt(idle: number, clock: string, startedAt: number, interv
  * What a clock tick says of the agenda: its first lines in the order to take them, and what to do
  * with them. Ready work may continue across several commitments within the available budget.
  */
-export function offered(held: Known, now: number, idle = 0, report = ''): string {
+export function offered(held: Known, now: number, idle = 0, report = '', toward = ''): string {
   const today = new Date(now).toISOString().slice(0, 10);
   const listed = agenda(held, today);
   // Ready work comes before waits. Otherwise a full page of dependencies can hide the one commitment
@@ -691,10 +713,10 @@ export function offered(held: Known, now: number, idle = 0, report = ''): string
   if (todo.length === 0) {
     // An agenda with nothing ready is still time of its own: the tick comes, and asks for an idea before it asks for silence.
     // What keeps an agent with nothing to do from being asked every half hour is the wait that doubles (`tickDueOf`).
-    if (waiting.length === 0) return `${report}${ask}Nothing ${report + ask === '' ? '' : 'else '}is on your agenda${listed.length > 0 ? ' that is ready now; what it holds waits for what it names, and you are woken when that arrives' : ''}. ${report + ask === '' ? 'This' : 'When that is done, this'} is time of your own. `
+    if (waiting.length === 0) return `${report}${ask}Nothing ${report + ask === '' ? '' : 'else '}is on your agenda${listed.length > 0 ? ' that is ready now; what it holds waits for what it names, and you are woken when that arrives' : ''}. ${report + ask === '' ? 'This' : 'When that is done, this'} is time of your own. ${toward}`
       + 'Is there something worth doing that nobody asked for: for your owner, for those you work with, or in your body, your memory and your tools? Set it down with `intend` and begin. '
       + `When you find nothing worth doing now, answer exactly ${QUIET_REPLY}.`;
-    return `${report}${ask}${look(waiting, line)}`;
+    return `${report}${ask}${toward === '' ? '' : `Nothing on your agenda is ready now, so this is time of your own as well. ${toward}`}${look(waiting, line)}`;
   }
   const rows = todo.map((i) => {
     const why = i.due !== undefined && i.due <= today ? `[due ${i.due}, which has come] ` : i.origin === 'own' ? '[your own idea] ' : '';
