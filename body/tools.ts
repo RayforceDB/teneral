@@ -987,7 +987,6 @@ const lesson: Tool = {
     if (record.basedOn !== undefined && record.basedOn !== 0 && (!Number.isSafeInteger(record.basedOn) || (record.basedOn as number) < 1)) throw new Error('basedOn must be 0 for a proposal or the positive version last read');
     if (action === 'propose') {
       if (record.basedOn !== 0) throw new Error('a new lesson has basedOn 0');
-      if (held.length >= 64) throw new Error('lesson store is full (64); let old lessons expire before proposing more');
       // The conversation being lived, as the rules alone cut the journal, is always open: it is the last. The body knows which it is.
       if (living === undefined) throw new Error('there is no conversation to propose a lesson in');
       const conversation = living;
