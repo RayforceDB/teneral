@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { runGates } from '../../immune/gates';
 import { ORGANS_FILE, archiveKind, archivePath, fetchMissing, organCache, parseOrgans, provideOrgans, treePath } from '../../immune/organs';
-import { commitAll, makeLineage, writeFiles } from '../helpers';
+import { commitAll, expectUnpackedMode, makeLineage, writeFiles } from '../helpers';
 
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 const URL_OF = (name: string) => `https://example.org/releases/${name}.zip`;
@@ -99,14 +99,14 @@ test('a pin may name a .zip archive as well as a .tar.gz, and nothing else', () 
   }
 });
 
-test('a zip archive in the cache is unpacked: files with their modes, directories, links that stay inside, and the check runs', async () => {
+test('a zip archive in the cache is unpacked: files with their modes less the mask, directories, links that stay inside, and the check runs', async () => {
   const r = await gateOne(zip(tool(), { comment: 'made by hand' }), { dir: 'tool', check: ['bin/check'] });
   expect(r.result).toEqual({ ok: true, gate: 'all', output: '' });
   expect(readFileSync(join(r.tree, 'tool', 'hello.txt'), 'utf8')).toBe('hello '.repeat(2000));
   expect(readFileSync(join(r.tree, 'tool', 'empty'), 'utf8')).toBe('');
   expect([...readFileSync(join(r.tree, 'tool', 'raw.bin'))]).toEqual([0, 1, 2, 255]);
-  expect(statSync(join(r.tree, 'tool', 'bin', 'check')).mode & 0o777).toBe(0o755);
-  expect(statSync(join(r.tree, 'tool', 'hello.txt')).mode & 0o777).toBe(0o644);
+  expectUnpackedMode(join(r.tree, 'tool', 'bin', 'check'), 0o755);
+  expectUnpackedMode(join(r.tree, 'tool', 'hello.txt'), 0o644);
   expect(readlinkSync(join(r.tree, 'tool', 'current'))).toBe('bin/check');
   expect(readFileSync(join(r.tree, 'tool', 'lib', 'up'), 'utf8')).toBe('hello '.repeat(2000));
   // The set a body is handed names the organ's root, as for a tar.
@@ -115,13 +115,17 @@ test('a zip archive in the cache is unpacked: files with their modes, directorie
   expect(readFileSync(join(sets, set!, 'tool', 'hello.txt'), 'utf8')).toHaveLength(12_000);
 });
 
-test('an archive made where files have no modes holds plain files, and a setuid bit is never kept', async () => {
-  const r = await gateOne(zip([{ name: 'plain.txt', data: 'x', mode: 0 }, { name: 'su', data: 'x', mode: 0o104755 }, { name: 'closed', data: 'x', mode: 0o100000 }]));
+test('an archive made where files have no modes holds plain files, and setuid, setgid and sticky bits are never kept', async () => {
+  const r = await gateOne(zip([
+    { name: 'plain.txt', data: 'x', mode: 0 }, { name: 'su', data: 'x', mode: 0o106755 }, { name: 'tmp', data: 'x', mode: 0o101777 }, { name: 'closed', data: 'x', mode: 0o100000 },
+  ]));
   expect(r.result.ok).toBe(true);
-  expect(statSync(join(r.tree, 'plain.txt')).mode & 0o7777).toBe(0o644);
-  expect(statSync(join(r.tree, 'su')).mode & 0o7777).toBe(0o755);
-  // Readable and writable by its owner whatever the archive says.
-  expect(statSync(join(r.tree, 'closed')).mode & 0o7777).toBe(0o644);
+  // No mode at all: a plain file, 0o644 before the mask.
+  expectUnpackedMode(join(r.tree, 'plain.txt'), 0o644);
+  expectUnpackedMode(join(r.tree, 'su'), 0o6755);
+  expectUnpackedMode(join(r.tree, 'tmp'), 0o1777);
+  // No permissions at all are taken as no mode: readable and writable by its owner whatever the archive says.
+  expectUnpackedMode(join(r.tree, 'closed'), 0o644);
 });
 
 test('a zip whose entry would land outside, or be written through a file or a link, is refused whole', async () => {
