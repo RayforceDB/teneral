@@ -141,6 +141,19 @@ import { contacts } from '../../body/participants';
 import { HEARD_KIND } from '../../body/community';
 import { journalPast } from '../../brain/past';
 
+test('circle evidence must identify each account even when a quote mentions multiple contacts', async () => {
+  const { journal, ctx } = met();
+  const words = 'Ann and Morsel are colleagues';
+  appendEvent(journal, 'g', { type: 'stimulus', source: 'terminal', text: words });
+  const confirm = (who: string) => contact.run({ who, circle: 'colleague', words }, ctx);
+  await expect(confirm('parley:7')).rejects.toThrow('exact full display name or account is missing');
+  await confirm('zulip:1217');
+  meet(journal, 'g', readEvents(journal), [{ service: 'zulip', id: '90', name: 'Ann Lee', bot: false, met: '#general' }]);
+  await expect(contact.run({ who: 'parley:7', circle: 'colleague', words: 'Ann Lee is my colleague' }, ctx)).rejects.toThrow('shared by multiple accounts');
+  expect(contacts(readEvents(journal)).get('parley:7')?.circle).toBeUndefined();
+  expect(contacts(readEvents(journal)).get('zulip:90')?.circle).toBeUndefined();
+});
+
 /** A journal in which Ann, a bot and another agent were met, and the owner has spoken. */
 function met() {
   const f = fresh();

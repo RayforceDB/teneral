@@ -662,7 +662,15 @@ export const contact: Tool = {
         const unique = [...people.values()].filter(person => person.name === p.name).length === 1;
         const names = ' ' + words.replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ';
         const explicit = words.split(/\s+/u).includes(key) || (unique && !directPeople(events).has(key) && names.includes(' ' + p.name + ' '));
-        if (selected?.detail ? !bound : !explicit) throw new Error('relationship words must identify this account or answer its delivered question');
+        if (selected?.detail && !bound) {
+          throw new Error(`Cannot confirm ${key}: the latest answer must select this account and give its relationship. Copy the full answer exactly; a different account or a skipped question does not count.`);
+        }
+        if (!selected?.detail && !explicit) {
+          const reason = !unique ? 'the display name is shared by multiple accounts'
+            : directPeople(events).has(key) ? 'a directory match alone cannot confirm a relationship'
+            : 'the exact full display name or account is missing';
+          throw new Error(`Cannot confirm ${key}: ${reason}. Use only an existing owner quote identifying this person (a standalone ${key} works), or their answer to a delivered account question. Do not edit the quote or reuse it for contacts it does not identify.`);
+        }
         data.circle = circle; data.words = words; said.push(`${p.name} is ${circle}, by your owner's word`);
       }
     }
