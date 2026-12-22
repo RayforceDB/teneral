@@ -351,3 +351,23 @@ test('the timeline tool lists episodes a line each', async () => {
   expect(lines[2]).toContain('going on now');
   expect(await tool('timeline').run({ from: '2030-01-01' }, context(journal))).toBe('No episode of yours falls in that time.');
 });
+
+test('a search does not find itself or an earlier search: only what was written of what happened', () => {
+  const at = (i: number) => new Date(Date.UTC(2026, 11, 1, 8, i)).toISOString();
+  const line = (i: number, body: object): string => JSON.stringify({ v: 1, id: `s${i}`, ts: at(i), gen: 'g', ...body });
+  const call = (i: number, name: string, args: object): string => line(i, { type: 'tool.intent', callId: `c${i}`, name, args, idempotent: true });
+  const path = join(mkdtempSync(join(tmpdir(), 'teneral-looks-')), 'journal.jsonl');
+  writeFileSync(path, `${[
+    line(1, { type: 'stimulus', source: 'terminal', text: 'the zebra crossing on Elm street is to be painted, says the council after a long meeting about roads' }),
+    call(2, 'bash', { command: 'paint --zebra crossing' }),
+    call(3, 'recall', { query: 'zebra crossing' }),
+    call(4, 'events', { has: ['zebra', 'crossing'] }),
+    call(5, 'recall', { query: 'zebra crossing', limit: '2' }),
+  ].join('\n')}\n`);
+  for (const past of [journalPast(path), ...(library === null ? [] : [openPast(path, library)])]) {
+    // With two places, both go to what happened, and the call of another tool stays findable.
+    expect(past.find('zebra crossing', { limit: 2 }).map((hit) => hit.event.id).sort()).toEqual(['s1', 's2']);
+    expect(past.find('zebra crossing', { limit: 5, kinds: ['did', 'tool'] }).map((hit) => hit.event.id)).toEqual(['s2']);
+    past.close();
+  }
+});

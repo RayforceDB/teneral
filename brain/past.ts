@@ -4,7 +4,7 @@ import { episodes, type Episode } from './episodes';
 import { BACK_KIND, standing, wasSaid, fromOwner } from './owned';
 import { RayError, libraryAt, openRay, type Ray, toRayDay } from './ray';
 import { builtFrom, serverAt, NotUpInTime, startRayServer, type RayServer } from './rayserver';
-import { documentOf, FUSED, keyed, placed, recall, scanIndex, type Hit, type Index, type Kind } from './recall';
+import { documentOf, FUSED, isLook, keyed, placed, recall, scanIndex, type Hit, type Index, type Kind } from './recall';
 import { openVectors } from './vectors';
 import { LINE_MAX, OUTDATED_KIND, links, tiesOf, type Since } from './links';
 import { FACT_KIND, known, type Known } from './known';
@@ -204,6 +204,17 @@ function finder(
       const event = read(hit.doc);
       return event === null ? [] : [{ ...hit, event }];
     });
+    /** The first `limit` of `hits`, the best first, with their events, passing over the agent's own searches (`isLook`). */
+    const taken = (hits: Hit[]): Found[] => {
+      const out: Found[] = [];
+      for (const hit of hits) {
+        if (out.length >= limit) break;
+        const event = read(hit.doc);
+        if (event !== null && !isLook(event)) out.push({ ...hit, event });
+      }
+      return out;
+    };
+    const every = { ...options, limit: Number.MAX_SAFE_INTEGER };
     // The questions written of what happened are keys: each that matches leads to the events it names, which are
     // found by it as well as by their own words, or by it alone.
     const led = new Map<number, number>();
@@ -239,16 +250,16 @@ function finder(
       const d = (m.event as { data?: { from?: unknown; to?: unknown } }).data;
       return typeof d?.from === 'string' && typeof d?.to === 'string' ? [{ from: d.from, to: d.to, score: m.score }] : [];
     });
-    if (stretches.length === 0 || LENT <= 0) return withEvent(recallWith(index, question, options));
+    if (stretches.length === 0 || LENT <= 0) return taken(recallWith(index, question, every));
     const at = offsetsOf(stretches.flatMap((st) => [st.from, st.to]));
     const spans = stretches.flatMap((st) => {
       const [from, to] = [at.get(st.from), at.get(st.to)];
       return from === undefined || to === undefined ? [] : [{ from, to, score: st.score }];
     });
-    if (spans.length === 0) return withEvent(recallWith(index, question, options));
+    if (spans.length === 0) return taken(recallWith(index, question, every));
     // Recall has already scored every matching document. Keep the ordinary global pool, then add
     // matches from the selected stretches without another index scan or a local rarity calculation.
-    const all = recallWith(index, question, { ...options, limit: Number.MAX_SAFE_INTEGER });
+    const all = recallWith(index, question, every);
     const inside = all.filter((hit) => hit.kind !== 'memory' && spans.some((sp) => hit.doc >= sp.from && hit.doc <= sp.to));
     const candidates = [...new Map([...all.slice(0, LOOKED + limit), ...inside].map((hit) => [hit.doc, hit])).values()];
     const closing = closingReply(spans[0]!.from, spans[0]!.to);
@@ -258,7 +269,7 @@ function finder(
       const close = hit.kind !== 'memory' && hit.doc === closing ? CLOSING * spans[0]!.score : 0;
       return lent === 0 && close === 0 ? hit : { ...hit, score: hit.score + LENT * lent + close };
     });
-    return withEvent(lifted.sort((a, b) => b.score - a.score || b.doc - a.doc).slice(0, limit));
+    return taken(lifted.sort((a, b) => b.score - a.score || b.doc - a.doc));
   };
 }
 
@@ -779,7 +790,7 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
         const had = held.get(one.doc);
         if (had !== undefined) return [had];
         const event = store.read(one.doc);
-        return event === null || !stands(ranges, one.doc, event) ? [] : [{ doc: one.doc, kind: one.kind, score: 0, terms: [], cover: 0, event }];
+        return event === null || isLook(event) || !stands(ranges, one.doc, event) ? [] : [{ doc: one.doc, kind: one.kind, score: 0, terms: [], cover: 0, event }];
       });
       for (const hit of near) if (!held.has(hit.doc)) held.set(hit.doc, hit);
       return placed(byWords.map((hit) => hit.doc), near.map((hit) => hit.doc), limit).map(({ doc, score }) => ({ ...held.get(doc)!, score }));
