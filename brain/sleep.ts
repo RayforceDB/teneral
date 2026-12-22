@@ -7,6 +7,7 @@ import { assemble, buildMessages } from './memory';
 import { DEFAULT_LOGBOOK_CHARS, MEMORY_MARK, entries, sizeOf, type Entry, pinnedOf } from './logbook';
 import { episodes, thin, type Episode } from './episodes';
 import { LESSON_KIND, type Lesson } from './lessons';
+import { mergeLessons } from './lesson-merge';
 import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
 import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, keyOf, named, type EntityKind } from './entities-table';
 import { suspectIn } from './suspect';
@@ -122,8 +123,8 @@ export interface SleepDeps {
   files?: () => string[];
 }
 
-/** What one call did. `nothing`: nothing is waiting. `merged`: several memories were made into one. `reflected`: the agent looked over what it is doing (brain/agenda.ts). `woken`: something arrived first, and nothing was written. */
-export type Slept = 'nothing' | 'remembered' | 'quiet' | 'quarantined' | 'merged' | 'reflected' | 'woken';
+/** What one call did. `nothing`: nothing is waiting. `merged`: several memories were made into one. `reflected`: the agent looked over what it is doing (brain/agenda.ts). `sorted`: it looked for lessons that say the same (brain/lesson-merge.ts). `woken`: something arrived first, and nothing was written. */
+export type Slept = 'nothing' | 'remembered' | 'quiet' | 'quarantined' | 'merged' | 'sorted' | 'reflected' | 'woken';
 
 /** How many memories of one kind are made into one of the next. */
 export const MERGE_COUNT = 6;
@@ -534,7 +535,9 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
   if (episode === undefined) {
     // Everything is remembered: first the memories are kept to their size, then, now and then, the agent looks ahead.
     const merged = await merge(d, read, blocked);
-    return merged === 'nothing' ? reflect(d, read.last(), false, look()) : merged;
+    if (merged !== 'nothing') return merged;
+    const sorted = await mergeLessons(d);
+    return sorted === 'nothing' ? reflect(d, read.last(), false, look()) : sorted;
   }
   const lived = read.stretch(episode, episode);
   if (thin(lived)) {
