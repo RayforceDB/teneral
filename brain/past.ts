@@ -204,11 +204,11 @@ function finder(
       const event = read(hit.doc);
       return event === null ? [] : [{ ...hit, event }];
     });
-    /** The first `limit` of `hits`, the best first, with their events, passing over the agent's own searches (`isLook`). */
-    const taken = (hits: Hit[]): Found[] => {
+    /** The first `most` of `hits`, the best first, with their events, passing over the agent's own searches (`isLook`). */
+    const taken = (hits: Hit[], most = limit): Found[] => {
       const out: Found[] = [];
       for (const hit of hits) {
-        if (out.length >= limit) break;
+        if (out.length >= most) break;
         const event = read(hit.doc);
         if (event !== null && !isLook(event)) out.push({ ...hit, event });
       }
@@ -261,7 +261,8 @@ function finder(
     // matches from the selected stretches without another index scan or a local rarity calculation.
     const all = recallWith(index, question, every);
     const inside = all.filter((hit) => hit.kind !== 'memory' && spans.some((sp) => hit.doc >= sp.from && hit.doc <= sp.to));
-    const candidates = [...new Map([...all.slice(0, LOOKED + limit), ...inside].map((hit) => [hit.doc, hit])).values()];
+    // Searches are passed over before the pool is cut, or enough of them would fill it and leave what answers outside.
+    const candidates = [...new Map([...taken(all, LOOKED + limit), ...inside].map((hit) => [hit.doc, hit])).values()];
     const closing = closingReply(spans[0]!.from, spans[0]!.to);
     const lifted = candidates.map((hit) => {
       // A memory is not lifted by a memory: only what happened is.

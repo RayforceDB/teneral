@@ -371,3 +371,22 @@ test('a search does not find itself or an earlier search: only what was written 
     past.close();
   }
 });
+
+test('however many searches went before, an answer outside the stretch a memory lends to is still found', () => {
+  const line = (i: number, body: object): string => JSON.stringify({ v: 1, id: `m${i}`, ts: new Date(Date.UTC(2026, 11, 1, 8, 0, i)).toISOString(), gen: 'g', ...body });
+  const searches = Array.from({ length: 120 }, (_, i) => line(10 + i, { type: 'tool.intent', callId: `c${i}`, name: 'recall', args: { query: 'zebra crossing' }, idempotent: true }));
+  const path = join(mkdtempSync(join(tmpdir(), 'teneral-many-looks-')), 'journal.jsonl');
+  writeFileSync(path, `${[
+    line(1, { type: 'stimulus', source: 'terminal', text: 'mend the fence by the zebra crossing' }),
+    line(2, { type: 'assistant', text: 'The fence is mended.', toolCalls: [] }),
+    line(3, { type: 'assistant', text: `The zebra crossing was painted on Monday. ${'The council wrote at length about roads and lamps. '.repeat(20)}`, toolCalls: [] }),
+    ...searches,
+    line(200, { type: 'note', kind: EPISODE_KIND, data: { from: 'm1', to: 'm2', start: '2026-12-01T08:00:01.000Z', end: '2026-12-01T08:00:02.000Z', title: 'Fence by the zebra crossing', text: 'I mended the fence by the zebra crossing.', outcome: 'done' } }),
+  ].join('\n')}\n`);
+  for (const past of [journalPast(path), ...(library === null ? [] : [openPast(path, library)])]) {
+    const ids = past.find('zebra crossing', { limit: 5 }).map((hit) => hit.event.id);
+    expect(ids).toContain('m200');
+    expect(ids).toContain('m3');
+    past.close();
+  }
+});
