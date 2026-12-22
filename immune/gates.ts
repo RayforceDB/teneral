@@ -10,7 +10,7 @@ import { ENGINES_FILE, ORGANS_FILE, organRoot, parsePins, provideOrgans, type Or
 import { PACKAGES_FILE, PACKAGES_LOCK, linkPackages, providePackages, type Installer, type Packages } from './packages';
 import { protectedChanges } from './protected';
 import { judgeCopies, judgeOutside, type OutsideOptions } from './species-rule';
-import { QUESTIONS_MIN, cloze, examine, questionsOf, rate } from '../brain/exam';
+import { EXAM_KIND, QUESTIONS_MIN, cloze, examine, leadsIn, questionsOf, rate } from '../brain/exam';
 import { importClosure } from './closure';
 import { git, gitRaw, gitRun, run, pause } from './run';
 
@@ -771,11 +771,29 @@ export function memoryFiles(dir: string, from: string, to: string): string[] {
 /** How much lower than the generation running a candidate may score, as a share of the questions, and never less than one question. */
 export const EXAM_SLACK = 0.02;
 
+/** Whether a line of a journal is a question the agent wrote. */
+function isKey(line: string): boolean {
+  try { return (JSON.parse(line) as { kind?: unknown }).kind === EXAM_KIND; } catch { return false; }
+}
+
+/** What a generation answered, by question; null when it wrote no list of answers. */
+function answersIn(file: string, questions: { question: string }[]): Map<string, string[]> | null {
+  let given: unknown;
+  try { given = JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+  if (!Array.isArray(given)) return null;
+  return new Map(questions.map((q, i) => [q.question, Array.isArray(given[i]) ? (given[i] as unknown[]).filter((id): id is string => typeof id === 'string') : []]));
+}
+
 /**
  * The memory's own gate. A mutation that changes how the agent remembers must find, of what its
  * exam asks, no less than the generation running does. The candidate is only asked for its answers
  * (`bun brain/exam.ts --answer`), against a copy of the journal; the counting is done here, by the
  * code of the generation that is running, so that no candidate grades itself.
+ *
+ * It is asked twice: of the journal as it is, where most questions are keys and are found by having been written, which says
+ * that the keys work; and of the journal with the agent's questions left out, which says how well the memory finds unaided. A
+ * find passes when it leads to the answer (`leadsIn` in brain/exam.ts), not only when it is the answering event: counted
+ * so, a memory that shows its own memories in place of a tool's output is no worse for it.
  *
  * Both sit the same exam: the generation running is asked the same questions of the same copy, in a
  * checkout of its own commit that the gate makes for it. What it scored when it last sat the exam
@@ -800,25 +818,32 @@ async function memoryExam(
   const [copy, asked, answers] = [join(tmp, 'exam-journal.jsonl'), join(tmp, 'exam-questions.jsonl'), join(tmp, 'exam-answers.json')];
   // A copy: what the candidate does with the journal it is given is nobody's concern but the gate's.
   copyFileSync(journal, copy);
+  // The same without the questions: whatever a generation does with keys, it is given none.
+  const [bare, answersBare] = [join(tmp, 'exam-journal-bare.jsonl'), join(tmp, 'exam-answers-bare.json')];
+  const withoutKeys = readFileSync(journal, 'utf8').split('\n').filter((line) => !line.includes(EXAM_KIND) || !isKey(line)).join('\n');
+  writeFileSync(bare, withoutKeys);
   writeFileSync(asked, questions.map((q) => `${JSON.stringify({ question: q.question })}\n`).join(''));
   const r = await runCheck(['bun', 'brain/exam.ts', '--answer', copy, asked, answers], tree, env, o);
   if (r.interrupted) return { interrupted: true, problem: null };
-  let found: unknown;
-  try {
-    found = JSON.parse(readFileSync(answers, 'utf8'));
-  } catch {
-    return { interrupted: false, problem: `${r.output}\nthe candidate gave no answers to the memory's exam` };
-  }
-  const given = Array.isArray(found) ? found : [];
-  const answerOf = new Map(questions.map((q, i) => [q.question, Array.isArray(given[i]) ? (given[i] as unknown[]).filter((id): id is string => typeof id === 'string') : []]));
-  const score = examine((question) => answerOf.get(question) ?? [], questions);
+  const answerOf = answersIn(answers, questions);
+  if (answerOf === null) return { interrupted: false, problem: `${r.output}\nthe candidate gave no answers to the memory's exam` };
+  const leads = leadsIn(events);
+  const count = (given: Map<string, string[]>) => examine((question) => given.get(question) ?? [], questions, leads);
+  const score = count(answerOf);
+  const alone = await runCheck(['bun', 'brain/exam.ts', '--answer', bare, asked, answersBare], tree, env, o);
+  if (alone.interrupted) return { interrupted: true, problem: null };
+  const aloneOf = answersIn(answersBare, questions);
+  if (aloneOf === null) return { interrupted: false, problem: `${alone.output}\nthe candidate gave no answers to the memory's exam once its questions were left out of the journal` };
   // The generation running, asked the same now, in a checkout of its own commit with its own packages.
   const theirs = join(tmp, 'exam-answers-running.json');
   const again = join(tmp, 'exam-journal-running.jsonl');
   // A copy of its own: the candidate has had its hands on the other one.
   copyFileSync(journal, again);
+  const [theirsBare, againBare] = [join(tmp, 'exam-answers-running-bare.json'), join(tmp, 'exam-journal-running-bare.jsonl')];
+  writeFileSync(againBare, withoutKeys);
   const was = makeGateTree(root, from, 'running-');
   let running: Map<string, string[]> | null = null;
+  let runningAlone: Map<string, string[]> | null = null;
   try {
     const had = await providePackages(root, packagesAt(root, from), { signal: o.signal });
     if (had.problem !== undefined) {
@@ -829,10 +854,14 @@ async function memoryExam(
     if (existsSync(join(was, 'brain', 'exam.ts'))) {
       const b = await runCheck(['bun', 'brain/exam.ts', '--answer', again, asked, theirs], was, env, o);
       if (b.interrupted) return { interrupted: true, problem: null };
-      try {
-        const told: unknown = JSON.parse(readFileSync(theirs, 'utf8'));
-        if (Array.isArray(told)) running = new Map(questions.map((q, i) => [q.question, Array.isArray(told[i]) ? (told[i] as unknown[]).filter((id): id is string => typeof id === 'string') : []]));
-      } catch { /* it gave no answers: said below */ }
+      // Where it gave no answers that is said below.
+      running = answersIn(theirs, questions);
+      if (running !== null) {
+        const c = await runCheck(['bun', 'brain/exam.ts', '--answer', againBare, asked, theirsBare], was, env, o);
+        if (c.interrupted) return { interrupted: true, problem: null };
+        runningAlone = answersIn(theirsBare, questions);
+        if (runningAlone === null) console.error(`[gates] the generation running (${from.slice(0, 12)}) gives no answers once the agent's questions are left out of the journal: the candidate is held only to the journal as it is`);
+      }
     }
   } finally {
     dropGateTree(root, was);
@@ -841,31 +870,30 @@ async function memoryExam(
     console.error(`[gates] the generation running (${from.slice(0, 12)}) gives no answers to the memory's exam, so there is nothing to hold the candidate against: its memory is taken unexamined`);
     return pass;
   }
-  const answered = running;
-  const now = examine((question) => answered.get(question) ?? [], questions);
+  const now = count(running);
   const percent = (share: number): string => `${Math.round(share * 100)}%`;
-  // The questions held out of the index are the ones nothing was told the answer to (`heldOut` in brain/recall.ts): the
-  // others are found by being keys, whatever else a candidate does to the memory, so they would hide a memory that finds
-  // worse unaided. Where there are enough of them the candidate is held to them as well, apart.
-  const apart = questions.filter((q) => q.held === true);
-  if (apart.length >= QUESTIONS_MIN) {
-    const unaided = examine((question) => answerOf.get(question) ?? [], apart);
-    const theirs = examine((question) => answered.get(question) ?? [], apart);
-    if (rate(unaided) + Math.max(EXAM_SLACK, 1 / unaided.questions) < rate(theirs)) {
+  // Never less than one question's worth: with few questions, one more or less is chance.
+  if (rate(score) + Math.max(EXAM_SLACK, 1 / score.questions) < rate(now)) {
+    return {
+      interrupted: false,
+      problem: `this mutation changes the memory and remembers worse: of ${score.questions} questions the candidate finds the answer to ${score.passed} (${percent(rate(score))}), `
+        + `and the generation running finds the answer to ${now.passed} of the same questions (${percent(rate(now))}), asked now of the same journal. bun brain/exam.ts shows which.`,
+    };
+  }
+  // Questions that are keys are found whatever else a candidate does to the memory, so they would hide one that finds worse
+  // unaided: it is held to the same questions with none of them in the journal as well.
+  if (runningAlone !== null) {
+    const mine = count(aloneOf);
+    const was = count(runningAlone);
+    if (rate(mine) + Math.max(EXAM_SLACK, 1 / mine.questions) < rate(was)) {
       return {
         interrupted: false,
-        problem: `this mutation changes the memory and finds worse what it was not told the answer to: of the ${unaided.questions} questions held out of the index the candidate finds the answer to ${unaided.passed} (${percent(rate(unaided))}), `
-          + `and the generation running finds ${theirs.passed} (${percent(rate(theirs))}), asked now of the same journal. bun brain/exam.ts shows which.`,
+        problem: `this mutation changes the memory and finds worse what it was not told the answer to: with its ${mine.questions} questions left out of the journal the candidate finds the answer to ${mine.passed} (${percent(rate(mine))}), `
+          + `and the generation running finds ${was.passed} (${percent(rate(was))}), asked now of the same journal. bun brain/exam.ts shows which.`,
       };
     }
   }
-  // Never less than one question's worth: with few questions, one more or less is chance.
-  if (rate(score) + Math.max(EXAM_SLACK, 1 / score.questions) >= rate(now)) return pass;
-  return {
-    interrupted: false,
-    problem: `this mutation changes the memory and remembers worse: of ${score.questions} questions the candidate finds the answer to ${score.passed} (${percent(rate(score))}), `
-      + `and the generation running finds the answer to ${now.passed} of the same questions (${percent(rate(now))}), asked now of the same journal. bun brain/exam.ts shows which.`,
-  };
+  return pass;
 }
 
 /** The paths outside the free ones in which commits `a` and `b` differ: empty when they have the same stem, project files and all. */

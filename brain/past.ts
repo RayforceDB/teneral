@@ -41,7 +41,7 @@ export interface Past {
   /** `store` when the database answers, `journal` when the journal is read through. */
   by: 'store' | 'journal';
   /** The events that answer `question` best, each with the event itself. */
-  find(question: string, options?: { kinds?: Kind[]; limit?: number; /** Only what shares words with the question: nothing found by meaning alone (brain/vectors.ts). */ words?: boolean }): Found[];
+  find(question: string, options?: { kinds?: Kind[]; limit?: number; /** Only what shares words with the question: nothing found by meaning alone (brain/vectors.ts). */ words?: boolean; /** `false`: as if the agent had written no questions (brain/exam.ts). */ keys?: boolean }): Found[];
   /** Where the line of the latest thing said to the agent begins: what it is answering now, which is no find of its own past. Null when nothing was said yet. */
   asked(): number | null;
   /** The event with this id and the ones around it, in order; null when the journal has no such event. */
@@ -209,7 +209,7 @@ function finder(
     const led = new Map<number, number>();
     // Only a key that most of the question's words are in: a word or two in common is no sign that the same thing is asked.
     // The words are weighed by how rare they are among the keys: the telling word of a question counts for most of it.
-    const keys = withEvent(recall(index, question, { kinds: ['key'], limit: KEYS }).filter((key) => key.cover >= KEY_COVER));
+    const keys = options?.keys === false ? [] : withEvent(recall(index, question, { kinds: ['key'], limit: KEYS }).filter((key) => key.cover >= KEY_COVER));
     if (keys.length > 0) {
       const where = offsetsOf(keys.flatMap((key) => keyed(key.event)));
       for (const key of keys) for (const id of keyed(key.event)) {

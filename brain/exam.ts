@@ -3,7 +3,9 @@ import type { JournalEvent } from './journal';
 import type { Remembered } from './remembered';
 import { journalPast, openPast, type Past } from './past';
 import { libraryAt } from './ray';
+import { FACT_KIND } from './known';
 import { KEY_KIND, documentOf, heldOut, words } from './recall';
+import { EPISODE_KIND } from './remembered';
 import { scan } from './store';
 
 // The exam is how a memory is measured. A question comes with the events that answer it, and the
@@ -46,12 +48,51 @@ export interface Score {
 /** Whatever answers a question with event ids, the best first. */
 export type Finder = (question: string, limit: number) => string[];
 
-/** Puts `questions` to `find` and counts. */
-export function examine(find: Finder, questions: Question[]): Score {
+/** Whether what was found, by its event's id, passes a question. */
+export type Passes = (found: string, question: Question) => boolean;
+/** The strict count: the find is an answering event itself. */
+export const isAnswer: Passes = (found, question) => question.events.includes(found);
+
+/**
+ * The count of what a find is good for: it is an answering event, or it is one `open` away from it: the memory
+ * of the one stretch that holds it, or a fact that names it, or that names the beginning of that stretch, as where it was
+ * learned. An agent asked "how does your owner want to be spoken to" that finds its fact "directly, like a
+ * close friend" has its answer; counted strictly, by the one message the question was tied to, that is a
+ * failure, and a memory that shows more of its own memories scores worse for it. Read on one individual's 14
+ * held-out questions: strictly 1 was passed, while the first five finds held the answer to at least 6.
+ * A wider memory does not count: it stands for hours or days, and naming it leads nowhere in particular.
+ * It says where the agent is led, not that the words found hold the answer: that takes a reader.
+ */
+export function leadsIn(events: JournalEvent[]): Passes {
+  const at = new Map(events.map((e, i) => [e.id, i]));
+  const spans = new Map<string, { from: number; to: number }>();
+  const begins = new Map<string, { from: number; to: number }[]>();
+  const learned = new Map<string, string>();
+  for (const e of events) {
+    if (e.type !== 'note' || typeof e.data !== 'object' || e.data === null) continue;
+    const d = e.data as { from?: unknown; to?: unknown; episode?: unknown };
+    if (e.kind === EPISODE_KIND && typeof d.from === 'string') {
+      const [from, to] = [at.get(d.from), at.get(d.to as string)];
+      if (from === undefined || to === undefined) continue;
+      spans.set(e.id, { from, to });
+      begins.set(d.from, [...(begins.get(d.from) ?? []), { from, to }]);
+    } else if (e.kind === FACT_KIND && typeof d.episode === 'string') learned.set(e.id, d.episode);
+  }
+  return (found, question) => {
+    if (isAnswer(found, question)) return true;
+    const from = learned.get(found);
+    if (from !== undefined && question.events.includes(from)) return true;
+    const stretches = from !== undefined ? begins.get(from) ?? [] : [spans.get(found)].flatMap((span) => span ?? []);
+    return stretches.length > 0 && question.events.some((id) => { const i = at.get(id); return i !== undefined && stretches.some((span) => i >= span.from && i <= span.to); });
+  };
+}
+
+/** Puts `questions` to `find` and counts, strictly unless told by what a find passes. */
+export function examine(find: Finder, questions: Question[], passes: Passes = isAnswer): Score {
   let passed = 0;
   let nearness = 0;
   for (const q of questions) {
-    const rank = find(q.question, TOP).findIndex((id) => q.events.includes(id));
+    const rank = find(q.question, TOP).findIndex((id) => passes(id, q));
     if (rank !== -1) {
       passed += 1;
       nearness += 1 / (rank + 1);
@@ -59,6 +100,9 @@ export function examine(find: Finder, questions: Question[]): Score {
   }
   return { questions: questions.length, passed, nearness: questions.length === 0 ? 0 : nearness / questions.length };
 }
+
+/** `byMemory` with the written questions left out of the search, so that no question is found by having been written: the same as asking a journal that holds none, as the gate does (immune/gates.ts). */
+export const unaided = (past: Past): Finder => (question, limit) => past.find(question, { limit, keys: false }).map((hit) => hit.event.id);
 
 /** A memory as a finder: what `recall` would return, with what the agent is answering right now left in, since an exam is not a turn. */
 export const byMemory = (past: Past): Finder => (question, limit) => past.find(question, { limit }).map((hit) => hit.event.id);
@@ -194,6 +238,12 @@ export interface Result {
    * answers, so finding them says the keys work; this says what the memory finds unaided. Absent in results from before it was measured.
    */
   held?: Score;
+  /**
+   * The figure to judge the memory's search by: of all the agent's own questions, with none of them in the index, how many
+   * lead to their answer (`leadsIn`). `recall` counts the event itself, and most of its questions are keys, which are found
+   * by having been written. Absent in results from before it was measured.
+   */
+  led?: Score;
 }
 
 /** Sits the whole exam on `events` with `past`: the questions the journal holds, or ones made from it when it holds too few. */
@@ -205,6 +255,7 @@ export function sit(past: Past, events: JournalEvent[], request?: { text: string
     recall: examine(byMemory(past), questions), plain: examine(bySubstring(events), questions), told: told(past, events, own), written,
     ...(request === undefined ? {} : { listed: listed(events, past.remembered(), own, request) }),
     held: examine(byMemory(past), own.filter((q) => q.held === true)),
+    led: examine(unaided(past), own, leadsIn(events)),
   };
 }
 
@@ -216,7 +267,7 @@ export function lastResult(events: JournalEvent[]): (Result & { at: string }) | 
     const d = e.data as Partial<Result>;
     const whole = (s: unknown): s is Score => typeof s === 'object' && s !== null && typeof (s as Score).questions === 'number' && typeof (s as Score).passed === 'number';
     if (whole(d.recall) && whole(d.plain) && whole(d.told)) {
-      return { recall: d.recall, plain: d.plain, told: d.told, written: d.written === true, ...(whole(d.listed) ? { listed: d.listed } : {}), ...(whole(d.held) ? { held: d.held } : {}), at: e.ts };
+      return { recall: d.recall, plain: d.plain, told: d.told, written: d.written === true, ...(whole(d.listed) ? { listed: d.listed } : {}), ...(whole(d.held) ? { held: d.held } : {}), ...(whole(d.led) ? { led: d.led } : {}), at: e.ts };
     }
   }
   return null;
@@ -244,7 +295,7 @@ export const rate = (score: Score): number => (score.questions === 0 ? 1 : score
 const percent = (score: Score): string => (score.questions === 0 ? '-' : `${Math.round((score.passed / score.questions) * 100)}%`);
 
 /** The exam's result as lines of plain text. */
-export function report(memory: Score, plain: Score, by: Past['by'], made: boolean, apart?: { held: Score; keys: Score }): string[] {
+export function report(memory: Score, plain: Score, by: Past['by'], made: boolean, apart?: { held: Score; keys: Score; led?: Score }): string[] {
   const row = (name: string, s: Score): string => `${name.padEnd(28)}${String(s.passed).padStart(5)} of ${String(s.questions).padEnd(5)} ${percent(s).padStart(5)}   ${s.nearness.toFixed(3)}`;
   return [
     `${memory.questions} questions${made ? ', made from what the owner said (see `cloze` in brain/exam.ts)' : ''}. Passed: an answering event among the first ${TOP} finds.`,
@@ -253,6 +304,7 @@ export function report(memory: Score, plain: Score, by: Past['by'], made: boolea
     row('the words as they stand', plain),
     // What the index was told the answer to, and what it was not: only the second says how well the memory finds (brain/skill-packages/measured-change).
     ...(apart === undefined || apart.held.questions + apart.keys.questions === 0 ? [] : [row('  of them, held out', apart.held), row('  of them, keys', apart.keys)]),
+    ...(apart?.led === undefined ? [] : [row('led to it, keys left out', apart.led)]),
   ];
 }
 
@@ -280,7 +332,7 @@ if (import.meta.main) {
   const organs = process.env.TENERAL_ORGANS ?? '';
   // An exam must not change the agent's store while the agent runs: it asks the journal unless told to use the database.
   const past = process.env.TENERAL_EXAM_STORE === '1' && organs !== '' ? openPast(journal, libraryAt(organs)) : journalPast(journal);
-  const apart = { held: examine(byMemory(past), questions.filter((q) => q.held === true)), keys: examine(byMemory(past), questions.filter((q) => q.held !== true)) };
+  const apart = { held: examine(byMemory(past), questions.filter((q) => q.held === true)), keys: examine(byMemory(past), questions.filter((q) => q.held !== true)), led: examine(unaided(past), questions, leadsIn(events)) };
   for (const line of report(examine(byMemory(past), questions), examine(bySubstring(events), questions), past.by, written.length === 0, written.length === 0 ? undefined : apart)) console.log(line);
   past.close();
 }

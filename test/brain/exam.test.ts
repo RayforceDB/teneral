@@ -2,9 +2,10 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EXAM_KIND, TOP, byMemory, bySubstring, cloze, examine, questionsOf, report } from '../../brain/exam';
+import { EXAM_KIND, TOP, byMemory, bySubstring, cloze, examine, lastResult, leadsIn, questionsOf, report, sit, unaided } from '../../brain/exam';
 import type { EventBody, JournalEvent } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
+import { heldOut } from '../../brain/recall';
 
 let n = 0;
 const ev = (body: EventBody): JournalEvent => ({ v: 1, id: `x${++n}`, ts: new Date(Date.UTC(2026, 10, 11, 8, n)).toISOString(), gen: 'g', ...body }) as JournalEvent;
@@ -23,6 +24,37 @@ test('a question is passed when an answering event is among the first finds, and
   ]);
   expect(score).toEqual({ questions: 4, passed: 3, nearness: (1 + 1 / 2 + 0 + 1) / 4 });
   expect(examine(find, [])).toEqual({ questions: 0, passed: 0, nearness: 0 });
+});
+
+test('a find leads to the answer when it is the answer, the memory of its stretch, or a fact learned there; a wider memory and another stretch do not', () => {
+  const a = said('speak to me directly, like a close friend'), b = replied('I will.'), c = said('the port is 8080'), d = replied('noted');
+  const note = (kind: string, data: Record<string, unknown>) => ev({ type: 'note', kind, data });
+  const first = note('memory.episode.v1', { from: a.id, to: b.id, title: 't', text: 'x', outcome: 'done' });
+  const second = note('memory.episode.v1', { from: c.id, to: d.id, title: 't', text: 'x', outcome: 'done' });
+  const wide = note('memory.merge.v1', { from: a.id, to: d.id, title: 't', text: 'x' });
+  const fact = note('memory.fact.v1', { text: 'directly', source: 'owner', episode: a.id });
+  const other = note('memory.fact.v1', { text: 'port', source: 'owner', episode: c.id });
+  const late = note('memory.fact.v1', { text: 'said I will', source: 'seen', episode: b.id });
+  const passes = leadsIn([a, b, c, d, first, second, wide, fact, other, late]);
+  const q = (id: string) => ({ question: 'q', events: [id] });
+  expect([a, first, fact].map((e) => passes(e.id, q(a.id)))).toEqual([true, true, true]);
+  expect([b, second, wide, other, late].map((e) => passes(e.id, q(a.id)))).toEqual([false, false, false, false, false]);
+  // Learned at the beginning of the stretch when no one message was named: the stretch is where it leads.
+  expect(passes(fact.id, q(b.id))).toBe(true);
+  expect(passes(late.id, q(b.id))).toBe(true);
+});
+
+test('the exam says apart how the memory finds when no question of its own helps it', () => {
+  const target = said('zebra quota rises on monday');
+  const key = ev({ type: 'note', kind: EXAM_KIND, data: { question: 'when does the striped allowance grow', events: [target.id] } });
+  const keyed = heldOut(key.id) ? { ...key, id: `${key.id}k` } : key;
+  const events = [target, replied('ok'), keyed];
+  const past = journalPast(journalOf(events));
+  expect(byMemory(past)('when does the striped allowance grow', 5)).toContain(target.id);
+  expect(unaided(past)('when does the striped allowance grow', 5)).not.toContain(target.id);
+  const result = sit(past, events);
+  expect(result.led).toEqual({ questions: 1, passed: 0, nearness: 0 });
+  expect(lastResult([ev({ type: 'note', kind: 'memory.exam.result.v1', data: { ...result } })])?.led).toEqual(result.led!);
 });
 
 test('a finder is asked for no more than the exam looks at', () => {
