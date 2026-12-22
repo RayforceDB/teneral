@@ -90,8 +90,14 @@ export function healthOf(parts: HealthParts, now: number): Health {
   if (exam !== null && exam.recall.questions >= QUESTIONS_MIN && rate(exam.recall) < rate(exam.plain)) failing.push('recall finds less than looking for the words as they stand');
   if (exam !== null && exam.written && rate(exam.told) < TOLD_LOW) behind.push(`the memories tell ${Math.round(rate(exam.told) * 100)}% of what the exam asks`);
   const idle = parts.idle;
-  const open = agenda(parts.known, today).length;
-  if (idle >= stuckTicks() && open > 0) behind.push(`the agenda is stuck: ${idle} ticks of time of your own in a row ended with nothing done, with ${open} ${open === 1 ? 'thing' : 'things'} open`);
+  // Keep the documented threshold and all open commitments. Current readiness
+  // (as in offered) is not evidence that a task was ready throughout the streak.
+  const listed = agenda(parts.known, today);
+  const open = listed.length;
+  if (idle >= stuckTicks() && open > 0) {
+    const ready = listed.filter(i => !i.work || (i.work.status === 'queued' && i.work.resumeAt <= now)).length;
+    behind.push(`agenda: ${idle} idle ticks, ${open} open, ${ready || 'none'} ready now`);
+  }
   if (overdue > 0) behind.push(`${overdue} ${overdue === 1 ? 'thing' : 'things'} meant to be done ${overdue === 1 ? 'is' : 'are'} past the day`);
 
   return {

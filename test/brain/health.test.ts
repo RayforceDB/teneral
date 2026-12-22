@@ -135,8 +135,18 @@ test('an agenda nothing is done of, tick after tick, is stuck, and that is behin
   const ticks = Array.from({ length: 12 }, () => [ev({ type: 'stimulus', source: 'clock', text: 'Clock tick.' }, LONG), ev({ type: 'assistant', text: 'Nothing I can act on now.', toolCalls: [] })]).flat();
   const memories = [memory(stretches[0]!)];
   const h = health([...stretches.flat(), now, ev({ type: 'assistant', text: 'ok', toolCalls: [] }), todo, ...ticks, ...memories], clock);
-  expect(h.reasons).toContain('the agenda is stuck: 12 ticks of time of your own in a row ended with nothing done, with 1 thing open');
+  expect(h.reasons).toContain('agenda: 12 idle ticks, 1 open, 1 ready now');
   // With nothing on the agenda, quiet ticks are only quiet.
   const quiet = health([...stretches.flat(), now, ev({ type: 'assistant', text: 'ok', toolCalls: [] }), ...ticks, ...memories], clock);
-  expect(quiet.reasons.join(' ')).not.toContain('stuck');
+  expect(quiet.reasons.join(' ')).not.toContain('idle ticks');
+});
+
+test('idle warning separates waiting from ready work while preserving threshold', () => {
+  const waits = [ev({type:'note',kind:INTENTION_KIND,data:{text:'Await a reply',work:{status:'waiting',next:'reply',attempts:0}}}),ev({type:'note',kind:INTENTION_KIND,data:{text:'Resume later',work:{status:'queued',resumeAt:clock+1e10,next:'resume',attempts:0}}})];
+  const ticks=Array.from({length:13},()=>[ev({type:'stimulus',source:'clock',text:'Clock tick.'}),ev({type:'assistant',text:'quiet',toolCalls:[]})]).flat();
+  const result=health([...waits,...ticks],clock);
+  expect(result.state).toBe('behind');
+  expect(result.reasons.join(' ')).toContain('13 idle ticks, 2 open, none ready now');
+  expect(result.reasons.join(' ')).not.toContain('stuck');
+  expect(health([...waits,...ticks],clock+1e10).reasons.join(' ')).toContain('1 ready now');
 });
