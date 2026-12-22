@@ -186,7 +186,8 @@ export function reflectionDueOf(notes: JournalEvent[], held: Known, idleSince: (
     if (e.kind === EPISODE_KIND && (e.data as { outcome?: unknown } | null)?.outcome !== 'quiet') since += 1;
   }
   if (since >= REFLECT_EVERY) return true;
-  if (held.intentions.some((i) => i.origin === 'own' && !i.waits)) return false;
+  // An idea that waits for something carries nothing now: four such kept Morsel from ever looking ahead, however many ticks came to nothing (22 Dec 2026).
+  if (held.intentions.some((i) => i.origin === 'own' && !i.waits && i.work?.status !== 'waiting')) return false;
   // Only idle ticks since the last look can make another one due. That look itself, or a reflection
   // reached through new memories, is a fresh boundary: three new idle ticks are needed, not a loop.
   return idleSince(last) >= PASSED_TICKS;
