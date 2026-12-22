@@ -156,6 +156,9 @@ export function lessonText(events: JournalEvent[], enabled = process.env.TENERAL
   return lessonTextOf(lessonsOf(state.records, (id) => byEvent.get(id), Date.parse(events.at(-1)?.ts ?? '') || Date.now()), state.conversation === '' ? undefined : state.conversation, events, mark);
 }
 
+/** The marks of the lessons a text of `lessonTextOf` shows. */
+export const lessonsShown = (text: string): string[] => [...text.matchAll(/^(L[a-zA-Z0-9]{1,8}) \[/gm)].map((found) => found[1]!);
+
 /** How many of the latest events say what the agent is at now. */
 export const RECENT = 30;
 /** How many proposals that wait are shown at once: the latest. */

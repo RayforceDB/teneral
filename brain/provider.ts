@@ -8,7 +8,10 @@ import { clip } from '../body/text';
 import { CUT_MARK } from './quiet';
 import { NEXT_STIMULUS } from './wire';
 
+import { knownFirst, steadyKnown, type KnownAsOf } from './steady';
+
 export { CUT_MARK, cutReason, stoppedAtLimit } from './quiet';
+export { knownFirst };
 
 export interface WireToolCall {
   id: string;
@@ -88,23 +91,6 @@ function withExtras(reply: Reply, usage: Usage | undefined, reasoning: string | 
 const dataUrl = (image: Image): string => `data:${image.mime};base64,${image.data}`;
 const names = (images: Image[]): string => images.map((image) => image.name).join(', ');
 
-/**
- * What the agent knows, put back before the conversation, after the memories, where it stood before #223.
- * brain/memory.ts puts it last, and Anthropic's cache, told where to break (`toMessagesInput`), then
- * reads all of the conversation before it. OpenAI's does not: on one individual's ChatGPT route the
- * share of requests reusing more than 20k tokens fell from about half to 0 of 34, each reusing 9,472,
- * with the request 94% the same as the one before. So the chat and Responses wires keep the old order.
- */
-export function knownFirst(messages: ChatMessage[]): ChatMessage[] {
-  const known = messages.filter((m) => m.place === 'known');
-  if (known.length === 0) return messages;
-  const rest = messages.filter((m) => m.place !== 'known');
-  const lastMemory = rest.findLastIndex((m) => m.place === 'memory');
-  const at = lastMemory >= 0 ? lastMemory + 1 : rest.findIndex((m) => m.role !== 'system');
-  const where = at < 0 ? rest.length : at;
-  return [...rest.slice(0, where), ...known, ...rest.slice(where)];
-}
-
 /** Adjacent stimuli remain distinguishable, but endpoints see one user turn rather than a role sequence some reject. */
 function joinedStimuli(messages: ChatMessage[]): ChatMessage[] {
   const out: ChatMessage[] = [];
@@ -156,6 +142,8 @@ export interface ProviderCallOptions {
    */
   mayPulse?: () => boolean;
   onTiming?: (timing: RequestTiming) => void;
+  /** Given with a request of the agent's own conversation: lets a wire that shows what is known before it keep that as it was sent (brain/steady.ts). */
+  knownAsOf?: KnownAsOf;
   /**
    * The request is the agent's own conversation, which its next turn goes on from: where the wire
    * caches for minutes only (Messages), the provider keeps that cache warm for a while after the
@@ -289,6 +277,7 @@ function readCalls(raw: unknown): ToolCall[] {
 }
 
 export function openAiProvider(cfg: ProviderConfig): Provider {
+  const place = steadyKnown();
   const send = cfg.fetch ?? fetch;
   const url = `${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`;
   const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -296,7 +285,7 @@ export function openAiProvider(cfg: ProviderConfig): Provider {
     // Cancelled before it began: nothing is sent.
     if (options?.signal?.aborted) throw cancelled();
     const limit = outputLimit(options);
-    const body: Record<string, unknown> = { model: cfg.model, messages: toChatMessages(knownFirst(messages)) };
+    const body: Record<string, unknown> = { model: cfg.model, messages: toChatMessages(place(messages, options?.knownAsOf)) };
     if (limit !== undefined) body[cfg.limitField ?? 'max_completion_tokens'] = limit;
     if (tools.length > 0) body.tools = tools.map((t) => ({ type: 'function', function: t }));
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -499,6 +488,7 @@ function saysNoSummary(err: unknown): boolean {
 }
 
 export function responsesProvider(cfg: ResponsesConfig): Provider {
+  const place = steadyKnown();
   const probe = cacheProbe();
   const workers = new WeakMap<object, typeof probe>();
   function probeFor(scope?: object) {
@@ -525,7 +515,7 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
     if (options?.signal?.aborted) throw cancelled();
     const limit = outputLimit(options);
     const tell = (pulse: Omit<Pulse, 'at'> | null): void => { if (options?.mayPulse?.() !== false) say(pulse); };
-    const { instructions, input } = toResponsesInput(knownFirst(messages), cfg.namespace);
+    const { instructions, input } = toResponsesInput(place(messages, options?.knownAsOf), cfg.namespace);
     const body: Record<string, unknown> = { model: cfg.model, input, store: false, stream: true };
     if (limit !== undefined) body.max_output_tokens = limit;
     if (cfg.cacheKey) body.prompt_cache_key = cfg.cacheKey;
