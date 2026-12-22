@@ -740,3 +740,11 @@ test('earlier idle ticks cannot give ideas seats taken by new commitments', () =
   expect(later.indexOf('Optional idea')).toBeGreaterThan(later.lastIndexOf('task'));
   expect(later).not.toMatch(/Delayed task|Pending task/);
 });
+
+test('an idea of its own that waits for something does not hold back the look ahead that idle ticks make due; one it can act on does', () => {
+  const idle = Array.from({ length: PASSED_TICKS }, () => [ev({ type: 'stimulus', source: 'clock', text: 'tick' }), ev({ type: 'assistant', text: '[teneral: no reply]', toolCalls: [] })]).flat();
+  const work = (status: string) => ({ origin: 'own', work: { status, next: 'the release', attempts: 0, resumeAt: 0 } });
+  expect(reflectionDue([intention('Verify the fix once it is released', work('waiting')), ...idle])).toBe(true);
+  expect(reflectionDue([intention('Verify the fix now', work('queued')), ...idle])).toBe(false);
+  expect(reflectionDue([intention('Verify the fix now', { origin: 'own' }), ...idle])).toBe(false);
+});
