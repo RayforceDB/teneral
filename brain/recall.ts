@@ -22,6 +22,16 @@ import { asText } from './stemnote';
 /** What kind of text a document is. It decides how much a match in it counts. */
 export type Kind = 'owner' | 'heard' | 'memory' | 'reply' | 'did' | 'tool' | 'key';
 
+/** The tools that only look into the agent's own journal. */
+const LOOKS: ReadonlySet<string> = new Set(['recall', 'open', 'timeline', 'events']);
+/**
+ * Whether an event is a question put to the journal, which is no account of anything that happened: the call of a
+ * tool that looks into it. A call is journaled before it runs, so a search held every word it asked for and
+ * found itself first: on one individual 9 of its 19 searches of everything did, with two to four places each. What
+ * such a tool returned stays findable.
+ */
+export const isLook = (e: JournalEvent): boolean => e.type === 'tool.intent' && LOOKS.has(e.name);
+
 /** How much a match counts by the kind of its document. The agent's own words are the many and the least. */
 export const KIND_WEIGHT: Record<Kind, number> = { memory: 1.3, key: 1.3, owner: 1, heard: 0.9, tool: 0.6, did: 0.6, reply: 0.5 };
 
