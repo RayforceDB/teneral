@@ -528,7 +528,8 @@ In `./one talk` each running subagent has a row over the input box, with its nam
 
 What you tell the agent is kept as a fact, and beside it stand the rules it already carries: its soul,
 and what its kits say of their use. When a memory brings a new word of yours, a small request holds it
-against those rules, and any that goes the other way is set before the agent, once, to put right
+against those rules, and any that goes the other way is set before the agent, once, as a thing of its own to put right;
+only a word that a message of yours shows counts, and when you take it back, so does what followed from it
 (`brain/standing.ts`). When it changes its soul, it is shown your newest words and those near what it
 wrote. A kit advises; where it says otherwise, your word holds.
 

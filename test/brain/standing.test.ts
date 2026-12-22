@@ -39,7 +39,7 @@ test('nobody is asked when the owner said nothing or nothing is carried, and a r
   const found = await against(provider, ['You can push it yourself'], passages);
   expect(found).toEqual({ conflicts: [{ said: 0, passage: passages[0]!, now: 'I push it myself.' }], asked: true, usage: { input: 9, output: 3 } });
   expect(String(seen[0]!.at(-1)!.content)).toContain(PUSH);
-  expect(await against(async () => { throw new Error('down'); }, ['You can push it yourself'], passages)).toEqual({ conflicts: [], asked: true });
+  expect(await against(async () => { throw new Error('down'); }, ['You can push it yourself'], passages)).toEqual({ conflicts: [], asked: false });
 });
 
 test('a rule about to be carried is read beside the newest words of the owner, whatever words it uses, and any older one near it', () => {

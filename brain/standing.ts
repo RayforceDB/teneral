@@ -21,8 +21,11 @@ type Usage = NonNullable<Reply['usage']>;
 // changes its soul, it is shown at once the owner's newest words and those near what it wrote (`wordsBeside`): no
 // model is asked for that.
 
-/** The note that new words of the owner's were held against what is carried: `{ episode, found, usage? }`, `found` the passages that went against them. */
+/** The note that new words of the owner's were held against what is carried: `{ episode, found, usage? }`. Not written when the request failed. */
 export const AGAINST_KIND = 'memory.against.v1';
+
+/** A passage found to go against a word of the owner's. */
+export interface Found { word: string; passage: string }
 
 /** One line of what the agent carries: `where` is a file of its soul or the name of a kit. */
 export interface Passage { mark: string; where: string; kit: boolean; text: string }
@@ -95,7 +98,7 @@ export async function against(provider: Provider, words: readonly string[], pass
     const usage = reply.usage ? { usage: reply.usage } : {};
     return { conflicts: reply.toolCalls.length > 0 || cutReason(reply) !== null ? [] : conflictsIn(reply.text, words.length, passages), asked: true, ...usage };
   } catch {
-    return { conflicts: [], asked: true };
+    return { conflicts: [], asked: false };
   }
 }
 
@@ -103,8 +106,8 @@ export async function against(provider: Provider, words: readonly string[], pass
 export function putRight(word: string, event: string, conflicts: readonly Conflict[]): string {
   return [
     `Bring what you carry in line with your owner's word: "${word}" (\`open\` ${event} shows it as it was said).`,
-    ...conflicts.map(({ passage, now }) => `- ${passage.kit ? `the kit ${passage.where}` : passage.where} says "${passage.text}" It should read: ${now}`),
-    `Read their words first; what already agrees with them stays.${conflicts.some(({ passage }) => !passage.kit) ? ' Your soul you edit yourself.' : ''}`
+    ...conflicts.map(({ passage, now }) => `- ${passage.kit ? `the kit ${passage.where}` : passage.where} says "${passage.text}" It could read: ${now}`),
+    `Read their words first: they decide, not how it is put here, and what already agrees with them stays.${conflicts.some(({ passage }) => !passage.kit) ? ' Your soul you edit yourself.' : ''}`
     + (conflicts.some(({ passage }) => passage.kit) ? ' A kit advises and your owner decides: their word holds now, so say in your soul how it is, and offer the change to the kit if it would serve others too.' : ''),
   ].join('\n');
 }

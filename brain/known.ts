@@ -102,6 +102,8 @@ export interface IntentionData {
   episode?: string;
   /** Of an idea of its own: the goal it leads to, in the goal's words (brain/direction.ts). */
   goal?: string;
+  /** Of what follows from a word of the owner's alone: the fact it is kept as, in its words. When no such fact holds any longer, neither does this (brain/standing.ts). */
+  word?: string;
 }
 export interface Intention extends IntentionData {
   id: string;
@@ -209,7 +211,19 @@ export const knownStart = (): KnownState => ({ facts: new Map(), intentions: new
 export const KNOWN_NOTES: readonly string[] = [FACT_KIND, INTENTION_KIND, QUESTION_SENT_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, WITHDRAW_KIND, CONFIRMED_KIND];
 
 /** Takes one more event into `state`. Returns whether anything in it may have changed. Notes are the body's to write, so none is taken on trust. */
-export const knownStep = (state: KnownState, e: JournalEvent): boolean => step(state, e);
+export const knownStep = (state: KnownState, e: JournalEvent): boolean => {
+  const changed = step(state, e);
+  if (changed && e.type === 'note' && [FACT_KIND, FORGET_KIND, WITHDRAW_KIND, INTENTION_KIND].includes(e.kind)) unfounded(state);
+  return changed;
+};
+
+/** What followed from a word that holds no longer is gone with it. */
+function unfounded({ facts, intentions, gone }: KnownState): void {
+  const rest = [...intentions.values()].filter((i) => i.word !== undefined && !gone.has(i.id));
+  if (rest.length === 0) return;
+  const hold = new Set([...facts.values()].filter((f) => !gone.has(f.id)).map((f) => f.text));
+  for (const i of rest) if (!hold.has(i.word!)) gone.add(i.id);
+}
 
 function step(state: KnownState, e: JournalEvent): boolean {
   const { facts, intentions, gone } = state;
@@ -271,7 +285,7 @@ function step(state: KnownState, e: JournalEvent): boolean {
       ...(origin === undefined ? {} : { origin }), ...(unsure ? { unsure: true as const } : {}),
       ...((origin === 'ask' || unsure) && text(d.to) ? { to: d.to.trim().slice(0, 200) } : {}),
       ...(typeof d.due === 'string' && DAY.test(d.due) ? { due: d.due } : {}), ...(text(d.episode) ? { episode: d.episode } : {}),
-      ...(origin === 'own' && short(d.goal, 300) ? { goal: d.goal } : {}),
+      ...(origin === 'own' && short(d.goal, 300) ? { goal: d.goal } : {}), ...(text(d.word) ? { word: d.word } : {}),
       ...(workState(d) === undefined ? {} : { work: { ...workState(d)!, at: e.ts } }),
     });
     // Both records derive from one complete journal line. A second stable mark names the goal.
@@ -347,7 +361,7 @@ export function knownOf(state: KnownState): Known {
 /** Everything known in `events`, as it holds after the last of them. */
 export function known(events: JournalEvent[]): Known {
   const state = knownStart();
-  for (const e of events) step(state, e);
+  for (const e of events) knownStep(state, e);
   return knownOf(state);
 }
 

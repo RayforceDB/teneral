@@ -190,7 +190,7 @@ function rejectPreview(text: string): void {
 function ownersWordsBeside(ctx: ToolContext, path: string, text: string): string {
   if (!path.endsWith('.md') || !path.startsWith(`${realpathMissing(ctx.soul)}/`)) return '';
   const near = wordsBeside(text, ctx.past.known().facts.filter((f) => f.source === 'owner').map((f) => ({ mark: f.mark, text: f.text })));
-  return near.length === 0 ? '' : `\nYour owner's words, the newest last:\n${near.map((one) => `${one.mark} ${one.text}`).join('\n')}\nWhere what you wrote goes against one of them, put it right now: their word holds.`;
+  return near.length === 0 ? '' : `\nWhat you hold as your owner's words, the newest last:\n${near.map((one) => `${one.mark} ${one.text}`).join('\n')}\nWhere what you wrote goes against what they said, put it right now.`;
 }
 
 const write: Tool = {

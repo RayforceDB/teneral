@@ -1,6 +1,6 @@
 import { requestBudget } from './budget';
 import { policyRefusal, refusedFor, DECISION_KIND, type Blocked, REFUSAL_KIND, type Writer } from './formation';
-import { WITHDRAW_KIND as refusalWithdrawal } from './owned';
+import { WITHDRAW_KIND as refusalWithdrawal, fromOwner } from './owned';
 import { type EventBody, type JournalEvent, type Usage } from './journal';
 import { frameAsOf, knownAsOf, notesAsOf } from './frame';
 import { assemble, buildMessages } from './memory';
@@ -12,7 +12,7 @@ import { mergeLessons } from './lesson-merge';
 import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
 import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, keyOf, named, type EntityKind } from './entities-table';
 import { suspectIn } from './suspect';
-import { AGAINST_KIND, against, putRight, type Passage } from './standing';
+import { AGAINST_KIND, against, putRight, type Found, type Passage } from './standing';
 import { IDENTITY_KIND, judge, nearest as nearestHeld, type Held } from './identity';
 import { EXAM_KIND } from './exam';
 import { documentOf } from './recall';
@@ -615,7 +615,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       // part of the fact: it is kept whole, and leads to where the stretch begins.
       const facts = noted.map(({ begins, whole, ...fact }) => {
         const place = begins === undefined ? null : answering(lived, begins);
-        return place !== null ? { ...fact, at: place.id } : { ...fact, text: whole ?? fact.text, at: episode.first };
+        return place !== null ? { ...fact, at: place.id, said: place.type === 'stimulus' && fromOwner(place.source) } : { ...fact, text: whole ?? fact.text, at: episode.first, said: false };
       });
       const heldFacts: Held[] = held.facts.map((f) => ({ mark: f.mark, text: f.text }));
       const things = d.asked.entities().filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));
@@ -633,7 +633,13 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       if (d.signal?.aborted) return 'woken';
       // What its owner said is held against the rules the agent carries, before anything is written, for the same reason.
       // Also a word already held: most often the agent set it down itself in this very stretch, and one said a second time is said because a rule went the other way.
-      const words = facts.filter((fact) => fact.source === 'owner');
+      // Only what a message of the owner's shows: that a fact is called theirs is the word of the model that wrote it, and somebody else may have said it for them.
+      const words = facts.flatMap((fact, i) => {
+        if (fact.source !== 'owner' || !fact.said) return [];
+        const verdict = judged.verdicts[i]!;
+        // Said again, it is the fact that is held: what follows from it stands and falls with that.
+        return [{ at: fact.at, text: verdict.is === 'same' ? held.facts.find((f) => f.mark === verdict.mark)?.text ?? fact.text : fact.text }];
+      });
       const rules = words.length === 0 ? { conflicts: [], asked: false } : await against(d.provider, words.map((fact) => fact.text), d.standing?.() ?? [], d.signal);
       if (d.signal?.aborted) return 'woken';
       // And what it taught is held against the lessons there are (brain/lesson-again.ts): one the agent holds is not set down in other words.
@@ -696,15 +702,15 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       if (judged.asked > 0) {
         formed.push({ type: 'note', kind: IDENTITY_KIND, data: { episode: episode.first, asked: judged.asked, same: judged.verdicts.filter((v) => v.is === 'same').length, replaced: judged.verdicts.filter((v) => v.is === 'replaces').length, ...(judged.usage ? { usage: judged.usage } : {}) } });
       }
-      // A rule that goes against the owner's word is set before the agent to put right: once, however many words touch it.
+      // A rule that goes against the owner's word is set before the agent to put right: once for each word.
       if (rules.asked) {
-        const told = new Set(d.asked.notes([AGAINST_KIND]).flatMap((e) => (e.type === 'note' ? (e.data as { found?: string[] } | null)?.found ?? [] : [])));
-        const fresh = rules.conflicts.filter(({ passage }) => !told.has(passage.text));
+        const told = new Set(d.asked.notes([AGAINST_KIND]).flatMap((e) => (e.type === 'note' ? (e.data as { found?: Found[] } | null)?.found ?? [] : [])).map((f) => JSON.stringify([f.word, f.passage])));
+        const fresh = rules.conflicts.filter(({ said, passage }) => !told.has(JSON.stringify([words[said]!.text, passage.text])));
         for (const [i, word] of words.entries()) {
           const these = fresh.filter((one) => one.said === i);
-          if (these.length > 0) formed.push({ type: 'note', kind: INTENTION_KIND, data: { text: putRight(word.text, word.at, these) } satisfies IntentionData });
+          if (these.length > 0) formed.push({ type: 'note', kind: INTENTION_KIND, data: { text: putRight(word.text, word.at, these), origin: 'own', word: word.text } satisfies IntentionData });
         }
-        formed.push({ type: 'note', kind: AGAINST_KIND, data: { episode: episode.first, found: fresh.map(({ passage }) => passage.text), ...(rules.usage ? { usage: rules.usage } : {}) } });
+        formed.push({ type: 'note', kind: AGAINST_KIND, data: { episode: episode.first, found: fresh.map(({ said, passage }): Found => ({ word: words[said]!.text, passage: passage.text })), ...(rules.usage ? { usage: rules.usage } : {}) } });
       }
       // A way of doing something that the stretch worked out is not written here: a skill has cases it must hold to, and
       // that takes tools. It is set before the agent as a thing of its own to do, once, with where to look.
