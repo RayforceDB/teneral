@@ -26,7 +26,8 @@ export function memoryLine(h: Health, facts: number, intentions: number, now: nu
     `${intentions} intentions open`,
   ].join(', ');
   const exam = h.exam === null ? '' : ` Exam of ${h.exam.at.slice(0, 16).replace('T', ' ')}: recall found ${percent(rate(h.exam.recall))} of ${h.exam.recall.questions}, `
-    + `the words as they stand ${percent(rate(h.exam.plain))}${h.exam.told.questions === 0 ? '' : `, and the memories themselves told ${percent(rate(h.exam.told))} of ${h.exam.told.questions}`}.`;
+    + `the words as they stand ${percent(rate(h.exam.plain))}${h.exam.told.questions === 0 ? '' : `, and the memories themselves told ${percent(rate(h.exam.told))} of ${h.exam.told.questions}`}.`
+    + (h.exam.led === undefined ? '' : ` With its own questions left out of the search it was led to ${percent(rate(h.exam.led))} of the answers.`);
   return `Memory is ${h.state}${h.reasons.length === 0 ? '' : `: ${h.reasons.join('; ')}`}. ${counts}.${exam}`;
 }
 

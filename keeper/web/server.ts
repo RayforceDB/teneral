@@ -116,7 +116,7 @@ async function viewOf(root: string, session: Session, what: string): Promise<unk
       return {
         state: h.state, reasons: h.reasons.map(clean), remembered: h.remembered, waiting: h.waiting, quarantined: h.quarantined, overdue: h.overdue,
         oldest: h.oldest === null ? null : Date.parse(h.oldest), facts, intentions,
-        exam: h.exam === null ? null : { at: Date.parse(h.exam.at), recall: part(h.exam.recall), plain: part(h.exam.plain), told: part(h.exam.told) },
+        exam: h.exam === null ? null : { at: Date.parse(h.exam.at), recall: part(h.exam.recall), plain: part(h.exam.plain), told: part(h.exam.told), led: h.exam.led === undefined ? null : part(h.exam.led) },
         lines: clean(page.lines.join('\n')).split('\n'),
       };
     }
