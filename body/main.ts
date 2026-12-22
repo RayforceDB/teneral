@@ -25,6 +25,7 @@ import { ProviderError, connect, type Provider } from '../brain/provider';
 import { PATIENCE, describeDelay, failureKind, refusalNote, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
 import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, watchJournal, type Sensor, type Stimulus } from './sensors';
 import { RESULT_KIND, due, sit } from '../brain/exam';
+import { passagesOf } from '../brain/standing';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
 import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, reportAsk, settle, kitsText, ownText, standingText, tickDueAt, tickDueOf } from '../brain/agenda';
@@ -701,6 +702,7 @@ async function rest(): Promise<boolean> {
       // A kit taken from another place, before kits came only from the species and the agent itself, cannot be taken again: it is not told as behind.
       kits: async () => kitsText((await kitsBehind(kitsDir, { primal })).filter((k) => k.source === (process.env.TENERAL_KITS_REPOSITORY ?? KITS_REPOSITORY) || k.source === ownKitsOf(kitsDir))),
       files: () => looseCode(workspace, dirname(dirname(kitsDir))),
+      standing: () => passagesOf(soulDir, kitsNow.loaded),
     }).then((slept) => {
       const said = { remembered: 'formed a memory', merged: 'made several memories into one', sorted: 'looked for lessons that say the same', reflected: 'looked over what it is doing', quarantined: 'no memory could be formed of one stretch; it stays in the journal as it happened' };
       if (slept === 'remembered' || slept === 'merged' || slept === 'sorted' || slept === 'reflected' || slept === 'quarantined') say(`[memory] ${said[slept]}`);

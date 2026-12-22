@@ -1,6 +1,6 @@
 import { FACT_KIND, INTENTION_KIND, DONE_KIND, FORGET_KIND, ALLOWED_KIND, WORK_KIND, QUESTION_SENT_KIND } from './known';
 import { healthSaid } from './health';
-import { LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_KIND, lessonsShown } from './lessons';
+import { LESSON_ACCEPT_KIND, LESSON_AGAIN_KIND, LESSON_CHECK_KIND, LESSON_KIND, lessonsShown } from './lessons';
 import type { JournalEvent } from './journal';
 import type { ChatMessage } from './provider';
 import { REMINDED_KIND } from './reminded';
@@ -29,7 +29,7 @@ export const HELD_LINE = '[memory] What you changed after this was written stand
 const WRITES: Record<string, readonly string[]> = {
   work: [INTENTION_KIND, WORK_KIND, DONE_KIND], intend: [INTENTION_KIND],
   done: [DONE_KIND, FACT_KIND], allowed: [ALLOWED_KIND, FACT_KIND], know: [FACT_KIND], forget: [FORGET_KIND],
-  lesson: [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND], chat_send: [QUESTION_SENT_KIND],
+  lesson: [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_AGAIN_KIND, INTENTION_KIND], chat_send: [QUESTION_SENT_KIND],
 };
 
 /** Whether every change to what is known among `events` was made by a call of the agent's. */

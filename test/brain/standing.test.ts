@@ -1,0 +1,56 @@
+import { expect, test } from 'bun:test';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ChatMessage, Provider } from '../../brain/provider';
+import { against, conflictsIn, wordsBeside, passagesOf } from '../../brain/standing';
+
+const soul = (files: Record<string, string>): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'teneral-standing-'));
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+  return dir;
+};
+const PUSH = 'Never write, push or fix code yourself: a red check is a round for an executor.';
+
+test('what an agent carries is its soul and what its kits say, a passage a line, each with where it stands', () => {
+  const dir = soul({ 'SOUL.md': '# Me\n\n- A refusal goes to the operator once.\nshort\n', 'notes.txt': 'This is no part of the soul at all.' });
+  const all = passagesOf(dir, [{ name: 'hub', prompt: `## Lead\n- ${PUSH}` }]);
+  expect(all).toEqual([
+    { mark: 'S1', where: 'SOUL.md', kit: false, text: 'A refusal goes to the operator once.' },
+    { mark: 'S2', where: 'hub', kit: true, text: PUSH },
+  ]);
+  expect(passagesOf('/no/such/soul', [])).toEqual([]);
+});
+
+test('only a line in form that names a word and a passage that were shown is a conflict, and none twice', () => {
+  const passages = passagesOf(soul({ 'SOUL.md': '- A refusal goes to the operator once.' }), []);
+  expect(conflictsIn('S1: asks the operator - against 2 => no such word\nS1: asks the operator - against 1 => A refusal is mine to settle.\nS1: the same - against 1 => again\nS9: nothing - against 1 => no such passage\nand some talk', 1, passages))
+    .toEqual([{ said: 0, passage: passages[0]!, now: 'A refusal is mine to settle.' }]);
+  expect(conflictsIn('S1: asks the operator - fine', 1, passages)).toEqual([]);
+});
+
+test('nobody is asked when the owner said nothing or nothing is carried, and a request that fails finds nothing', async () => {
+  const seen: ChatMessage[][] = [];
+  const provider: Provider = async (messages) => { seen.push(messages); return { text: 'S1: leaves it to executors - against 1 => I push it myself.', toolCalls: [], usage: { input: 9, output: 3 } }; };
+  const passages = passagesOf('/no/such/soul', [{ name: 'hub', prompt: PUSH }]);
+  expect(await against(provider, [], passages)).toEqual({ conflicts: [], asked: false });
+  expect(await against(provider, ['You can push it yourself'], [])).toEqual({ conflicts: [], asked: false });
+  expect(seen).toHaveLength(0);
+  const found = await against(provider, ['You can push it yourself'], passages);
+  expect(found).toEqual({ conflicts: [{ said: 0, passage: passages[0]!, now: 'I push it myself.' }], asked: true, usage: { input: 9, output: 3 } });
+  expect(String(seen[0]!.at(-1)!.content)).toContain(PUSH);
+  expect(await against(async () => { throw new Error('down'); }, ['You can push it yourself'], passages)).toEqual({ conflicts: [], asked: true });
+});
+
+test('a rule about to be carried is read beside the newest words of the owner, whatever words it uses, and any older one near it', () => {
+  const old = { mark: 'F0', text: 'The owner wants the weekly report sent to the finance team' };
+  const between = Array.from({ length: 12 }, (_, i) => ({ mark: `F${i + 1}`, text: `Word number ${i + 1} on a matter of its own` }));
+  const merges = { mark: 'F13', text: 'The owner delegates merges in the hub to me' };
+  const held = [old, ...between, merges];
+  const marks = (text: string) => wordsBeside(text, held).map((w) => w.mark);
+  // The rule and the word it goes against share nothing.
+  expect(marks('- An explicit refusal goes to an operator once.')).toContain('F13');
+  expect(marks('- An explicit refusal goes to an operator once.')).not.toContain('F0');
+  expect(marks('- An explicit refusal goes to an operator once.\n- The finance team gets the weekly report from me.')[0]).toBe('F0');
+  expect(wordsBeside('anything', [])).toEqual([]);
+});

@@ -3,7 +3,7 @@ import { openCommunity } from '../../body/community';
 import { appendEvent, readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { episodes } from '../../brain/episodes';
 import { buildMessages } from '../../brain/memory';
-import { lessons, lessonText, lessonsShown, LESSON_KIND, LESSON_ACCEPT_KIND } from '../../brain/lessons';
+import { lessons, lessonText, lessonsShown, LESSON_AGAIN_KIND, LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_MERGE_KIND } from '../../brain/lessons';
 import { TOOLS, type ToolContext } from '../../body/tools';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -213,5 +213,49 @@ test('a lesson is taken however many are held', async () => {
     const held = lessons(readEvents(f.ctx.journal), Date.now() + 60_000);
     expect(held).toHaveLength(101);
     expect(held.at(-1)!.topic).toBe('one more');
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('a lesson learned again counts the times and is held anew from then; the same conversation counts once, and the count goes into what it is merged into', () => {
+  const events = keptLessons(2);
+  const [one, two] = lessons(events);
+  const again = (conversation: string, minutes: number, put?: true) => ev({ type: 'note', kind: LESSON_AGAIN_KIND, data: { lesson: one!.id, conversation, evidence: [conversation], ...(put ? { put } : {}) } }, at(minutes));
+  const day = 24 * 60;
+  // Said again in the conversation it was proposed in, it was not learned again.
+  expect(lessons([...events, again(one!.conversation, 700)])[0]!.again).toBeUndefined();
+  const twice = [...events, again('c1', 10 * day, true), again('c1', 10 * day + 1), again('c2', 20 * day)];
+  const held = lessons(twice).find((l) => l.id === one!.id)!;
+  expect(held).toMatchObject({ again: ['c1', 'c2'], put: true });
+  expect(held.expiresAt).toBe(new Date(start + (20 + 90) * day * 60_000).toISOString());
+  expect(lessonText(twice)).toContain('learned 3 times');
+  expect(lessonText(twice)).toContain('the words alone did not help');
+  const merged = lessons([...twice, ev({ type: 'note', kind: LESSON_MERGE_KIND, data: { of: [one!.id, two!.id], topic: 'both', text: 'One lesson in place of the two.' } }, at(21 * day))]);
+  expect(merged).toHaveLength(1);
+  expect(merged[0]).toMatchObject({ taught: 4, put: true });
+});
+
+test('the lesson tool sets down that a kept lesson was learned again, and a new one is answered with those near it', async () => {
+  const f = await fixture();
+  try {
+    f.add({ type: 'stimulus', source: 'terminal', text: 'you sent the report before checking the figures' });
+    const mark = (await f.tool.run({ action: 'propose', topic: 'reports', text: 'Check every figure against its source before sending a report.' }, f.ctx)).match(/L\w+/)![0];
+    await expect(f.tool.run({ action: 'again', lesson: mark }, f.ctx)).rejects.toThrow('this conversation');
+    f.add({ type: 'assistant', text: 'Noted.', toolCalls: [] });
+    f.add({ type: 'generation.promoted', commit: 'b', previous: 'a' }, 'g2');
+    f.add({ type: 'stimulus', source: 'terminal', text: 'another report with wrong figures' }, 'g2');
+    f.ctx.gen = 'g2';
+    await f.tool.run({ action: 'accept', lesson: mark }, f.ctx);
+    const near = await f.tool.run({ action: 'propose', topic: 'figures', text: 'Before sending a report, check every figure in it.' }, f.ctx);
+    expect(near).toContain(mark);
+    expect(near).toContain('action again');
+    f.add({ type: 'assistant', text: 'Sent.', toolCalls: [] });
+    f.add({ type: 'generation.promoted', commit: 'c', previous: 'b' }, 'g3');
+    f.add({ type: 'stimulus', source: 'terminal', text: 'the figures are wrong once more' }, 'g3');
+    f.ctx.gen = 'g3';
+    const said = await f.tool.run({ action: 'again', lesson: mark }, f.ctx);
+    expect(said).toContain('learned 2 times');
+    expect(said).toContain('a check');
+    expect(lessons(readEvents(f.ctx.journal)).find((l) => l.mark === mark)!.again).toHaveLength(1);
+    await expect(f.tool.run({ action: 'again', lesson: mark }, f.ctx)).rejects.toThrow('this conversation');
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });

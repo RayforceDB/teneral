@@ -506,3 +506,100 @@ for (const store of [false, true]) for (const logbookChars of [20_000, 80_000]) 
   expect(details(s.seen[0]!)).toEqual(expected);
   expect(JSON.stringify(s.seen[0])).not.toContain('Later message outside boundary');
 }, 30_000);
+
+test('a word of the owner is held against what the agent carries: what goes against it is set before the agent to put right, once, and a word that is not the owner\'s is not', async () => {
+  const PUSH = 'Never write, push or fix code yourself.';
+  const carried = [{ mark: 'S1', where: 'SOUL.md', kit: false, text: 'A refusal of the hub goes to the operator.' }, { mark: 'S2', where: 'hub', kit: true, text: PUSH }];
+  const word = 'My owner lets me push and merge in this project myself';
+  const formed = answer(`${MEMORY}\n\nFacts:\n- [owner] ${word}\n- [seen] The deploy takes four minutes`);
+  const found = answer('S1: a rule - against 1 => I settle it myself with my own account.\nS2: a rule - against 1 => I push it myself.');
+  const s = setup([...twoEpisodes().events, said('and the next thing', LONG), replied('On it.'), said('thanks', LONG)], [formed, found, formed, found]);
+  const deps = { ...s.deps, standing: () => carried };
+  expect(await sleep(deps)).toBe('remembered');
+  const asked = String(s.seen[1]!.at(-1)!.content);
+  expect(asked).toContain(word);
+  expect(asked).toContain(PUSH);
+  expect(asked).not.toContain('four minutes');
+  const open = () => knownIn(readEvents(s.journal)).intentions.map((i) => i.text);
+  expect(open()).toHaveLength(1);
+  expect(open()[0]).toContain(word);
+  expect(open()[0]).toContain('SOUL.md says "A refusal of the hub goes to the operator."');
+  expect(open()[0]).toContain(`the kit hub says "${PUSH}"`);
+  const notes = () => readEvents(s.journal).filter((e) => e.type === 'note' && e.kind === 'memory.against.v1');
+  expect(notes()).toHaveLength(1);
+  // The same passages are not set before it a second time.
+  expect(await sleep({ ...deps, asked: journalPast(s.journal) })).toBe('remembered');
+  expect(open()).toHaveLength(1);
+});
+
+test('where the agent carries nothing that goes against the owner\'s word nothing is set before it, and a failed request loses no memory', async () => {
+  const formed = answer(`${MEMORY}\n\nFacts:\n- [owner] My owner lets me push and merge in this project myself`);
+  for (const reply of [answer('S1: how to speak - fine'), new Error('the provider is down')]) {
+    const s = setup(twoEpisodes().events, [formed, reply]);
+    expect(await sleep({ ...s.deps, standing: () => [{ mark: 'S1', where: 'SOUL.md', kit: false, text: 'I speak plainly.' }] })).toBe('remembered');
+    expect(knownIn(readEvents(s.journal))).toMatchObject({ facts: [{ source: 'owner' }], intentions: [] });
+  }
+});
+
+/** A journal whose first conversation taught a lesson, kept in the second when `accepted`; the stretch after them waits to be remembered. */
+function taughtBefore(accepted: boolean) {
+  const told = said('the free machines are no news, do not write to me of them', LONG), noted = replied('Understood.');
+  const lesson = ev({ type: 'note', kind: LESSON_KIND, data: { text: 'I will not report idle machines unless there is something to decide.', topic: 'idle machines', evidence: [told.id], conversation: told.id, version: 1, by: 'sleep' } });
+  const memory = (from: JournalEvent, to: JournalEvent) => ev({ type: 'note', kind: EPISODE_KIND, data: { from: from.id, to: to.id, start: from.ts, end: to.ts, title: 'A talk', text: 'We talked.', outcome: 'done' } });
+  const m1 = memory(told, lesson);
+  const morning = said('good morning', LONG), hello = replied('Good morning.');
+  const keep = accepted ? [ev({ type: 'note', kind: 'memory.lesson.accept.v1', data: { lesson: lesson.id, basedOn: 1 } })] : [];
+  // A stretch begins where the one before it ended: with the note of its memory.
+  const m2 = memory(m1, keep[0] ?? hello);
+  const stretch = (text: string) => [said(text, LONG), replied('You are right, I wrote of an empty queue again.')];
+  return { lesson, mark: `L${lesson.id}`, events: [told, noted, lesson, m1, morning, hello, ...keep, m2, ...stretch('again you write that there is nothing to do')], stretch };
+}
+const RELEARNED = answer(`${MEMORY}\n\nLessons:\n- empty queues: When the queue is empty I stay silent and look for work. => You are right, I`);
+
+test('a lesson the agent already keeps is not set down a second time in other words: it is counted, and once a check in its place is set before the agent', async () => {
+  const { lesson, mark, events, stretch } = taughtBefore(true);
+  const s = setup([...events, ...stretch('and once more an empty queue'), said('thanks', LONG)], [RELEARNED, answer(`1: ${mark}`), RELEARNED, answer(`1: ${mark}`)]);
+  expect(await sleep(s.deps)).toBe('remembered');
+  const asked = String(s.seen[1]!.at(-1)!.content);
+  expect(asked).toContain('When the queue is empty I stay silent');
+  expect(asked).toContain(`${mark} idle machines: I will not report idle machines`);
+  const read = () => readEvents(s.journal);
+  const of = (kind: string) => read().filter((e) => e.type === 'note' && e.kind === kind);
+  expect(of(LESSON_KIND)).toHaveLength(1);
+  expect(of('memory.lesson.again.v1').map((e) => (e as { data: unknown }).data)).toMatchObject([{ lesson: lesson.id, text: 'When the queue is empty I stay silent and look for work.', put: true }]);
+  const open = () => knownIn(read()).intentions;
+  expect(open()).toHaveLength(1);
+  expect(open()[0]).toMatchObject({ origin: 'own' });
+  expect(open()[0]!.text).toContain('I will not report idle machines');
+  expect(open()[0]!.text).toContain('2 times');
+  // Learned a third time it is counted, and not set before the agent again.
+  expect(await sleep({ ...s.deps, asked: journalPast(s.journal) })).toBe('remembered');
+  expect(of('memory.lesson.again.v1')).toHaveLength(2);
+  expect(of(LESSON_KIND)).toHaveLength(1);
+  expect(open()).toHaveLength(1);
+});
+
+test('a lesson not yet kept is counted without asking for a check in its place, and one the model finds new, or cannot be asked about, is set down', async () => {
+  const waits = taughtBefore(false);
+  const s = setup([...waits.events, said('thanks', LONG)], [RELEARNED, answer(`1: ${waits.mark}`)]);
+  expect(await sleep(s.deps)).toBe('remembered');
+  expect(readEvents(s.journal).filter((e) => e.type === 'note' && e.kind === LESSON_KIND)).toHaveLength(1);
+  expect(knownIn(readEvents(s.journal)).intentions).toEqual([]);
+  for (const reply of [answer('1: new'), answer('1: Lnosuch'), new Error('the provider is down')]) {
+    const t = setup([...taughtBefore(true).events, said('thanks', LONG)], [RELEARNED, reply]);
+    expect(await sleep(t.deps)).toBe('remembered');
+    expect(readEvents(t.journal).filter((e) => e.type === 'note' && e.kind === LESSON_KIND)).toHaveLength(2);
+  }
+});
+
+test('a word of the owner already set down as a fact in the conversation is held against the rules all the same', async () => {
+  const told = said('from now on push and merge in this project yourself', LONG);
+  const fact = ev({ type: 'note', kind: 'memory.fact.v1', data: { text: 'The owner lets me push and merge in this project myself', source: 'owner', episode: told.id } });
+  const mark = `F${fact.id}`;
+  const s = setup([told, fact, replied('I will.'), said('thanks', LONG)], [
+    answer(`${MEMORY}\n\nFacts:\n- [owner] My owner lets me push and merge in this project myself`), answer(`1: same ${mark}`), answer('S1: a rule - against 1 => I push it myself.')]);
+  expect(await sleep({ ...s.deps, standing: () => [{ mark: 'S1', where: 'SOUL.md', kit: false, text: 'I never push code myself.' }] })).toBe('remembered');
+  const known = knownIn(readEvents(s.journal));
+  expect(known.facts).toHaveLength(1);
+  expect(known.intentions.map((i) => i.text).join()).toContain('I never push code myself.');
+});

@@ -823,3 +823,16 @@ for (const first of ['arrival', 'abort']) {
     }
   });
 }
+
+test('a change to the soul is answered with the owner\'s words to read it beside, and a change to any other file is not', async () => {
+  const ctx = context(mkdtempSync(join(tmpdir(), 'teneral-ws-')));
+  appendEvent(ctx.journal, 'gen', { type: 'note', kind: 'memory.fact.v1', data: { text: 'The owner delegates merges in the hub project to me, including my own pull requests', source: 'owner', episode: 'e1' } });
+  appendEvent(ctx.journal, 'gen', { type: 'note', kind: 'memory.fact.v1', data: { text: 'The hub refuses merges of my own pull requests in the project', source: 'seen', episode: 'e1' } });
+  const rule = '- When a merge of my own pull requests is refused in the hub project, ask the operator.\n';
+  const file = join(ctx.soul, 'SOUL.md');
+  const wrote = await tool('write').run({ path: file, content: rule }, ctx);
+  expect(wrote).toContain('The owner delegates merges in the hub project to me');
+  expect(wrote).not.toContain('The hub refuses');
+  expect(await tool('edit').run({ path: file, old: 'ask the operator', new: 'ask the operator in the hub project about the merge of my own pull requests' }, ctx)).toContain('The owner delegates merges');
+  expect(await tool('write').run({ path: 'notes.md', content: rule }, ctx)).toBe(`wrote ${rule.length} characters to notes.md`);
+});
