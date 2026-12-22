@@ -95,3 +95,10 @@ test('the report says how the memory stands: what is remembered, what waits, wha
   expect(memoryLine(c, NOW)).toBe('');
   expect(formatUsage(usageReport([...a, { ...a[1]!, usage: { input: 5, output: 1 } } as JournalEvent, memory], NOW, 'g')).join('\n')).toContain('Memory is well. 1 episodes remembered');
 });
+
+test('the exam sat without its own questions is told with how many there were, and not at all where there were none', () => {
+  const none = { questions: 0, passed: 0, nearness: 0 }, some = { questions: 4, passed: 3, nearness: 0.5 };
+  const h = (led?: typeof none): Parameters<typeof line>[0] => ({ state: 'well', reasons: [], remembered: 1, waiting: 0, oldest: null, quarantined: 0, overdue: 0, exam: { recall: some, plain: some, told: none, written: false, at: at(5), ...(led === undefined ? {} : { led }) } });
+  expect(line(h(some), 0, 0, NOW)).toEndWith('With its own questions left out of the search it was led to 75% of 4 answers.');
+  for (const led of [none, undefined]) expect(line(h(led), 0, 0, NOW)).not.toContain('left out');
+});

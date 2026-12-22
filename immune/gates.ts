@@ -860,6 +860,7 @@ async function memoryExam(
         const c = await runCheck(['bun', 'brain/exam.ts', '--answer', againBare, asked, theirsBare], was, env, o);
         if (c.interrupted) return { interrupted: true, problem: null };
         runningAlone = answersIn(theirsBare, questions);
+        if (runningAlone === null) console.error(`[gates] the generation running (${from.slice(0, 12)}) gives no answers once the agent's questions are left out of the journal: the candidate is held only to the journal as it is`);
       }
     }
   } finally {

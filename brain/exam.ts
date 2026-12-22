@@ -101,7 +101,7 @@ export function examine(find: Finder, questions: Question[], passes: Passes = is
   return { questions: questions.length, passed, nearness: questions.length === 0 ? 0 : nearness / questions.length };
 }
 
-/** `byMemory` with the written questions left out of the search, so that no question is found by having been written. */
+/** `byMemory` with the written questions left out of the search, so that no question is found by having been written: the same as asking a journal that holds none, as the gate does (immune/gates.ts). */
 export const unaided = (past: Past): Finder => (question, limit) => past.find(question, { limit, keys: false }).map((hit) => hit.event.id);
 
 /** A memory as a finder: what `recall` would return, with what the agent is answering right now left in, since an exam is not a turn. */
