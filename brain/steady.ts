@@ -14,8 +14,8 @@ import { REMINDED_KIND } from './reminded';
 // Yet the agent has seen the change: it made it with a call, and the call and its answer stand in
 // the conversation. So what is known is left as it was sent while four things are so: the
 // conversation has only grown since, it is the same day (what is due is told by the day),
-// whatever changed was changed by calls it shows, and it lacks nothing the body chose since: a
-// lesson that bears on what was just said, or word of how the memory stands. Anything else, a memory formed at rest, a cut, a
+// whatever changed was changed by calls it shows, and it lacks nothing the body adds of itself: a
+// lesson, or word of how the memory stands. Anything else, a memory formed at rest, a cut, a
 // shortened output, and it is sent as it stands now. The cache is mostly lost then anyway.
 
 /** Said under what is known on those wires, always, so that it is itself no change. */
@@ -70,7 +70,7 @@ function placedFirst(messages: ChatMessage[], known: ChatMessage[]): ChatMessage
 
 const textOf = (messages: ChatMessage[]): string => messages.map((m) => m.content ?? '').join('\n');
 
-/** Whether what is held shows every lesson chosen now, and says of the memory's health what is said now. */
+/** Whether what is held shows every lesson shown now, and says of the memory's health what is said now. */
 function lacksNothing(held: ChatMessage[], now: ChatMessage[]): boolean {
   const [had, has] = [textOf(held), textOf(now)];
   const shown = new Set(lessonsShown(had));

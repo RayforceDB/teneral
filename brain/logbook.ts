@@ -262,7 +262,8 @@ export interface Head {
 
 /** What the agent knows, the lessons that bear on now and how its memory stands, as one text; '' when there is nothing to show. */
 export function knowingOf(known: Known, last: string, lessons: string | null, health: Health): string {
-  return [knownText(known, last.slice(0, 10), MEMORY_MARK), lessons, healthNote(health, MEMORY_MARK)].filter((text) => text !== null).join('\n');
+  // The lessons last: where what is known is cut to its share, they are what is cut.
+  return [knownText(known, last.slice(0, 10), MEMORY_MARK), healthNote(health, MEMORY_MARK), lessons].filter((text) => text !== null).join('\n');
 }
 
 /**

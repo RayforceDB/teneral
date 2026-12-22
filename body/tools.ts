@@ -957,13 +957,13 @@ const lesson: Tool = {
     strict: false, // Keep evidence and other action-specific fields optional in Responses.
     description: 'Keep what an experience taught you about how to act: a mistake and what avoids it, a correction of your judgement, something you would do differently next time. '
       + 'Not what is so (`know`) nor the steps of a task (a skill). Propose one when it happens, in a sentence that makes sense months later: action propose with topic and text. '
-      + 'A proposal lasts a week. A later conversation is shown it and keeps it with action accept and its mark; kept, it is shown whenever what you are at touches its topic, for ninety days. '
+      + 'A proposal lasts a week. A later conversation is shown it and keeps it with action accept and its mark; kept, it is shown to you for ninety days. '
       + 'If you gave an expected effect, action check with outcome records later whether it was seen.',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['propose', 'accept', 'check'] },
-        topic: { type: 'string', description: 'For propose: a few words naming what it is about; the lesson is shown again when these words come up' },
+        topic: { type: 'string', description: 'For propose: a few words naming what it is about' },
         text: { type: 'string', description: 'For propose: the lesson itself' },
         expected: { type: 'string', description: 'For propose, optional: what should be seen later if the lesson is right' },
         evidence: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'string' }, description: 'If supplied, give 1–16 journal event IDs that support the lesson. Do not send an empty list. Proposal evidence must come from this conversation. Optional for propose and accept: left out, the conversation you are in stands for it. A check must name events after the acceptance' },
