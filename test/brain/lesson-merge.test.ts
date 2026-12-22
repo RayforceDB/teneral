@@ -58,14 +58,14 @@ test('kept lessons that say the same are made into one, which counts them and st
 test('they are looked over once, and again only when enough new ones are kept', async () => {
   const few = setup(kept(LESSONS_AGAIN - 1).events, []);
   await sleep(few.deps).catch(() => {});
-  expect(notes(few.journal, LOOKED_KIND)).toHaveLength(0);
+  expect(JSON.stringify(few.seen)).not.toContain('These are lessons you keep');
   // One made of others is nothing new to look at.
   const made = kept(LESSONS_AGAIN + 1).events;
   const two = made.filter((e) => e.type === 'note' && e.kind === LESSON_KIND).slice(0, 2).map((e) => e.id);
   const merged = setup([...made, ev({ type: 'note', kind: LESSON_MERGE_KIND, data: { of: two, topic: 'one', text: 'One in place of two.' } }, 700)], []);
   expect(merged.held()).toHaveLength(LESSONS_AGAIN);
   await sleep(merged.deps).catch(() => {});
-  expect(notes(merged.journal, LOOKED_KIND)).toHaveLength(0);
+  expect(JSON.stringify(merged.seen)).not.toContain('These are lessons you keep');
   const s = setup(kept(LESSONS_AGAIN).events, ['None']);
   expect(await sleep(s.deps)).toBe('sorted');
   expect(s.held()).toHaveLength(LESSONS_AGAIN);
@@ -90,7 +90,7 @@ test('a lesson whose expected effect is still to be seen is not put into another
   process.env.TENERAL_LESSONS = '0';
   const off = setup(kept(LESSONS_AGAIN).events, []);
   await sleep(off.deps).catch(() => {});
-  expect(notes(off.journal, LOOKED_KIND)).toHaveLength(0);
+  expect(JSON.stringify(off.seen)).not.toContain('These are lessons you keep');
 });
 
 test('a group names at least two lessons that were shown, and none stands in two groups', () => {
