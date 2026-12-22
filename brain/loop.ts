@@ -376,8 +376,10 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       } }).id;
       try {
         let timing: { durationMs: number; firstByteMs: number | null } | undefined;
-        const at = d.ctx.past.count();
-        const knownAsOf = { at, day: (events.at(-1)?.ts ?? '').slice(0, 10), told: (from: number) => changesTold(d.ctx.past.standingFrom(from, at)) };
+        // The request was made of `events`: what was journaled after them it does not show, and the next one is to ask about.
+        const through = events.at(-1)?.id;
+        const at = (through === undefined ? undefined : d.ctx.past.places([through]).get(through)) ?? d.ctx.past.count() - 1;
+        const knownAsOf = { at: at + 1, day: (events.at(-1)?.ts ?? '').slice(0, 10), told: (from: number) => changesTold(d.ctx.past.standingFrom(from, at + 1)) };
         reply = await d.provider(messages, specsNow(), { signal: d.signal, knownAsOf, keepWarm: usage => { appendEvent(d.journal, d.gen, { type: 'note', kind: WARM_KIND, data: { usage } }); }, ...(d.nextWake === undefined ? {} : { nextWake: d.nextWake }), onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });
         // What the provider charged, for the request-size chooser (body/adaptive-budget.ts).
         // Only when a chooser is in play: tests that don't pass `budget` keep the historical event sequence.
