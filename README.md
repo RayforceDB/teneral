@@ -524,6 +524,15 @@ The kinds are [kits](#kits) (`codex`, `claude` and `kimi`), each with its progra
 
 In `./one talk` each running subagent has a row over the input box, with its name and its task, and the `jobs` action under the footer counts them with the commands the agent left running. The limits are settings: `TENERAL_SUBAGENTS`, `TENERAL_SUBAGENT_STEPS`, `TENERAL_SUBAGENT_MINUTES`, `TENERAL_SUBAGENT_TOKENS`, and `TENERAL_SUBAGENT_MODEL` for a cheaper model.
 
+### The owner's word and the rules carried
+
+What you tell the agent is kept as a fact, and beside it stand the rules it already carries: its soul,
+and what its kits say of their use. When a memory brings a new word of yours, a small request holds it
+against those rules, and any that goes the other way is set before the agent, once, as a thing of its own to put right;
+only what you say yourself in a message counts, not what you pass on, and when you take it back, so does what followed from it
+(`brain/standing.ts`). When it changes its soul, it is shown what you wrote, the newest messages and those
+near its change. A kit advises; where it says otherwise, your word holds.
+
 ### Lessons
 
 A lesson is what an experience taught the agent about how to act, as distinct from a fact (what is
@@ -533,7 +542,13 @@ it is of. A proposal lasts a week and decides nothing. A later independent conve
 lesson is shown for ninety days. Any number may stand at once; a request shows them all, up to
 24,000 characters, about eighty, and past that the newest. At rest, whenever a dozen more are
 kept, the agent looks for those that say the same and makes one of them, which counts how many times it
-was taught (`brain/lesson-merge.ts`); what it was made from stays in the journal. `TENERAL_LESSONS=0` turns the whole of it off.
+was taught (`brain/lesson-merge.ts`); what it was made from stays in the journal.
+
+A lesson the agent already holds is not set down again in other words. When a stretch teaches one, a
+small request of its own asks whether following a held one would have done; if so, that one is counted
+(`brain/lesson-again.ts`). Where the agent had already kept it when it went wrong again, words did not
+help, and it is given, once, a thing of its own to do in their place: a check, a tool that refuses, a
+change to its body. In a conversation it says the same with `lesson` and action `again`. `TENERAL_LESSONS=0` turns the whole of it off.
 
 ### Scripts
 

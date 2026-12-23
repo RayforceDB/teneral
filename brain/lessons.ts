@@ -17,6 +17,8 @@ export const LESSON_ACCEPT_KIND = 'memory.lesson.accept.v1';
 export const LESSON_CHECK_KIND = 'memory.lesson.check.v1';
 /** One lesson in place of several kept ones that say the same: `{ of, topic, text }`, `of` the ids it stands for (brain/lesson-merge.ts). */
 export const LESSON_MERGE_KIND = 'memory.lesson.merge.v1';
+/** A held lesson was learned once more: `{ lesson, conversation, evidence, text?, put?, by? }`, `put` when the agent was given something to do in its place (brain/lesson-again.ts). */
+export const LESSON_AGAIN_KIND = 'memory.lesson.again.v1';
 export const PROPOSED_DAYS = 7;
 export const ACCEPTED_DAYS = 90;
 /** The room of all lessons in a request: about eighty of them. */
@@ -34,6 +36,10 @@ export interface Lesson {
   version: number;
   /** How many lessons it was made of, when it was made of several. */
   taught?: number;
+  /** The later conversations that taught it again. */
+  again?: string[];
+  /** Whether the agent was given, once, something to do in its place. */
+  put?: true;
   proposedGen: string;
   at: string;
   expiresAt: string;
@@ -46,7 +52,10 @@ const validIds = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0
 const future = (at: string, days: number): string => new Date(Date.parse(at) + days * 86_400_000).toISOString();
 
 /** The kinds of notes lessons are made from. */
-export const LESSON_NOTES: readonly string[] = [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_MERGE_KIND];
+export const LESSON_NOTES: readonly string[] = [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_MERGE_KIND, LESSON_AGAIN_KIND];
+
+/** How many times a lesson was learned: those it was made of, and each time again. */
+export const timesLearned = (l: Lesson): number => (l.taught ?? 1) + (l.again?.length ?? 0);
 
 /**
  * A note about a lesson, with what could be said of it when it was written: the conversation it
@@ -126,11 +135,18 @@ export function lessonsOf(records: LessonRecord[], placeOf: (id: string) => numb
       held.set(e.id, {
         id: e.id, mark: `L${e.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}`, text: d.text.trim(), topic: d.topic.trim(),
         evidence: [...new Set(parts.flatMap((l) => l.evidence))].slice(-16), conversation: parts.at(-1)!.conversation,
-        version: 1, taught: parts.reduce((sum, l) => sum + (l.taught ?? 1), 0), proposedGen: e.gen, at: e.ts,
+        version: 1, taught: parts.reduce((sum, l) => sum + timesLearned(l), 0), ...(parts.some((l) => l.put) ? { put: true as const } : {}), proposedGen: e.gen, at: e.ts,
         // Said again is not learned again: it lasts as long as the longest of them.
         expiresAt: parts.map((l) => l.expiresAt).sort().at(-1)!,
         accepted: { id: e.id, at: e.ts, gen: e.gen, conversation }, checks: [],
       });
+    } else if (e.kind === LESSON_AGAIN_KIND && typeof d.lesson === 'string' && typeof d.conversation === 'string') {
+      const lesson = held.get(d.lesson);
+      // One conversation teaches a thing once, however often it says so.
+      if (!lesson || d.conversation === lesson.conversation || lesson.again?.includes(d.conversation)) continue;
+      lesson.again = [...(lesson.again ?? []), d.conversation];
+      if (d.put === true) lesson.put = true;
+      lesson.expiresAt = future(e.ts, lesson.accepted ? ACCEPTED_DAYS : PROPOSED_DAYS);
     } else if (e.kind === LESSON_CHECK_KIND && typeof d.lesson === 'string') {
       const lesson = held.get(d.lesson);
       if (!lesson?.accepted || !lesson.expected || d.basedOn !== lesson.version || (d.outcome !== 'observed' && d.outcome !== 'not_observed') || !validIds(d.evidence)) continue;
@@ -197,7 +213,7 @@ export function lessonTextOf(all: Lesson[], current: string | undefined, mark = 
   const kept = all.filter(l => l.accepted).sort((a, b) => a.accepted!.at.localeCompare(b.accepted!.at));
   const lines: string[] = [];
   for (const l of [...kept, ...waits, ...local]) {
-    const status = l.accepted ? `accepted; v${l.version}${l.taught === undefined ? '' : `; taught ${l.taught} times`}`
+    const status = l.accepted ? `accepted; v${l.version}${l.again ? `; learned ${timesLearned(l)} times: the words alone did not help` : l.taught === undefined ? '' : `; taught ${l.taught} times`}`
       : l.conversation === current ? `local to ${l.conversation}; separate acceptance required`
       : `proposed ${l.at.slice(0, 10)} in an earlier conversation, waits until ${l.expiresAt.slice(0, 10)}; if it still seems right to you, keep it: lesson with action accept and lesson ${l.mark}; if not, leave it and it runs out`;
     const expected = l.expected ? ` Expected effect: ${l.expected} [${l.checks.length === 0 ? 'verification due' : `checked ${l.checks.at(-1)!.at.slice(0, 10)}: ${l.checks.at(-1)!.outcome}`}]` : '';

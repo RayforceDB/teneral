@@ -7,10 +7,12 @@ import { assemble, buildMessages } from './memory';
 import { DEFAULT_LOGBOOK_CHARS, MEMORY_MARK, entries, sizeOf, type Entry, pinnedOf } from './logbook';
 import { episodes, thin, type Episode } from './episodes';
 import { LESSON_KIND, type Lesson } from './lessons';
+import { LESSON_WEIGHED_KIND, heldAlready, learnedAgain } from './lesson-again';
 import { mergeLessons } from './lesson-merge';
 import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
 import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, keyOf, named, type EntityKind } from './entities-table';
 import { suspectIn } from './suspect';
+import { AGAINST_KIND, against, ownMessage, putRight, type Found, type Passage } from './standing';
 import { IDENTITY_KIND, judge, nearest as nearestHeld, type Held } from './identity';
 import { EXAM_KIND } from './exam';
 import { documentOf } from './recall';
@@ -123,6 +125,8 @@ export interface SleepDeps {
   kits?: () => Promise<string>;
   /** The files of code that lie loose in the workspace and the memory (`looseCode` in body/kits.ts), which the look at itself names when no skill and no kit holds them. */
   files?: () => string[];
+  /** What the agent carries into every request beside the species' own words, its soul and what its kits say (brain/standing.ts): a new word of its owner's is held against it. Without it nothing is. */
+  standing?: () => Passage[];
 }
 
 /** What one call did. `nothing`: nothing is waiting. `merged`: several memories were made into one. `reflected`: the agent looked over what it is doing (brain/agenda.ts). `sorted`: it looked for lessons that say the same (brain/lesson-merge.ts). `woken`: something arrived first, and nothing was written. */
@@ -611,7 +615,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       // part of the fact: it is kept whole, and leads to where the stretch begins.
       const facts = noted.map(({ begins, whole, ...fact }) => {
         const place = begins === undefined ? null : answering(lived, begins);
-        return place !== null ? { ...fact, at: place.id } : { ...fact, text: whole ?? fact.text, at: episode.first };
+        return place !== null ? { ...fact, at: place.id, said: place.type === 'stimulus' ? ownMessage(place) || undefined : undefined } : { ...fact, text: whole ?? fact.text, at: episode.first, said: undefined };
       });
       const heldFacts: Held[] = held.facts.map((f) => ({ mark: f.mark, text: f.text }));
       const things = d.asked.entities().filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));
@@ -627,6 +631,26 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       ];
       const judged = await judge(d.provider, 'things an agent holds: facts about its world, and the names of projects and repositories it works with', items, d.signal);
       if (d.signal?.aborted) return 'woken';
+      // What its owner said is held against the rules the agent carries, before anything is written, for the same reason.
+      // Also a word already held: most often the agent set it down itself in this very stretch, and one said a second time is said because a rule went the other way.
+      // Only what a message of the owner's shows: that a fact is called theirs is the word of the model that wrote it, and somebody else may have said it for them.
+      const words = facts.flatMap((fact, i) => {
+        if (fact.source !== 'owner' || fact.said === undefined) return [];
+        const verdict = judged.verdicts[i]!;
+        const same = verdict.is === 'same' ? held.facts.find((f) => f.mark === verdict.mark) : undefined;
+        // Said again, it is the fact that is held: what follows from it stands and falls with that.
+        return [{ at: fact.at, message: fact.said, held: same?.id, text: same?.text ?? fact.text }];
+      });
+      const rules = words.length === 0 ? { conflicts: [], asked: false } : await against(d.provider, words, d.standing?.() ?? [], d.signal);
+      if (d.signal?.aborted) return 'woken';
+      // And what it taught is held against the lessons there are (brain/lesson-again.ts): one the agent holds is not set down in other words.
+      const keeps = heldLessons ?? [];
+      const weighed: { one: (typeof taught)[number]; found: Awaited<ReturnType<typeof heldAlready>> }[] = [];
+      for (const one of heldLessons === null ? [] : taught) {
+        const same = keeps.find((l) => l.topic.toLowerCase() === one.topic.toLowerCase());
+        weighed.push({ one, found: same ? { asked: false, lesson: same } : await heldAlready(d.provider, one, keeps, d.signal) });
+        if (d.signal?.aborted) return 'woken';
+      }
       const [ofFacts, ofAbout] = [judged.verdicts.slice(0, facts.length), judged.verdicts.slice(facts.length)];
       // Everything the stretch left is journaled as one: a body killed in between would otherwise hold the memory
       // without its facts, and the stretch, remembered, is never asked again.
@@ -679,6 +703,21 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       if (judged.asked > 0) {
         formed.push({ type: 'note', kind: IDENTITY_KIND, data: { episode: episode.first, asked: judged.asked, same: judged.verdicts.filter((v) => v.is === 'same').length, replaced: judged.verdicts.filter((v) => v.is === 'replaces').length, ...(judged.usage ? { usage: judged.usage } : {}) } });
       }
+      // A rule that goes against the owner's word is set before the agent to put right: once for each word.
+      if (rules.asked) {
+        const told = d.asked.notes([AGAINST_KIND]).flatMap((e) => (e.type === 'note' ? ((e.data as { found?: Found[] } | null)?.found ?? []).map((f) => ({ ...f, note: e.id })) : []));
+        const places = d.asked.places([...new Set([...told.map((f) => f.note), ...words.flatMap((one) => (one.held === undefined ? [] : [one.held]))])]);
+        // By their places in the journal, not their times: two of one moment have an order too.
+        const after = (note: string, fact: string): boolean => (places.get(note) ?? -1) > (places.get(fact) ?? -1);
+        const open = new Set(d.asked.known().intentions.map((one) => one.word));
+        // What was raised for a word since it is held is not raised for it again. A word given anew, also after it was taken back, is.
+        const fresh = rules.conflicts.filter(({ said, passage }) => { const word = words[said]!; return word.held === undefined ? !open.has(word.text) : !told.some((f) => after(f.note, word.held!) && f.word === word.text && f.passage === passage.text); });
+        for (const [i, word] of words.entries()) {
+          const these = fresh.filter((one) => one.said === i);
+          if (these.length > 0) formed.push({ type: 'note', kind: INTENTION_KIND, data: { text: putRight(word.text, word.at, these), origin: 'own', word: word.text } satisfies IntentionData });
+        }
+        formed.push({ type: 'note', kind: AGAINST_KIND, data: { episode: episode.first, found: fresh.map(({ said, passage }): Found => ({ word: words[said]!.text, passage: passage.text })), ...(rules.usage ? { usage: rules.usage } : {}) } });
+      }
       // A way of doing something that the stretch worked out is not written here: a skill has cases it must hold to, and
       // that takes tools. It is set before the agent as a thing of its own to do, once, with where to look.
       const before = read.proposed();
@@ -700,13 +739,12 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         });
       }
       // What the stretch taught is a proposal like any other (brain/lessons.ts): it waits for a later conversation to keep it.
-      // Not one on a topic a lesson is already held on, and none where lessons are off.
-      if (heldLessons !== null) {
-        const topics = new Set(heldLessons.map((l) => l.topic.toLowerCase()));
-        for (const one of taught) {
-          if (topics.has(one.topic.toLowerCase())) continue;
-          formed.push({ type: 'note', kind: LESSON_KIND, data: { text: one.text, topic: one.topic, evidence: [answering(lived, one.begins)?.id ?? episode.first], conversation: episode.first, version: 1, by: 'sleep' } });
-        }
+      // One already held is counted there instead, and none is set down where lessons are off.
+      for (const { one, found } of weighed) {
+        const evidence = [answering(lived, one.begins)?.id ?? episode.first];
+        if (found.lesson !== undefined) formed.push(...learnedAgain(found.lesson, { text: one.text, conversation: episode.first, since: episode.start, evidence, by: 'sleep' }));
+        else formed.push({ type: 'note', kind: LESSON_KIND, data: { text: one.text, topic: one.topic, evidence, conversation: episode.first, version: 1, by: 'sleep' } });
+        if (found.asked) formed.push({ type: 'note', kind: LESSON_WEIGHED_KIND, data: { episode: episode.first, same: found.lesson !== undefined, ...(found.usage ? { usage: found.usage } : {}) } });
       }
       for (const asked of questions) {
         const answer = answering(lived, asked.begins);

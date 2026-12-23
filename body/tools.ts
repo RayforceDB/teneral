@@ -13,14 +13,16 @@ import { readPeers } from './peers';
 import { dirname, join, resolve } from 'node:path';
 import { ENVELOPE_VERSION, MAX_HOPS, deliver, findSeen, parseEnvelope, type Envelope } from './envelope';
 import { COMMIT, git } from '../immune/run';
-import { appendEvent, type JournalEvent } from '../brain/journal';
+import { appendEvent, appendEvents, type JournalEvent } from '../brain/journal';
 import { nearest } from '../brain/identity';
+import { learnedAgain } from '../brain/lesson-again';
+import { ownMessage, wordsBeside } from '../brain/standing';
 import { suspectIn } from '../brain/suspect';
 import { ALLOWED_KIND, DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, byMark, known, named, ownerSaid, type FactData, type Intention, type IntentionData } from '../brain/known';
 import { shown, sinceLines, timeline as timelineOf, when, type Past } from '../brain/past';
 import type { Kind } from '../brain/recall';
 import { imageStore, keepImage, rootOf, splitMarkers } from './images';
-import { LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_KIND } from '../brain/lessons';
+import { LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_KIND, timesLearned } from '../brain/lessons';
 import type { SkillRegistry } from '../brain/skills';
 import type { ToolSpec } from '../brain/provider';
 import { Clipped, clip } from './text';
@@ -184,6 +186,20 @@ function rejectPreview(text: string): void {
   }
 }
 
+const SHOWN_OF_MESSAGE = 400;
+/** For a change to the soul: the owner's words to read it beside (`wordsBeside`), so that no rule is carried that goes against them. Empty for any other file. */
+function ownersWordsBeside(ctx: ToolContext, path: string, text: string): string {
+  if (!path.endsWith('.md') || !path.startsWith(`${realpathMissing(ctx.soul)}/`)) return '';
+  const facts = ctx.past.known().facts.filter((f) => f.source === 'owner');
+  // A fact only leads to the message: that it is the owner's, and what it says, is the word of whoever noted it. So what they wrote is shown.
+  const places = ctx.past.places(facts.map((f) => f.episode));
+  // All at once: reading from a place reads on to the journal's end, and for each fact again that took 20 seconds on a long one.
+  const wrote = new Map(places.size === 0 ? [] : ctx.past.ofType('stimulus').filter((e) => places.has(e.id)).map((e) => [e.id, e.type === 'stimulus' ? ownMessage(e) : '']));
+  const near = wordsBeside(text, facts.filter((f) => wrote.get(f.episode)).map((f) => ({ mark: f.id, text: f.text })));
+  const events = [...new Set(near.map((one) => facts.find((f) => f.id === one.mark)!.episode))];
+  return events.length === 0 ? '' : `\nWhat your owner wrote, the newest last (\`open\` an event for the whole):\n${events.map((id) => `${id} ${JSON.stringify(wrote.get(id)!.slice(0, SHOWN_OF_MESSAGE))}`).join('\n')}\nWhere what you wrote goes against what they said, put it right now.`;
+}
+
 const write: Tool = {
   scripted: true,
   spec: {
@@ -197,7 +213,7 @@ const write: Tool = {
     rejectPreview(content);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content);
-    return `wrote ${content.length} characters to ${str(args, 'path')}`;
+    return `wrote ${content.length} characters to ${str(args, 'path')}${ownersWordsBeside(ctx, path, content)}`;
   },
 };
 
@@ -225,7 +241,7 @@ const edit: Tool = {
     for (let at = text.indexOf(old, first + 1); at !== -1; at = text.indexOf(old, at + 1)) count += 1;
     if (count > 1) throw new Error(`\`old\` occurs ${count} times; give more context so it is unique`);
     writeFileSync(path, text.slice(0, first) + replacement + text.slice(first + old.length));
-    return `edited ${str(args, 'path')}`;
+    return `edited ${str(args, 'path')}${ownersWordsBeside(ctx, path, replacement)}`;
   },
 };
 
@@ -785,7 +801,7 @@ function ruleFact(ctx: ToolContext, rule: string | undefined, said: { id: string
   if (text.length < 8) throw new Error('say the rule in a sentence that can be understood on its own, or leave it out');
   if (said === null) throw new Error('a rule is set down in your owner\'s name, so give their words too, copied exactly from a message of theirs');
   const note = appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: FACT_KIND, data: { text, source: 'owner', episode: said.id } satisfies FactData });
-  return ` Kept as a fact, ${known([note]).facts[0]!.mark}: you need not ask about that again.`;
+  return ` Kept as a fact, ${known([note]).facts[0]!.mark}: you need not ask about that again. If a rule in your soul says otherwise, put it right now.`;
 }
 
 const done: Tool = {
@@ -958,16 +974,17 @@ const lesson: Tool = {
     description: 'Keep what an experience taught you about how to act: a mistake and what avoids it, a correction of your judgement, something you would do differently next time. '
       + 'Not what is so (`know`) nor the steps of a task (a skill). Propose one when it happens, in a sentence that makes sense months later: action propose with topic and text. '
       + 'A proposal lasts a week. A later conversation is shown it and keeps it with action accept and its mark; kept, it is shown to you for ninety days. '
+      + 'When what happened is what a lesson you hold already warns of, do not propose it in other words: action again with its mark. '
       + 'If you gave an expected effect, action check with outcome records later whether it was seen.',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['propose', 'accept', 'check'] },
+        action: { type: 'string', enum: ['propose', 'accept', 'check', 'again'] },
         topic: { type: 'string', description: 'For propose: a few words naming what it is about' },
         text: { type: 'string', description: 'For propose: the lesson itself' },
         expected: { type: 'string', description: 'For propose, optional: what should be seen later if the lesson is right' },
         evidence: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'string' }, description: 'If supplied, give 1–16 journal event IDs that support the lesson. Do not send an empty list. Proposal evidence must come from this conversation. Optional for propose and accept: left out, the conversation you are in stands for it. A check must name events after the acceptance' },
-        lesson: { type: 'string', description: 'For accept and check: the mark of the lesson, such as L1a2b3c4d' },
+        lesson: { type: 'string', description: 'For accept, check and again: the mark of the lesson, such as L1a2b3c4d' },
         basedOn: { type: 'number', description: 'For check: the version of the lesson as you were last shown it' },
         outcome: { type: 'string', enum: ['observed', 'not_observed'], description: 'For check: whether what was expected was seen' },
       },
@@ -997,19 +1014,29 @@ const lesson: Tool = {
       const text = str(args, 'text').trim(); const topic = str(args, 'topic').trim();
       if (text.length > 2000 || topic.length > 120) throw new Error('lesson text/topic is too long');
       const expected = optional(args, 'expected')?.trim();
+      const near = nearest(`${topic}: ${text}`, held.map((l) => ({ mark: l.mark, text: `${l.topic}: ${l.text}` })), 3);
       const note = appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: LESSON_KIND, data: { text, topic, evidence, conversation, ...(expected ? { expected } : {}), version: 1 } });
-      return `Proposed lesson L${note.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}. It is a hypothesis for a week: a later conversation is shown it and keeps it or lets it run out.`;
+      return `Proposed lesson L${note.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}. It is a hypothesis for a week: a later conversation is shown it and keeps it or lets it run out.`
+        + (near.length === 0 ? '' : `\nYou already hold, close to it in words:\n${near.map((l) => `${l.mark} ${l.text}`).join('\n')}\nIf one of them asks for the same, let the new one run out and say so: action again with that mark.`);
     }
     const mark = str(args, 'lesson');
     const found = held.find(l => l.id === mark || l.mark === mark);
     if (!found) throw new Error(`no current lesson has mark ${mark}`);
-    if (record.basedOn === undefined && action === 'accept') record.basedOn = found.version;
+    if (record.basedOn === undefined && (action === 'accept' || action === 'again')) record.basedOn = found.version;
     if (record.basedOn !== found.version) throw new Error(`stale lesson version: read ${record.basedOn}, current ${found.version}; reread before writing`);
     if (action === 'accept') {
       if (found.accepted) throw new Error('lesson is already accepted');
       if (living === undefined || living === found.conversation) throw new Error('acceptance requires a later, separate conversation');
       appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: LESSON_ACCEPT_KIND, data: { lesson: found.id, basedOn: found.version, evidence } });
       return `Accepted ${found.mark} from this later conversation. Expected effects still require a separate check.`;
+    }
+    if (action === 'again') {
+      const begins = living === undefined ? undefined : ctx.past.places([living]).get(living);
+      const since = begins === undefined ? undefined : ctx.past.standingFrom(begins, begins + 1)[0]?.ts;
+      const notes = living === undefined || since === undefined ? [] : learnedAgain(found, { conversation: living, since, evidence });
+      if (notes.length === 0) throw new Error(`${found.mark} was already learned in this conversation`);
+      appendEvents(ctx.journal, ctx.gen, notes);
+      return `${found.mark} is now learned ${timesLearned(found) + 1} times.${notes.length > 1 ? ' You already kept it when this happened, so words alone did not help. What would is a check before the act, a tool that refuses or does it right, or a change to your body: that is set down as a thing of your own to do.' : ''}`;
     }
     if (action === 'check') {
       if (!found.accepted || !found.expected) throw new Error('only an accepted lesson with an expected effect can be checked');
@@ -1018,7 +1045,7 @@ const lesson: Tool = {
       appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: LESSON_CHECK_KIND, data: { lesson: found.id, basedOn: found.version, evidence, outcome } });
       return `Checked ${found.mark}: ${outcome}; version is now ${found.version + 1}.`;
     }
-    throw new Error('lesson action must be propose, accept or check');
+    throw new Error('lesson action must be propose, accept, check or again');
   },
 };
 

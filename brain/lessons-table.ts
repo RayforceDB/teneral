@@ -20,7 +20,7 @@ import { boundAs, type Projection } from './store';
 
 export const LESSONS = 'lessons';
 /** Changed with the step in brain/lessons.ts, with the rules of cutting (brain/episodes.ts), or with the columns below. */
-export const LESSONS_VERSION = 3;
+export const LESSONS_VERSION = 4;
 
 
 /** The notes about lessons, kept in tables. The store drives it (brain/store.ts). */
