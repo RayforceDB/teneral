@@ -327,6 +327,21 @@ test('the recall tool asked for only two finds gives both and a memory after the
   expect(out.match(/why billing deploy failed, billing/g)).toHaveLength(2);
 });
 
+for (const [limit, extra] of [[1, 0], [8, 3]] as const) {
+  test(`excluding the current question keeps ${limit} ranked finds and ${extra} extra memories`, async () => {
+    const query = 'quartz lantern';
+    const earlier = Array.from({ length: 10 }, () => said(query));
+    const facts = earlier.slice(0, 5).map((source, i) => ev({ type: 'note', kind: FACT_KIND, data: {
+      text: `Quartz ${i} ${'a long description of the stone '.repeat(12)}`, source: 'owner', episode: source.id,
+    } }));
+    const ctx = context(journalOf([...earlier, ...facts, said(query)]));
+    const ranked = earlier.reverse().slice(0, limit);
+    const render = (events: JournalEvent[]) => events.map((e) => shown(e, 700)).join('\n\n');
+    expect(await tool('recall').run({ query, limit: String(limit) }, ctx)).toBe(render([...ranked, ...facts.reverse().slice(0, extra)]));
+    expect(await tool('recall').run({ query, limit: String(limit), in: 'told' }, ctx)).toBe(render(ranked));
+  });
+}
+
 test('what the agent is answering right now is not given back to it as a find', async () => {
   const { journal } = life();
   // "what next?" is the latest thing said; it holds the very words asked for.
