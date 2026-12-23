@@ -174,7 +174,7 @@ test('an idea the agent is not sure it may do waits for its owner: it is put to 
   expect(agenda(held, '2026-11-10').map((i) => i.id)).toEqual([idea.id]);
 });
 
-test('the agenda is taken in order: what is due, what was taken on, the agent\'s own; questions wait for the owner', () => {
+test('the agenda is shown in order: what is due, what was taken on, the agent\'s own; questions wait for the owner', () => {
   const events = [
     intention('My own idea to tidy the logs', { origin: 'own' }),
     intention('Send the report to the owner'),
@@ -192,8 +192,9 @@ test('the agenda is taken in order: what is due, what was taken on, the agent\'s
   expect(tick.slice(tick.indexOf('What you meant to do'))).not.toContain('old server');
   expect(tick).toContain('take one up and carry it through');
   expect(tick).not.toContain('one thing in a tick');
-  // An idea of its own about itself is the agent's to carry out: nothing in the tick sends it to wait for a permission.
-  expect(tick).toContain('they do not set an order');
+  // A promise is no reminder; an idea of its own is, and nothing in the tick sends it to wait for a permission.
+  expect(tick).toContain('What is due, or taken on for someone, is still yours to carry out');
+  expect(tick).toContain('sets no order');
   expect(tick).not.toContain('within what your owner has allowed');
   expect(tick).not.toContain('asked about');
   expect(offered(known([]), NOW)).toContain('Nothing is on your agenda');
@@ -753,6 +754,6 @@ test('goals and people stand in every tick, also beside what is ready, and what 
   const tick = offered(known([intention('sweep the logs', { origin: 'own' })]), NOW, 0, '', 'Your goals: a calm release\n');
   expect(tick.indexOf('a calm release')).toBeGreaterThan(-1);
   expect(tick.indexOf('a calm release')).toBeLessThan(tick.indexOf('sweep the logs'));
-  expect(tick).toContain('they do not set an order');
+  expect(tick).toContain('sets no order');
   expect(tick).not.toContain('Take the first one');
 });

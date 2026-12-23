@@ -73,6 +73,10 @@ test('the prompt asks for no account of what was done, and says the reasons to s
   expect(core).toContain('none of it needs a mention or a result to bring');
 });
 
+test('the prompt says once that what is the agent\'s own waits for no permission', () => {
+  expect(core).toContain('Your body, your equipment and what you offer wait for nobody\'s leave.');
+});
+
 test('mending itself does not take the place of the work the agent took on', () => {
   expect(core).toContain('What you took on for your owner and for others comes first');
   // Nor of what its own time is for: one measure or another is always bad, and mending came first in every look.

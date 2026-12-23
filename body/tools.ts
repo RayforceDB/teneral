@@ -755,7 +755,7 @@ const intend: Tool = {
     description:
       'Take on something to do later, so that you still know of it when this conversation is no longer in front of you: a promise to your owner, a thing to check tomorrow, a step that has to wait. ' +
       'It stays in every request, with a mark, until you call `done` for it. Say it so that it can be understood on its own, weeks from now. ' +
-      'Not for what you are about to do in this turn. Open intentions are your agenda: a clock tick offers them to you in order.',
+      'Not for what you are about to do in this turn. Open intentions are your agenda: a clock tick shows them to you.',
     parameters: {
       type: 'object',
       properties: {

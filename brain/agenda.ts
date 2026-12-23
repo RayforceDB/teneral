@@ -736,7 +736,7 @@ export function offered(held: Known, now: number, idle = 0, report = '', toward 
   return report + ask + (waiting.length === 0 ? '' : `${look(waiting, line)}\n`) + [
     `${waiting.length === 0 ? 'This' : 'Otherwise this'} is time of your own. ${toward}What you meant to do${whole.length > OFFERED ? ` (${OFFERED} of ${whole.length}${rotated ? '; the lines you passed over several times gave way to these, and they stay on it' : ''})` : ''}:`,
     ...rows,
-    'These remind you; they do not set an order. What you took on for someone, keep in sight. For the rest, take one up and carry it through, begin something else, ask somebody what you wonder about, or let this time pass. '
+    'What is due, or taken on for someone, is still yours to carry out. The rest reminds you and sets no order: take one up and carry it through, begin something else, ask somebody what you wonder about, or let this time pass. '
     + 'Close with `done` what is finished or what you will not do, and say how it ended; a line you keep passing over is better dropped. '
     + `When you want nothing now, answer exactly ${QUIET_REPLY}: nobody is shown it.`,
   ].join('\n');
