@@ -70,7 +70,7 @@ const QUOTED_WORDS = 5;
  * not a sentence they quote, which is somebody else's, whoever passes it on.
  */
 export const ownMessage = (stimulus: { source?: unknown; text?: unknown }): string => ownWords(stimulus).join('\n')
-  .replace(/^(`{3,})[ \t]*quote[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '[…]').replace(/^[ \t]*>.*$/gm, '[…]')
+  .replace(/^(`{3,}|~{3,})[ \t]*quote[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '[…]').replace(/^[ \t]*>.*$/gm, '[…]')
   .replace(/"[^"\n]*"|“[^”]*”|«[^»]*»/g, (quote) => (quote.trim().split(/\s+/).length < QUOTED_WORDS ? quote : '[…]')).slice(0, MESSAGE_CHARS);
 
 const SYSTEM = [

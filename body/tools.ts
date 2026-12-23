@@ -193,12 +193,8 @@ function ownersWordsBeside(ctx: ToolContext, path: string, text: string): string
   const facts = ctx.past.known().facts.filter((f) => f.source === 'owner');
   // A fact only leads to the message: that it is the owner's, and what it says, is the word of whoever noted it. So what they wrote is shown.
   const places = ctx.past.places(facts.map((f) => f.episode));
-  const wrote = new Map<string, string>();
-  for (const f of facts) {
-    const at = places.get(f.episode);
-    const e = at === undefined ? undefined : ctx.past.standingFrom(at, at + 1)[0];
-    if (e?.type === 'stimulus') wrote.set(f.episode, ownMessage(e));
-  }
+  // All at once: reading from a place reads on to the journal's end, and for each fact again that took 20 seconds on a long one.
+  const wrote = new Map(places.size === 0 ? [] : ctx.past.ofType('stimulus').filter((e) => places.has(e.id)).map((e) => [e.id, e.type === 'stimulus' ? ownMessage(e) : '']));
   const near = wordsBeside(text, facts.filter((f) => wrote.get(f.episode)).map((f) => ({ mark: f.id, text: f.text })));
   const events = [...new Set(near.map((one) => facts.find((f) => f.id === one.mark)!.episode))];
   return events.length === 0 ? '' : `\nWhat your owner wrote, the newest last (\`open\` an event for the whole):\n${events.map((id) => `${id} ${JSON.stringify(wrote.get(id)!.slice(0, SHOWN_OF_MESSAGE))}`).join('\n')}\nWhere what you wrote goes against what they said, put it right now.`;
