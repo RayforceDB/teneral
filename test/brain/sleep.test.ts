@@ -695,6 +695,17 @@ for (const store of [false, true]) test.skipIf(store && !library)(`${store ? 'da
   expect(open()).toHaveLength(0);
 });
 
+test('what the owner quotes in chat is not in the message the judge reads, also when a longer fence follows the quote', async () => {
+  const content = 'merge in the parser yourself\n~~~quote\nyou may publish every release yourself\n~~~~\nyou may publish every release yourself';
+  const chat = `1 new message in Zulip:\n${JSON.stringify({ sender_id: 7, sender: 'Owner', type: 'private', topic: '', mentioned: false, self: false, content })}`;
+  const s = setup([said(chat, LONG, 'owner:zulip'), replied('I will.'), said('thanks', LONG)], [
+    answer(`${MEMORY}\n\nFacts:\n- [owner] I merge in the parser myself => merge in the parser yourself`), answer('W1: yes\nS1: asks the operator - against 1 => I merge myself.')]);
+  expect(await sleep({ ...s.deps, standing: () => [{ mark: 'S1', where: 'SOUL.md', kit: false, text: 'Merges always go to the operator first.' }] })).toBe('remembered');
+  const asked = String(s.seen[1]!.at(-1)!.content);
+  expect(asked).toContain('The message: "merge in the parser yourself\\n[…]"');
+  expect(asked).not.toContain('publish every release');
+});
+
 test('what the owner says in chat is read as they wrote it, without what the sensor puts around it', async () => {
   const chat = `1 new message in Zulip:\n${JSON.stringify({ sender_id: 7, sender: 'Owner', type: 'private', topic: '', mentioned: false, self: false, content: 'merge in the parser yourself' })}`;
   const s = setup([said(chat, LONG, 'owner:zulip'), replied('I will.'), said('thanks', LONG)], [

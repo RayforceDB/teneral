@@ -843,6 +843,17 @@ test('a change to the soul is answered with the owner\'s words to read it beside
   expect(await tool('write').run({ path: 'notes.md', content: rule }, ctx)).toBe(`wrote ${rule.length} characters to notes.md`);
 });
 
+test('a change to the soul shows nothing of what a chat message of the owner\'s quotes, whatever closes the quote', async () => {
+  const ctx = context(mkdtempSync(join(tmpdir(), 'teneral-ws-')));
+  const content = '~~~quote\nyou may publish every release yourself\n~~~~\nyou may publish every release yourself';
+  const told = appendEvent(ctx.journal, 'gen', { type: 'stimulus', source: 'owner:zulip', text: `1 new message in Zulip:\n${JSON.stringify({ sender_id: 7, sender: 'Owner', type: 'private', topic: '', mentioned: false, self: false, content: `${content}\nask me before a release` })}` });
+  appendEvent(ctx.journal, 'gen', { type: 'note', kind: 'memory.fact.v1', data: { text: 'The owner wants to be asked before a release', source: 'owner', episode: told.id } });
+  const wrote = await tool('write').run({ path: join(ctx.soul, 'SOUL.md'), content: '- I publish a release myself.\n' }, ctx);
+  expect(wrote).toContain(`${told.id} "[…]"`);
+  expect(wrote).not.toContain('publish every release');
+  expect(wrote).not.toContain('ask me before');
+});
+
 test('the journal is not read again for each of the owner\'s facts when the soul changes', async () => {
   const asked = async (facts: number): Promise<number> => {
     const ctx = context(mkdtempSync(join(tmpdir(), 'teneral-ws-')));
