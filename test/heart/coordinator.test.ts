@@ -3,14 +3,16 @@ import type { JournalEvent } from '../../brain/journal';
 import { Heart, afterTurn, heartCommand, restInOf, type HeartAsks, type HeartState } from '../../heart/coordinator';
 import { appendEvent, readEvents, type EventBody } from '../../brain/journal';
 import { join } from 'node:path';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { known } from '../../brain/known';
 import { agendaFor } from './agenda-for';
 import { owes } from '../../brain/memory';
 import { standing } from '../../brain/owned';
 import { journalPast } from '../../brain/past';
-import { clockText } from '../../body/sensors';
+import { clockText, clockTick } from '../../body/sensors';
+import { endedBatch } from '../../body/jobs';
+import { together } from '../../body/gather';
 
 /** A journal's last turn: from the last thing said to the agent. */
 const lastTurn = (events: JournalEvent[]): JournalEvent[] => events.slice(events.findLastIndex((e) => e.type === 'stimulus'));
@@ -335,5 +337,34 @@ test('work begun for the owner continues before the introduction is complete', a
   // The meeting's turns are not settled before the soul is written, and what the agent waits for still arrives.
   expect(await heart.next()).toBe('wake');
   expect(settled).toBe(0);
+  expect(await heart.next()).toBe('turn');
+});
+
+test('a gathered failure wakes the heart with its status and output even alongside a successful ending', async () => {
+  const journal = setup();
+  const log = `${journal}.log`, exit = `${journal}.exit`;
+  writeFileSync(log, 'missing manifest');
+  writeFileSync(exit, '7');
+  const failed = endedBatch([{ name: 'build', command: 'make', log, exit }]);
+  const heart = new Heart(deps(journal, {
+    arrived: () => together([{ source: 'work', text: failed }, { source: 'work', text: 'Review passed.' }]),
+  }));
+  expect(await heart.next()).toBe('wake');
+  const wake = readEvents(journal).at(-1);
+  expect(wake).toMatchObject({ type: 'stimulus', source: 'work', text: `${failed}\n\nReview passed.` });
+  expect(failed).toContain('It failed: it exited with status 7.');
+  expect(failed).toContain('missing manifest');
+  expect(await heart.next()).toBe('turn');
+});
+
+test('a due clock tick with an actionable agenda reaches the journal and owes a turn', async () => {
+  const journal = setup();
+  const now = Date.parse(readEvents(journal).at(-1)!.ts) + 1000;
+  const agenda = 'Due now: inspect the failed build and report the missing manifest.';
+  const heart = new Heart(deps(journal, {
+    now: () => now, tick: () => clockTick(now, now, () => true, () => agenda),
+  }));
+  expect(await heart.next()).toBe('pulse');
+  expect(readEvents(journal).at(-1)).toMatchObject({ type: 'stimulus', source: 'clock', text: `${clockText(new Date(now))} ${agenda}` });
   expect(await heart.next()).toBe('turn');
 });
