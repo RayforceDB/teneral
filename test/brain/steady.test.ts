@@ -6,7 +6,7 @@ import type { Layout } from '../../brain/logbook';
 import type { ChatMessage } from '../../brain/provider';
 import { healthNote, type Health } from '../../brain/health';
 import { WITHDRAW_KIND } from '../../brain/owned';
-import { HELD_LINE, knownFirst, steady, untold, type Now, type Steady } from '../../brain/steady';
+import { HELD_LINE, ROOM_AFTER, knownFirst, steady, untold, type Now, type Steady } from '../../brain/steady';
 
 let n = 0;
 const ev = (body: Record<string, unknown>): JournalEvent => ({ v: 1, id: `s${String(++n).padStart(7, '0')}`, ts: '2026-12-22T10:00:00.000Z', gen: 'g1', ...body }) as unknown as JournalEvent;
@@ -193,4 +193,39 @@ test('what is known counts for its longer text, whichever a wire sends', () => {
   send({ messages: [system, memory, hello, ...used, known('w'.repeat(900))], most: 1_000 });
   // The held text is short, the text as it stands now is not: together with the rest it is past what a request may hold.
   expect(built.at(-1)).toBeUndefined();
+});
+
+test('laid out anew, a request leaves itself room to go on from: the conversation shown is made shorter until it does', () => {
+  const s = steady();
+  const asked: (number | undefined)[] = [];
+  const now: Now = { key: 'k', day: 'd', most: 1_000, at: 0, since: () => [], known: () => knownIn([]), outdated: () => new Map() };
+  // The conversation takes as many characters as it is given, beside 200 of memories.
+  const build = (layout?: Layout, tail = 900) => { if (layout === undefined) asked.push(tail); return { messages: [system, { ...memory, content: 'm'.repeat(200) }, { role: 'user', content: 'x'.repeat(layout?.tailChars ?? tail) } as ChatMessage], layout: layout ?? { ...LAID, tailChars: tail } }; };
+  const first = s.next(build, now);
+  const size = first.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
+  expect(size).toBeLessThanOrEqual(1_000 * ROOM_AFTER);
+  expect(size).toBeGreaterThan(1_000 * ROOM_AFTER - 50);
+  expect(asked.length).toBe(2);
+  // Held as it was then laid out.
+  expect(s.layout()!.tailChars).toBe(asked[1]);
+  starts(s.next(build, now), first);
+  expect(asked.length).toBe(2);
+});
+
+test('what has no memory yet, and so cannot be told shorter, is cut to leave that room; what cannot be cut is sent as it is', () => {
+  const now: Now = { key: 'k', day: 'd', most: 1_000, at: 0, since: () => [], known: () => knownIn([]), outdated: () => new Map() };
+  for (const cuts of [true, false]) {
+    const s = steady();
+    const asked: [number | undefined, number | undefined][] = [];
+    const sent = s.next((_layout, tail, cutTo) => {
+      asked.push([tail, cutTo]);
+      const cut = cuts && cutTo !== undefined;
+      return { messages: [system, { role: 'user', content: 'x'.repeat(cut ? cutTo - 1 : 950) }], layout: { ...LAID, tailChars: tail ?? 900, ...(cut ? { cut: { place: 3, nth: 0 } } : {}) } };
+    }, now);
+    expect(sent.at(-1)!.content).toHaveLength(cuts ? 1_000 * ROOM_AFTER - 1 : 950);
+    // Told shorter once: it came out the same, so that is not tried again.
+    expect(asked[1]![0]).toBeLessThan(900);
+    expect(asked[2]![1]).toBe(1_000 * ROOM_AFTER);
+    expect(asked.length).toBe(cuts ? 3 : 4);
+  }
 });
