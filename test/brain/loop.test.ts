@@ -131,7 +131,7 @@ test('streamed reply text is shown once, while a tool-only reply stays unchanged
     };
     const s = setup([], [echo]);
     expect(await runTurn({ ...s.deps, provider, onDelta: text => shown.push(text), onText: text => shown.push(text) })).toBe('done');
-    expect(shown).toEqual(toolCalls.length > 0 ? [] : ['Hel', 'lo']);
+    expect(shown).toEqual(toolCalls.length > 0 ? [ROUND_LIMIT_REPLY] : ['Hel', 'lo']);
     expect(readEvents(s.journal).find(e => e.type === 'assistant')).toMatchObject({ text: toolCalls.length > 0 ? '' : 'Hello' });
   }
 });
@@ -1316,4 +1316,39 @@ for (const source of ['owner:telegram', 'chat:telegram']) test(`delete after a n
   };
   expect(await runTurn({ ...s.deps, provider })).toBe('done');
   expect(runs).toEqual([source === 'owner:telegram' ? 2 : 1]);
+});
+
+test('the round limit ends the turn with a note, notifies onText, and reports whether a chat reply was sent', async () => {
+  const call = { text: '', toolCalls: [{ id: 'c', name: 'echo', args: {} }] };
+  const s = setup([call, call, call], [echo]);
+  const texts: string[] = [];
+  const limits: boolean[] = [];
+  expect(await runTurn({
+    ...s.deps, maxRounds: 2,
+    onText: (t) => texts.push(t),
+    onRoundLimit: (sent) => { limits.push(sent); },
+  })).toBe('done');
+  const last = readEvents(s.journal).at(-1)!;
+  expect(last).toMatchObject({ type: 'assistant', text: ROUND_LIMIT_REPLY, toolCalls: [] });
+  expect(s.seen).toHaveLength(2);
+  expect(texts).toEqual([ROUND_LIMIT_REPLY]);
+  expect(limits).toEqual([false]);
+});
+
+test('on a chat task cut off by the round limit, onRoundLimit gets sentChat=true once a reply was delivered', async () => {
+  const reply: Tool = { spec: { name: 'chat_reply', description: '', parameters: {} }, async run() { return 'Reply sent as zulip:42.'; } };
+  const echoCall = { text: '', toolCalls: [{ id: 'c', name: 'echo', args: {} }] };
+  const s = setup([
+    { text: '', toolCalls: [{ id: 'r', name: 'chat_reply', args: { message: 'zulip:1', content: 'working on it' } }] },
+    echoCall,
+  ], [echo, reply]);
+  const limits: boolean[] = [];
+  const texts: string[] = [];
+  expect(await runTurn({
+    ...s.deps, maxRounds: 1,
+    onText: (t) => texts.push(t),
+    onRoundLimit: (sent) => { limits.push(sent); },
+  })).toBe('done');
+  expect(texts).toEqual([ROUND_LIMIT_REPLY]);
+  expect(limits).toEqual([true]);
 });

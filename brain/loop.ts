@@ -36,6 +36,8 @@ interface TurnInputs {
   onDelta?: (delta: string) => void;
   /** Called with a tool's name just before it runs. */
   onTool?: (name: string) => void;
+  /** Called when the round limit cuts off the turn; `sentChat` says whether a chat reply already went out in this turn. */
+  onRoundLimit?: (sentChat: boolean) => void | Promise<void>;
   /** When the agent is next woken by itself, as far as is known: the provider keeps its cache warm until then (brain/provider.ts). */
   nextWake?: () => number | undefined;
   maxRounds?: number;
@@ -308,6 +310,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   const handed = d.ctx.mutationCommit !== null;
   let refusedRounds = 0;
   let previousRefusal: string | undefined;
+  let sentChat = false;
   // The call before this one in the turn, by its name and arguments, and what came of it. A model that gets an answer it
   // cannot use asks the same again: Morsel sent one profile change, refused for the same reason, 28 times running (8 Dec 2026),
   // and asked its journal for the same count seven times (11 Dec). Run again unchanged, a failed call fails the same way.
@@ -611,7 +614,10 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
       // Well-formed, too: half of a character pair in the journal would go into every later request.
       appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok, output: output.toWellFormed() });
-      if (ok) succeeded.add(call.id);
+      if (ok) {
+        succeeded.add(call.id);
+        if (call.name === 'chat_reply' || call.name === 'chat_send') sentChat = true;
+      }
     }
     // A message the agent said ends its turn (`then: end`, body/chat-tools.ts) ends it here once it is delivered: asked
     // again, the model would only say it has nothing to add, a whole request for that. What else it called beside the
@@ -639,5 +645,9 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   journal.refresh();
   if (arrivedSince(journal.read(), shown)) return 'done';
   appendEvent(d.journal, d.gen, { type: 'assistant', text: ROUND_LIMIT_REPLY, toolCalls: [], loopCloseFor: requestMarker });
+  if (!quietTick) {
+    d.onText?.(ROUND_LIMIT_REPLY);
+    await d.onRoundLimit?.(sentChat);
+  }
   return 'done';
 }
