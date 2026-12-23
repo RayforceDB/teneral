@@ -22,7 +22,7 @@ import { ALLOWED_KIND, DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, byMark
 import { shown, sinceLines, timeline as timelineOf, when, type Past } from '../brain/past';
 import type { Kind } from '../brain/recall';
 import { imageStore, keepImage, rootOf, splitMarkers } from './images';
-import { LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_KIND, timesLearned } from '../brain/lessons';
+import { LESSON_ACCEPT_KIND, LESSON_AGAIN_KIND, LESSON_CHECK_KIND, LESSON_KIND, LESSON_RETIRE_KIND, timesLearned } from '../brain/lessons';
 import type { SkillRegistry } from '../brain/skills';
 import type { ToolSpec } from '../brain/provider';
 import { Clipped, clip } from './text';
@@ -971,21 +971,18 @@ const lesson: Tool = {
   spec: {
     name: 'lesson',
     strict: false, // Keep evidence and other action-specific fields optional in Responses.
-    description: 'Keep what an experience taught you about how to act: a mistake and what avoids it, a correction of your judgement, something you would do differently next time. '
-      + 'Not what is so (`know`) nor the steps of a task (a skill). Propose one when it happens, in a sentence that makes sense months later: action propose with topic and text. '
-      + 'A proposal lasts a week. A later conversation is shown it and keeps it with action accept and its mark; kept, it is shown to you for ninety days. '
-      + 'When what happened is what a lesson you hold already warns of, do not propose it in other words: action again with its mark. '
-      + 'If you gave an expected effect, action check with outcome records later whether it was seen.',
+    description: "Keep a lesson on how to act, not a fact or skill. Propose with topic and text. Within a week a later conversation can accept it for 90 days. Mark repeats with again, not a new proposal. Check an expected effect with outcome. Retire obsolete accepted guidance without deleting history.",
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['propose', 'accept', 'check', 'again'] },
+        action: { type: 'string', enum: ['propose', 'accept', 'check', 'again', 'retire'] },
         topic: { type: 'string', description: 'For propose: a few words naming what it is about' },
         text: { type: 'string', description: 'For propose: the lesson itself' },
         expected: { type: 'string', description: 'For propose, optional: what should be seen later if the lesson is right' },
         evidence: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'string' }, description: 'If supplied, give 1–16 journal event IDs that support the lesson. Do not send an empty list. Proposal evidence must come from this conversation. Optional for propose and accept: left out, the conversation you are in stands for it. A check must name events after the acceptance' },
-        lesson: { type: 'string', description: 'For accept, check and again: the mark of the lesson, such as L1a2b3c4d' },
-        basedOn: { type: 'number', description: 'For check: the version of the lesson as you were last shown it' },
+        lesson: { type: 'string', description: 'For accept, check, again and retire: the mark of the lesson, such as L1a2b3c4d' },
+        why: { type: 'string', description: 'For retire: why the accepted lesson no longer applies' },
+        basedOn: { type: 'number', description: 'For check and retire: the version of the lesson as you were last shown it' },
         outcome: { type: 'string', enum: ['observed', 'not_observed'], description: 'For check: whether what was expected was seen' },
       },
       required: ['action'],
@@ -1024,6 +1021,27 @@ const lesson: Tool = {
     if (!found) throw new Error(`no current lesson has mark ${mark}`);
     if (record.basedOn === undefined && (action === 'accept' || action === 'again')) record.basedOn = found.version;
     if (record.basedOn !== found.version) throw new Error(`stale lesson version: read ${record.basedOn}, current ${found.version}; reread before writing`);
+    if (action === 'retire') {
+      if (!found.accepted) throw new Error('only an accepted lesson can be retired');
+      const why = str(args, 'why').trim();
+      if (!why || why.length > 2000) throw new Error('why must contain 1–2000 characters');
+      // learnedAgain appends a pair. Match the originating journal note, not wording alone;
+      // never cancel a promise, a question or a task subsequently developed into separate work.
+      const sources = found.putSources ?? [found];
+      const derived = found.put ? ctx.past.known().intentions.filter(i => {
+        if (i.origin !== 'own' || i.waits || i.work || !sources.some(s => i.text.includes(`(${s.mark})`))) return false;
+        const pair = ctx.past.around(i.id, 1, 0);
+        const prior = pair?.events[0];
+        if (pair?.at !== 1 || prior?.type !== 'note' || prior.kind !== LESSON_AGAIN_KIND) return false;
+        const data = prior.data as { lesson?: unknown; put?: unknown } | undefined;
+        return data?.put === true && sources.some(s => s.id === data.lesson && i.text.includes(`(${s.mark})`));
+      }) : [];
+      appendEvents(ctx.journal, ctx.gen, [
+        ...derived.map(i => ({ type: 'note' as const, kind: DONE_KIND, data: { intention: i.id, ended: 'dropped', how: `Retiring ${found.mark}: ${why}` } })),
+        { type: 'note', kind: LESSON_RETIRE_KIND, data: { lesson: found.id, basedOn: found.version, why } },
+      ]);
+      return `Retired ${found.mark} from future guidance. Its history remains in the journal.`;
+    }
     if (action === 'accept') {
       if (found.accepted) throw new Error('lesson is already accepted');
       if (living === undefined || living === found.conversation) throw new Error('acceptance requires a later, separate conversation');
@@ -1045,7 +1063,7 @@ const lesson: Tool = {
       appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: LESSON_CHECK_KIND, data: { lesson: found.id, basedOn: found.version, evidence, outcome } });
       return `Checked ${found.mark}: ${outcome}; version is now ${found.version + 1}.`;
     }
-    throw new Error('lesson action must be propose, accept, check or again');
+    throw new Error('lesson action must be propose, accept, check, again or retire');
   },
 };
 

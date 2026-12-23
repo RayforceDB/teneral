@@ -3,7 +3,7 @@ import { openCommunity } from '../../body/community';
 import { appendEvent, readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { episodes } from '../../brain/episodes';
 import { buildMessages } from '../../brain/memory';
-import { lessons, lessonText, lessonsShown, LESSON_AGAIN_KIND, LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_MERGE_KIND } from '../../brain/lessons';
+import { lessonStart, lessonStep, lessonsOf, lessons, lessonText, lessonsShown, LESSON_RETIRE_KIND, LESSON_AGAIN_KIND, LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_MERGE_KIND } from '../../brain/lessons';
 import { TOOLS, type ToolContext } from '../../body/tools';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -257,5 +257,64 @@ test('the lesson tool sets down that a kept lesson was learned again, and a new 
     expect(said).toContain('a check');
     expect(lessons(readEvents(f.ctx.journal)).find((l) => l.mark === mark)!.again).toHaveLength(1);
     await expect(f.tool.run({ action: 'again', lesson: mark }, f.ctx)).rejects.toThrow('this conversation');
+    const generated = f.ctx.past.known().intentions.find(i => i.text.includes(mark))!;
+    f.add({ type: 'note', kind: 'memory.intention.v1', data: { origin: 'own', text: generated.text } });
+    await f.tool.run({ action: 'retire', lesson: mark, basedOn: 1, why: 'Superseded' }, f.ctx);
+    const open = f.ctx.past.known().intentions.filter(i => i.text === generated.text);
+    expect(open.map(i => i.id)).not.toContain(generated.id);
+    expect(open).toHaveLength(1);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('retire requires an accepted lesson, a reason and the version read; only the active view loses it', async () => {
+  const f = await fixture();
+  try {
+    f.add({ type: 'stimulus', source: 'terminal', text: 'review the report format' });
+    await f.tool.run({ action: 'propose', topic: 'reports', text: 'Add a cover sheet.', expected: 'Reports have covers.' }, f.ctx);
+    const [proposal] = f.ctx.past.lessons().held;
+    const retire = { action: 'retire', lesson: proposal!.mark, why: 'The template adds a cover automatically.' };
+    await expect(f.tool.run({ ...retire, basedOn: 1 }, f.ctx)).rejects.toThrow('accepted');
+    f.add({ type: 'assistant', text: 'Noted.', toolCalls: [] });
+    f.add({ type: 'generation.promoted', commit: 'b', previous: 'a' }, 'g2');
+    f.add({ type: 'stimulus', source: 'terminal', text: 'review another report' }, 'g2');
+    f.ctx.gen = 'g2';
+    await f.tool.run({ action: 'accept', lesson: retire.lesson }, f.ctx);
+    const seen = f.add({ type: 'stimulus', source: 'terminal', text: 'the cover appears twice' }, 'g2');
+    await f.tool.run({ action: 'check', lesson: retire.lesson, basedOn: 1, outcome: 'observed', evidence: [seen.id] }, f.ctx);
+    const before = readEvents(f.ctx.journal);
+    await expect(f.tool.run(retire, f.ctx)).rejects.toThrow();
+    await expect(f.tool.run({ ...retire, basedOn: 1 }, f.ctx)).rejects.toThrow('stale lesson version');
+    await expect(f.tool.run({ ...retire, basedOn: 2, why: '  ' }, f.ctx)).rejects.toThrow('why');
+    expect(readEvents(f.ctx.journal)).toEqual(before);
+    expect(lessonText(before)).toContain('accepted; v2');
+    expect(await f.tool.run({ ...retire, basedOn: 2 }, f.ctx)).toContain('Retired');
+    const after = readEvents(f.ctx.journal);
+    expect(after.slice(0, -1)).toEqual(before);
+    expect(after.at(-1)).toMatchObject({ type: 'note', kind: 'memory.lesson.retire.v1', data: { lesson: proposal!.id, basedOn: 2, why: retire.why } });
+    expect(lessonText(after)).toBeNull();
+    expect(f.ctx.past.lessons().held).toEqual([]);
+    await expect(f.tool.run({ action: 'again', lesson: retire.lesson }, f.ctx)).rejects.toThrow('no current lesson');
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('incremental replay ignores invalid retirements and cannot relearn or merge a retired id', () => {
+  const events = keptLessons(2);
+  const [first, other] = lessons(events);
+  const lesson = first!.id;
+  const retire = (basedOn: number, why = 'No longer needed.') => ev({ type: 'note', kind: LESSON_RETIRE_KIND, data: { lesson, basedOn, why } }, at(603));
+  const state = lessonStart();
+  const prefix: JournalEvent[] = [];
+  const step = (e: JournalEvent) => {
+    prefix.push(e);
+    lessonStep(state, e);
+    const held = lessonsOf(state.records, id => prefix.findIndex(event => event.id === id), Date.parse(e.ts));
+    expect(held).toEqual(lessons(prefix));
+    return held;
+  };
+  events.forEach(step);
+  expect(step(retire(2))).toEqual([first, other]);
+  expect(step(retire(1, '  '))).toEqual([first, other]);
+  expect(step(retire(1))).toEqual([other]);
+  expect(step(ev({ type: 'note', kind: LESSON_AGAIN_KIND, data: { lesson, conversation: 'later' } }, at(604)))).toEqual([other]);
+  expect(step(ev({ type: 'note', kind: LESSON_MERGE_KIND, data: { of: [lesson, other!.id], topic: 'both', text: 'Combined.' } }, at(605)))).toEqual([other]);
 });
