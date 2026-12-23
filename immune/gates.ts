@@ -5,7 +5,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { appendEvent, readEvents } from '../brain/journal';
 import { watchSilence } from './silence';
 import { ENGINES_FILE, ORGANS_FILE, organRoot, parsePins, provideOrgans, type Organ, type Pins } from './organs';
@@ -274,7 +274,14 @@ export function dropLeftoverGateTrees(root: string): string[] {
   const home = join(root, '.teneral');
   let names: string[] = [];
   try {
-    names = readdirSync(home).filter((name) => name.startsWith('gate-'));
+    if (!lstatSync(home).isDirectory()) return [];
+    const entries = readdirSync(home);
+    names = entries.filter((name) => name.startsWith('gate-'));
+    // A kill can leave just the ownership record. Never scan the shared temp directory.
+    for (const entry of entries) {
+      const slot = tmpRecordSlot(entry);
+      if (slot && !names.includes(slot)) dropTmpRecord(join(home, slot), entry);
+    }
   } catch {
     return [];
   }
@@ -282,31 +289,96 @@ export function dropLeftoverGateTrees(root: string): string[] {
   return names;
 }
 
-/** Never throws: whatever is at `tree` is gone afterwards, or was never there. */
+/** Best effort, only for gate slots in the install. */
 export function dropGateTree(root: string, tree: string): void {
   // What a check left closed to writing would stay, and the checkout with it, and the next gate run
   // on this commit would find its place taken: a test of a tree that is closed on purpose
   // (immune/packages.ts) leaves just that. So everything here is opened first. Links are not followed.
-  const outside = tmpOutside(tree);
-  for (const made of [tree, outside]) if (existsSync(made)) run(['chmod', '-R', 'u+rwX', made], { cwd: root });
-  try { rmSync(outside, { recursive: true, force: true }); } catch { /* the next gate run on this commit will say why it cannot start */ }
+  const home = join(root, '.teneral');
+  if (resolve(dirname(tree)) !== resolve(home) || !basename(tree).startsWith('gate-')) return;
+  try {
+    if (!lstatSync(home).isDirectory()) return;
+    for (const entry of readdirSync(home)) {
+      if (tmpRecordSlot(entry) === basename(tree)) dropTmpRecord(tree, entry);
+    }
+    const stat = lstatSync(tree, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) return; // chmod and the inner paths would follow a checkout symlink.
+    if (stat) run(['chmod', '-R', 'u+rwX', resolve(tree)], { cwd: root });
+  } catch { return; }
   // The checks' temp files first: they can hold whole repositories, which git would not remove.
   for (const inner of [GATE_TMP, GATE_SMOKE]) {
     try { rmSync(join(tree, inner), { recursive: true, force: true }); } catch { /* the removal below says more */ }
   }
   if (existsSync(tree)) gitRun(root, 'worktree', 'remove', '--force', tree);
   try { rmSync(tree, { recursive: true, force: true }); } catch { /* left for the owner; the next gate run will say why it cannot start */ }
-  // Only this gate's registration: a repository-wide prune can forget candidate/live
-  // when their back-pointer is temporarily missing during recovery.
-  try { rmSync(join(root, '.git', 'worktrees', basename(tree)), { recursive: true, force: true }); } catch { /* git forgets it at its next prune of this worktree */ }
+  // Git can suffix a registration when basenames collide. Its gitdir points back to
+  // the checkout even after the tree is gone. Never prune unrelated stale worktrees.
+  const registrations = join(root, '.git', 'worktrees');
+  const target = resolve(tree, '.git');
+  let names: string[];
+  try { names = readdirSync(registrations); } catch { return; }
+  for (const name of names) {
+    const entry = join(registrations, name);
+    try {
+      const gitdir = readFileSync(join(entry, 'gitdir'), 'utf8').replace(/\r?\n$/, '');
+      if (resolve(entry, gitdir) === target) rmSync(entry, { recursive: true, force: true });
+    } catch { /* leave unreadable registrations alone */ }
+  }
 }
 
 /** Inside a gate checkout: the checks' temp directory (or see `makeGateTmp`), and the throwaway install the smoke run lives in. Both dot-named, so bun's test scan skips them. */
 const GATE_TMP = '.tmp';
 const GATE_SMOKE = '.smoke';
 
-/** Where the checks of the gate checkout `tree` have their temp directory when it cannot be inside: named after the checkout, so whoever drops one finds the other. */
-const tmpOutside = (tree: string): string => join(tmpdir(), `teneral-${basename(tree)}-${createHash('sha256').update(tree).digest('hex').slice(0, 12)}`);
+// The install, not the checkout or a file in shared /tmp, remembers what it allocated.
+// A record holds no arbitrary path. Bind the random allocation to this particular gate slot.
+// A partial write or an unverifiable witness must not reserve the slot.
+const tmpRecord = (tree: string, nonce: string): string => `.${basename(tree)}.${nonce}.tmp.json`;
+const tmpRecordSlot = (entry: string) => /^\.(gate-.*)\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.tmp\.json$/s.exec(entry)?.[1];
+const tmpRootHash = (root: string): string => createHash('sha256').update(resolve(root)).digest('hex');
+const tmpPrefix = (tree: string): string => `teneral-gate-${createHash('sha256').update(resolve(tree)).digest('hex').slice(0, 16)}-`;
+
+function tmpIdentity(dir: string): string {
+  const stat = lstatSync(dir, { bigint: true });
+  if (!stat.isDirectory() || (process.getuid && stat.uid !== BigInt(process.getuid()))) throw new Error('not a gate temp directory');
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+}
+
+/** A name can be reused after deletion. Check the directory itself before even opening permissions. */
+function removeGateTmp(dir: string, identity: string): void {
+  if (tmpIdentity(dir) !== identity) return;
+  run(['chmod', '-R', 'u+rwX', dir]);
+  if (tmpIdentity(dir) === identity) rmSync(dir, { recursive: true, force: true });
+}
+
+// Some filesystems immediately recycle both inode and birth time. Require a second,
+// per-allocation witness inside the directory, never a pointer supplied by the checkout.
+const tmpWitness = '.teneral-gate-owner';
+
+function dropTmpRecord(tree: string, entry: string): void {
+  const record = join(dirname(tree), entry);
+  try {
+    const stat = lstatSync(record);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024 || (stat.mode & 0o022) !== 0 || (process.getuid && stat.uid !== process.getuid())) return;
+    const { name, identity, nonce, rootHash } = JSON.parse(readFileSync(record, 'utf8'));
+    if (typeof nonce !== 'string' || tmpRecord(tree, nonce) !== entry) return;
+    if (typeof identity !== 'string' || !/^\d+:\d+:-?\d+$/.test(identity)) return;
+    // Absence under a different TMPDIR says nothing about the original allocation.
+    const root = tmpdir();
+    if (rootHash !== tmpRootHash(root)) return;
+    const prefix = tmpPrefix(tree);
+    if (typeof name !== 'string' || !name.startsWith(prefix) || !/^[a-zA-Z0-9]{6}$/.test(name.slice(prefix.length))) return;
+    const dir = join(root, name);
+    if (lstatSync(dir, { throwIfNoEntry: false })) {
+      if (tmpIdentity(dir) !== identity) return;
+      const marker = join(dir, tmpWitness);
+      const witness = lstatSync(marker);
+      if (!witness.isFile() || (witness.mode & 0o400) === 0 || witness.size !== 36 || readFileSync(marker, 'utf8') !== nonce) return;
+      removeGateTmp(dir, identity);
+    }
+    rmSync(record);
+  } catch { /* Missing or unverifiable means leave it alone. */ }
+}
 
 /**
  * Whether the disk under `dir` keeps two names apart that differ only in case, and a file closed to writing closed.
@@ -337,14 +409,24 @@ export function keepsFiles(dir: string): boolean {
  */
 export function makeGateTmp(tree: string, keeps: (dir: string) => boolean = keepsFiles): string {
   const inside = join(tree, GATE_TMP);
-  if (keeps(tree) || !keeps(tmpdir())) {
-    mkdirSync(inside, { recursive: true });
+  const root = tmpdir();
+  if (keeps(tree) || !keeps(root)) {
+    mkdirSync(inside, { recursive: true, mode: 0o700 });
+    if (!lstatSync(inside).isDirectory()) throw new Error('invalid gate temp directory');
     return inside;
   }
-  const outside = tmpOutside(tree);
-  // Not `recursive`: whatever stands there already is not ours to use, and the gate run says so.
-  mkdirSync(outside, { mode: 0o700 });
-  return outside;
+  const outside = mkdtempSync(join(root, tmpPrefix(tree)));
+  const identity = tmpIdentity(outside);
+  try {
+    const nonce = randomUUID();
+    writeFileSync(join(outside, tmpWitness), nonce, { flag: 'wx', mode: 0o600 });
+    const record = join(dirname(tree), tmpRecord(tree, nonce));
+    writeFileSync(record, JSON.stringify({ name: basename(outside), identity, nonce, rootHash: tmpRootHash(root) }), { flag: 'wx', mode: 0o600 });
+    return outside;
+  } catch (err) {
+    try { removeGateTmp(outside, identity); } catch { /* preserve the setup error */ }
+    throw err;
+  }
 }
 
 /**
@@ -355,12 +437,19 @@ export function makeGateTmp(tree: string, keeps: (dir: string) => boolean = keep
 function makeGateTree(root: string, commit: string, whose = ''): { tree: string; tmp: string } {
   // `whose` keeps apart two checkouts of one commit that may stand at the same moment: making one removes what has its name.
   const tree = join(root, '.teneral', `gate-${whose}${commit.slice(0, 12)}`);
+  if (dirname(tree) !== join(root, '.teneral') || !basename(tree).startsWith('gate-')) throw new Error('invalid gate checkout path');
   mkdirSync(dirname(tree), { recursive: true });
+  if (!lstatSync(dirname(tree)).isDirectory()) throw new Error('invalid gate checkout parent');
   // A gate run that was killed may have left its checkout behind.
   dropGateTree(root, tree);
   git(root, 'worktree', 'add', '--detach', tree, commit);
-  linkModules(root, tree);
-  return { tree, tmp: makeGateTmp(tree) };
+  try {
+    linkModules(root, tree);
+    return { tree, tmp: makeGateTmp(tree) };
+  } catch (err) {
+    dropGateTree(root, tree);
+    throw err;
+  }
 }
 
 /** The last `max` bytes of a stream. */

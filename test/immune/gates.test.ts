@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -941,7 +941,7 @@ test('the checks get their temp directory in the checkout, and in the machine\'s
     expect(statSync(outside).mode & 0o777).toBe(0o700);
     writeFileSync(join(outside, 'left'), '');
     chmodSync(outside, 0o500);
-    // A gate run that was killed left both behind: the name says which checkout it was for, so the next one finds it.
+    // A gate run that was killed left both behind: the record says which checkout it was for, so the next one finds it.
     expect(dropLeftoverGateTrees(root)).toEqual(['gate-0123456789ab']);
     expect(existsSync(outside)).toBe(false);
     expect(existsSync(tree)).toBe(false);
@@ -960,6 +960,132 @@ test('whether a disk keeps files apart and closed is found by trying, and nothin
     expect(readdirSync(dir)).toEqual(['case']);
     expect(keepsFiles(join(dir, 'not-there'))).toBe(false);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Keep the checkout and the child's entire machine temp directory in one disposable repo.
+function gateTmpFixture() {
+  const { dir, seed } = makeRepo({ 'body/a.ts': 'old\n' });
+  writeFiles(dir, { 'body/a.ts': 'changed\n' });
+  const next = commitAll(dir, 'change');
+  const home = join(git(dir, 'rev-parse', '--show-toplevel'), '.teneral');
+  const machine = join(home, 'machine');
+  mkdirSync(machine, { recursive: true });
+  const name = `gate-${next.slice(0, 12)}`;
+  const tree = join(home, name);
+  const outside = join(machine, `teneral-${name}-${createHash('sha256').update(tree).digest('hex').slice(0, 12)}`);
+  function check(setup = '') {
+    const script = `
+      ${setup}
+      const { runGates } = await import(${JSON.stringify(join(PROJECT, 'immune/gates.ts'))});
+      const result = await runGates(${JSON.stringify(dir)}, ${JSON.stringify(seed)}, ${JSON.stringify(next)},
+        [{ gate: 'inside', cmd: ['bash', '-c', 'test "$TMPDIR" = "$PWD/.tmp"'] }]);
+      console.log(JSON.stringify(result));
+    `;
+    const child = run([process.execPath, '-e', script], { env: { ...process.env, TMPDIR: machine } });
+    expect(child.code, child.stderr).toBe(0);
+    return JSON.parse(child.stdout.toString());
+  }
+  return { dir, tree, outside, check };
+}
+
+test('an in-checkout gate temp leaves an unrelated preexisting external directory alone', () => {
+  const { dir, outside, check } = gateTmpFixture();
+  try {
+    mkdirSync(outside);
+    const sentinel = join(outside, 'unrelated');
+    writeFileSync(sentinel, 'keep me');
+    expect(check()).toEqual(OK);
+    expect(existsSync(sentinel)).toBe(true);
+    expect(readFileSync(sentinel, 'utf8')).toBe('keep me');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('external gate temp mkdir failure unwinds the checkout and its git registration', () => {
+  const { dir, tree, check } = gateTmpFixture();
+  try {
+    // Simulate an unsuitable checkout and a failed private allocation after worktree add.
+    const result = check(`
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      const make = fs.mkdtempSync;
+      mock.module('node:fs', () => ({ ...fs, mkdtempSync(prefix, ...args) {
+        if (prefix === ${JSON.stringify(join(tree, '.disk-'))}) {
+          throw new Error('checkout disk probe failed');
+        }
+        if (prefix.includes("/teneral-gate-")) throw new Error("external allocation failed");
+        return make(prefix, ...args);
+      } }));
+    `);
+    expect(result).toMatchObject({ ok: false, fault: true });
+    expect(result.output).toContain('external allocation failed');
+    expect(leftovers(dir)).toEqual({ trees: [], worktrees: 1 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stale cleanup leaves a replacement without the original ownership witness alone', () => {
+  const { dir, tree } = gateTmpFixture();
+  mkdirSync(tree);
+  const outside = makeGateTmp(tree, (path) => path !== tree);
+  try {
+    rmSync(outside, { recursive: true });
+    mkdirSync(outside);
+    const sentinel = join(outside, 'unrelated');
+    writeFileSync(sentinel, 'keep me');
+    dropLeftoverGateTrees(dir);
+    expect(readFileSync(sentinel, 'utf8')).toBe('keep me');
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+for (const damage of ['partial', 'permissions', 'missing witness']) {
+  test(`an unverifiable gate allocation (${damage}) cannot reserve the next gate slot`, () => {
+    const { dir, tree } = gateTmpFixture();
+    mkdirSync(tree);
+    const allocate = () => makeGateTmp(tree, (path) => path !== tree);
+    const outside = allocate();
+    let next: string | undefined;
+    try {
+      const record = join(dirname(tree), readdirSync(dirname(tree)).find(name => name.endsWith('.json'))!);
+      if (damage === 'partial') writeFileSync(record, '');
+      else if (damage === 'permissions') chmodSync(record, 0o666);
+      else rmSync(join(outside, '.teneral-gate-owner'));
+      dropLeftoverGateTrees(dir);
+      expect(existsSync(outside)).toBe(true);
+      mkdirSync(tree);
+      next = allocate();
+      expect(next).not.toBe(outside);
+      dropLeftoverGateTrees(dir);
+      expect(existsSync(next)).toBe(false);
+    } finally {
+      for (const path of [dir, outside, next]) if (path) rmSync(path, { recursive: true, force: true });
+    }
+  });
+}
+
+test('cleanup under another temp root preserves evidence for the original root', () => {
+  const { dir, tree } = gateTmpFixture();
+  mkdirSync(tree);
+  const outside = makeGateTmp(tree, path => path !== tree);
+  try {
+    const child = run([process.execPath, '-e', `
+      const { dropLeftoverGateTrees } = await import(${JSON.stringify(join(PROJECT, 'immune/gates.ts'))});
+      dropLeftoverGateTrees(${JSON.stringify(dir)});
+    `], { env: { ...process.env, TMPDIR: join(dirname(tree), 'machine') } });
+    expect(child.code, child.stderr).toBe(0);
+    expect(existsSync(outside)).toBe(true);
+    expect(existsSync(tree)).toBe(false);
+    dropLeftoverGateTrees(dir);
+    expect(existsSync(outside)).toBe(false);
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
   }
 });
