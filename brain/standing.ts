@@ -65,13 +65,41 @@ export interface Word { text: string; message: string }
 const MESSAGE_CHARS = 4_000;
 /** A quote of fewer words is the sender's own way of putting it. */
 const QUOTED_WORDS = 5;
+/** A line that opens a fenced block, as Zulip reads one (zerver/lib/markdown/fenced_code.py, FENCE_RE): the fence, and the word after it. */
+const FENCE = /^(~{3,}|`{3,})[ \t]*(?:\{?\.?([a-zA-Z0-9_+-.\/#]+)[ \t]*(?:[^ \t~`][^~`]*)?\}?)?$/;
+/**
+ * One message without the quote blocks in it, each left as […]. As Zulip reads them: only a line that is the opening fence
+ * again closes a block, so a longer or a shorter one does not; within a quote or a spoiler another fence opens a block of its
+ * own, within code nothing does; and a block left open runs to the end of the message, and no further.
+ */
+function unquoted(message: string): string {
+  const out: string[] = [];
+  const open: { fence: string; code: boolean }[] = [];
+  /** How many blocks were open when the outermost quote opened; -1 outside one. */
+  let quoteAt = -1;
+  for (const line of message.split('\n')) {
+    const top = open.at(-1);
+    const fence = top?.code ? null : FENCE.exec(line);
+    if (top !== undefined && line.trimEnd() === top.fence) {
+      open.pop();
+      if (open.length === quoteAt) { quoteAt = -1; continue; }
+    } else if (fence !== null) {
+      const word = fence[2]?.toLowerCase();
+      open.push({ fence: fence[1]!, code: word !== 'quote' && word !== 'quoted' && word !== 'spoiler' });
+      if (quoteAt === -1 && (word === 'quote' || word === 'quoted')) { quoteAt = open.length - 1; out.push('[…]'); }
+    }
+    if (quoteAt === -1) out.push(line);
+  }
+  return out.join('\n');
+}
 /**
  * What the owner wrote of their own in a stimulus, '' for one that is not theirs: their lines alone (`ownWords`), and of those
- * not a sentence they quote, which is somebody else's, whoever passes it on.
+ * not a sentence they quote, which is somebody else's, whoever passes it on. Each message is read alone: a quote one of them
+ * leaves open, or a quotation mark, does not reach into the next.
  */
-export const ownMessage = (stimulus: { source?: unknown; text?: unknown }): string => ownWords(stimulus).join('\n')
-  .replace(/^(`{3,}|~{3,})[ \t]*quote[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '[…]').replace(/^[ \t]*>.*$/gm, '[…]')
-  .replace(/"[^"\n]*"|“[^”]*”|«[^»]*»/g, (quote) => (quote.trim().split(/\s+/).length < QUOTED_WORDS ? quote : '[…]')).slice(0, MESSAGE_CHARS);
+export const ownMessage = (stimulus: { source?: unknown; text?: unknown }): string => ownWords(stimulus).map((said) => unquoted(said)
+  .replace(/^[ \t]*>.*$/gm, '[…]')
+  .replace(/"[^"\n]*"|“[^”]*”|«[^»]*»/g, (quote) => (quote.trim().split(/\s+/).length < QUOTED_WORDS ? quote : '[…]'))).join('\n').slice(0, MESSAGE_CHARS);
 
 const SYSTEM = [
   'You compare what an agent\'s owner has just said with the rules the agent carries. You do not judge whether either is wise.',
