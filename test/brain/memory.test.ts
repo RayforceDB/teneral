@@ -1,3 +1,4 @@
+import type { Layout } from '../../brain/logbook';
 import { expect, test } from 'bun:test';
 import { ARRIVED, buildMessages, owes } from '../../brain/memory';
 import { standing } from '../../brain/owned';
@@ -941,4 +942,17 @@ test('a request builder refuses a missing or invalid character limit', () => {
   for (const invalid of [NaN, Infinity, 0, -1, 1.5]) {
     expect(() => buildMessages([], 'SYS', invalid)).toThrow('request budget');
   }
+});
+
+test('a request laid out as an earlier one was shows everything that one showed as it showed it, and what came since', () => {
+  const base = [said('go'), ...step('a', 20_000), ...step('b', 20_000), ...step('c', 20_000), said('and then?')];
+  const view = { tailChars: 10_000_000, resultsChars: 30_000 };
+  let layout: Layout | undefined;
+  const first = buildMessages(base, 'S', 10_000_000, undefined, { ...view, laidOut: (l) => { layout = l; } });
+  const later = [...base, replied('this'), said('big'), ...step('d', 60_000), ...step('e', 60_000), said('now')];
+  const held = buildMessages(later, 'S', 10_000_000, undefined, { ...view, layout: layout! });
+  expect(held.slice(0, first.length)).toEqual(first);
+  expect(held.at(-1)!.content).toEndWith('now');
+  // Laid out anew, the older outputs are shortened.
+  expect(buildMessages(later, 'S', 10_000_000, undefined, view).slice(0, first.length)).not.toEqual(first);
 });

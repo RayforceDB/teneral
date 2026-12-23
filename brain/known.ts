@@ -171,7 +171,7 @@ export interface Known {
 }
 
 /** The first characters of a note's id, with a letter saying what it is: a mark the agent can type. */
-const markOf = (letter: 'F' | 'I', id: string): string => `${letter}${id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`;
+export const markOf = (letter: 'F' | 'I', id: string): string => `${letter}${id.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`;
 const text = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const short = (value: unknown, most = 2000): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= most;

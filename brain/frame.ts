@@ -58,19 +58,25 @@ export function frameFrom(past: Past, room: number, chosen: Sizes = {}, sees = f
 function framed(past: Past, room: number, chosen: Sizes, sees: boolean, end: number | undefined): Frame {
   if (past.ray === undefined) throw new Error('a frame is asked of the database');
   const ray = past.ray;
-  const told = past.remembered();
+  const was = chosen.layout;
+  const told = was?.told ?? past.remembered();
   // The remembered episodes with the running sum of what they count for, and what all episodes count for: sums the database keeps.
-  const kept = past.kept();
-  const { whole } = past.countedBefore(0);
+  const own = was === undefined ? past.kept() : null;
+  const kept = was?.kept ?? own!;
+  const { whole } = was ?? past.countedBefore(0);
 
   // The episodes that hold an event the owner pinned: such a stretch is shown as it happened wherever it lies.
-  const held = pinnedOf(past, kept);
+  const held = was?.pinned ?? pinnedOf(past, own!);
 
   // Where the part at hand begins: as `narrow` has it.
   const count = swapped({ kept, whole }, room, chosen);
   const begin = count === 0 || held.size > 0 ? null : kept[Math.max(0, count - 1 - OVERLAP_EPISODES)]!;
   const first = begin === null ? 0 : begin.from;
-  const events = past.standingFrom(first === 0 ? 0 : begin!.fromSeq, end);
+  // A layout may have been made from the journal read through, which knows no numbers: they are asked for.
+  const from = first === 0 ? 0 : past.places([begin!.first]).get(begin!.first);
+  // What it began at no longer stands: nothing can be laid out that way.
+  if (from === undefined) return framed(past, room, { ...chosen, layout: undefined }, sees, end);
+  const events = past.standingFrom(from, end);
   const counted = first === 0 ? { chars: 0, calls: 0, slots: 0 } : past.countedBefore(first);
   const before = { chars: counted.chars, calls: counted.calls, slots: sees ? counted.slots : 0 };
   let used = new Set<string>();
@@ -87,7 +93,7 @@ function framed(past: Past, room: number, chosen: Sizes, sees: boolean, end: num
   const known = past.known();
   const lessons = process.env.TENERAL_LESSONS === '0' ? null : lessonsText(past, ray, last);
   const health = healthOf({ ...past.counts(), known, exam: lastResult(past.notes([RESULT_KIND])), idle: first === 0 ? idleTicks(events) : idleFrom(ray) }, Date.parse(last) || 0);
-  const head: Head = { last, knowing: knowingOf(known, last, lessons, health), told, kept, whole, pinned: held, outdated: outdatedStretches(past.notes(LINK_NOTES), told) };
+  const head: Head = { last, knowing: knowingOf(known, last, lessons, health), told, kept, whole, pinned: held, outdated: was?.outdated ?? outdatedStretches(past.notes(LINK_NOTES), told) };
   return { events, first, before, usedBefore: (id) => used.has(id), head };
 }
 

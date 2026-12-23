@@ -1,4 +1,5 @@
 import { ORDINARY, assembled, having } from './capabilities';
+import { steady } from '../brain/steady';
 import { providerFor } from '../brain/providers';
 import { dailyOwnCap } from "../brain/budget";
 import { REFUSED_KIND, SENT_KIND, configuredBudget, shares } from './adaptive-budget';
@@ -598,6 +599,9 @@ const sensors: Sensor[] = [
   inbox(inboxDir, ctx.id, ctx.peers),
 ];
 
+/** The requests of the agent's own conversation, held from one to the next (brain/steady.ts). */
+const requests = steady();
+
 /** One turn. Returns what was thrown, or null when it ran to its end. */
 async function turn(): Promise<{ error: unknown } | null> {
   // Any wake except the owner's terminal/birth may settle quietly. Keep streamed markers out of the terminal.
@@ -612,6 +616,8 @@ async function turn(): Promise<{ error: unknown } | null> {
   try {
     const outcome = await runTurn({
       journal, gen, provider, tools: allTools, ctx, tailChars, logbookChars, sight,
+      // Each request goes on from the one before, across turns, until it no longer fits its budget.
+      steady: requests,
       // Older memories the thing just said brings back: the search `recall` makes, asked once before the turn's first request. One a later memory made outdated is left out.
       // The latest reminders are asked of the past: the turn hands over only the end of the journal it holds.
       // A skill the agent keeps that fits what was said: offered by a line, opened by the agent if it judges that it fits.
