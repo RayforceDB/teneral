@@ -186,3 +186,11 @@ test('the agent is told when its memory falls ill or is well again, and not of e
   expect(shown(`three${ill(4)}`)).toStartWith('two');
   expect(shown('four')).toStartWith('four');
 });
+
+test('what is known counts for its longer text, whichever a wire sends', () => {
+  const { send, built } = lived();
+  send({ messages: [system, memory, hello, known('one')] });
+  send({ messages: [system, memory, hello, ...used, known('w'.repeat(900))], most: 1_000 });
+  // The held text is short, the text as it stands now is not: together with the rest it is past what a request may hold.
+  expect(built.at(-1)).toBeUndefined();
+});

@@ -115,7 +115,7 @@ export interface Now {
 }
 
 export interface Steady {
-  /** How the request held now is laid out: for whoever asks what is in front of the agent. */
+  /** How the request held now is laid out; undefined when none is. */
   layout: () => Layout | undefined;
   /** The next request of the conversation. `build` assembles it as `layout` has it, or anew. */
   next: (build: (layout?: Layout) => { messages: ChatMessage[]; layout: Layout }, now: Now) => ChatMessage[];
@@ -193,7 +193,8 @@ export function steady(): Steady {
     const told = changed(held, notes, now, textOf(known), textOf(rest.filter((m) => m.place === 'memory')));
     const changes = [...held.changes.map((c) => ({ ...c, after: Math.min(c.after, rest.length) })), ...told.map((message) => ({ after: rest.length, message }))];
     const out = laid(rest, changes, known, held.known);
-    if (out.reduce((sum, m) => sum + sizeOf(m.held === undefined ? m : { ...m, content: m.held }), 0) > now.most) return null;
+    // What is known counts for the longer of its two texts: which one is sent is the wire's to choose.
+    if (out.reduce((sum, m) => sum + Math.max(sizeOf(m), m.held === undefined ? 0 : sizeOf({ ...m, content: m.held })), 0) > now.most) return null;
     held = { ...held, at: now.at, rest: sent, changes };
     return out;
   };
