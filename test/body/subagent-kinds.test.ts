@@ -147,7 +147,8 @@ test('close ends a worker that rests, with whether its work was taken; its copy 
   expect(l.record('coder')).toMatchObject({ state: 'told', closed: 'taken', why: 'It did what was asked and the tests pass.' });
   expect(l.record('coder')!.resting).toBeUndefined();
   expect(git(l.workspace, 'rev-parse', '--verify', 'subagent/coder')).not.toBe('');
-  expect(l.all.list()).toContain('coder (other, standard): closed as taken');
+  expect(l.all.list()).not.toContain('coder');
+  expect(l.all.list(true)).toContain('coder (other, standard): closed as taken');
   expect(() => l.all.message('coder', 'more')).toThrow('coder was closed: start another, with from: coder');
   expect(() => l.all.close('coder', 'dropped', 'again')).toThrow('coder is closed already');
   // Its branch is never written over by another of its name.

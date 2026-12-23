@@ -29,7 +29,7 @@ function life(provider: Provider, limits: Partial<Limits> = {}) {
   appendEvent(journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'go' });
   let ended = 0;
   /** A body over this journal and workspace: the first one, or another after a restart. */
-  const body = (model: Provider = provider, gen = 'g1'): Subagents => new Subagents({ notes: () => readEvents(journal), budgetChars: 200_000, journal, gen, workspace, dir: join(root, 'subagents'), provider: model, tools: TOOLS, id: 'me', limits: { max: 3, steps: 30, ms: 60_000, tokens: 1_000_000, ...limits }, rateWaitMs: 5, onEnded: () => { ended += 1; } });
+  const body = (model: Provider = provider, gen = 'g1', notes = () => readEvents(journal)): Subagents => new Subagents({ notes, budgetChars: 200_000, journal, gen, workspace, dir: join(root, 'subagents'), provider: model, tools: TOOLS, id: 'me', limits: { max: 3, steps: 30, ms: 60_000, tokens: 1_000_000, ...limits }, rateWaitMs: 5, onEnded: () => { ended += 1; } });
   const all = body();
   const until = async (what: string, done: () => boolean): Promise<void> => {
     for (let i = 0; i < 400; i++) { if (done()) return; await Bun.sleep(10); }
@@ -500,4 +500,27 @@ test('work that git will not bring across is not passed off as no change: it thr
     expect(handBack(workspace, copy, branch, 'w1', base)?.branch).toBe(branch);
     expect(git(workspace, 'show', `${branch}:made.txt`)).toBe('the work');
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('list summarizes delivered history unless full is requested', async () => {
+  const l = life(async () => say('Seen.'));
+  const events = readEvents(l.journal);
+  const tool = subagentTool(l.body(undefined, 'g1', () => events));
+  const note = (name: string, state: Subagent['state']) => {
+    const data: Subagent = { name, state, gen: 'g1', dir: l.root, task: 'Review changes. '.repeat(10), outcome: 'returned', branch: branchOf(name) };
+    events.push({ ...events[0]!, id: String(events.length), type: 'note', kind: SUBAGENT_KIND, data });
+  };
+  note('old-0', 'ended');
+  for (let i = 0; i < 1000; i++) note(`old-${i}`, 'told');
+  note('pending', 'ended');
+  const active = String(await tool.run({ action: 'list' }, {} as ToolContext));
+  expect(active).toContain('pending: returned, branch subagent/pending');
+  expect(active).not.toContain('old-');
+  expect(active).toContain('1 active, 1000 finished or closed');
+  expect(active).toContain('full: true');
+  expect(active.length).toBeLessThan(300);
+  const full = String(await tool.run({ action: 'list', full: true }, {} as ToolContext));
+  expect(full.split('\n')).toHaveLength(1001);
+  expect(full).toContain('old-0: returned, branch subagent/old-0. Review changes.');
+  expect(full).toContain('old-999: returned');
 });

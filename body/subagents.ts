@@ -657,10 +657,14 @@ export class Subagents {
     return this.running.has(s.name) ? 'running' : this.waiting(s.name) !== undefined ? 'waiting for a place' : s.resting === true ? `rests after ${s.turns ?? 0} turn${s.turns === 1 ? '' : 's'} (${s.outcome ?? 'answered'})` : s.closed !== undefined ? `closed as ${s.closed}` : s.outcome ?? s.state;
   }
 
-  list(): string {
+  list(full = false): string {
     const all = [...this.known().values()];
     if (all.length === 0) return 'No subagents yet.';
-    return all.map((s) => `${s.name}${s.who === undefined ? '' : ` (${s.who}, ${s.tier ?? 'standard'})`}: ${this.stateOf(s)}${s.branch === undefined ? '' : `, branch ${s.branch}`}. ${s.task.replace(/\s+/g, ' ').slice(0, 120)}`).join('\n');
+    const shown = full ? all : all.filter((s) => s.state !== 'told' || s.resting === true);
+    const lines = shown.map((s) => `${s.name}${s.who === undefined ? '' : ` (${s.who}, ${s.tier ?? 'standard'})`}: ${this.stateOf(s)}${s.branch === undefined ? '' : `, branch ${s.branch}`}. ${s.task.replace(/\s+/g, ' ').slice(0, 120)}`);
+    const hidden = all.length - shown.length;
+    if (hidden > 0) lines.push(`${shown.length} active, ${hidden} finished or closed. Use list with full: true for all ${all.length}.`);
+    return lines.join('\n');
   }
 
   /**
@@ -812,7 +816,7 @@ export function subagentTool(all: Subagents): Tool {
       description: [
         'Start and manage subagents: workers with your hands (read, write, edit, look, bash) that each do one task in a copy of your workspace, beside your own turns.',
         'start: begins one and returns at once. The task is all it knows, so write it whole: the goal, what you already know, where to look, what done means, what to report. You are woken when it ends, with its report and the branch that holds what it changed.',
-        'list: all of them. peek: the last steps of one. message: a line to one that runs or waits. stop: ends one; what it changed still comes back.',
+        'list: running, waiting, resting and awaiting report delivery; full: true includes finished and closed workers. peek: the last steps of one. message: a line to one that runs or waits. stop: ends one; what it changed still comes back.',
         'who: a worker of another kind than your own, when you have one (list names them): a coding agent somebody else makes, on a plan of its own, for long work in a repository by itself or a second opinion from a model that did not follow your reasoning. It works in a copy of where (your workspace when not given) at a tier: light for mechanical work, standard, heavy where a mistake is dear. When it has answered it rests: message is its next turn (with tier to change it), from starts another where its branch stands, and close ends it, saying whether you took what it did.',
         'A few run at a time; one started beyond that waits for a place and starts by itself.',
         'Start several whenever the work in front of you has parts that do not depend on each other (four branches to move and check, a list of separate fixes, the same question over several files): they run side by side while you go on, and that is the good way, not the costly one.',
@@ -823,6 +827,7 @@ export function subagentTool(all: Subagents): Tool {
         type: 'object',
         properties: {
           action: { type: 'string', enum: ['start', 'list', 'peek', 'message', 'stop', 'close'] },
+          full: { type: 'boolean', description: 'list: include history (latest entry per name).' },
           who: { type: 'string', description: 'start: the kind of worker. own (the default) is a subagent on your model.' },
           tier: { type: 'string', enum: ['light', 'standard', 'heavy'], description: 'start, message: for a worker of another kind.' },
           where: { type: 'string', description: 'start, another kind: the full path of the git checkout it works in a copy of.' },
@@ -840,7 +845,7 @@ export function subagentTool(all: Subagents): Tool {
       const a = (typeof args === 'object' && args !== null ? args : {}) as Record<string, unknown>;
       switch (a.action) {
         case 'start': return all.start(a.name, a.task, { who: a.who, tier: a.tier, where: a.where, from: a.from });
-        case 'list': return all.list();
+        case 'list': return all.list(a.full === true);
         case 'peek': return all.peek(a.name);
         case 'message': return all.message(a.name, a.text, a.tier);
         case 'stop': return all.stop(a.name);
