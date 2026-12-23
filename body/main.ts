@@ -117,7 +117,7 @@ const restMs = (process.env.TENERAL_REST_MINUTES?.trim() ?? '') !== '' && restSe
 // Tokens a day that turns woken by a clock tick may spend. Unset: no cap; zero disables clock spending.
 const ownTokensDay = dailyOwnCap(process.env.TENERAL_OWN_TOKENS_DAY);
 // Hours between regular reports to the owner of what was done on the agent's own, when the owner asks for them. Unset or not positive: none.
-// No report on a timer unless the owner asks for one: what the agent did that changes something for them it tells when it is done
+// No report on a timer unless the owner asks for one: the agent owes no account of what it did in time of its own
 // (brain/prompt.md). A report every 24 hours, the default until 11 Dec 2026, was a message owed to the clock, written whether there was
 // anything to say or not.
 const reportHours = Number(process.env.TENERAL_REPORT_HOURS) > 0 ? Number(process.env.TENERAL_REPORT_HOURS) : 0;
