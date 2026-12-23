@@ -32,6 +32,10 @@ function state(status: 'queued' | 'waiting', next: string, attempts: number, res
 /** A mark as brain/known.ts gives them, and nothing else. */
 const MARK = /^I[0-9a-zA-Z]{4,12}$/;
 
+/** How many open commitments a refusal to close names. */
+const OPEN_SHOWN = 12;
+const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}…` : text);
+
 function progress(journal: string, gen: string, intention: Intention, work: WorkState): void {
   appendEvent(journal, gen, { type: 'note', kind: WORK_KIND, data: { intention: intention.id, work } });
 }
@@ -90,6 +94,14 @@ export const work: Tool = {
     const marked = byMark({ facts: [], intentions: held.intentions }, named) as Intention | null;
     if (marked === null && MARK.test(named)) throw new Error(`no open commitment has the mark ${named}. Open: ${held.intentions.map((i) => i.mark).join(', ') || 'none'}. For a new one, say what is to be done`);
     const old = marked ?? held.intentions.find((i) => i.text === named);
+    // Closing by other words made a second task and closed that one: it answered `done`, the open one stayed open, and the agent
+    // was woken for it again. On 23 Dec 2026 a newborn on a small model closed one task five times so.
+    if (a.status === 'done' && old === undefined) {
+      const before = held.closed.findLast((i) => i.text === named);
+      const open = held.intentions.map((i) => `${i.mark} ${clip(i.text, 100)}`);
+      throw new ToolRefusal((before ? `${before.mark} is already closed` : 'no open commitment has these words, so nothing was closed')
+        + `. Close one by its mark. Open: ${open.slice(0, OPEN_SHOWN).join('; ') || 'none'}${open.length > OPEN_SHOWN ? `; and ${open.length - OPEN_SHOWN} more` : ''}`);
+    }
     if (old?.waits) throw new Error(`${old.mark} waits for your owner's word; use allowed with their exact yes, or done with their answer`);
     if (old?.work?.outcome !== undefined && a.outcome !== undefined && a.outcome !== old.work.outcome) {
       throw new Error('The outcome of a task stays as it was set down, so that a task is never made done by changing what done means. Leave outcome out in updates. If the aim itself has changed, close this one as dropped, saying so, and record the new aim as a task of its own.');

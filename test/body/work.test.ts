@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal';
@@ -512,3 +512,16 @@ for (const variant of ['identical', 'rephrased', 'event-only', 'zero rephrased',
     } finally { rmSync(s.dir, { recursive: true, force: true }); }
   });
 }
+
+test('done closes a task that is open, and other words for one close nothing and say what is open', async () => {
+  const s = setup();
+  await work.run({ status: 'queued', task: 'Make turn latency measurable: the table holds a timestamp', next: 'Read the table' }, s.ctx);
+  const open = s.ctx.past.known().intentions[0]!;
+  const before = readFileSync(s.ctx.journal, 'utf8');
+  await expect(work.run({ status: 'done', task: 'Make turn latency measurable.', next: 'It is.' }, s.ctx)).rejects.toThrow(`${open.mark} Make turn latency measurable: the table holds a timestamp`);
+  expect(readFileSync(s.ctx.journal, 'utf8')).toBe(before);
+  expect(await work.run({ status: 'done', task: open.mark, next: 'It is.' }, s.ctx)).toContain(`Work done: ${open.mark}`);
+  expect(s.ctx.past.known().intentions).toEqual([]);
+  await expect(work.run({ status: 'done', task: open.text, next: 'It is.' }, s.ctx)).rejects.toThrow('already closed');
+  await expect(work.run({ status: 'done', task: 'Something never set down', next: 'Did it.' }, s.ctx)).rejects.toThrow('nothing was closed');
+});
