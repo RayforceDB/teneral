@@ -145,11 +145,28 @@ export function stopJob(journal: string, gen: string, name: string, notes: Journ
   return stop(journal, gen, job, 'requested');
 }
 
+function exitCode(path: string): string | undefined {
+  try {
+    const code = readFileSync(path, 'utf8').trim();
+    if (/^\d+$/.test(code)) return code;
+  } catch { /* missing or unreadable */ }
+  return undefined;
+}
+
 export function listJobs(events: JournalEvent[], name?: string): string {
   const jobs = jobHistory(events);
   if (name) {
     const j = jobs.get(name);
-    return j ? `${j.name}: ${jobStatus(j)}; generation ${j.gen}; pgid ${j.pgid}; ${j.command}` : 'unknown background job';
+    if (!j) return 'unknown background job';
+    const status = jobStatus(j);
+    // Collection records that a wake was built, not that it reached the agent.
+    let detail: string = status;
+    if (j.exit && (status === 'gone' || (status === 'stopped' && ['ended', ENDED_UNSEEN, 'gone'].includes(j.reason ?? '')))) {
+      const phase = status === 'gone' ? 'awaiting collection' : j.reason === 'gone' ? 'found ended at stop'
+        : j.reason === ENDED_UNSEEN && !j.told ? 'found ended during shutdown or restart' : 'collected';
+      detail = 'ended; ' + phase + '; exit status ' + (exitCode(j.exit) ?? 'unknown; verify before retrying') + '; recorded log path ' + j.log;
+    }
+    return `${j.name}: ${detail}; generation ${j.gen}; pgid ${j.pgid}; ${j.command}`;
   }
   if (!jobs.size) return 'No background jobs recorded.';
   const lines: string[] = [];
@@ -193,10 +210,8 @@ const TAIL_BYTES = 2_500;
 export function resultOf(job: Pick<JobRecord, 'log' | 'exit'>): { status: string; tail: string } | null {
   if (job.log === undefined || job.exit === undefined) return null;
   let status = 'It left no exit status: it was killed or cut off before it could end by itself, so nothing it was to produce can be relied on.';
-  try {
-    const code = readFileSync(job.exit, 'utf8').trim();
-    if (/^\d+$/.test(code)) status = code === '0' ? 'It exited with status 0.' : `It failed: it exited with status ${code}.`;
-  } catch { /* none was written */ }
+  const code = exitCode(job.exit);
+  if (code !== undefined) status = code === '0' ? 'It exited with status 0.' : `It failed: it exited with status ${code}.`;
   let tail = '';
   try {
     const fd = openSync(job.log, 'r');
