@@ -197,9 +197,26 @@ function fit(messages: ChatMessage[], budgetChars: number, asked = false): { mes
   return { messages: [...latest.messages, ...question], from: latest.from === null ? null : newest + 1 + latest.from, cut: true };
 }
 
-/** Where `messages` begin once their front is cut to fit `room`: at something said, and never past the newest. Null where that cannot be. */
-function cutFor(messages: ChatMessage[], room: number): number | null {
-  const newest = messages.findLastIndex((m) => m.role === 'user');
+/** Whether a reply ended its turn: it called nothing, or sent what it had to say with `then: end`. */
+const ended = (e: JournalEvent): boolean => {
+  if (e.type !== 'assistant') return false;
+  const { calls } = reply(e);
+  return calls.length === 0 || calls.some((c) => (c as { args?: { then?: unknown } | null }).args?.then === 'end');
+};
+
+/** The place of what the turn being lived began with: the first thing said since a turn last ended, or the newest thing said where all are over. -1 when nothing was said. */
+function turnBegan(events: JournalEvent[]): number {
+  const over = events.findLastIndex(ended);
+  const first = events.findIndex((e, i) => i > over && e.type === 'stimulus');
+  return first === -1 ? events.findLastIndex((e) => e.type === 'stimulus') : first;
+}
+
+/**
+ * Where `messages` begin once their front is cut to fit `room`: at something said, and never past `newest`, the message the
+ * turn being lived began with. A note of the stem's, a reminder or an arrival after it is no beginning: the request being
+ * worked on would be left out. Null where that cannot be.
+ */
+function cutFor(messages: ChatMessage[], room: number, newest: number): number | null {
   let left = messages.reduce((sum, m) => sum + size(m), 0);
   for (let i = 0; i <= newest; i++) {
     if (left <= room && messages[i]!.role === 'user') return i;
@@ -570,10 +587,11 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   const fitInto = (chars: number): ReturnType<typeof fit> => fit(seam === null ? [...out] : [seam, ...out.slice(start)], chars, ask !== undefined);
   // Cut where an earlier request was, or to leave room to go on from; as before where neither is asked or possible.
   const shownAll = seam === null ? out : [seam, ...out.slice(start)];
+  const inShown = (i: number): number => (seam === null ? i : i - start + 1);
   const cutIndex = view.layout !== undefined ? (view.layout.cut === undefined ? null : cutFound(origin, frame.first, view.layout.cut))
-    : view.cutTo === undefined || prompt.length + taken + shownAll.reduce((sum, m) => sum + size(m), 0) <= view.cutTo ? null : cutFor(shownAll, view.cutTo - prompt.length - taken - GAP_CHARS);
+    : view.cutTo === undefined || prompt.length + taken + shownAll.reduce((sum, m) => sum + size(m), 0) <= view.cutTo ? null : cutFor(shownAll, view.cutTo - prompt.length - taken - GAP_CHARS, inShown(origin.indexOf(turnBegan(events))));
   // Of what an earlier request gives, the place is among `out`; of a new cut, among what would be shown.
-  const cutFrom = cutIndex === null ? null : view.layout === undefined || seam === null ? cutIndex : cutIndex - start + 1;
+  const cutFrom = cutIndex === null ? null : view.layout === undefined || seam === null ? cutIndex : inShown(cutIndex);
   const kept = cutFrom === null || cutFrom < 1 ? null : shownAll.slice(cutFrom);
   const cut = kept !== null && kept.length > 0 && kept.reduce((sum, m) => sum + size(m), 0) <= room - taken - GAP_CHARS ? { messages: kept, from: cutFrom, cut: true } : null;
   let fitted = cut ?? fitInto(room - taken);

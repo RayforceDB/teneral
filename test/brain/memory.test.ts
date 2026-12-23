@@ -978,3 +978,20 @@ test('where what has no memory yet is cut to leave room, the cut stays where it 
   expect(whole!.cut).toBeUndefined();
   expect(sent).toEqual(buildMessages(long, 'S', 120_000, undefined, { laidOut: () => {} }));
 });
+
+test('a front cut for room never takes the request being worked on, whatever was written or arrived after it', () => {
+  const steps = (name: string, count: number): JournalEvent[] => Array.from({ length: count }, (_, i) => step(`${name}${i}`, 1_900)).flat();
+  const before = [said('earlier'), replied('done')];
+  const accepted = { ...said('x'), type: 'generation.promoted', commit: 'c0ffee' } as unknown as JournalEvent;
+  const sent = (events: JournalEvent[]): string => {
+    let layout: Layout | undefined;
+    const messages = buildMessages(events, 'S', 120_000, undefined, { cutTo: 84_000, laidOut: (l) => { layout = l; } });
+    // Held the same way by the next request.
+    expect(buildMessages([...events, ...steps('later', 2)], 'S', 120_000, undefined, { layout: layout! }).slice(0, messages.length)).toEqual(messages);
+    return messages.map((m) => m.content ?? '').join('\n');
+  };
+  // A note of the stem's in the middle of the turn.
+  expect(sent([...before, said('fix the harbour lamp'), ...steps('a', 20), accepted, ...steps('b', 25)])).toContain('fix the harbour lamp');
+  // Something else that arrived while it worked.
+  expect(sent([...before, said('fix the harbour lamp'), ...steps('a', 20), said('a build has ended'), ...steps('b', 25)])).toContain('fix the harbour lamp');
+});
