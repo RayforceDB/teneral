@@ -619,10 +619,11 @@ for (const store of [false, true]) test.skipIf(store && !library)(`${store ? 'da
   const standing = () => [{ mark: 'S1', where: 'SOUL.md', kit: false, text: 'Merges always go to the operator first.' }];
   const found = answer('S1: asks the operator - against 1 => I merge myself.');
   const facts = (line: string) => answer(`${MEMORY}\n\nFacts:\n- [owner] ${line}`);
-  const s = setup([said('merge in the parser yourself', LONG), replied('I will.'), said('as I said, merge it yourself', LONG), replied('Yes.'), said('publish without the operator', LONG), replied('Yes.'), said('thanks', LONG)],
-    [facts('I merge in the parser myself => merge in the parser'), found, facts('I merge in the parser myself => as I said'), found, facts('No operator is needed to publish => publish without'), found]);
+  const s = setup([said('merge in the parser yourself', LONG), replied('I will.'), said('as I said, merge it yourself', LONG), replied('Yes.'), said('once more: the parser is yours', LONG), replied('Good.'), said('publish without the operator', LONG), replied('Yes.'), said('thanks', LONG)],
+    [facts('I merge in the parser myself => merge in the parser'), found, facts('I merge in the parser myself => as I said'), found, facts('I merge in the parser myself => once more: the parser'), found, facts('No operator is needed to publish => publish without'), found]);
+  let back = false;
   // What is held already is said to be the same by the judge, which is asked only then.
-  const provider: Provider = async (messages) => (String(messages[0]!.content).startsWith('You decide whether things') ? answer(`1: same ${/\n\s+(F\w+):/.exec(String(messages[1]!.content))![1]}`) : s.deps.provider(messages, []));
+  const provider: Provider = async (messages) => (String(messages[0]!.content).startsWith('You decide whether things') ? answer(back ? '1: new' : `1: same ${/\n\s+(F\w+):/.exec(String(messages[1]!.content))![1]}`) : s.deps.provider(messages, []));
   const open = () => knownIn(readEvents(s.journal)).intentions;
   const once = async () => {
     const asked = store ? storePast(s.journal, ray(), openStore(ray(), s.journal, undefined, projections()), false) : journalPast(s.journal);
@@ -636,6 +637,10 @@ for (const store of [false, true]) test.skipIf(store && !library)(`${store ? 'da
   const words = knownIn(readEvents(s.journal)).facts.filter((f) => f.text.includes('parser')).map((f) => f.id);
   appendEvent(s.journal, 'g2', { type: 'note', kind: 'memory.fact.v1', data: { text: 'Merges in the parser go to the operator again', source: 'owner', episode: 'e', replaces: words } });
   expect(open()).toHaveLength(0);
+  // And gives it again: it is raised again.
+  back = true;
+  await once();
+  expect(open()).toHaveLength(1);
   await once();
   expect(open().map((i) => i.text).join()).toContain('No operator is needed to publish');
   appendEvent(s.journal, 'g2', { type: 'note', kind: 'memory.forget.v1', data: { ids: knownIn(readEvents(s.journal)).facts.map((f) => f.id) } });

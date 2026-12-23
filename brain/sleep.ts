@@ -638,7 +638,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         if (fact.source !== 'owner' || !fact.said) return [];
         const verdict = judged.verdicts[i]!;
         // Said again, it is the fact that is held: what follows from it stands and falls with that.
-        return [{ at: fact.at, text: verdict.is === 'same' ? held.facts.find((f) => f.mark === verdict.mark)?.text ?? fact.text : fact.text }];
+        return [{ at: fact.at, known: verdict.is === 'same', text: verdict.is === 'same' ? held.facts.find((f) => f.mark === verdict.mark)?.text ?? fact.text : fact.text }];
       });
       const rules = words.length === 0 ? { conflicts: [], asked: false } : await against(d.provider, words.map((fact) => fact.text), d.standing?.() ?? [], d.signal);
       if (d.signal?.aborted) return 'woken';
@@ -705,7 +705,9 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       // A rule that goes against the owner's word is set before the agent to put right: once for each word.
       if (rules.asked) {
         const told = new Set(d.asked.notes([AGAINST_KIND]).flatMap((e) => (e.type === 'note' ? (e.data as { found?: Found[] } | null)?.found ?? [] : [])).map((f) => JSON.stringify([f.word, f.passage])));
-        const fresh = rules.conflicts.filter(({ said, passage }) => !told.has(JSON.stringify([words[said]!.text, passage.text])));
+        const open = new Set(held.intentions.map((one) => one.word));
+        // What was raised for a word while it held is not raised for it again. A word given anew, also after it was taken back, is.
+        const fresh = rules.conflicts.filter(({ said, passage }) => { const word = words[said]!; return word.known ? !told.has(JSON.stringify([word.text, passage.text])) : !open.has(word.text); });
         for (const [i, word] of words.entries()) {
           const these = fresh.filter((one) => one.said === i);
           if (these.length > 0) formed.push({ type: 'note', kind: INTENTION_KIND, data: { text: putRight(word.text, word.at, these), origin: 'own', word: word.text } satisfies IntentionData });
