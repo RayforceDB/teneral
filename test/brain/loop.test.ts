@@ -1283,3 +1283,37 @@ test('after a conversation is taken back, nothing of it stands in the next reque
   expect(stands).toBe(false);
   expect(JSON.stringify(s.seen.at(-1))).not.toContain('a word taken back');
 });
+
+for (const remove of [true, 'true', false]) test(`late chat attachment before chat_edit delete=${JSON.stringify(remove)}`, async () => {
+  let runs = 0;
+  const s = setup([], [{spec: {name:'chat_edit', description:'', parameters:{type:'object',properties:{delete:{type:'boolean'}}}}, async run(){ runs++; return 'ok'; }}]);
+  const provider: Provider = async messages => {
+    if (!s.seen.length) {
+      s.seen.push(messages);
+      appendEvent(s.journal,'g1',{type:'stimulus',source:'owner:telegram',text:'synthetic photo attached'});
+      return {text:'', toolCalls:[{id:'early',name:'chat_edit',args:{message:'telegram:1.2',delete:remove}}]};
+    }
+    expect(JSON.stringify(messages)).toContain('synthetic photo attached');
+    return {text:'done',toolCalls:[]};
+  };
+  expect(await runTurn({...s.deps,provider})).toBe('done');
+  expect(runs).toBe(remove ? 0 : 1);
+  expect(readEvents(s.journal).some(e=>e.type==='tool.intent' && e.callId==='early')).toBe(!remove);
+});
+
+for (const source of ['owner:telegram', 'chat:telegram']) test(`delete after a new ${source} message`, async () => {
+  const runs: number[] = [];
+  let round = 0;
+  const s = setup([], [{ ...chatTool('chat_edit'), async run() { runs.push(round); return 'ok'; } }]);
+  const provider: Provider = async messages => {
+    round++;
+    if (round === 1) appendEvent(s.journal, 'g1', { type: 'stimulus', source, text: 'synthetic clarification' });
+    else if (round === 2 && source === 'owner:telegram') {
+      expect(JSON.stringify(messages)).toContain('synthetic clarification');
+      expect(JSON.stringify(messages)).toContain('Not deleted');
+    } else return { text: 'done', toolCalls: [] };
+    return { text: '', toolCalls: [{ id: `try-${round}`, name: 'chat_edit', args: { message: 'telegram:1.2', delete: true } }] };
+  };
+  expect(await runTurn({ ...s.deps, provider })).toBe('done');
+  expect(runs).toEqual([source === 'owner:telegram' ? 2 : 1]);
+});

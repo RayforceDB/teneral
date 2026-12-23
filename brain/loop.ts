@@ -1,3 +1,4 @@
+import { fromOwner } from './owned';
 import { isDeepStrictEqual } from 'node:util';
 import { requestBudget } from './budget';
 import { InvalidToolArguments, ToolRefusal } from './tool-refusal';
@@ -541,6 +542,14 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
         // The owner interrupted before this call began. As above: no intent, and a result all the same.
         appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: d.stoppedBy?.notRun ?? NOT_RUN_FOR_OWNER });
         continue;
+      }
+      // A late attachment or correction may change what should be removed. Never replay a deletion automatically.
+      if (call.name === 'chat_edit' && (mended({ properties: { delete: { type: 'boolean' } } }, call.args) as { delete?: unknown } | null)?.delete === true) {
+        journal.refresh();
+        if (journal.read().slice(shown).some(e => e.type === 'stimulus' && fromOwner(e.source))) {
+          appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: 'Not deleted. Read the new message first. If the target is unclear, ask before deleting.' });
+          continue;
+        }
       }
       // Snapshot before the tool runs; JSON object member order does not change a call.
       const args = structuredClone(call.args);
