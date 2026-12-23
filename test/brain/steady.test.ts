@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { JournalEvent } from '../../brain/journal';
 import { DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, WORK_KIND, known as knownIn } from '../../brain/known';
-import { LESSON_ACCEPT_KIND } from '../../brain/lessons';
+import { LESSON_ACCEPT_KIND, LESSON_RETIRE_KIND } from '../../brain/lessons';
 import type { Layout } from '../../brain/logbook';
 import type { ChatMessage } from '../../brain/provider';
 import { healthNote, type Health } from '../../brain/health';
@@ -132,6 +132,7 @@ for (const [name, step] of [
   ['a word of the owner kept at rest', { messages: grown, gained: [note(FACT_KIND)] }],
   ['something forgotten at rest', { messages: grown, gained: [note(FORGET_KIND)] }],
   ['a lesson that changed at rest', { messages: grown, gained: [note(LESSON_ACCEPT_KIND)] }],
+  ['a lesson retired by the agent', { messages: grown, gained: [ev({ type: 'tool.intent', callId: 'c1', name: 'lesson', args: {} }), note(LESSON_RETIRE_KIND), result] }],
   ['a memory withdrawn, whoever did it', { messages: grown, gained: [call, note(WITHDRAW_KIND), result] }],
   ['another day', { messages: grown, day: '2026-12-23' }],
   ['another system prompt, other tools or another budget', { messages: grown, key: 'other' }],

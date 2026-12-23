@@ -1,7 +1,7 @@
 import { ALLOWED_KIND, DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, QUESTION_SENT_KIND, WORK_KIND, markOf, type Known } from './known';
 import { healthSaid } from './health';
 import type { JournalEvent } from './journal';
-import { LESSON_ACCEPT_KIND, LESSON_AGAIN_KIND, LESSON_CHECK_KIND, LESSON_KIND, LESSON_MERGE_KIND, lessonsShown } from './lessons';
+import { LESSON_ACCEPT_KIND, LESSON_AGAIN_KIND, LESSON_CHECK_KIND, LESSON_KIND, LESSON_MERGE_KIND, LESSON_RETIRE_KIND, lessonsShown } from './lessons';
 import { OUTDATED_KIND } from './links';
 import { MEMORY_MARK, outdatedLine, sizeOf, type Layout } from './logbook';
 import { BACK_KIND, PIN_KIND, UNPIN_KIND, WITHDRAW_KIND } from './owned';
@@ -50,11 +50,11 @@ const CHANGED = `${MEMORY_MARK} This changed without a call of yours since what 
 const WRITES: Record<string, readonly string[]> = {
   work: [INTENTION_KIND, WORK_KIND, DONE_KIND], intend: [INTENTION_KIND],
   done: [DONE_KIND, FACT_KIND], allowed: [ALLOWED_KIND, FACT_KIND], know: [FACT_KIND], forget: [FORGET_KIND],
-  lesson: [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_AGAIN_KIND, INTENTION_KIND], chat_send: [QUESTION_SENT_KIND],
+  lesson: [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_AGAIN_KIND, LESSON_RETIRE_KIND, INTENTION_KIND], chat_send: [QUESTION_SENT_KIND],
 };
 
 /** After these, whoever set them down, what was laid out no longer stands. */
-const UNDOES: readonly string[] = [BACK_KIND, WITHDRAW_KIND, PIN_KIND, UNPIN_KIND];
+const UNDOES: readonly string[] = [BACK_KIND, WITHDRAW_KIND, PIN_KIND, UNPIN_KIND, LESSON_RETIRE_KIND];
 /** Set down with no call of the agent's, these are not left for a line at the end. */
 const PRESSING: readonly string[] = [FACT_KIND, FORGET_KIND, ALLOWED_KIND, LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_MERGE_KIND];
 

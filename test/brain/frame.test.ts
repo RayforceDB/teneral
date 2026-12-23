@@ -353,7 +353,7 @@ real('a turn with the database at hand sends, round for round, the requests a tu
   expect(JSON.stringify(served.seen[0])).not.toContain('matter 0 ');
 }, 120_000);
 
-real('lessons are shown from the table of their notes as from the journal: a proposal, its acceptance in a later conversation, a check, and what is refused', () => {
+real('lessons are shown from the table of their notes as from the journal: a proposal, its acceptance in a later conversation, a check, retirement and what is refused', () => {
   const seeded = [...life(30, 24), ev({ type: 'assistant', text: 'nothing more for now', toolCalls: [] })];
   const g2 = (e: JournalEvent): JournalEvent => ({ ...e, gen: 'g2' });
   const asked = ev({ type: 'stimulus', source: 'terminal', text: 'the foreground mutation hangs again' }, LONG);
@@ -378,14 +378,20 @@ real('lessons are shown from the table of their notes as from the journal: a pro
   expect(whole[0]!.accepted?.id).toBe(accept.id);
   // The check whose evidence lies before the acceptance is refused; the one after it counts.
   expect(whole[0]!.checks.map((c) => c.id)).toEqual([check.id]);
+  const checked = all.length;
+  const retire = (basedOn: number) => g2(ev({ type: 'note', kind: 'memory.lesson.retire.v1', data: { lesson: proposed.id, basedOn, why: 'Handoff is automatic.' } }));
+  all.push(retire(1), retire(2), g2(ev({ type: 'stimulus', source: 'terminal', text: 'next task' }, LONG)));
+  expect(lessons(all.slice(0, -2))).toEqual(whole);
+  expect(lessons(all)).toEqual([]);
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-lessons-')), 'journal.jsonl');
   let had = 0;
   let shown = 0;
-  for (const upTo of [seeded.length + 3, seeded.length + 5, seeded.length + 8, all.length - 2, all.length]) {
+  for (const upTo of [seeded.length + 3, seeded.length + 5, seeded.length + 8, checked - 2, checked, checked + 1, checked + 2, all.length]) {
     appendFileSync(journal, all.slice(had, upTo).map(line).join(''));
     had = upTo;
     // Opened anew each time: what the reading holds between events is read back from the tables.
     const past = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
+    expect(past.lessons().held).toEqual(lessons(all.slice(0, upTo)));
     for (const [budget, view] of [[12_000, { tailChars: 2_000 }], [400_000, {}]] as const) {
       const want = buildMessages(all.slice(0, upTo), 'S', budget, undefined, view);
       const frame = frameFrom(past, budget - 1, view);

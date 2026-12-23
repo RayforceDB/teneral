@@ -4,7 +4,7 @@ import { ruleStart, ruleStep, slimOf, type RuleState } from './episodes';
 // A lesson is a hypothesis from one conversation, not a new owner rule. Only a later
 // conversation can accept it; changing code is unrelated to the quality of a lesson. The journal remains the
 // store; expiry and the single switch affect both reading and writing. How many are held is bounded by
-// expiry alone: a count would refuse what was learned today for the sake of what was learned first, and
+// expiry and retirement: a count would refuse what was learned today for the sake of what was learned first, and
 // a request shows a few of them however many there are.
 //
 // A proposal comes from the agent while it lives a conversation (the `lesson` tool), or from the
@@ -14,6 +14,7 @@ import { ruleStart, ruleStep, slimOf, type RuleState } from './episodes';
 
 export const LESSON_KIND = 'memory.lesson.v1';
 export const LESSON_ACCEPT_KIND = 'memory.lesson.accept.v1';
+export const LESSON_RETIRE_KIND = 'memory.lesson.retire.v1';
 export const LESSON_CHECK_KIND = 'memory.lesson.check.v1';
 /** One lesson in place of several kept ones that say the same: `{ of, topic, text }`, `of` the ids it stands for (brain/lesson-merge.ts). */
 export const LESSON_MERGE_KIND = 'memory.lesson.merge.v1';
@@ -40,6 +41,8 @@ export interface Lesson {
   again?: string[];
   /** Whether the agent was given, once, something to do in its place. */
   put?: true;
+  /** Original lessons that generated follow-ups before a merge, including nested merges. */
+  putSources?: { id: string; mark: string }[];
   proposedGen: string;
   at: string;
   expiresAt: string;
@@ -52,7 +55,7 @@ const validIds = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0
 const future = (at: string, days: number): string => new Date(Date.parse(at) + days * 86_400_000).toISOString();
 
 /** The kinds of notes lessons are made from. */
-export const LESSON_NOTES: readonly string[] = [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_MERGE_KIND, LESSON_AGAIN_KIND];
+export const LESSON_NOTES: readonly string[] = [LESSON_KIND, LESSON_ACCEPT_KIND, LESSON_CHECK_KIND, LESSON_RETIRE_KIND, LESSON_MERGE_KIND, LESSON_AGAIN_KIND];
 
 /** How many times a lesson was learned: those it was made of, and each time again. */
 export const timesLearned = (l: Lesson): number => (l.taught ?? 1) + (l.again?.length ?? 0);
@@ -126,16 +129,22 @@ export function lessonsOf(records: LessonRecord[], placeOf: (id: string) => numb
       lesson.expiresAt = future(e.ts, ACCEPTED_DAYS);
       // Acceptance is another reader's act, not a content edit by the proposer.
       lesson.version = 1;
+    } else if (e.kind === LESSON_RETIRE_KIND && typeof d.lesson === 'string') {
+      const lesson = held.get(d.lesson);
+      if (!lesson?.accepted || d.basedOn !== lesson.version || !validText(d.why)) continue;
+      // Only the active view changes. Later checks, repetitions and merges cannot revive this id.
+      held.delete(lesson.id);
     } else if (e.kind === LESSON_MERGE_KIND) {
       if (!validText(d.text) || !validText(d.topic, 120) || !Array.isArray(d.of)) continue;
       const parts = [...new Set(d.of as unknown[])].flatMap((id) => (typeof id === 'string' && held.has(id) ? [held.get(id)!] : []));
       // Whole or not at all: one of them may have been merged elsewhere since.
       if (parts.length < 2 || parts.length !== d.of.length || parts.some((l) => !l.accepted)) continue;
       for (const l of parts) held.delete(l.id);
+      const putSources = parts.flatMap(l => l.putSources ?? (l.put ? [{ id: l.id, mark: l.mark }] : []));
       held.set(e.id, {
         id: e.id, mark: `L${e.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}`, text: d.text.trim(), topic: d.topic.trim(),
         evidence: [...new Set(parts.flatMap((l) => l.evidence))].slice(-16), conversation: parts.at(-1)!.conversation,
-        version: 1, taught: parts.reduce((sum, l) => sum + timesLearned(l), 0), ...(parts.some((l) => l.put) ? { put: true as const } : {}), proposedGen: e.gen, at: e.ts,
+        version: 1, taught: parts.reduce((sum, l) => sum + timesLearned(l), 0), ...(putSources.length ? { put: true as const, putSources } : {}), proposedGen: e.gen, at: e.ts,
         // Said again is not learned again: it lasts as long as the longest of them.
         expiresAt: parts.map((l) => l.expiresAt).sort().at(-1)!,
         accepted: { id: e.id, at: e.ts, gen: e.gen, conversation }, checks: [],
