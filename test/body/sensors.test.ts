@@ -547,3 +547,32 @@ test('the journal watcher wakes on an append and stops cleanly', async () => {
     expect(wakes).toBe(stable);
   } finally { stop(); }
 });
+
+test('an unconfigured Kinetic sender reaches the first inbox poll intact, including decisions and mixed updates', () => {
+  const root = mkdtempSync(join(tmpdir(), 'teneral-kinetic-'));
+  const dir = join(root, 'inbox');
+  const envelope = { v: ENVELOPE_VERSION, from: 'Kinetic', to: 'me', replyTo: null, ts: 't', hops: 0 } as const;
+  const decision = 'Decision: hold the release.';
+  const mixed = 'Receipt: checks passed. Decision needed: ship or wait?';
+  deliver(dir, { ...envelope, id: 'm1', text: decision });
+  deliver(dir, { ...envelope, id: 'm2', text: mixed });
+  const got: Stimulus[] = [];
+  inbox(dir, 'me', join(root, 'peers.json'))((s) => got.push(s))();
+  expect(got).toEqual([
+    { source: 'agent:Kinetic', text: `(message m1, from unknown sender) ${decision}` },
+    { source: 'agent:Kinetic', text: `(message m2, from unknown sender) ${mixed}` },
+  ]);
+});
+
+test('identical receipt text in distinct inbox envelopes remains two deliveries', () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'teneral-receipts-')), 'inbox');
+  for (const id of ['r1', 'r2']) {
+    deliver(dir, { v: ENVELOPE_VERSION, id, from: 'Kinetic', to: 'me', replyTo: 'request', ts: 't', hops: 1, text: 'Checks passed.' });
+  }
+  const got: Stimulus[] = [];
+  inbox(dir, 'me')((s) => got.push(s))();
+  expect(got).toEqual([
+    { source: 'agent:Kinetic', text: '(message r1, in reply to request) Checks passed.' },
+    { source: 'agent:Kinetic', text: '(message r2, in reply to request) Checks passed.' },
+  ]);
+});
