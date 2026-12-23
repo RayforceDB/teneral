@@ -225,3 +225,13 @@ test('what is not for another kind is refused in words, and a kind that is not r
   await l.rests('viatool', 1);
   expect(await tool.run({ action: 'close', name: 'viatool', outcome: 'dropped', why: 'Only a trial.' }, {} as never)).toContain('Closed viatool as dropped');
 });
+
+test('neither kind can take a resting name before or after report delivery', async () => {
+  const l = life(() => ({ outcome: 'returned', report: 'Saved.' }));
+  l.all.start('reader', 'Read.', { who: 'other' });
+  await l.rests('reader', 1);
+  for (const who of ['other', 'own']) expect(() => l.all.start('reader', 'Replace.', { who })).toThrow('pending report');
+  expect(l.told()).toContain('Saved.');
+  for (const who of ['other', 'own']) expect(() => l.all.start('reader', 'Replace.', { who })).toThrow('rests');
+  l.all.close('reader', 'taken', 'Read.');
+});
