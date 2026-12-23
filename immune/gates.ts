@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
-  copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, watch, writeFileSync,
+  accessSync, chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, watch,
+  writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { appendEvent, readEvents } from '../brain/journal';
 import { watchSilence } from './silence';
@@ -94,8 +96,8 @@ export const NO_SYNC = 'RAYFORCE_NO_FSYNC';
 const CHECK_ENV = ['PATH', 'HOME', 'LANG', 'BUN_INSTALL'];
 
 /**
- * What a check sees. Its temp directory is `tmp`, inside the gate checkout, so what the tests leave
- * behind goes with the checkout instead of piling up in the machine's. The ceiling keeps git, run
+ * What a check sees. Its temp directory is `tmp`, made for this gate checkout (`makeGateTmp`), so what the tests
+ * leave behind goes with the checkout instead of piling up in the machine's. The ceiling keeps git, run
  * from a temp directory that is not a repository, from finding the checkout around it and acting on that.
  */
 function checkEnv(tmp: string): Record<string, string> {
@@ -285,7 +287,9 @@ export function dropGateTree(root: string, tree: string): void {
   // What a check left closed to writing would stay, and the checkout with it, and the next gate run
   // on this commit would find its place taken: a test of a tree that is closed on purpose
   // (immune/packages.ts) leaves just that. So everything here is opened first. Links are not followed.
-  if (existsSync(tree)) run(['chmod', '-R', 'u+rwX', tree], { cwd: root });
+  const outside = tmpOutside(tree);
+  for (const made of [tree, outside]) if (existsSync(made)) run(['chmod', '-R', 'u+rwX', made], { cwd: root });
+  try { rmSync(outside, { recursive: true, force: true }); } catch { /* the next gate run on this commit will say why it cannot start */ }
   // The checks' temp files first: they can hold whole repositories, which git would not remove.
   for (const inner of [GATE_TMP, GATE_SMOKE]) {
     try { rmSync(join(tree, inner), { recursive: true, force: true }); } catch { /* the removal below says more */ }
@@ -297,16 +301,58 @@ export function dropGateTree(root: string, tree: string): void {
   try { rmSync(join(root, '.git', 'worktrees', basename(tree)), { recursive: true, force: true }); } catch { /* git forgets it at its next prune of this worktree */ }
 }
 
-/** Inside a gate checkout: the checks' temp directory, and the throwaway install the smoke run lives in. Both dot-named, so bun's test scan skips them. */
+/** Inside a gate checkout: the checks' temp directory (or see `makeGateTmp`), and the throwaway install the smoke run lives in. Both dot-named, so bun's test scan skips them. */
 const GATE_TMP = '.tmp';
 const GATE_SMOKE = '.smoke';
+
+/** Where the checks of the gate checkout `tree` have their temp directory when it cannot be inside: named after the checkout, so whoever drops one finds the other. */
+const tmpOutside = (tree: string): string => join(tmpdir(), `teneral-${basename(tree)}-${createHash('sha256').update(tree).digest('hex').slice(0, 12)}`);
+
+/**
+ * Whether the disk under `dir` keeps two names apart that differ only in case, and a file closed to writing closed.
+ * A directory of a Mac given to a container does neither, and there the tests of just these things
+ * fail whatever the candidate is. Found by trying. Root may write to any file, so it is not asked the second.
+ */
+export function keepsFiles(dir: string): boolean {
+  let at: string | null = null;
+  try {
+    at = mkdtempSync(join(dir, '.disk-'));
+    const file = join(at, 'name');
+    writeFileSync(file, '');
+    if (existsSync(join(at, 'NAME'))) return false;
+    if (process.getuid?.() === 0) return true;
+    chmodSync(file, 0o444);
+    try { accessSync(file, constants.W_OK); return false; } catch { return true; }
+  } catch {
+    return false;
+  } finally {
+    if (at !== null) try { rmSync(at, { recursive: true, force: true }); } catch { /* it goes with the checkout */ }
+  }
+}
+
+/**
+ * Makes the temp directory of the checks of `tree`: inside it, unless its disk does not keep files as the
+ * tests need (`keepsFiles`) and the machine's own temp directory does. On 23 Dec 2026 an individual in a
+ * container on a Mac could take no mutation at all, not even the species' own: two tests failed on that disk.
+ */
+export function makeGateTmp(tree: string, keeps: (dir: string) => boolean = keepsFiles): string {
+  const inside = join(tree, GATE_TMP);
+  if (keeps(tree) || !keeps(tmpdir())) {
+    mkdirSync(inside, { recursive: true });
+    return inside;
+  }
+  const outside = tmpOutside(tree);
+  // Not `recursive`: whatever stands there already is not ours to use, and the gate run says so.
+  mkdirSync(outside, { mode: 0o700 });
+  return outside;
+}
 
 /**
  * A fresh, stem-owned checkout of exactly `commit`. Checks run here, so nothing
  * that exists only in the agent's worktree (ignored files, edits git was told to
  * overlook) can make them pass.
  */
-function makeGateTree(root: string, commit: string, whose = ''): string {
+function makeGateTree(root: string, commit: string, whose = ''): { tree: string; tmp: string } {
   // `whose` keeps apart two checkouts of one commit that may stand at the same moment: making one removes what has its name.
   const tree = join(root, '.teneral', `gate-${whose}${commit.slice(0, 12)}`);
   mkdirSync(dirname(tree), { recursive: true });
@@ -314,8 +360,7 @@ function makeGateTree(root: string, commit: string, whose = ''): string {
   dropGateTree(root, tree);
   git(root, 'worktree', 'add', '--detach', tree, commit);
   linkModules(root, tree);
-  mkdirSync(join(tree, GATE_TMP), { recursive: true });
-  return tree;
+  return { tree, tmp: makeGateTmp(tree) };
 }
 
 /** The last `max` bytes of a stream. */
@@ -803,7 +848,7 @@ function answersIn(file: string, questions: { question: string }[]): Map<string,
  * which is said.
  */
 async function memoryExam(
-  root: string, from: string, to: string, tree: string, env: Record<string, string>, journal: string,
+  root: string, from: string, to: string, tree: string, tmp: string, env: Record<string, string>, journal: string,
   o: CheckBounds,
 ): Promise<{ interrupted: boolean; problem: string | null }> {
   const pass = { interrupted: false, problem: null };
@@ -814,7 +859,6 @@ async function memoryExam(
   const questions = own.length >= QUESTIONS_MIN ? own : [...own, ...cloze(events)];
   if (questions.length < QUESTIONS_MIN) return pass;
   if (!existsSync(join(tree, 'brain', 'exam.ts'))) return { interrupted: false, problem: 'the candidate changes the memory and has no brain/exam.ts: a memory that cannot be examined is not taken' };
-  const tmp = join(tree, GATE_TMP);
   const [copy, asked, answers] = [join(tmp, 'exam-journal.jsonl'), join(tmp, 'exam-questions.jsonl'), join(tmp, 'exam-answers.json')];
   // A copy: what the candidate does with the journal it is given is nobody's concern but the gate's.
   copyFileSync(journal, copy);
@@ -841,7 +885,7 @@ async function memoryExam(
   copyFileSync(journal, again);
   const [theirsBare, againBare] = [join(tmp, 'exam-answers-running-bare.json'), join(tmp, 'exam-journal-running-bare.jsonl')];
   writeFileSync(againBare, withoutKeys);
-  const was = makeGateTree(root, from, 'running-');
+  const { tree: was } = makeGateTree(root, from, 'running-');
   let running: Map<string, string[]> | null = null;
   let runningAlone: Map<string, string[]> | null = null;
   try {
@@ -954,16 +998,17 @@ export async function runGates(
   if (opts.signal?.aborted) return interrupted();
 
   let tree: string;
+  let tmp: string;
   try {
-    tree = makeGateTree(root, to, opts.apart ?? '');
+    ({ tree, tmp } = makeGateTree(root, to, opts.apart ?? ''));
   } catch (err) {
     return fault('git', err instanceof Error ? err.message : String(err));
   }
   try {
-    let env = checkEnv(join(tree, GATE_TMP));
+    let env = checkEnv(tmp);
     // Before anything of the candidate's runs, so its tests and its smoke run find the organs it pins.
     // No network: an archive the agent did not put in the cache is a rejection, not a download.
-    const tried = await tryOrgans(root, organs, join(tree, GATE_TMP), bounds);
+    const tried = await tryOrgans(root, organs, tmp, bounds);
     if (tried.interrupted) return interrupted();
     if (tried.problem !== undefined) return fail('organs', tried.problem);
     if (tried.dir !== null) env = { ...env, TENERAL_ORGANS: tried.dir };
@@ -986,7 +1031,7 @@ export async function runGates(
       if (r.problem !== null) return fail(STEM_CHECK_GATE, r.problem);
     }
     if (opts.journal !== undefined) {
-      const exam = await memoryExam(root, from, to, tree, env, opts.journal, bounds);
+      const exam = await memoryExam(root, from, to, tree, tmp, env, opts.journal, bounds);
       if (exam.interrupted) return interrupted();
       if (exam.problem !== null) return fail('memory', exam.problem);
     }

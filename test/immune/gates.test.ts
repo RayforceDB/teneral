@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { DEFAULT_CHECKS, MEMORY_FILES, STEM_CHECK_GATE, closureAt, memoryFiles, runGates, startStubProvider, stemDiff, type GateOptions } from '../../immune/gates';
+import { dirname, join, resolve } from 'node:path';
+import { DEFAULT_CHECKS, MEMORY_FILES, STEM_CHECK_GATE, closureAt, dropLeftoverGateTrees, keepsFiles, makeGateTmp, memoryFiles, runGates, startStubProvider, stemDiff, type GateOptions } from '../../immune/gates';
 import { git, run } from '../../immune/run';
 import { importClosure, specifiers } from '../../immune/closure';
 import { readResponsesStream } from '../../brain/provider';
@@ -925,4 +925,41 @@ test('a gate run that could not be made says so apart from a verdict: git that f
   // A commit git does not have to compare with.
   expect(await runGates(dir, 'f'.repeat(40), next, NO_CHECKS)).toMatchObject({ ok: false, gate: 'git', fault: true });
   expect((await runGates(dir, seed, 'e'.repeat(40), NO_CHECKS)).fault).toBeUndefined();
+});
+
+test('the checks get their temp directory in the checkout, and in the machine\'s own where only that keeps files apart and closed', () => {
+  const root = join(tmpdir(), `teneral-gate-tmp-${randomUUID()}`);
+  const tree = join(root, '.teneral', 'gate-0123456789ab');
+  mkdirSync(tree, { recursive: true });
+  try {
+    expect(makeGateTmp(tree, () => true)).toBe(join(tree, '.tmp'));
+    // Neither is any good (a Mac with no container): nothing is won by going elsewhere.
+    expect(makeGateTmp(tree, () => false)).toBe(join(tree, '.tmp'));
+    const outside = makeGateTmp(tree, (dir) => !dir.startsWith(root));
+    expect(outside.startsWith(root)).toBe(false);
+    expect(dirname(outside)).toBe(tmpdir());
+    expect(statSync(outside).mode & 0o777).toBe(0o700);
+    writeFileSync(join(outside, 'left'), '');
+    chmodSync(outside, 0o500);
+    // A gate run that was killed left both behind: the name says which checkout it was for, so the next one finds it.
+    expect(dropLeftoverGateTrees(root)).toEqual(['gate-0123456789ab']);
+    expect(existsSync(outside)).toBe(false);
+    expect(existsSync(tree)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('whether a disk keeps files apart and closed is found by trying, and nothing is left of the try', () => {
+  const dir = join(tmpdir(), `teneral-gate-disk-${randomUUID()}`);
+  mkdirSync(dir);
+  try {
+    writeFileSync(join(dir, 'case'), '');
+    const apart = !existsSync(join(dir, 'CASE'));
+    expect(keepsFiles(dir)).toBe(apart);
+    expect(readdirSync(dir)).toEqual(['case']);
+    expect(keepsFiles(join(dir, 'not-there'))).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
