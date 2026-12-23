@@ -48,7 +48,7 @@ TENERAL_HEARTBEAT_MINUTES=30
 # the day has moved on; what you or anyone else sends is answered all the same. Unset, or not a positive number: no cap.
 # TENERAL_OWN_TOKENS_DAY=2000000
 # Hours between regular reports the agent makes to you of what it did on its own: one short message, by the way it chooses, and
-# only when there is something to tell. Unset or 0: none; it tells you what changes something for you when it is done.
+# only when there is something to tell. Unset or 0: none; it writes when it has a question, an idea or a doubt, or needs you.
 # TENERAL_REPORT_HOURS=24
 `;
 
