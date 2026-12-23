@@ -956,3 +956,25 @@ test('a request laid out as an earlier one was shows everything that one showed 
   // Laid out anew, the older outputs are shortened.
   expect(buildMessages(later, 'S', 10_000_000, undefined, view).slice(0, first.length)).not.toEqual(first);
 });
+
+test('where what has no memory yet is cut to leave room, the cut stays where it is while the conversation grows, and never reaches the thing just said', () => {
+  const talk = (from: number, to: number): JournalEvent[] => Array.from({ length: to - from }, (_, i) => [said(`q${from + i} ${'.'.repeat(2_000)}`), ...step(`s${from + i}`, 1_500), replied(`r${from + i} ${'.'.repeat(500)}`)]).flat();
+  const base = [...talk(0, 40), said('now')];
+  const count = (messages: { content: string | null }[]) => messages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
+  let layout: Layout | undefined;
+  const first = buildMessages(base, 'S', 120_000, undefined, { cutTo: 80_000, laidOut: (l) => { layout = l; } });
+  expect(count(first)).toBeLessThanOrEqual(80_000);
+  expect(count(first)).toBeGreaterThan(70_000);
+  // What is left out is said, and where to find it.
+  expect(first[1]!.content).toContain('is not shown here');
+  const later = [...base, replied('yes'), ...talk(40, 48), said('and now?')];
+  const held = buildMessages(later, 'S', 120_000, undefined, { layout: layout! });
+  expect(held.slice(0, first.length)).toEqual(first);
+  expect(held.at(-1)!.content).toEndWith('and now?');
+  // The turn being lived is more than that by itself: nothing of it is cut for room to grow.
+  const long = [...talk(0, 40), said('now'), ...Array.from({ length: 50 }, (_, i) => step(`n${i}`, 1_900)).flat()];
+  let whole: Layout | undefined;
+  const sent = buildMessages(long, 'S', 120_000, undefined, { cutTo: 80_000, laidOut: (l) => { whole = l; } });
+  expect(whole!.cut).toBeUndefined();
+  expect(sent).toEqual(buildMessages(long, 'S', 120_000, undefined, { laidOut: () => {} }));
+});

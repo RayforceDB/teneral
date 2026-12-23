@@ -386,9 +386,9 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }, pastReads);
       // A request that has to be made smaller goes on from none, and none goes on from it.
       if (shrunk > 0) d.steady?.drop();
-      const messages = d.steady === undefined || shrunk > 0 ? build({}) : d.steady.next((was) => {
+      const messages = d.steady === undefined || shrunk > 0 ? build({}) : d.steady.next((was, tail, cutTo) => {
         let layout: Layout | undefined;
-        const messages = build({ ...(was === undefined ? {} : { layout: was }), laidOut: (l) => { layout = l; } });
+        const messages = build({ ...(was === undefined ? {} : { layout: was }), ...(tail === undefined ? {} : { tailChars: tail }), ...(cutTo === undefined ? {} : { cutTo }), laidOut: (l) => { layout = l; } });
         return { messages, layout: layout! };
       }, asked(d.ctx.past, events, JSON.stringify([system, specs, most, blind, d.tailChars, d.logbookChars]), most));
       if (attempt === 0) {

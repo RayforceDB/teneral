@@ -27,6 +27,16 @@ import { REMINDED_KIND } from './reminded';
 // requests rebuilt from the journal, 19 began anew instead of 62, 11 of those after a restart, and
 // the middle one grew by 3%.
 
+/**
+ * The most of its budget a request takes when it is laid out anew: the rest is what it can grow by
+ * before that is done again. Without it, a new layout could come out just under the budget: on the
+ * first day of holding (23 December 2026), one of 374 thousand characters was made anew at 367, and
+ * of 131 requests 14 began anew, as many as before.
+ */
+export const ROOM_AFTER = 0.7;
+/** But the conversation is never shown shorter than this share of the size chosen for it. */
+const TAIL_LEAST = 0.25;
+
 /** Said under what is known on the wires that show it first, always, so that it is itself no change. */
 export const HELD_LINE = `${MEMORY_MARK} What changed after this was written stands below: in your own calls, and in lines marked ${MEMORY_MARK} for what changed without them. The later one holds.`;
 
@@ -114,11 +124,14 @@ export interface Now {
   outdated: () => Map<string, { why: string; since: string }>;
 }
 
+/** Assembles the request as `layout` has it, or anew: then with `tail` characters of the conversation shown as it happened, and its front cut to come to `cutTo` in all, where given. */
+export type Build = (layout?: Layout, tail?: number, cutTo?: number) => { messages: ChatMessage[]; layout: Layout };
+
 export interface Steady {
   /** How the request held now is laid out; undefined when none is. */
   layout: () => Layout | undefined;
-  /** The next request of the conversation. `build` assembles it as `layout` has it, or anew. */
-  next: (build: (layout?: Layout) => { messages: ChatMessage[]; layout: Layout }, now: Now) => ChatMessage[];
+  /** The next request of the conversation. */
+  next: (build: Build, now: Now) => ChatMessage[];
   /** Lets go of what is held: the next request is laid out anew. */
   drop: () => void;
 }
@@ -177,7 +190,7 @@ export function steady(): Steady {
   };
 
   /** The request held, gone on with; null where it has to be laid out anew. */
-  const goOn = (build: (layout?: Layout) => { messages: ChatMessage[]; layout: Layout }, now: Now): ChatMessage[] | null => {
+  const goOn = (build: Build, now: Now): ChatMessage[] | null => {
     if (held === null || held.key !== now.key || held.day !== now.day) return null;
     const gained = now.since(held.at);
     if (gained.some((e) => e.type === 'note' && UNDOES.includes(e.kind))) return null;
@@ -205,13 +218,36 @@ export function steady(): Steady {
     next: (build, now) => {
       const on = goOn(build, now);
       if (on !== null) return on;
-      const { messages, layout } = build();
+      const { messages, layout } = anew(build, Math.floor(now.most * ROOM_AFTER));
       const rest = messages.filter((m) => m.place !== 'known');
       const known = messages.filter((m) => m.place === 'known');
       held = { layout, key: now.key, day: now.day, at: now.at, known: known.length === 0 ? '' : `${textOf(known)}\n${HELD_LINE}`, rest: rest.map((m) => JSON.stringify(m)), changes: [], said: new Set(layout.outdated?.keys() ?? []) };
       return laid(rest, [], known, held.known);
     },
   };
+}
+
+/**
+ * A request laid out anew in `room` characters. More of the conversation is told by its memories first. What has no
+ * memory yet cannot be: on a busy day that alone is more than the budget, and its front is then left out, as it would
+ * be a few requests later anyway, with a line that says where it lies.
+ */
+function anew(build: Build, room: number): ReturnType<Build> {
+  const over = ({ messages }: ReturnType<Build>): number => messages.reduce((sum, m) => sum + sizeOf(m), 0) - room;
+  let made = build();
+  const least = Math.floor((made.layout.tailChars ?? 0) * TAIL_LEAST);
+  for (let tries = 0; tries < 3; tries++) {
+    const by = over(made), tail = made.layout.tailChars ?? 0;
+    if (by <= 0 || tail <= least) break;
+    const next = build(undefined, Math.max(least, tail - by));
+    const helped = over(next) < by;
+    made = next;
+    if (!helped) break;
+  }
+  if (over(made) <= 0) return made;
+  const tail = made.layout.tailChars;
+  const cut = build(undefined, tail, room);
+  return cut.layout.cut === undefined ? build(undefined, tail) : cut;
 }
 
 /** The request: the conversation with the lines of what changed where they were first told, and what is known last. */

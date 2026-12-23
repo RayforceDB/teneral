@@ -5,7 +5,7 @@ import { known, type Known } from './known';
 import { backNote, standing } from './owned';
 import { asText, stemNote } from './stemnote';
 import { answers, counted, reply, showsImages, stimulusText, wireNames } from './wire';
-import { type Layout, MEMORY_MARK, headOf, logbook, sizeOf, swapped, type Head, type Sizes } from './logbook';
+import { type Layout, DEFAULT_TAIL_CHARS, MEMORY_MARK, headOf, logbook, sizeOf, swapped, type Head, type Sizes } from './logbook';
 import { DEFAULT_IMAGES, IMAGES_PER_MESSAGE, imageChars, splitMarkers, type Image } from '../body/images';
 import type { ChatMessage, WireToolCall } from './provider';
 import { clip } from '../body/text';
@@ -197,6 +197,23 @@ function fit(messages: ChatMessage[], budgetChars: number, asked = false): { mes
   return { messages: [...latest.messages, ...question], from: latest.from === null ? null : newest + 1 + latest.from, cut: true };
 }
 
+/** Where `messages` begin once their front is cut to fit `room`: at something said, and never past the newest. Null where that cannot be. */
+function cutFor(messages: ChatMessage[], room: number): number | null {
+  const newest = messages.findLastIndex((m) => m.role === 'user');
+  let left = messages.reduce((sum, m) => sum + size(m), 0);
+  for (let i = 0; i <= newest; i++) {
+    if (left <= room && messages[i]!.role === 'user') return i;
+    left -= size(messages[i]!);
+  }
+  return null;
+}
+
+/** The message an earlier request began its conversation with; null when it is not at hand. */
+function cutFound(origin: number[], before: number, { place, nth }: NonNullable<Layout['cut']>): number | null {
+  const at = origin.indexOf(place - before);
+  return at === -1 || origin[at + nth] !== place - before ? null : at + nth;
+}
+
 /**
  * What is sent when the steps taken since the newest stimulus are by themselves more than the
  * room: the stimulus, a line that says how many of the first steps are not shown, and the latest
@@ -274,6 +291,12 @@ export interface View extends Sizes {
    * its first event, before anything is made of the answer.
    */
   shownFrom?: (place: number | null, cut: boolean) => void;
+  /**
+   * Where the request does not fit in this many characters, the front of the conversation is cut until it does,
+   * which leaves the rest of the budget for the requests that go on from it. Not where the thing just said and
+   * what followed it take more by themselves: then nothing is cut for it, and `cut` of the layout is absent.
+   */
+  cutTo?: number;
   /** Told how the request was laid out, to lay out the next one the same way (`layout`, brain/steady.ts). */
   laidOut?: (layout: Layout) => void;
 }
@@ -312,9 +335,10 @@ const RESULTS_STEP = 2;
  * depend on how a request is laid out: `places[i]` is that sum up to and including the event
  * `messages[i]` holds, and `total` the sum over all of it.
  */
-function shortenResults(messages: ChatMessage[], ids: Map<ChatMessage, string>, fullChars: number, places: number[], total: number): void {
+function shortenResults(messages: ChatMessage[], ids: Map<ChatMessage, string>, fullChars: number, places: number[], total: number, held: boolean): void {
   if (total <= fullChars) return;
-  const step = Math.max(1, Math.floor(fullChars * RESULTS_STEP));
+  // A request that is held moves the line only when it is laid out anew, and then all the way: there is nothing to save by a step.
+  const step = held ? 1 : Math.max(1, Math.floor(fullChars * RESULTS_STEP));
   // Rounded down: the newest `fullChars` are always whole, and the line follows behind them a step at a time.
   const old = Math.floor((total - fullChars) / step) * step;
   for (const [i, m] of messages.entries()) {
@@ -359,7 +383,7 @@ export interface Frame {
 }
 
 /** `head` with the memories and the lines an earlier request had: only what is known is of now. */
-function laidAs(head: Head, { chars: _chars, ...was }: Layout): Head {
+function laidAs(head: Head, { chars: _chars, tailChars: _tail, cut: _cut, ...was }: Layout): Head {
   return { ...head, ...was };
 }
 
@@ -536,8 +560,7 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   for (const e of events) sums.push(sum += eventChars(e));
   // Laid out as an earlier request, an output that was whole there is whole here, however much came since.
   const chars = view.layout?.chars ?? sum;
-  if (view.laidOut !== undefined) { const { told, kept, whole, pinned, outdated } = frame.head; view.laidOut({ told, kept, whole, pinned, outdated, chars }); }
-  shortenResults(out, resultIds, Math.max(0, view.resultsChars ?? DEFAULT_RESULTS_CHARS), out.map((m, i) => sums[Math.min(resultAt.get(m) ?? origin[i]!, events.length - 1)] ?? 0), chars);
+  shortenResults(out, resultIds, Math.max(0, view.resultsChars ?? DEFAULT_RESULTS_CHARS), out.map((m, i) => sums[Math.min(resultAt.get(m) ?? origin[i]!, events.length - 1)] ?? 0), chars, view.layout !== undefined || view.laidOut !== undefined);
   const prompt = system.toWellFormed();
   const room = budgetChars - prompt.length;
   // What was remembered and no longer fits as it happened is shown as memories; the rest is cut to fit as before.
@@ -545,15 +568,28 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   const { head, knowing, seam, start } = logbook(frame.head, out, origin.map((at) => at + frame.first), room, view);
   const taken = [...head, ...knowing].reduce((sum, m) => sum + size(m), 0);
   const fitInto = (chars: number): ReturnType<typeof fit> => fit(seam === null ? [...out] : [seam, ...out.slice(start)], chars, ask !== undefined);
-  let fitted = fitInto(room - taken);
+  // Cut where an earlier request was, or to leave room to go on from; as before where neither is asked or possible.
+  const shownAll = seam === null ? out : [seam, ...out.slice(start)];
+  const cutIndex = view.layout !== undefined ? (view.layout.cut === undefined ? null : cutFound(origin, frame.first, view.layout.cut))
+    : view.cutTo === undefined || prompt.length + taken + shownAll.reduce((sum, m) => sum + size(m), 0) <= view.cutTo ? null : cutFor(shownAll, view.cutTo - prompt.length - taken - GAP_CHARS);
+  // Of what an earlier request gives, the place is among `out`; of a new cut, among what would be shown.
+  const cutFrom = cutIndex === null ? null : view.layout === undefined || seam === null ? cutIndex : cutIndex - start + 1;
+  const kept = cutFrom === null || cutFrom < 1 ? null : shownAll.slice(cutFrom);
+  const cut = kept !== null && kept.length > 0 && kept.reduce((sum, m) => sum + size(m), 0) <= room - taken - GAP_CHARS ? { messages: kept, from: cutFrom, cut: true } : null;
+  let fitted = cut ?? fitInto(room - taken);
   // Where something is left out it is told, in room kept for that: the cut is then measured from the smaller room every time, and stays
   // where it is as long. Not at the cost of the conversation itself: where the smaller room can show none of it, nothing is told.
-  const smaller = fitted.cut && room - taken >= GAP_ROOM ? fitInto(room - taken - GAP_CHARS) : null;
-  const telling = smaller !== null && smaller.from !== null;
-  if (telling) fitted = smaller;
+  const smaller = cut === null && fitted.cut && room - taken >= GAP_ROOM ? fitInto(room - taken - GAP_CHARS) : null;
+  const telling = cut !== null || (smaller !== null && smaller.from !== null);
+  if (cut === null && telling) fitted = smaller!;
   // Among `out`: the seam stands for no event, and what follows it is the first that is shown.
   const first = fitted.from === null ? null : seam === null ? fitted.from : start + Math.max(0, fitted.from - 1);
   const at = first === null ? undefined : origin[first];
+  if (view.laidOut !== undefined) {
+    const { told, kept, whole, pinned, outdated } = frame.head;
+    view.laidOut({ told, kept, whole, pinned, outdated, chars, tailChars: view.layout?.tailChars ?? view.tailChars ?? DEFAULT_TAIL_CHARS,
+      ...(cut === null ? {} : { cut: { place: at! + frame.first, nth: first! - origin.indexOf(at!) } }) });
+  }
   const [left, next] = [events[origin[start] ?? -1], events[at ?? -1]];
   const gap: ChatMessage[] = telling && left !== undefined && next !== undefined && left !== next ? [{ role: 'user', content: GAP(left.id, next.id) }] : [];
   if (view.shownFrom !== undefined) {

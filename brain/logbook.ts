@@ -69,6 +69,10 @@ export interface Sizes {
 export interface Layout extends Pick<Head, 'told' | 'kept' | 'whole' | 'pinned' | 'outdated'> {
   /** What the conversation counted for (`eventChars`) when it was laid out: the line behind the newest outputs is measured from there. */
   chars: number;
+  /** Characters of the conversation it was laid out to show (`tailChars`). */
+  tailChars?: number;
+  /** Where the conversation shown begins, when its front was cut for room (`cutTo` in brain/memory.ts): the place of an event in the whole conversation, and which of the messages made from it. */
+  cut?: { place: number; nth: number };
 }
 
 /** The mark of everything this file puts in a request. No stimulus can carry it: see `stimulusText` in brain/wire.ts. */
@@ -371,7 +375,7 @@ export function logbook(head: Head, messages: ChatMessage[], origin: number[], r
 export function swapped(head: Pick<Head, 'kept' | 'whole'>, room: number, chosen: Sizes = {}): number {
   const { kept, whole } = head;
   if (kept.length === 0) return 0;
-  const want = Math.min(room, Math.max(0, chosen.tailChars ?? DEFAULT_TAIL_CHARS));
+  const want = Math.min(room, Math.max(0, chosen.layout?.tailChars ?? chosen.tailChars ?? DEFAULT_TAIL_CHARS));
   const step = Math.max(1, Math.floor(want * SWAP_STEP));
   const toSwap = whole > want ? Math.ceil((whole - want) / step) * step : 0;
   if (toSwap <= 0) return 0;
