@@ -5,7 +5,7 @@ import { known, type Known } from './known';
 import { backNote, standing } from './owned';
 import { asText, stemNote } from './stemnote';
 import { answers, counted, reply, showsImages, stimulusText, wireNames } from './wire';
-import { MEMORY_MARK, headOf, logbook, sizeOf, swapped, type Head, type Sizes } from './logbook';
+import { type Layout, MEMORY_MARK, headOf, logbook, sizeOf, swapped, type Head, type Sizes } from './logbook';
 import { DEFAULT_IMAGES, IMAGES_PER_MESSAGE, imageChars, splitMarkers, type Image } from '../body/images';
 import type { ChatMessage, WireToolCall } from './provider';
 import { clip } from '../body/text';
@@ -274,6 +274,8 @@ export interface View extends Sizes {
    * its first event, before anything is made of the answer.
    */
   shownFrom?: (place: number | null, cut: boolean) => void;
+  /** Told how the request was laid out, to lay out the next one the same way (`layout`, brain/steady.ts). */
+  laidOut?: (layout: Layout) => void;
 }
 
 /** Characters of the newest conversation in which a tool's output is shown whole. About 12 thousand tokens. */
@@ -356,6 +358,11 @@ export interface Frame {
   head: Head;
 }
 
+/** `head` with the memories and the lines an earlier request had: only what is known is of now. */
+function laidAs(head: Head, { chars: _chars, ...was }: Layout): Head {
+  return { ...head, ...was };
+}
+
 /** The frame of a journal that is held whole. */
 export function frameOf(journaled: JournalEvent[], of: Known = known(journaled)): Frame {
   // Without what the owner took back (brain/owned.ts): that is in the journal and in no request.
@@ -378,6 +385,7 @@ export const OVERLAP_EPISODES = 3;
  * anything, is given back whole.
  */
 export function narrow(whole: Frame, room: number, chosen: Sizes = {}, sees = false): Frame {
+  if (chosen.layout !== undefined) whole = { ...whole, head: laidAs(whole.head, chosen.layout) };
   const count = swapped(whole.head, room, chosen);
   if (count === 0 || whole.head.pinned.size > 0 || whole.first !== 0) return whole;
   const from = whole.head.kept[Math.max(0, count - 1 - OVERLAP_EPISODES)]!.from;
@@ -396,6 +404,7 @@ export function narrow(whole: Frame, room: number, chosen: Sizes = {}, sees = fa
 /** The request for a frame: see `buildMessages`. */
 export function assemble(frame: Frame, system: string, budgetChars: number, sight?: Sight, view: View = {}): ChatMessage[] {
   requestBudget(budgetChars);
+  if (view.layout !== undefined) frame = { ...frame, head: laidAs(frame.head, view.layout) };
   const { ask } = view;
   const { events } = frame;
   const last = events.at(-1);
@@ -525,7 +534,10 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   const sums: number[] = [];
   let sum = frame.before.chars;
   for (const e of events) sums.push(sum += eventChars(e));
-  shortenResults(out, resultIds, Math.max(0, view.resultsChars ?? DEFAULT_RESULTS_CHARS), out.map((m, i) => sums[Math.min(resultAt.get(m) ?? origin[i]!, events.length - 1)] ?? 0), sum);
+  // Laid out as an earlier request, an output that was whole there is whole here, however much came since.
+  const chars = view.layout?.chars ?? sum;
+  if (view.laidOut !== undefined) { const { told, kept, whole, pinned, outdated } = frame.head; view.laidOut({ told, kept, whole, pinned, outdated, chars }); }
+  shortenResults(out, resultIds, Math.max(0, view.resultsChars ?? DEFAULT_RESULTS_CHARS), out.map((m, i) => sums[Math.min(resultAt.get(m) ?? origin[i]!, events.length - 1)] ?? 0), chars);
   const prompt = system.toWellFormed();
   const room = budgetChars - prompt.length;
   // What was remembered and no longer fits as it happened is shown as memories; the rest is cut to fit as before.

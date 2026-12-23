@@ -10,7 +10,8 @@ import { HANDED_OVER } from '../../brain/loop';
 import { ProviderError, openAiProvider, type ChatMessage, type Provider, type Reply } from '../../brain/provider';
 import type { Tool, ToolContext } from '../../body/tools';
 import { ARRIVED, owes } from '../../brain/memory';
-import { standing } from '../../brain/owned';
+import { BACK_KIND, standing } from '../../brain/owned';
+import { steady } from '../../brain/steady';
 import { decideBudget } from '../../body/adaptive-budget';
 
 import { appendEvent, readEvents } from '../../brain/journal';
@@ -1199,7 +1200,7 @@ test('a call that failed is not run again unchanged, and the same answer twice r
   expect(results[4]).toBe('1\n[The same call as the one just before, and the same answer: asking again gives nothing new.]');
 });
 
-test('a call that changes what the agent knows leaves the start of the next request as it was sent, across turns; a change made at rest does not', async () => {
+test('a call that changes what the agent knows or a change made at rest, leaves the start of the next request as it was sent, across turns', async () => {
   const bodies: { messages: unknown[] }[] = [];
   const replies = [
     { content: null, tool_calls: [{ id: 'k1', type: 'function', function: { name: 'intend', arguments: '{}' } }] },
@@ -1212,21 +1213,21 @@ test('a call that changes what the agent knows leaves the start of the next requ
   const intend = (journal: string, text: string) => appendEvent(journal, 'g1', { type: 'note', kind: INTENTION_KIND, data: { text } });
   const plan: Tool = { spec: { name: 'intend', description: '', parameters: {} }, async run(_args, ctx) { intend(ctx.journal, 'water the plants'); return 'Kept: water the plants'; } };
   const s = setup([], [plan]);
+  const requests = steady();
   const provider = openAiProvider({ baseUrl: 'https://example.invalid/v1', apiKey: 'k', model: 'm', fetch: send });
   intend(s.journal, 'sweep the floor');
-  await runTurn({ ...s.deps, provider });
+  await runTurn({ ...s.deps, provider, steady: requests });
   appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'and now?' });
-  await runTurn({ ...s.deps, provider });
+  await runTurn({ ...s.deps, provider, steady: requests });
   const start = JSON.stringify(bodies[0]!.messages);
   for (const later of [bodies[1]!, bodies[2]!]) expect(JSON.stringify(later.messages.slice(0, bodies[0]!.messages.length))).toBe(start);
   expect(start).not.toContain('water the plants');
-  // Set down with no call running: the conversation does not tell it, so what is known is sent as it stands now.
+  // Set down with no call running: the conversation does not tell it, so a line at its end does.
   intend(s.journal, 'close the window');
   appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'good morning' });
-  await runTurn({ ...s.deps, provider });
-  const first = JSON.stringify(bodies[3]!.messages.slice(0, 2));
-  expect(first).toContain('close the window');
-  expect(first).toContain('water the plants');
+  await runTurn({ ...s.deps, provider, steady: requests });
+  expect(JSON.stringify(bodies[3]!.messages.slice(0, bodies[0]!.messages.length))).toBe(start);
+  expect(JSON.stringify(bodies[3]!.messages.at(-1))).toContain('close the window');
 });
 
 test('a question the body sets down while a long call runs is in the next request', async () => {
@@ -1243,4 +1244,42 @@ test('a question the body sets down while a long call runs is in the next reques
   await runTurn({ ...s.deps, provider: openAiProvider({ baseUrl: 'https://example.invalid/v1', apiKey: 'k', model: 'm', fetch: send }) });
   expect(JSON.stringify(bodies[0]!.messages)).not.toContain('ann-gh');
   expect(JSON.stringify(bodies[1]!.messages)).toContain('ann-gh');
+});
+
+test('a request refused as too long goes on from none, and the next turn is laid out anew', async () => {
+  const s = setup([]);
+  const requests = steady();
+  let refuse = false;
+  const seen: number[] = [];
+  const provider: Provider = async (messages) => {
+    const size = messages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
+    seen.push(size);
+    if (refuse && size > 20_000) throw new ProviderError('too long', 400, '{"error":{"code":"context_length_exceeded"}}');
+    return { text: 'ok', toolCalls: [] };
+  };
+  for (let i = 0; i < 4; i++) {
+    appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: `${i} ${'x'.repeat(9_000)}` });
+    expect(await runTurn({ ...s.deps, provider, steady: requests })).toBe('done');
+  }
+  expect(requests.layout()).toBeDefined();
+  refuse = true;
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'and now?' });
+  expect(await runTurn({ ...s.deps, provider, steady: requests })).toBe('done');
+  expect(seen.at(-1)!).toBeLessThanOrEqual(20_000);
+  expect(requests.layout()).toBeUndefined();
+});
+
+test('after a conversation is taken back, nothing of it stands in the next request', async () => {
+  const s = setup([{ text: 'one', toolCalls: [] }, { text: 'two', toolCalls: [] }, { text: 'three', toolCalls: [] }]);
+  const requests = steady();
+  await runTurn({ ...s.deps, steady: requests });
+  const said = appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'a word taken back' });
+  await runTurn({ ...s.deps, steady: requests });
+  expect(JSON.stringify(s.seen.at(-1))).toContain('a word taken back');
+  appendEvent(s.journal, 'g1', { type: 'note', kind: BACK_KIND, data: { to: said.id } });
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'go on' });
+  await runTurn({ ...s.deps, steady: requests });
+  const stands = JSON.stringify(standing(readEvents(s.journal))).includes('a word taken back');
+  expect(stands).toBe(false);
+  expect(JSON.stringify(s.seen.at(-1))).not.toContain('a word taken back');
 });

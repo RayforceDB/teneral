@@ -57,6 +57,18 @@ export interface Sizes {
   /** Characters of the conversation to show as it happened. 0 shows only the episode that has no memory yet. */
   tailChars?: number;
   logbookChars?: number;
+  /** Lay the request out as an earlier one was: with the memories, and the line between what is told by them and what is shown as it happened, that it had. */
+  layout?: Layout;
+}
+
+/**
+ * What decides how a request is laid out, beside what is known and said: which stretches are told
+ * by memories, by which, and which outputs count as old. Kept from one request and given to the
+ * next (brain/steady.ts), everything the first showed is shown again as it was.
+ */
+export interface Layout extends Pick<Head, 'told' | 'kept' | 'whole' | 'pinned' | 'outdated'> {
+  /** What the conversation counted for (`eventChars`) when it was laid out: the line behind the newest outputs is measured from there. */
+  chars: number;
 }
 
 /** The mark of everything this file puts in a request. No stimulus can carry it: see `stimulusText` in brain/wire.ts. */
@@ -149,7 +161,7 @@ export function pinnedAmong(events: JournalEvent[], kept: Episode[]): Set<number
 }
 
 /** What is said under a memory that a later one made outdated: the agent's own words for what no longer holds, and from when. */
-const outdatedLine = (o: { why: string; since: string }): string =>
+export const outdatedLine = (o: { why: string; since: string }): string =>
   ` Something in it no longer holds since ${when(o.since)}${o.why === '' ? '' : `, as you said then: ${o.why}`}. Where the two differ, the later one is how things are.`;
 
 /**

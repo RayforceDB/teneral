@@ -1,3 +1,4 @@
+import type { Layout } from '../../brain/logbook';
 import { expect, test } from 'bun:test';
 import { openCommunity } from '../../body/community';
 import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -396,6 +397,44 @@ real('lessons are shown from the table of their notes as from the journal: a pro
   // The lesson was in front of the agent while it was a proposal of that conversation, and again once accepted and to the point.
   expect(shown).toBeGreaterThanOrEqual(4);
 }, 120_000);
+
+test('laid out as an earlier request was, the narrowed journal gives what the whole gives, and memories formed since change nothing before', () => {
+  let compared = 0;
+  for (const [count, remembered] of [[60, 50], [60, 30]] as const) {
+    const all = life(count, remembered);
+    const view = { tailChars: 9_000, logbookChars: 6_000, resultsChars: 1_000 };
+    // The journal as it stood before the last ten memories were written, and as it stands with them.
+    const early = [...all.slice(0, -11), all.at(-1)!];
+    let layout: Layout | undefined;
+    const first = buildMessages(early, 'S', 400_000, undefined, { ...view, laidOut: (l) => { layout = l; } });
+    const later = [...early, ...all.slice(-11, -1), ev({ type: 'assistant', text: 'so', toolCalls: [] }), ev({ type: 'stimulus', source: 'terminal', text: 'more' })];
+    const held = { ...view, layout: layout! };
+    const whole = buildMessages(later, 'S', 400_000, undefined, held);
+    const frame = narrow(frameOf(later), 400_000 - 1, held);
+    expect(frame.first).toBeGreaterThan(0);
+    expect(assemble(frame, 'S', 400_000, undefined, held)).toEqual(whole);
+    const talk = (messages: ChatMessage[]) => messages.filter((m) => m.place !== 'known');
+    expect(talk(whole).slice(0, talk(first).length)).toEqual(talk(first));
+    expect(talk(buildMessages(later, 'S', 400_000, undefined, view)).slice(0, talk(first).length)).not.toEqual(talk(first));
+    compared += 1;
+  }
+  expect(compared).toBe(2);
+});
+
+real('laid out as an earlier request was, the database gives the request the journal gives', () => {
+  const all = life(60, 50);
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-held-')), 'journal.jsonl');
+  const early = [...all.slice(0, -11), all.at(-1)!];
+  writeFileSync(journal, early.map(line).join(''));
+  const view = { tailChars: 9_000, logbookChars: 6_000, resultsChars: 1_000 };
+  let layout: Layout | undefined;
+  assemble(frameFrom(storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false), 399_999, view), 'S', 400_000, undefined, { ...view, laidOut: (l) => { layout = l; } });
+  const later = [...early, ...all.slice(-11, -1), ev({ type: 'assistant', text: 'so', toolCalls: [] }), ev({ type: 'stimulus', source: 'terminal', text: 'more' })];
+  const grown = join(mkdtempSync(join(tmpdir(), 'teneral-held-')), 'journal.jsonl');
+  writeFileSync(grown, later.map(line).join(''));
+  const held = { ...view, layout: layout! };
+  expect(assemble(frameFrom(storePast(grown, ray(), openStore(ray(), grown, undefined, projections()), false), 399_999, held), 'S', 400_000, undefined, held)).toEqual(buildMessages(later, 'S', 400_000, undefined, held));
+});
 
 real('the request a memory is formed with, as of the end of its episode, is the same from the database as from the journal', async () => {
   // Every closed episode of a life, remembered or not: as of its end, with the notes written later that are about what came before it.

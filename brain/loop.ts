@@ -6,14 +6,15 @@ import { REFUSED_KIND, SENT_KIND, type BudgetDecision } from '../body/adaptive-b
 import { appendEvent, journalSize, readEvents, readEventsFrom, type JournalEvent } from './journal';
 import { requestFrom } from './frame';
 import type { ChatMessage } from './provider';
-import { changesTold } from './steady';
+import { type Now, type Steady } from './steady';
+import { LINK_NOTES, outdatedStretches } from './links';
 import type { Past } from './past';
 import { stemNote, type Sight, type View } from './memory';
 import { IMAGE_REFUSAL_KIND, imageChars, refusedImages, type ImageRoute } from '../body/images';
 import type { Provider, Reply } from './provider';
 import type { Usage } from './journal';
 import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, ROUND_LIMIT_REPLY, SAME_REQUEST_REPLY, quietEnd, quietReply } from './quiet';
-import { sizeOf } from './logbook';
+import { sizeOf, type Layout } from './logbook';
 import { saysNoImages, saysTooLong } from './retry';
 import { SHOWN_KIND } from './shown';
 import type { Tool, ToolContext } from '../body/tools';
@@ -56,6 +57,8 @@ interface TurnInputs {
   offer?: (question: string) => Offer | null;
   /** Characters the memories of older episodes may take. Default: the one in brain/logbook.ts. */
   logbookChars?: number;
+  /** The requests of the agent's own conversation, each going on from the one before across turns (brain/steady.ts). Omitted, every request is laid out anew. */
+  steady?: Steady;
   /** How images are loaded and how many go in a request. Without it, no image is ever sent. */
   sight?: Sight;
   /** Provider identity for persistent image refusals. Omit only in isolated tests. */
@@ -253,6 +256,13 @@ function sentChars(messages: readonly ChatMessage[]) {
   return { chars, systemChars, toolOutputChars, memoryChars, otherHistoryChars };
 }
 
+/** What the next request of the conversation is asked with (brain/steady.ts), made of `events`: what was journaled after them it does not show, and the one after it asks about. */
+function asked(past: Past, events: JournalEvent[], key: string, most: number): Now {
+  const last = events.at(-1);
+  const at = ((last === undefined ? undefined : past.places([last.id]).get(last.id)) ?? past.count() - 1) + 1;
+  return { key, most, at, day: (last?.ts ?? '').slice(0, 10), since: (from) => past.standingFrom(from, at), known: () => past.known(), outdated: () => outdatedStretches(past.notes(LINK_NOTES), past.remembered()) };
+}
+
 /** A request refused as too long with no more than this beside its system prompt cannot be helped by leaving something out. */
 const LEAST_BESIDE = 500;
 
@@ -368,11 +378,19 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     let streamed = false;
     for (let attempt = 0; ; attempt++) {
       const pastReads = { store: 0, journal: 0 };
-      const messages = requestFrom(d.ctx.past, events, system, Math.min(budget - specsSize, system.length + tight), d.sight && { ...d.sight, refused: blind, refusedImages: learned }, {
+      const most = Math.min(budget - specsSize, system.length + tight);
+      const build = (view: View): ChatMessage[] => requestFrom(d.ctx.past, events, system, most, d.sight && { ...d.sight, refused: blind, refusedImages: learned }, {
         tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }),
         // Refused twice, the newest outputs of tools are shown by their beginning and end too: one of them may be what takes so many tokens.
-        ...(shrunk >= 2 ? { resultsChars: 0 } : {}),
+        ...(shrunk >= 2 ? { resultsChars: 0 } : {}), ...view,
       }, pastReads);
+      // A request that has to be made smaller goes on from none, and none goes on from it.
+      if (shrunk > 0) d.steady?.drop();
+      const messages = d.steady === undefined || shrunk > 0 ? build({}) : d.steady.next((was) => {
+        let layout: Layout | undefined;
+        const messages = build({ ...(was === undefined ? {} : { layout: was }), laidOut: (l) => { layout = l; } });
+        return { messages, layout: layout! };
+      }, asked(d.ctx.past, events, JSON.stringify([system, specs, most, blind, d.tailChars, d.logbookChars]), most));
       if (attempt === 0) {
         const request = JSON.stringify(messages);
         sameRequests = round > 0 && request === lastRequest ? sameRequests + 1 : 0;
@@ -392,11 +410,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       } }).id;
       try {
         let timing: { durationMs: number; firstByteMs: number | null } | undefined;
-        // The request was made of `events`: what was journaled after them it does not show, and the next one is to ask about.
-        const through = events.at(-1)?.id;
-        const at = (through === undefined ? undefined : d.ctx.past.places([through]).get(through)) ?? d.ctx.past.count() - 1;
-        const knownAsOf = { at: at + 1, day: (events.at(-1)?.ts ?? '').slice(0, 10), told: (from: number) => changesTold(d.ctx.past.standingFrom(from, at + 1)) };
-        reply = await d.provider(messages, specs, { signal: d.signal, knownAsOf, keepWarm: usage => { appendEvent(d.journal, d.gen, { type: 'note', kind: WARM_KIND, data: { usage } }); }, ...(d.nextWake === undefined ? {} : { nextWake: d.nextWake }), onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });
+        reply = await d.provider(messages, specs, { signal: d.signal, keepWarm: usage => { appendEvent(d.journal, d.gen, { type: 'note', kind: WARM_KIND, data: { usage } }); }, ...(d.nextWake === undefined ? {} : { nextWake: d.nextWake }), onCacheProbe: data => { appendEvent(d.journal, d.gen, { type: "note", kind: "cache.probe.v1", data: { ...data } }); }, onTiming: data => { timing = data; }, onTextDelta: delta => { if (delta !== '') { d.onDelta?.(delta); streamed = true; } } });
         // What the provider charged, for the request-size chooser (body/adaptive-budget.ts).
         // Only when a chooser is in play: tests that don't pass `budget` keep the historical event sequence.
         if (d.budget !== undefined) {

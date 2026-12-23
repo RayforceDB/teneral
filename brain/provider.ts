@@ -8,7 +8,7 @@ import { clip } from '../body/text';
 import { CUT_MARK } from './quiet';
 import { NEXT_STIMULUS } from './wire';
 
-import { knownFirst, steadyKnown, type KnownAsOf } from './steady';
+import { knownFirst } from './steady';
 
 export { CUT_MARK, cutReason, stoppedAtLimit } from './quiet';
 export { knownFirst };
@@ -34,7 +34,9 @@ export interface ChatMessage {
    * What the message is, where brain/memory.ts says so: a memory told before the conversation, or
    * what the agent knows and means to do. Not a wire field: it says where a protocol may put it.
    */
-  place?: 'memory' | 'known';
+  place?: 'memory' | 'known' | 'change';
+  /** Of what is known: the text it was first sent with in the request held now, for the wires that show it before the conversation (brain/steady.ts). */
+  held?: string;
 }
 
 export interface ToolSpec {
@@ -118,7 +120,7 @@ export function toChatMessages(messages: ChatMessage[]): unknown[] {
   };
   for (const m of joinedStimuli(messages)) {
     if (m.role !== 'tool') flush();
-    const { images, place: _place, ...rest } = m;
+    const { images, place: _place, held: _held, ...rest } = m;
     if (!images || images.length === 0) out.push(rest);
     else if (m.role === 'tool') {
       out.push(rest);
@@ -142,8 +144,6 @@ export interface ProviderCallOptions {
    */
   mayPulse?: () => boolean;
   onTiming?: (timing: RequestTiming) => void;
-  /** Given with a request of the agent's own conversation: lets a wire that shows what is known before it keep that as it was sent (brain/steady.ts). */
-  knownAsOf?: KnownAsOf;
   /**
    * The request is the agent's own conversation, which its next turn goes on from: where the wire
    * caches for minutes only (Messages), the provider keeps that cache warm for a while after the
@@ -277,7 +277,6 @@ function readCalls(raw: unknown): ToolCall[] {
 }
 
 export function openAiProvider(cfg: ProviderConfig): Provider {
-  const place = steadyKnown();
   const send = cfg.fetch ?? fetch;
   const url = `${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`;
   const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -285,7 +284,7 @@ export function openAiProvider(cfg: ProviderConfig): Provider {
     // Cancelled before it began: nothing is sent.
     if (options?.signal?.aborted) throw cancelled();
     const limit = outputLimit(options);
-    const body: Record<string, unknown> = { model: cfg.model, messages: toChatMessages(place(messages, options?.knownAsOf)) };
+    const body: Record<string, unknown> = { model: cfg.model, messages: toChatMessages(knownFirst(messages)) };
     if (limit !== undefined) body[cfg.limitField ?? 'max_completion_tokens'] = limit;
     if (tools.length > 0) body.tools = tools.map((t) => ({ type: 'function', function: t }));
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -488,7 +487,6 @@ function saysNoSummary(err: unknown): boolean {
 }
 
 export function responsesProvider(cfg: ResponsesConfig): Provider {
-  const place = steadyKnown();
   const probe = cacheProbe();
   const workers = new WeakMap<object, typeof probe>();
   function probeFor(scope?: object) {
@@ -515,7 +513,7 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
     if (options?.signal?.aborted) throw cancelled();
     const limit = outputLimit(options);
     const tell = (pulse: Omit<Pulse, 'at'> | null): void => { if (options?.mayPulse?.() !== false) say(pulse); };
-    const { instructions, input } = toResponsesInput(place(messages, options?.knownAsOf), cfg.namespace);
+    const { instructions, input } = toResponsesInput(knownFirst(messages), cfg.namespace);
     const body: Record<string, unknown> = { model: cfg.model, input, store: false, stream: true };
     if (limit !== undefined) body.max_output_tokens = limit;
     if (cfg.cacheKey) body.prompt_cache_key = cfg.cacheKey;
@@ -650,7 +648,8 @@ const textBlock = (text: string | null | undefined): Block[] => (typeof text ===
  */
 export function toMessagesInput(messages: ChatMessage[]): { system: Block[]; messages: Turn[] } {
   const system = messages.filter((m) => m.role === 'system').map((m) => m.content ?? '').filter((t) => t !== '').join('\n\n');
-  const rest = messages.filter((m) => m.role !== 'system');
+  // What is known stands last here, as it stands now: the lines of what changed in it since an earlier request would say it twice.
+  const rest = messages.filter((m) => m.role !== 'system' && m.place !== 'change');
   const turns: Turn[] = [];
   const add = (role: Turn['role'], blocks: Block[]): void => {
     if (blocks.length === 0) return;
