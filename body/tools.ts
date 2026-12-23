@@ -634,10 +634,8 @@ const recallTool: Tool = {
     if (!Object.hasOwn(IN, where)) throw new Error(`in must be one of: ${Object.keys(IN).join(', ')}`);
     const past = ctx.past;
     const limit = count(args, 'limit', 8, 20);
-    // What the agent is answering right now holds the words it looks for and is in front of it already: when that is found, one more is asked for and that one left out.
-    const asking = past.asked();
-    let found = past.find(query, { kinds: IN[where], limit });
-    if (found.some((hit) => hit.doc === asking)) found = past.find(query, { kinds: IN[where], limit: limit + 1 }).filter((hit) => hit.doc !== asking);
+    // The question being answered is already in front of the agent.
+    const found = past.find(query, { kinds: IN[where], limit, skip: past.asked() });
     if (found.length === 0) return `Nothing in your journal holds these words${where === 'everything' ? '' : ` in "${where}"`}. Try other words, or the words another language would use for it.`;
     // A memory says what was so then: what a later one made of it stands under it.
     return cap(found.map((hit) => [shown(hit.event, FOUND_CHARS), ...sinceLines(past, hit.event)].join('\n')).join('\n\n'));

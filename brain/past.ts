@@ -41,7 +41,7 @@ export interface Past {
   /** `store` when the database answers, `journal` when the journal is read through. */
   by: 'store' | 'journal';
   /** The events that answer `question` best, each with the event itself: `limit` of them, and where no `kinds` narrow it a few memories after them (`memoriesBeside`). */
-  find(question: string, options?: { kinds?: Kind[]; limit?: number; /** Only what shares words with the question: nothing found by meaning alone (brain/vectors.ts). */ words?: boolean; /** `false`: as if the agent had written no questions (brain/exam.ts). */ keys?: boolean }): Found[];
+  find(question: string, options?: { kinds?: Kind[]; limit?: number; /** Journal offset of the current stimulus to skip. */ skip?: number | null; /** Only what shares words with the question: nothing found by meaning alone (brain/vectors.ts). */ words?: boolean; /** `false`: as if the agent had written no questions (brain/exam.ts). */ keys?: boolean }): Found[];
   /** Where the line of the latest thing said to the agent begins: what it is answering now, which is no find of its own past. Null when nothing was said yet. */
   asked(): number | null;
   /** The event with this id and the ones around it, in order; null when the journal has no such event. */
@@ -294,9 +294,14 @@ export const memoriesBeside = (limit: number): number => Math.round(limit * MEMO
  */
 function withMemories(find: Past['find']): Past['find'] {
   return (question, options) => {
-    const found = find(question, options);
-    if (options?.kinds !== undefined) return found;
     const limit = options?.limit ?? 10;
+    let found = find(question, options);
+    // Replace the current question before adding memories: the extra place must not raise their quota.
+    const skip = options?.skip;
+    if (skip != null && found.some((hit) => hit.doc === skip)) {
+      found = find(question, { ...options, limit: limit + 1 }).filter((hit) => hit.doc !== skip).slice(0, limit);
+    }
+    if (options?.kinds !== undefined) return found;
     const missing = memoriesBeside(limit) - found.filter((hit) => hit.kind === 'memory').length;
     if (missing <= 0) return found;
     const had = new Set(found.map((hit) => hit.doc));
