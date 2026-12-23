@@ -15,9 +15,8 @@ import { ENVELOPE_VERSION, MAX_HOPS, deliver, findSeen, parseEnvelope, type Enve
 import { COMMIT, git } from '../immune/run';
 import { appendEvent, appendEvents, type JournalEvent } from '../brain/journal';
 import { nearest } from '../brain/identity';
-import { fromOwner } from '../brain/owned';
 import { learnedAgain } from '../brain/lesson-again';
-import { wordsBeside } from '../brain/standing';
+import { ownMessage, wordsBeside } from '../brain/standing';
 import { suspectIn } from '../brain/suspect';
 import { ALLOWED_KIND, DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, byMark, known, named, ownerSaid, type FactData, type Intention, type IntentionData } from '../brain/known';
 import { shown, sinceLines, timeline as timelineOf, when, type Past } from '../brain/past';
@@ -187,19 +186,22 @@ function rejectPreview(text: string): void {
   }
 }
 
+const SHOWN_OF_MESSAGE = 400;
 /** For a change to the soul: the owner's words to read it beside (`wordsBeside`), so that no rule is carried that goes against them. Empty for any other file. */
 function ownersWordsBeside(ctx: ToolContext, path: string, text: string): string {
   if (!path.endsWith('.md') || !path.startsWith(`${realpathMissing(ctx.soul)}/`)) return '';
   const facts = ctx.past.known().facts.filter((f) => f.source === 'owner');
-  // That a fact is the owner's is what whoever noted it said: only one noted from a message of theirs is shown as such.
+  // A fact only leads to the message: that it is the owner's, and what it says, is the word of whoever noted it. So what they wrote is shown.
   const places = ctx.past.places(facts.map((f) => f.episode));
-  const theirs = facts.filter((f) => {
+  const wrote = new Map<string, string>();
+  for (const f of facts) {
     const at = places.get(f.episode);
     const e = at === undefined ? undefined : ctx.past.standingFrom(at, at + 1)[0];
-    return e?.type === 'stimulus' && fromOwner(e.source);
-  });
-  const near = wordsBeside(text, theirs.map((f) => ({ mark: f.mark, text: `${f.text} (${f.episode})` })));
-  return near.length === 0 ? '' : `\nNoted from your owner's messages, the newest last; \`open\` with the event in brackets shows what they said:\n${near.map((one) => `${one.mark} ${one.text}`).join('\n')}\nWhere what you wrote goes against what they said, put it right now.`;
+    if (e?.type === 'stimulus') wrote.set(f.episode, ownMessage(e));
+  }
+  const near = wordsBeside(text, facts.filter((f) => wrote.get(f.episode)).map((f) => ({ mark: f.id, text: f.text })));
+  const events = [...new Set(near.map((one) => facts.find((f) => f.id === one.mark)!.episode))];
+  return events.length === 0 ? '' : `\nWhat your owner wrote, the newest last (\`open\` an event for the whole):\n${events.map((id) => `${id} ${JSON.stringify(wrote.get(id)!.slice(0, SHOWN_OF_MESSAGE))}`).join('\n')}\nWhere what you wrote goes against what they said, put it right now.`;
 }
 
 const write: Tool = {

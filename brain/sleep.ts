@@ -1,6 +1,6 @@
 import { requestBudget } from './budget';
 import { policyRefusal, refusedFor, DECISION_KIND, type Blocked, REFUSAL_KIND, type Writer } from './formation';
-import { WITHDRAW_KIND as refusalWithdrawal, fromOwner } from './owned';
+import { WITHDRAW_KIND as refusalWithdrawal } from './owned';
 import { type EventBody, type JournalEvent, type Usage } from './journal';
 import { frameAsOf, knownAsOf, notesAsOf } from './frame';
 import { assemble, buildMessages } from './memory';
@@ -12,7 +12,7 @@ import { mergeLessons } from './lesson-merge';
 import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
 import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, keyOf, named, type EntityKind } from './entities-table';
 import { suspectIn } from './suspect';
-import { AGAINST_KIND, against, putRight, type Found, type Passage } from './standing';
+import { AGAINST_KIND, against, ownMessage, putRight, type Found, type Passage } from './standing';
 import { IDENTITY_KIND, judge, nearest as nearestHeld, type Held } from './identity';
 import { EXAM_KIND } from './exam';
 import { documentOf } from './recall';
@@ -615,7 +615,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       // part of the fact: it is kept whole, and leads to where the stretch begins.
       const facts = noted.map(({ begins, whole, ...fact }) => {
         const place = begins === undefined ? null : answering(lived, begins);
-        return place !== null ? { ...fact, at: place.id, said: place.type === 'stimulus' && fromOwner(place.source) ? place.text : undefined } : { ...fact, text: whole ?? fact.text, at: episode.first, said: undefined };
+        return place !== null ? { ...fact, at: place.id, said: place.type === 'stimulus' ? ownMessage(place) || undefined : undefined } : { ...fact, text: whole ?? fact.text, at: episode.first, said: undefined };
       });
       const heldFacts: Held[] = held.facts.map((f) => ({ mark: f.mark, text: f.text }));
       const things = d.asked.entities().filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));

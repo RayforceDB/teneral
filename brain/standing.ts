@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { nearest, type Held } from './identity';
 import type { ChatMessage, Provider, Reply } from './provider';
+import { ownWords } from './owned';
 import { cutReason } from './quiet';
 type Usage = NonNullable<Reply['usage']>;
 
@@ -59,12 +60,18 @@ export function passagesOf(soulDir: string, kits: readonly { name: string; promp
   return out;
 }
 
-/** A word of the owner's as the agent noted it, and the message of theirs it was noted from. */
+/** A word of the owner's as the agent noted it, and what they wrote in the message it was noted from (`ownMessage`). */
 export interface Word { text: string; message: string }
 const MESSAGE_CHARS = 4_000;
-/** A message without what it quotes: that is somebody else's, whoever passes it on. */
-export const ownPart = (message: string): string => message
-  .replace(/^[ \t]*>.*$/gm, '[…]').replace(/"[^"\n]*"|“[^”]*”|«[^»]*»/g, '[…]').slice(0, MESSAGE_CHARS);
+/** A quote of fewer words is the sender's own way of putting it. */
+const QUOTED_WORDS = 5;
+/**
+ * What the owner wrote of their own in a stimulus, '' for one that is not theirs: their lines alone (`ownWords`), and of those
+ * not a sentence they quote, which is somebody else's, whoever passes it on.
+ */
+export const ownMessage = (stimulus: { source?: unknown; text?: unknown }): string => ownWords(stimulus).join('\n')
+  .replace(/^(`{3,})[ \t]*quote[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '[…]').replace(/^[ \t]*>.*$/gm, '[…]')
+  .replace(/"[^"\n]*"|“[^”]*”|«[^»]*»/g, (quote) => (quote.trim().split(/\s+/).length < QUOTED_WORDS ? quote : '[…]')).slice(0, MESSAGE_CHARS);
 
 const SYSTEM = [
   'You compare what an agent\'s owner has just said with the rules the agent carries. You do not judge whether either is wise.',
@@ -91,7 +98,7 @@ export function conflictsIn(reply: string, words: number, passages: readonly Pas
     const m = /^\s*`?(S\d+)`?\s*:.*?\bagainst\s+(\d+)\s*=>\s*(.+)$/.exec(line);
     const said = Number(m?.[2]) - 1;
     const passage = passages.find((one) => one.mark === m?.[1]);
-    if (m === null || passage === undefined || said >= words || !theirs.has(said) || out.some((one) => one.passage === passage)) continue;
+    if (m === null || passage === undefined || said < 0 || said >= words || !theirs.has(said) || out.some((one) => one.passage === passage)) continue;
     out.push({ said, passage, now: m[3]!.trim().slice(0, NOW_CHARS) });
   }
   return out;
@@ -102,7 +109,7 @@ export async function against(provider: Provider, words: readonly Word[], passag
   if (words.length === 0 || passages.length === 0) return { conflicts: [], asked: false };
   const messages: ChatMessage[] = [
     { role: 'system', content: SYSTEM },
-    { role: 'user', content: `The owner's word:\n${words.map((word, i) => `${i + 1}. ${word.text}\nThe message: ${JSON.stringify(ownPart(word.message))}`).join('\n')}\n\nWhat the agent carries:\n${passages.map((one) => `${one.mark} (${one.kit ? `the kit ${one.where}` : one.where}) ${one.text}`).join('\n')}` },
+    { role: 'user', content: `The owner's word:\n${words.map((word, i) => `${i + 1}. ${word.text}\nThe message: ${JSON.stringify(word.message)}`).join('\n')}\n\nWhat the agent carries:\n${passages.map((one) => `${one.mark} (${one.kit ? `the kit ${one.where}` : one.where}) ${one.text}`).join('\n')}` },
   ];
   try {
     const reply = await provider(messages, [], signal && { signal });
