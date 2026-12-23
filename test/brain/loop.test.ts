@@ -910,24 +910,21 @@ test('calls that do nothing are recognised, and nothing else is', () => {
 
 const bash = (id: string, command = 'true') => ({ id, name: 'bash', args: { command, name: id } });
 
-test('a clock turn that only calls `true` is settled quietly on the second such round, and nothing is run', async () => {
+test('a clock turn that only calls `true` is settled quietly on the first such round, and nothing is run', async () => {
   let ran = 0;
   const shell: Tool = { spec: { name: 'bash', description: '', parameters: {} }, async run() { ran++; return 'exit 0'; } };
   const s = setup([
     { text: '', toolCalls: [bash('settle-clock-tick')] },
-    { text: QUIET_REPLY, toolCalls: [bash('end-clock-tick')] },
     { text: 'never asked', toolCalls: [] },
   ], [shell]);
   appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'clock', text: 'tick' });
   expect(await runTurn(s.deps)).toBe('done');
   expect(ran).toBe(0);
-  expect(s.seen.length).toBe(2);
+  expect(s.seen.length).toBe(1);
   const events = readEvents(s.journal);
   expect(events.filter(e => e.type === 'tool.intent')).toEqual([]);
-  expect(events.filter(e => e.type === 'tool.result').map(e => e.type === 'tool.result' && e.output)).toEqual([NO_OP_RESULT, NO_OP_RESULT]);
+  expect(events.filter(e => e.type === 'tool.result').map(e => e.type === 'tool.result' && e.output)).toEqual([NO_OP_RESULT]);
   expect(events.at(-1)).toMatchObject({ type: 'assistant', text: QUIET_REPLY, toolCalls: [] });
-  // What the model was told after the first one.
-  expect(JSON.stringify(s.seen[1])).toContain('A turn ends with a reply that has no tool call');
 });
 
 test('at the owner terminal the stop is visible, and a real call between no-ops resets the count', async () => {
@@ -1316,4 +1313,40 @@ for (const source of ['owner:telegram', 'chat:telegram']) test(`delete after a n
   };
   expect(await runTurn({ ...s.deps, provider })).toBe('done');
   expect(runs).toEqual([source === 'owner:telegram' ? 2 : 1]);
+});
+
+test('a work wake that replies with only `true` closes in one model call with its request proof', async () => {
+  let ran = 0;
+  const shell: Tool = { spec: { name: 'bash', description: '', parameters: {} }, async run() { ran++; return 'exit 0'; } };
+  const s = setup([{ text: '', toolCalls: [bash('settle-work')] }], [shell]);
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'work', text: '[work] resume' });
+  expect(await runTurn(s.deps)).toBe('done');
+  expect(ran).toBe(0);
+  expect(s.seen.length).toBe(1);
+  const events = readEvents(s.journal);
+  const last = events.at(-1)!;
+  expect(last).toMatchObject({ type: 'assistant', text: QUIET_REPLY, toolCalls: [] });
+  expect(last.type === 'assistant' && last.loopCloseFor).toBe(events.findLast(e => e.type === 'note' && e.kind === 'brain.shown.v1')?.id);
+});
+
+test('at the owner terminal a lone empty-text `true` still gets one feedback round so the model can end in words', async () => {
+  const s = setup([
+    { text: '', toolCalls: [bash('pad-terminal')] },
+    { text: 'All done.', toolCalls: [] },
+  ], [{ spec: { name: 'bash', description: '', parameters: {} }, async run() { return 'exit 0'; } }]);
+  expect(await runTurn(s.deps)).toBe('done');
+  expect(s.seen.length).toBe(2);
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'All done.', toolCalls: [] });
+});
+
+test('at the owner terminal the stop is visible, and a real call between no-ops resets the count', async () => {
+  const s = setup([
+    { text: '', toolCalls: [bash('a')] },
+    { text: '', toolCalls: [bash('b', 'echo hi')] },
+    { text: '', toolCalls: [bash('c')] },
+    { text: '', toolCalls: [bash('d', ':')] },
+  ], [{ spec: { name: 'bash', description: '', parameters: {} }, async run() { return 'hi'; } }]);
+  expect(await runTurn(s.deps)).toBe('done');
+  expect(s.seen.length).toBe(4);
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: NO_OP_REPLY });
 });

@@ -506,8 +506,13 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       return 'done';
     }
 
-    idleRounds = reply.toolCalls.every(noOpCall) ? idleRounds + 1 : 0;
-    if (idleRounds >= 2) {
+    const onlyNoOps = reply.toolCalls.every(noOpCall) && reply.text.trim() === '';
+    idleRounds = onlyNoOps ? idleRounds + 1 : 0;
+    // A wake that may stay quiet has nothing to say in words when it pads with `true` alone: on 2026-12-10
+    // all 75 such replies on quiet turns were answered next round by `[teneral: no reply]` at the cost of
+    // a second full request. Settle the tick at once. At the terminal one feedback round still lets the
+    // model finish in words rather than with the visible NO_OP_REPLY marker.
+    if ((quietTick && onlyNoOps) || idleRounds >= 2) {
       for (const call of reply.toolCalls) appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: NO_OP_RESULT });
       // As at the round limit: over something the model never saw, no finished reply is written, so that stays owed.
       journal.refresh();
