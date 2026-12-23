@@ -271,6 +271,7 @@ test('a job that had ended by itself when the body came to stop it is told at th
   // The body ends (a mutation) before anything looked whether the job had: nobody stopped it, and nobody was told.
   stopCurrentJobs(ctx.journal, ctx.gen);
   expect(jobHistory(readEvents(ctx.journal)).get('suite')).toMatchObject({ state: 'stopped', reason: 'ended-unseen' });
+  expect(await tool('jobs').run({ action: 'list', name: 'suite' }, { ...ctx, gen: 'g2' })).toContain('found ended during shutdown or restart; exit status 0');
   expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))).toBeNull();
   const under = stoppedUnder(readEvents(ctx.journal));
   expect(under.map((j) => j.name).sort()).toEqual(['long', 'suite']);
@@ -335,4 +336,30 @@ test('a batch shares matching tails but not status, log pointers, or continuatio
   // One job alone is told exactly as it was before there were batches.
   expect(endedBatch([jobs[0]!])).toEndWith(`All it printed is in ${jobs[0]!.log}. This is its result: go on with what waited for it and record the state with work, and read the file only if the end of it does not tell you what you need. If you told someone it was running, or that you would say how it went, tell them now, in the place where you said it.`);
   expect(endedBatch([jobs[1]!])).toContain(tail);
+});
+
+test('named listing shows exit evidence before collection and on reload without consuming the wake', async () => {
+  const { ctx, dir } = setup();
+  const { appendEvent } = await import('../../brain/journal');
+  const { listJobs } = await import('../../body/jobs');
+  const { unlinkSync } = await import('node:fs');
+  const list = (name: string) => listJobs(readEvents(ctx.journal), name);
+  for (const name of ['0', '17', 'missing', 'bad']) {
+    const exit = join(dir, name), log = exit + '.log';
+    if (name !== 'missing') writeFileSync(exit, name);
+    writeFileSync(log, 'log-only');
+    appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: 'body.job.v1', data: {
+      name, gen: ctx.gen, cwd: dir, members: [], pgid: 2147483647, command: 'sample', state: 'running', exit, log,
+    } });
+    expect(list(name)).toContain('ended; awaiting collection');
+    expect(list(name)).toContain(name === '0' || name === '17' ? `exit status ${name}` : 'exit status unknown');
+    expect(list(name)).not.toContain('log-only');
+  }
+  expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))?.text).toContain('failed: it exited with status 17');
+  expect(list('17')).toContain('ended; collected; exit status 17');
+  unlinkSync(join(dir, '17.log'));
+  expect(list('17')).toContain('exit status 17');
+  unlinkSync(join(dir, '17'));
+  expect(list('17')).toContain('exit status unknown; verify before retrying');
+  expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))).toBeNull();
 });
