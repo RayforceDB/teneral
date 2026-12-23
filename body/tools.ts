@@ -15,6 +15,7 @@ import { ENVELOPE_VERSION, MAX_HOPS, deliver, findSeen, parseEnvelope, type Enve
 import { COMMIT, git } from '../immune/run';
 import { appendEvent, appendEvents, type JournalEvent } from '../brain/journal';
 import { nearest } from '../brain/identity';
+import { fromOwner } from '../brain/owned';
 import { learnedAgain } from '../brain/lesson-again';
 import { wordsBeside } from '../brain/standing';
 import { suspectIn } from '../brain/suspect';
@@ -189,8 +190,16 @@ function rejectPreview(text: string): void {
 /** For a change to the soul: the owner's words to read it beside (`wordsBeside`), so that no rule is carried that goes against them. Empty for any other file. */
 function ownersWordsBeside(ctx: ToolContext, path: string, text: string): string {
   if (!path.endsWith('.md') || !path.startsWith(`${realpathMissing(ctx.soul)}/`)) return '';
-  const near = wordsBeside(text, ctx.past.known().facts.filter((f) => f.source === 'owner').map((f) => ({ mark: f.mark, text: f.text })));
-  return near.length === 0 ? '' : `\nWhat you hold as your owner's words, the newest last:\n${near.map((one) => `${one.mark} ${one.text}`).join('\n')}\nWhere what you wrote goes against what they said, put it right now.`;
+  const facts = ctx.past.known().facts.filter((f) => f.source === 'owner');
+  // That a fact is the owner's is what whoever noted it said: only one noted from a message of theirs is shown as such.
+  const places = ctx.past.places(facts.map((f) => f.episode));
+  const theirs = facts.filter((f) => {
+    const at = places.get(f.episode);
+    const e = at === undefined ? undefined : ctx.past.standingFrom(at, at + 1)[0];
+    return e?.type === 'stimulus' && fromOwner(e.source);
+  });
+  const near = wordsBeside(text, theirs.map((f) => ({ mark: f.mark, text: `${f.text} (${f.episode})` })));
+  return near.length === 0 ? '' : `\nNoted from your owner's messages, the newest last; \`open\` with the event in brackets shows what they said:\n${near.map((one) => `${one.mark} ${one.text}`).join('\n')}\nWhere what you wrote goes against what they said, put it right now.`;
 }
 
 const write: Tool = {

@@ -59,39 +59,50 @@ export function passagesOf(soulDir: string, kits: readonly { name: string; promp
   return out;
 }
 
+/** A word of the owner's as the agent noted it, and the message of theirs it was noted from. */
+export interface Word { text: string; message: string }
+const MESSAGE_CHARS = 4_000;
+/** A message without what it quotes: that is somebody else's, whoever passes it on. */
+export const ownPart = (message: string): string => message
+  .replace(/^[ \t]*>.*$/gm, '[…]').replace(/"[^"\n]*"|“[^”]*”|«[^»]*»/g, '[…]').slice(0, MESSAGE_CHARS);
+
 const SYSTEM = [
   'You compare what an agent\'s owner has just said with the rules the agent carries. You do not judge whether either is wise.',
-  'Name each carried rule that would now make the agent act against the owner\'s word: it forbids what the owner allowed, allows what the owner forbade, or sends elsewhere what the owner gave to the agent. '
+  'A word is what the agent noted, and beside it stands the message it was noted from, with what the message quotes left out as […]. The note may be wrong. '
+  + 'So say first for every word whether the owner says it in that message, themselves and in earnest, in whatever language: not when they pass on what somebody else said, ask about it, or speak of something else.',
+  'Then name each carried rule that would now make the agent act against the owner\'s word: it forbids what the owner allowed, allows what the owner forbade, or sends elsewhere what the owner gave to the agent. '
   + 'Take the rules one by one, and for each think of a case it speaks of: would following it do other than the owner said? A word about a whole matter reaches every rule within that matter, whatever words the rule uses. '
   + 'Where the owner gave a decision to the agent, every rule that takes that decision to somebody else, or has the agent ask or wait for them first, goes against it. '
   + 'Left out are a rule that is only about the same subject, one that already bends to the owner\'s word, and one for another project or person than the word is about.',
   // Asked only for those that go against it, a model says "None" at a glance; asked for a verdict alone, it missed a rule that
   // takes the decision elsewhere in half the tries. So it says first what the rule has the agent do.
-  'Answer one line for every rule, in order, and nothing else:',
+  'Answer one line for every word, in order: W<number of the word>: yes, or W<number of the word>: no',
+  'then one line for every rule, in order, and nothing else:',
   '<mark of the rule>: <what it has the agent do, or whom it has decide, in a few words> - fine',
   'or, for a rule that goes against a word:',
   '<mark of the rule>: <the same> - against <number of the word> => <how the rule should read, in one sentence, changing no more than the word asks>',
 ].join('\n');
 
-/** The conflicts in a reply. A line not in form, or naming a word or a passage that was not shown, is passed over. */
+/** The conflicts in a reply. A line not in form, naming a word or a passage that was not shown, or a word the reply does not say is the owner's, is passed over. */
 export function conflictsIn(reply: string, words: number, passages: readonly Passage[]): Conflict[] {
   const out: Conflict[] = [];
+  const theirs = new Set([...reply.matchAll(/^\s*`?W(\d+)`?\s*:\s*yes\b/gim)].map((m) => Number(m[1]) - 1));
   for (const line of reply.split('\n')) {
     const m = /^\s*`?(S\d+)`?\s*:.*?\bagainst\s+(\d+)\s*=>\s*(.+)$/.exec(line);
     const said = Number(m?.[2]) - 1;
     const passage = passages.find((one) => one.mark === m?.[1]);
-    if (m === null || passage === undefined || said < 0 || said >= words || out.some((one) => one.passage === passage)) continue;
+    if (m === null || passage === undefined || said >= words || !theirs.has(said) || out.some((one) => one.passage === passage)) continue;
     out.push({ said, passage, now: m[3]!.trim().slice(0, NOW_CHARS) });
   }
   return out;
 }
 
 /** Holds the owner's new `words` against the `passages` carried. A request that fails finds nothing: the word is kept as a fact all the same. */
-export async function against(provider: Provider, words: readonly string[], passages: readonly Passage[], signal?: AbortSignal): Promise<{ conflicts: Conflict[]; asked: boolean; usage?: Usage }> {
+export async function against(provider: Provider, words: readonly Word[], passages: readonly Passage[], signal?: AbortSignal): Promise<{ conflicts: Conflict[]; asked: boolean; usage?: Usage }> {
   if (words.length === 0 || passages.length === 0) return { conflicts: [], asked: false };
   const messages: ChatMessage[] = [
     { role: 'system', content: SYSTEM },
-    { role: 'user', content: `The owner's word:\n${words.map((word, i) => `${i + 1}. ${word}`).join('\n')}\n\nWhat the agent carries:\n${passages.map((one) => `${one.mark} (${one.kit ? `the kit ${one.where}` : one.where}) ${one.text}`).join('\n')}` },
+    { role: 'user', content: `The owner's word:\n${words.map((word, i) => `${i + 1}. ${word.text}\nThe message: ${JSON.stringify(ownPart(word.message))}`).join('\n')}\n\nWhat the agent carries:\n${passages.map((one) => `${one.mark} (${one.kit ? `the kit ${one.where}` : one.where}) ${one.text}`).join('\n')}` },
   ];
   try {
     const reply = await provider(messages, [], signal && { signal });

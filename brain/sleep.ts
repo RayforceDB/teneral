@@ -615,7 +615,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       // part of the fact: it is kept whole, and leads to where the stretch begins.
       const facts = noted.map(({ begins, whole, ...fact }) => {
         const place = begins === undefined ? null : answering(lived, begins);
-        return place !== null ? { ...fact, at: place.id, said: place.type === 'stimulus' && fromOwner(place.source) } : { ...fact, text: whole ?? fact.text, at: episode.first, said: false };
+        return place !== null ? { ...fact, at: place.id, said: place.type === 'stimulus' && fromOwner(place.source) ? place.text : undefined } : { ...fact, text: whole ?? fact.text, at: episode.first, said: undefined };
       });
       const heldFacts: Held[] = held.facts.map((f) => ({ mark: f.mark, text: f.text }));
       const things = d.asked.entities().filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));
@@ -635,12 +635,13 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       // Also a word already held: most often the agent set it down itself in this very stretch, and one said a second time is said because a rule went the other way.
       // Only what a message of the owner's shows: that a fact is called theirs is the word of the model that wrote it, and somebody else may have said it for them.
       const words = facts.flatMap((fact, i) => {
-        if (fact.source !== 'owner' || !fact.said) return [];
+        if (fact.source !== 'owner' || fact.said === undefined) return [];
         const verdict = judged.verdicts[i]!;
+        const same = verdict.is === 'same' ? held.facts.find((f) => f.mark === verdict.mark) : undefined;
         // Said again, it is the fact that is held: what follows from it stands and falls with that.
-        return [{ at: fact.at, known: verdict.is === 'same', text: verdict.is === 'same' ? held.facts.find((f) => f.mark === verdict.mark)?.text ?? fact.text : fact.text }];
+        return [{ at: fact.at, message: fact.said, held: same?.id, text: same?.text ?? fact.text }];
       });
-      const rules = words.length === 0 ? { conflicts: [], asked: false } : await against(d.provider, words.map((fact) => fact.text), d.standing?.() ?? [], d.signal);
+      const rules = words.length === 0 ? { conflicts: [], asked: false } : await against(d.provider, words, d.standing?.() ?? [], d.signal);
       if (d.signal?.aborted) return 'woken';
       // And what it taught is held against the lessons there are (brain/lesson-again.ts): one the agent holds is not set down in other words.
       const keeps = heldLessons ?? [];
@@ -704,10 +705,13 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       }
       // A rule that goes against the owner's word is set before the agent to put right: once for each word.
       if (rules.asked) {
-        const told = new Set(d.asked.notes([AGAINST_KIND]).flatMap((e) => (e.type === 'note' ? (e.data as { found?: Found[] } | null)?.found ?? [] : [])).map((f) => JSON.stringify([f.word, f.passage])));
-        const open = new Set(held.intentions.map((one) => one.word));
-        // What was raised for a word while it held is not raised for it again. A word given anew, also after it was taken back, is.
-        const fresh = rules.conflicts.filter(({ said, passage }) => { const word = words[said]!; return word.known ? !told.has(JSON.stringify([word.text, passage.text])) : !open.has(word.text); });
+        const told = d.asked.notes([AGAINST_KIND]).flatMap((e) => (e.type === 'note' ? ((e.data as { found?: Found[] } | null)?.found ?? []).map((f) => ({ ...f, note: e.id })) : []));
+        const places = d.asked.places([...new Set([...told.map((f) => f.note), ...words.flatMap((one) => (one.held === undefined ? [] : [one.held]))])]);
+        // By their places in the journal, not their times: two of one moment have an order too.
+        const after = (note: string, fact: string): boolean => (places.get(note) ?? -1) > (places.get(fact) ?? -1);
+        const open = new Set(d.asked.known().intentions.map((one) => one.word));
+        // What was raised for a word since it is held is not raised for it again. A word given anew, also after it was taken back, is.
+        const fresh = rules.conflicts.filter(({ said, passage }) => { const word = words[said]!; return word.held === undefined ? !open.has(word.text) : !told.some((f) => after(f.note, word.held!) && f.word === word.text && f.passage === passage.text); });
         for (const [i, word] of words.entries()) {
           const these = fresh.filter((one) => one.said === i);
           if (these.length > 0) formed.push({ type: 'note', kind: INTENTION_KIND, data: { text: putRight(word.text, word.at, these), origin: 'own', word: word.text } satisfies IntentionData });

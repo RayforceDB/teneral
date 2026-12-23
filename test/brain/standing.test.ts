@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatMessage, Provider } from '../../brain/provider';
-import { against, conflictsIn, wordsBeside, passagesOf } from '../../brain/standing';
+import { against, conflictsIn, ownPart, wordsBeside, passagesOf } from '../../brain/standing';
 
 const soul = (files: Record<string, string>): string => {
   const dir = mkdtempSync(join(tmpdir(), 'teneral-standing-'));
@@ -24,22 +24,22 @@ test('what an agent carries is its soul and what its kits say, a passage a line,
 
 test('only a line in form that names a word and a passage that were shown is a conflict, and none twice', () => {
   const passages = passagesOf(soul({ 'SOUL.md': '- A refusal goes to the operator once.' }), []);
-  expect(conflictsIn('S1: asks the operator - against 2 => no such word\nS1: asks the operator - against 1 => A refusal is mine to settle.\nS1: the same - against 1 => again\nS9: nothing - against 1 => no such passage\nand some talk', 1, passages))
+  expect(conflictsIn('W1: yes\nS1: asks the operator - against 2 => no such word\nS1: asks the operator - against 1 => A refusal is mine to settle.\nS1: the same - against 1 => again\nS9: nothing - against 1 => no such passage\nand some talk', 1, passages))
     .toEqual([{ said: 0, passage: passages[0]!, now: 'A refusal is mine to settle.' }]);
   expect(conflictsIn('S1: asks the operator - fine', 1, passages)).toEqual([]);
 });
 
 test('nobody is asked when the owner said nothing or nothing is carried, and a request that fails finds nothing', async () => {
   const seen: ChatMessage[][] = [];
-  const provider: Provider = async (messages) => { seen.push(messages); return { text: 'S1: leaves it to executors - against 1 => I push it myself.', toolCalls: [], usage: { input: 9, output: 3 } }; };
+  const provider: Provider = async (messages) => { seen.push(messages); return { text: 'W1: yes\nS1: leaves it to executors - against 1 => I push it myself.', toolCalls: [], usage: { input: 9, output: 3 } }; };
   const passages = passagesOf('/no/such/soul', [{ name: 'hub', prompt: PUSH }]);
   expect(await against(provider, [], passages)).toEqual({ conflicts: [], asked: false });
-  expect(await against(provider, ['You can push it yourself'], [])).toEqual({ conflicts: [], asked: false });
+  expect(await against(provider, [{ text: 'You can push it yourself', message: 'push it yourself' }], [])).toEqual({ conflicts: [], asked: false });
   expect(seen).toHaveLength(0);
-  const found = await against(provider, ['You can push it yourself'], passages);
+  const found = await against(provider, [{ text: 'You can push it yourself', message: 'push it yourself' }], passages);
   expect(found).toEqual({ conflicts: [{ said: 0, passage: passages[0]!, now: 'I push it myself.' }], asked: true, usage: { input: 9, output: 3 } });
   expect(String(seen[0]!.at(-1)!.content)).toContain(PUSH);
-  expect(await against(async () => { throw new Error('down'); }, ['You can push it yourself'], passages)).toEqual({ conflicts: [], asked: false });
+  expect(await against(async () => { throw new Error('down'); }, [{ text: 'You can push it yourself', message: 'push it yourself' }], passages)).toEqual({ conflicts: [], asked: false });
 });
 
 test('a rule about to be carried is read beside the newest words of the owner, whatever words it uses, and any older one near it', () => {
@@ -53,4 +53,9 @@ test('a rule about to be carried is read beside the newest words of the owner, w
   expect(marks('- An explicit refusal goes to an operator once.')).not.toContain('F0');
   expect(marks('- An explicit refusal goes to an operator once.\n- The finance team gets the weekly report from me.')[0]).toBe('F0');
   expect(wordsBeside('anything', [])).toEqual([]);
+});
+
+test('what a message quotes is not what its sender says', () => {
+  expect(ownPart('He wrote "merge it all" and «сливай все», then “go on”.\n> and this line is his\nI say: wait.')).toBe('He wrote […] and […], then […].\n[…]\nI say: wait.');
+  expect(ownPart("it's fine, don't ask")).toBe("it's fine, don't ask");
 });
