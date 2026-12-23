@@ -576,6 +576,7 @@ export class Subagents {
     if (s.resting !== true) throw new Error(s.who === undefined ? `${name} is a subagent of your own: it ended when it reported, and there is nothing to close` : `${name} is closed already`);
     if (outcome !== 'taken' && outcome !== 'dropped') throw new Error('outcome is taken (you took what it did) or dropped (you did not)');
     if (typeof why !== 'string' || why.trim() === '' || why.length > 600) throw new Error('why is a line, at most 600 characters: what made it worth taking, or what was wrong with it');
+    if (s.state === 'ended') throw new Error(`${name} has a pending report: wait for delivery before closing it`);
     const { resting: _resting, ...rest } = s;
     this.note({ ...rest, state: 'told', closed: outcome, why: why.trim() });
     void rm(join(s.dir, 'work'), { recursive: true, force: true }).catch(() => { /* the copy stays; nothing reads it */ });
@@ -606,6 +607,7 @@ export class Subagents {
       return `Sent to ${name}. It reads it when it starts.`;
     }
     if (s.resting !== true) throw new Error(`${name} was closed: start another, with from: ${name} to begin where its branch stands`);
+    if (s.state === 'ended') throw new Error(`${name} has a pending report: wait for delivery before starting another turn`);
     const ready = this.drivers.get(s.who)?.ready() ?? { ok: false as const, why: `there is no worker of the kind ${s.who} in this body` };
     if (!ready.ok) throw new Error(ready.why);
     if (!existsSync(join(s.dir, 'work', '.git'))) throw new Error(`${name}'s copy is gone, so it cannot go on: close it, and start another with from: ${name}`);

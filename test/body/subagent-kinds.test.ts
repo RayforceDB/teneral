@@ -127,6 +127,7 @@ test('what is said to one in the middle of a turn is kept and is its next turn a
   // One result for the agent, of the turn that answered what it said last.
   expect(l.record('coder')!.report).toBe('turn 2');
 
+  expect(l.told()).toContain('turn 2');
   l.all.message('coder', 'Go on for a long time.');
   await l.until('the third turn runs', () => l.seen.length === 3);
   expect(l.all.stop('coder')).toContain("Stopping coder's turn");
@@ -142,6 +143,7 @@ test('close ends a worker that rests, with whether its work was taken; its copy 
   const copy = l.seen[0]!.work!;
   expect(() => l.all.close('coder', 'maybe', 'x')).toThrow('outcome is taken');
   expect(() => l.all.close('coder', 'taken', '')).toThrow('why is a line');
+  expect(l.told()).toContain('did turn 1');
   expect(l.all.close('coder', 'taken', 'It did what was asked and the tests pass.')).toContain('Closed coder as taken. Its branch subagent/coder');
   await l.until('the copy is gone', () => !existsSync(copy));
   expect(l.record('coder')).toMatchObject({ state: 'told', closed: 'taken', why: 'It did what was asked and the tests pass.' });
@@ -177,6 +179,7 @@ test('a worker takes over from another: it begins where that one\'s branch stand
   expect(reviewer).toMatchObject({ where: elsewhere, base: writer.head! });
   // The writer is not closed by it: it is told what the reviewer found.
   expect(l.record('writer')!.resting).toBe(true);
+  expect(l.told()).toContain('did turn 1');
   expect(l.all.message('writer', 'The reviewer found this.')).toContain('writer goes on');
   await l.rests('writer', 2);
 });
@@ -202,6 +205,7 @@ test('a body that ends in the middle of a turn leaves a worker that rests, cut o
   const r = l.record('coder')!;
   expect(r).toMatchObject({ state: 'ended', resting: true, outcome: 'cut_off', session: 'session-9', branch: 'subagent/coder' });
   expect(git(l.workspace, 'show', 'subagent/coder:half.txt')).toBe('half done');
+  expect(l.told()).not.toBe('');
   expect(next.message('coder', 'Go on.')).toContain('coder goes on');
   await l.rests('coder', 2);
   expect(l.seen[1]!.session).toBe('session-9');
@@ -223,6 +227,7 @@ test('what is not for another kind is refused in words, and a kind that is not r
   const tool = subagentTool(l.all);
   expect(await tool.run({ action: 'start', name: 'viatool', task: 'Task.', who: 'other', tier: 'light' }, {} as never)).toContain('Started viatool. It is other at the tier light');
   await l.rests('viatool', 1);
+  l.told();
   expect(await tool.run({ action: 'close', name: 'viatool', outcome: 'dropped', why: 'Only a trial.' }, {} as never)).toContain('Closed viatool as dropped');
 });
 
@@ -235,3 +240,23 @@ test('neither kind can take a resting name before or after report delivery', asy
   for (const who of ['other', 'own']) expect(() => l.all.start('reader', 'Replace.', { who })).toThrow('rests');
   l.all.close('reader', 'taken', 'Read.');
 });
+
+for (const action of ['close', 'message'] as const) {
+  test(`${action} preserves a resting worker's pending report across restart`, async () => {
+    const l = life((_, n) => ({ outcome: 'returned', report: `answer ${n}` }));
+    l.all.start('reader', 'Read.', { who: 'other' });
+    await l.rests('reader', 1);
+    const next = l.body('g2');
+    const act = () => action === 'close' ? next.close('reader', 'taken', 'Read.') : next.message('reader', 'More.');
+    expect(() => act()).toThrow('pending report');
+    expect(l.told()).toContain('answer 1');
+    expect(l.told()).toBe('');
+    act();
+    if (action === 'message') {
+      await l.rests('reader', 2);
+      expect(toldTo(l.seen[1]!)).toEqual(['Read.', 'More.']);
+      expect(l.told()).toContain('answer 2');
+    } else expect(l.record('reader')?.closed).toBe('taken');
+    expect(l.told()).toBe('');
+  });
+}
