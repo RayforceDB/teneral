@@ -40,7 +40,7 @@ import { clip } from '../body/text';
 export interface Past {
   /** `store` when the database answers, `journal` when the journal is read through. */
   by: 'store' | 'journal';
-  /** The events that answer `question` best, each with the event itself. */
+  /** The events that answer `question` best, each with the event itself: `limit` of them, and where no `kinds` narrow it a few memories after them (`memoriesBeside`). */
   find(question: string, options?: { kinds?: Kind[]; limit?: number; /** Only what shares words with the question: nothing found by meaning alone (brain/vectors.ts). */ words?: boolean; /** `false`: as if the agent had written no questions (brain/exam.ts). */ keys?: boolean }): Found[];
   /** Where the line of the latest thing said to the agent begins: what it is answering now, which is no find of its own past. Null when nothing was said yet. */
   asked(): number | null;
@@ -275,29 +275,32 @@ function finder(
 }
 
 /**
- * The share of the finds that memories are sure of when nothing narrows the search. Calls and their
+ * How many memories a search that nothing narrows is sure to show, as a share of its length. Calls and their
  * outputs are most of a journal and repeat one another, so on a question put in other words than
- * its answer they took every place, though the memory of the right stretch was easily found among
- * memories. Measured on 35 questions one individual wrote in its first five days, put to a journal
- * of 71,183 events with their keys left out: the answer, or a memory of its stretch, was among the
- * first five for 5 with no share and for 10 with this one; the answer itself for 3 either way.
+ * its answer they took every place, though the memory of the right stretch was easily found among memories.
  */
 const MEMORIES_SHARE = 0.4;
 
-/** `find`, with the last of its finds given up for memories until those have their share. What it found best keeps its place. */
+/** How many memories may come beside `limit` finds. */
+export const memoriesBeside = (limit: number): number => Math.round(limit * MEMORIES_SHARE);
+
+/**
+ * `find`, and after its finds the best memories, until there are as many as `memoriesBeside` says. They come beside the
+ * finds and take no place from them. From 22 to 23 Dec 2026 they took the last places, and what was
+ * pushed out was at times the answer itself: of 77 questions of one individual the search found 12 where
+ * it had found 18. On the journals of two others, 42 and 54 questions with none of them in the index, first five finds:
+ * the answering event was found for 5 and 7 with no memories sure of a place, 4 and 6 with places
+ * taken, 5 and 7 with memories beside; it or a memory of its stretch for 8 and 8, 11 and 22, 11 and 22.
+ */
 function withMemories(find: Past['find']): Past['find'] {
   return (question, options) => {
     const found = find(question, options);
     if (options?.kinds !== undefined) return found;
     const limit = options?.limit ?? 10;
-    const missing = Math.round(limit * MEMORIES_SHARE) - found.filter((hit) => hit.kind === 'memory').length;
+    const missing = memoriesBeside(limit) - found.filter((hit) => hit.kind === 'memory').length;
     if (missing <= 0) return found;
     const had = new Set(found.map((hit) => hit.doc));
-    const more = find(question, { ...options, kinds: ['memory'], limit }).filter((hit) => !had.has(hit.doc)).slice(0, missing);
-    const over = Math.max(0, found.length + more.length - limit);
-    const others = found.filter((hit) => hit.kind !== 'memory');
-    const leave = new Set(others.slice(others.length - over));
-    return [...found.filter((hit) => !leave.has(hit)), ...more];
+    return [...found, ...find(question, { ...options, kinds: ['memory'], limit }).filter((hit) => !had.has(hit.doc)).slice(0, missing)];
   };
 }
 

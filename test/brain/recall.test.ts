@@ -132,10 +132,11 @@ for (const [name, open] of ways) test(`${name}: a memory is among the finds thou
   const past = open(journalOf([start, end, memory, ...noise]));
   const plain = past.find('why billing deploy failed', { kinds: ['tool'], limit: 5 }).map((hit) => hit.event.id);
   const found = past.find('why billing deploy failed', { limit: 5 });
-  expect(found.map((hit) => hit.event.id)).toContain(memory.id);
-  // Nothing found better loses its place: only the last of the finds give way.
-  expect(found[0]!.event.id).toBe(plain[0]!);
-  expect(found).toHaveLength(5);
+  // Every find keeps its place, and the memory comes after them.
+  expect(found.map((hit) => hit.event.id)).toEqual([...plain, memory.id]);
+  // One that is among the finds already is not told twice, and a search for one thing gives one.
+  expect(past.find('why billing deploy failed quota namespace', { limit: 20 }).filter((hit) => hit.event.id === memory.id)).toHaveLength(1);
+  expect(past.find('why billing deploy failed', { limit: 1 })).toHaveLength(1);
   // A search narrowed to a kind stays narrowed.
   expect(past.find('why billing deploy failed', { kinds: ['tool'], limit: 5 }).every((hit) => hit.kind === 'tool')).toBe(true);
   past.close();
@@ -313,7 +314,7 @@ test('the recall tool gives what it found as events with their ids, and says so 
   await expect(tool('recall').run({ query: 'x', limit: 'many' }, ctx)).rejects.toThrow('whole number');
 });
 
-test('the recall tool asked for only two finds still gives a memory among them', async () => {
+test('the recall tool asked for only two finds gives both and a memory after them', async () => {
   clock = Date.parse('2026-11-11T08:00:00.000Z');
   const start = said('take the billing deploy');
   const end = replied('Staging is over its quota.');
@@ -322,7 +323,8 @@ test('the recall tool asked for only two finds still gives a memory among them',
   const journal = journalOf([start, end, memory, ...noise, said('hello')]);
   const out = await tool('recall').run({ query: 'why billing deploy failed', limit: '2' }, context(journal));
   expect(out).toContain('Staging ran out of room');
-  expect(out.match(/^\[2026/gm)).toHaveLength(2);
+  expect(out.match(/^\[2026/gm)).toHaveLength(3);
+  expect(out.match(/why billing deploy failed, billing/g)).toHaveLength(2);
 });
 
 test('what the agent is answering right now is not given back to it as a find', async () => {
