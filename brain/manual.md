@@ -127,6 +127,11 @@ Some services send a channel's ordinary talk only to those who asked for it. A c
 The older way still works, `cmd >/dev/null 2>&1 &` or a redirect to a log file you read later, but a job left that way tells you only that it ended. A background job started without the redirect is left running, but what it prints after the call returns is lost, and it may be stopped by that.
 
 
+## Workers
+
+A worker of another kind: when it has answered it rests, and `message` is its next turn. After a restart on the same generation your own workers go on or wait for a place; after a promotion they have stopped, and so has a turn of another kind's that was interrupted: read the report, look at the branch it saved, and start again what is still wanted.
+
+
 ## What the code holds for you
 
 These the stem, the tools and the body keep by themselves: a request that goes against one is refused or simply does not happen, with the reason said then. They are here for when you change the code that keeps them.
@@ -138,7 +143,7 @@ These the stem, the tools and the body keep by themselves: a request that goes a
 - The stem's three events reach you as `[stem]` messages: keep hearing them if you rewrite how they are shown.
 - Append to the journal only through `appendEvent`.
 - The memory exam compares the running and candidate generations on the same data, within the tolerance described above.
-- A tick comes at rest whether or not your agenda holds something ready: with nothing ready it is time of your own, and it asks whether there is something worth doing that nobody asked for. It shows your goals, which a look ahead sets down (`brain/direction.ts`), and the channels you share with others, with what was talked of there lately and which conversations you began (`body/whereabouts.ts`): neither is owed anything, and what you do with them is yours to judge. Ticks that end with nothing done come half as often with each three, down to one in eight hours with the usual clock; anything done, or anything arriving, brings the usual interval back. With a birth left unfinished, the soul still unwritten, a tick asks you to write it and begin.
+- A tick comes at rest whether or not your agenda holds something ready: it is time of your own either way. It shows what you meant to do, which reminds and sets no order, your goals, which a look ahead sets down (`brain/direction.ts`), and the channels you share with others, with what was talked of there lately and which conversations you began (`body/whereabouts.ts`): neither is owed anything, and what you do with them is yours to judge. Ticks that end with nothing done come half as often with each three, down to one in eight hours with the usual clock; anything done, or anything arriving, brings the usual interval back. With a birth left unfinished, the soul still unwritten, a tick asks you to write it and begin.
 - A memory that is being formed when something arrives is not thrown away: the turn that answers runs beside it, and what it formed is journaled when that turn is over, so that nothing changes what a turn is shown in the middle of it.
 - An exchange stops after 4 replies, each answering the last: two agents that answer whatever the other said never end by themselves, and neither can tell from inside.
 - Without a person in the batch, unasked turns in a topic are capped so agents cannot keep each other talking; a mention or a direct message is always answered.

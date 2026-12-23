@@ -174,7 +174,7 @@ test('an idea the agent is not sure it may do waits for its owner: it is put to 
   expect(agenda(held, '2026-11-10').map((i) => i.id)).toEqual([idea.id]);
 });
 
-test('the agenda is taken in order: what is due, what was taken on, the agent\'s own; questions wait for the owner', () => {
+test('the agenda is shown in order: what is due, what was taken on, the agent\'s own; questions wait for the owner', () => {
   const events = [
     intention('My own idea to tidy the logs', { origin: 'own' }),
     intention('Send the report to the owner'),
@@ -188,12 +188,13 @@ test('the agenda is taken in order: what is due, what was taken on, the agent\'s
   expect(tick).toContain('[due 2026-11-03, which has come] Renew the certificate');
   expect(tick).toContain('[your own idea] My own idea to tidy the logs');
   // The question is put first, as something to ask, and is no line of the agenda itself.
-  expect(tick.indexOf('old server')).toBeLessThan(tick.indexOf('Your agenda'));
-  expect(tick.slice(tick.indexOf('Your agenda'))).not.toContain('old server');
-  expect(tick).toContain('when it is done and another can be acted on, go on to it');
+  expect(tick.indexOf('old server')).toBeLessThan(tick.indexOf('What you meant to do'));
+  expect(tick.slice(tick.indexOf('What you meant to do'))).not.toContain('old server');
+  expect(tick).toContain('take one up and carry it through');
   expect(tick).not.toContain('one thing in a tick');
-  // An idea of its own about itself is the agent's to carry out: nothing in the tick sends it to wait for a permission.
-  expect(tick).toContain('is yours to carry out');
+  // A promise is no reminder; an idea of its own is, and nothing in the tick sends it to wait for a permission.
+  expect(tick).toContain('What is due, or taken on for someone, is still yours to carry out');
+  expect(tick).toContain('sets no order');
   expect(tick).not.toContain('within what your owner has allowed');
   expect(tick).not.toContain('asked about');
   expect(offered(known([]), NOW)).toContain('Nothing is on your agenda');
@@ -523,7 +524,7 @@ test('what waits is offered when its time has come and at no other moment; what 
   const held = known([timed, arrival]);
   expect(followUps(held, at)).toEqual([]);
   expect(offered(held, at)).toContain('is on your agenda that is ready now; what it holds waits for what it names, and you are woken when that arrives. This is time of your own.');
-  expect(offered(held, at)).toContain('Set it down with `intend` and begin. When you find nothing worth doing now, answer exactly [teneral: no reply].');
+  expect(offered(held, at)).toContain('Begin; `intend` keeps what is for later. When you want nothing now, answer exactly [teneral: no reply].');
   expect(offered(held, at)).not.toContain('Publish the offer');
 
   expect(followUps(held, at + 30 * 60_000).map((i) => i.text)).toEqual(['Check the nightly build']);
@@ -568,7 +569,7 @@ const due = (events: JournalEvent[], now: number, intervalMs: number): boolean =
 test('an empty agenda is offered as time of its own, with an idea asked for before silence, and ticks that come to nothing come more and more rarely', () => {
   const empty = offered(known([]), NOW);
   expect(empty).toContain('Nothing is on your agenda. This is time of your own.');
-  expect(empty).toContain('something worth doing that nobody asked for');
+  expect(empty).toContain('something you would like to do, try, or ask somebody');
   expect(empty.indexOf('`intend`')).toBeLessThan(empty.indexOf('[teneral: no reply]'));
   expect(offered(known([]), NOW, 0, 'It is time to tell your owner. ')).toContain('Nothing else is on your agenda. When that is done, this is time of your own.');
   const HALF = 30 * 60_000;
@@ -747,4 +748,12 @@ test('an idea of its own that waits for something does not hold back the look ah
   expect(reflectionDue([intention('Verify the fix once it is released', work('waiting')), ...idle])).toBe(true);
   expect(reflectionDue([intention('Verify the fix now', work('queued')), ...idle])).toBe(false);
   expect(reflectionDue([intention('Verify the fix now', { origin: 'own' }), ...idle])).toBe(false);
+});
+
+test('goals and people stand in every tick, also beside what is ready, and what is ready reminds and sets no order', () => {
+  const tick = offered(known([intention('sweep the logs', { origin: 'own' })]), NOW, 0, '', 'Your goals: a calm release\n');
+  expect(tick.indexOf('a calm release')).toBeGreaterThan(-1);
+  expect(tick.indexOf('a calm release')).toBeLessThan(tick.indexOf('sweep the logs'));
+  expect(tick).toContain('sets no order');
+  expect(tick).not.toContain('Take the first one');
 });

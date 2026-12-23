@@ -725,8 +725,8 @@ export function offered(held: Known, now: number, idle = 0, report = '', toward 
     // An agenda with nothing ready is still time of its own: the tick comes, and asks for an idea before it asks for silence.
     // What keeps an agent with nothing to do from being asked every half hour is the wait that doubles (`tickDueOf`).
     if (waiting.length === 0) return `${report}${ask}Nothing ${report + ask === '' ? '' : 'else '}is on your agenda${listed.length > 0 ? ' that is ready now; what it holds waits for what it names, and you are woken when that arrives' : ''}. ${report + ask === '' ? 'This' : 'When that is done, this'} is time of your own. ${toward}`
-      + 'Is there something worth doing that nobody asked for: for your owner, for those you work with, or in your body, your memory and your tools? Set it down with `intend` and begin. '
-      + `When you find nothing worth doing now, answer exactly ${QUIET_REPLY}.`;
+      + 'Is there something you would like to do, try, or ask somebody? Begin; `intend` keeps what is for later. '
+      + `When you want nothing now, answer exactly ${QUIET_REPLY}.`;
     return `${report}${ask}${toward === '' ? '' : `Nothing on your agenda is ready now, so this is time of your own as well. ${toward}`}${look(waiting, line)}`;
   }
   const rows = todo.map((i) => {
@@ -734,13 +734,11 @@ export function offered(held: Known, now: number, idle = 0, report = '', toward 
     return `${i.mark} ${why}${line(i.text)}`;
   });
   return report + ask + (waiting.length === 0 ? '' : `${look(waiting, line)}\n`) + [
-    `Otherwise this is time of your own. Your agenda, in the order to take it${whole.length > OFFERED ? ` (${OFFERED} of ${whole.length}${rotated ? '; the lines you passed over several times gave way to these, and they stay on it' : ''})` : ''}:`,
+    `${waiting.length === 0 ? 'This' : 'Otherwise this'} is time of your own. ${toward}What you meant to do${whole.length > OFFERED ? ` (${OFFERED} of ${whole.length}${rotated ? '; the lines you passed over several times gave way to these, and they stay on it' : ''})` : ''}:`,
     ...rows,
-    'Take the first one you can act on now and carry it through, with what the work itself brings up on the way; when it is done and another can be acted on, go on to it. An idea of your own about your body, your memory or your tools is yours to carry out; '
-    + 'a question about how you are made waits for no one\'s word: you settle it by measuring and trying. '
-    + 'When it is finished, or turns out not to be worth doing, close it with `done` and say how it ended. If none can be acted on now, say why in one line; '
-    + 'a line you can never act on is better closed as dropped than passed over again. '
-    + `If you decide that no listed commitment can be acted on and have no useful question or finding, answer exactly ${QUIET_REPLY}: it is internal and produces no visible reply.`,
+    'What is due, or taken on for someone, is still yours to carry out. The rest reminds you and sets no order: take one up and carry it through, begin something else, ask somebody what you wonder about, or let this time pass. '
+    + 'Close with `done` what is finished or what you will not do, and say how it ended; a line you keep passing over is better dropped. '
+    + `When you want nothing now, answer exactly ${QUIET_REPLY}: nobody is shown it.`,
   ].join('\n');
 }
 

@@ -464,7 +464,7 @@ export function knownText(held: Pick<Known, 'facts' | 'intentions'>, today: stri
 }
 
 /**
- * The agenda: what is open and can be done without the owner, in the order to take it. First what
+ * The agenda: what is open and can be done without the owner, in the order it is shown. First what
  * is past its day or due today, the earliest day first; then what was taken on for someone, the
  * oldest first; then the agent's own ideas. What waits for the owner's word is no part of it.
  */

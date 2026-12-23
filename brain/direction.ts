@@ -5,7 +5,7 @@ import { fromOwner, ownWords } from './owned';
 // new ones in what is nearest: itself. Morsel's first 36 looks ahead (17 to 22 Dec 2026) set down 205 things
 // to do, most of them checks of its own working, and not one offer to its owner nor one question to anyone;
 // its owner saw an agent that did nothing. So a look begins with what its owner said, and keeps a few goals,
-// and time with nothing ready is asked for the next step towards one. None of it is owed: no number of
+// and time of its own shows them, whatever else is ready. None of it is owed: no number of
 // steps, no day by which, and "Nothing" is still an answer.
 
 /** The goals the agent holds, as its last look that said them left them: `{ goals }`, the whole list each time. */
@@ -59,7 +59,7 @@ export function towardQuestion(goals: readonly string[], owner: string, places: 
     goals.length === 0
       ? `You hold no goals yet. Under Goals, set down up to ${GOALS_MAX}: what is to be true for your owner or their projects when you have done well, not what you do for it.`
       : `Your goals:\n${goals.map((g, i) => `${i + 1}. ${g}`).join('\n')}\nIf one is reached, or your owner wants something else now, write the whole list anew under Goals, or "- None" to hold none; left out, it stays as it is.`,
-    'An idea is worth the more the nearer it brings a goal, and the sooner somebody besides you would notice it done. Checking yourself once more, when nothing went wrong, is not one.',
+    'An idea is worth the more the nearer it brings a goal, or the more it matters to somebody besides you. Checking yourself once more, when nothing went wrong, is not one.',
   ].join('\n\n');
 }
 
@@ -67,7 +67,7 @@ export function towardQuestion(goals: readonly string[], owner: string, places: 
 export function towardTick(goals: readonly string[], places: string): string {
   if (goals.length === 0 && places === '') return '';
   return [
-    ...(goals.length === 0 ? [] : [`Your goals:\n${goals.map((g) => `- ${g}`).join('\n')}\nWhat waits does not hold them all: is there a step towards one that waits for nobody, or another way round what waits?`]),
-    ...(places === '' ? [] : [`Where you are among people:\n${places}\nIs there something you can bring to a conversation there, or begin one with? \`chat_history\` reads a place back, \`chat_send\` speaks in it.`]),
+    ...(goals.length === 0 ? [] : [`Your goals:\n${goals.map((g) => `- ${g}`).join('\n')}\nIs there a step towards one you want to take now?`]),
+    ...(places === '' ? [] : [`Where you are among people:\n${places}\nIs there something you would ask one of them, propose, or take further? It need not be a result. \`chat_history\` reads a place back, \`chat_send\` speaks in it.`]),
   ].join('\n') + '\n';
 }

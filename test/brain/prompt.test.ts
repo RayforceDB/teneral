@@ -62,6 +62,21 @@ test('every tool the agent would not find by its work alone is named in the prom
   }
 });
 
+test('the prompt asks for no account of what was done, and says the reasons to speak that are not a result', () => {
+  // A line told of each thing done, asked for here from 11 to 23 December 2026, became 97 messages to one owner in a day, one of them a question.
+  expect(core).toContain('You owe nobody an account of your day');
+  expect(core).not.toContain('you tell them when it is done');
+  // "Would be caught unaware" stood here first: a model took every change somebody could see for that, six times in six.
+  expect(core).toContain('is done, merged or live is not by itself a reason to write');
+  expect(core).toContain('your silence would cost someone');
+  expect(core).toContain('What you were asked for is another matter: that you answer when it is done');
+  expect(core).toContain('none of it needs a mention or a result to bring');
+});
+
+test('the prompt says once that what is the agent\'s own waits for no permission', () => {
+  expect(core).toContain('Your body, your equipment and what you offer wait for nobody\'s leave.');
+});
+
 test('mending itself does not take the place of the work the agent took on', () => {
   expect(core).toContain('What you took on for your owner and for others comes first');
   // Nor of what its own time is for: one measure or another is always bad, and mending came first in every look.
@@ -71,7 +86,7 @@ test('mending itself does not take the place of the work the agent took on', () 
 test('the prompt says what a worker of another kind is for, and what becomes of workers after a restart and after a promotion', () => {
   expect(core).toContain('a worker of another kind, a coding agent somebody else makes');
   expect(core).toContain('a second opinion');
-  expect(core).toContain('After a restart on the same generation your own workers go on or wait for a place; after a promotion they have stopped');
+  expect(manual).toContain('After a restart on the same generation your own workers go on or wait for a place; after a promotion they have stopped');
 });
 
 test('what is missing from a kit that exists is a new version of that kit, and a kit of its own is for what no kit is about', () => {
