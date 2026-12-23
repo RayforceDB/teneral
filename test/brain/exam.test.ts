@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXAM_KIND, TOP, byMemory, bySubstring, cloze, examine, lastResult, leadsIn, questionsOf, report, sit, unaided } from '../../brain/exam';
 import type { EventBody, JournalEvent } from '../../brain/journal';
-import { journalPast } from '../../brain/past';
+import { journalPast, memoriesBeside } from '../../brain/past';
 import { heldOut } from '../../brain/recall';
 
 let n = 0;
@@ -110,7 +110,14 @@ test('on a life told in more than one form of its words, recall passes what the 
   expect(memory.passed).toBe(2);
   expect(plain.passed).toBe(0);
   const lines = report(memory, plain, 'journal', false);
-  expect(lines[0]).toBe('2 questions. Passed: an answering event among the first 5 finds.');
+  expect(lines[0]).toBe('2 questions. Passed: an answering event among the first 5 finds or the memories shown beside them.');
   expect(lines[2]).toMatch(/^recall \(asked of the journal\) +2 of 2 +100% +1\.000$/);
   expect(lines[3]).toMatch(/^the words as they stand +0 of 2 +0% +0\.000$/);
+});
+
+test('a list longer than a search gives is not counted past what a search gives', () => {
+  const asked = [{ question: 'where is it', events: ['answer'] }];
+  const at = (place: number) => examine(() => [...Array.from({ length: place - 1 }, (_, i) => `other-${i}`), 'answer'], asked).passed;
+  expect(at(TOP + memoriesBeside(TOP))).toBe(1);
+  expect(at(TOP + memoriesBeside(TOP) + 1)).toBe(0);
 });

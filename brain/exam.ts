@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { JournalEvent } from './journal';
 import type { Remembered } from './remembered';
-import { journalPast, openPast, type Past } from './past';
+import { journalPast, memoriesBeside, openPast, type Past } from './past';
 import { libraryAt } from './ray';
 import { FACT_KIND } from './known';
 import { KEY_KIND, documentOf, heldOut, words } from './recall';
@@ -39,7 +39,7 @@ export interface Question {
 
 export interface Score {
   questions: number;
-  /** How many were passed: an answering event among the first TOP finds. */
+  /** How many were passed: an answering event among the first TOP finds or the memories beside them. */
   passed: number;
   /** The mean of 1/rank of the first answering event, 0 when there was none: how near the top the answers are. */
   nearness: number;
@@ -87,12 +87,12 @@ export function leadsIn(events: JournalEvent[]): Passes {
   };
 }
 
-/** Puts `questions` to `find` and counts, strictly unless told by what a find passes. */
+/** Puts `questions` to `find` and counts, strictly unless told by what a find passes. Of a list no more is looked at than a search gives: one long enough holds every answer. */
 export function examine(find: Finder, questions: Question[], passes: Passes = isAnswer): Score {
   let passed = 0;
   let nearness = 0;
   for (const q of questions) {
-    const rank = find(q.question, TOP).findIndex((id) => passes(id, q));
+    const rank = find(q.question, TOP).slice(0, TOP + memoriesBeside(TOP)).findIndex((id) => passes(id, q));
     if (rank !== -1) {
       passed += 1;
       nearness += 1 / (rank + 1);
@@ -298,7 +298,7 @@ const percent = (score: Score): string => (score.questions === 0 ? '-' : `${Math
 export function report(memory: Score, plain: Score, by: Past['by'], made: boolean, apart?: { held: Score; keys: Score; led?: Score }): string[] {
   const row = (name: string, s: Score): string => `${name.padEnd(28)}${String(s.passed).padStart(5)} of ${String(s.questions).padEnd(5)} ${percent(s).padStart(5)}   ${s.nearness.toFixed(3)}`;
   return [
-    `${memory.questions} questions${made ? ', made from what the owner said (see `cloze` in brain/exam.ts)' : ''}. Passed: an answering event among the first ${TOP} finds.`,
+    `${memory.questions} questions${made ? ', made from what the owner said (see `cloze` in brain/exam.ts)' : ''}. Passed: an answering event among the first ${TOP} finds or the memories shown beside them.`,
     `${''.padEnd(28)}${'passed'.padStart(14)} ${''.padStart(5)}   nearness`,
     row(`recall (asked of the ${by})`, memory),
     row('the words as they stand', plain),

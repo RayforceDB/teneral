@@ -623,7 +623,7 @@ const recallTool: Tool = {
       properties: {
         query: { type: 'string', description: 'Words to look for' },
         in: { type: 'string', enum: Object.keys(IN), description: 'Narrow the search: memories (what you remembered of episodes), told (what your owner and others said to you), said (your own replies), done (your tool calls and their output). Default: everything' },
-        limit: { type: 'string', description: 'How many matches to return, 8 unless given, at most 20' },
+        limit: { type: 'string', description: 'How many matches to return, 8 unless given, at most 20; memories may come on top' },
       },
       required: ['query'],
     },
@@ -637,7 +637,7 @@ const recallTool: Tool = {
     // What the agent is answering right now holds the words it looks for and is in front of it already: when that is found, one more is asked for and that one left out.
     const asking = past.asked();
     let found = past.find(query, { kinds: IN[where], limit });
-    if (found.some((hit) => hit.doc === asking)) found = past.find(query, { kinds: IN[where], limit: limit + 1 }).filter((hit) => hit.doc !== asking).slice(0, limit);
+    if (found.some((hit) => hit.doc === asking)) found = past.find(query, { kinds: IN[where], limit: limit + 1 }).filter((hit) => hit.doc !== asking);
     if (found.length === 0) return `Nothing in your journal holds these words${where === 'everything' ? '' : ` in "${where}"`}. Try other words, or the words another language would use for it.`;
     // A memory says what was so then: what a later one made of it stands under it.
     return cap(found.map((hit) => [shown(hit.event, FOUND_CHARS), ...sinceLines(past, hit.event)].join('\n')).join('\n\n'));
