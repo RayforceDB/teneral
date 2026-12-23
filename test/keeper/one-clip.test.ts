@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -57,6 +57,25 @@ const isLink = (path: string): boolean => {
   try { return lstatSync(path).isSymbolicLink(); } catch { return false; }
 };
 
+// A link can disappear between an existence check and a separate link check.
+const replyReady = (path: string): boolean => {
+  try { return lstatSync(path).isFile(); } catch { return false; }
+};
+
+test.skipIf(bash === null)('a reply is ready only when its name holds a regular file', () => {
+  const p = place();
+  const reply = join(p.dir, 'rep-1');
+  expect(replyReady(p.dir)).toBe(false);
+  const target = join(p.outside, 'target');
+  writeFileSync(target, 'outside');
+  symlinkSync(target, reply);
+  expect(replyReady(reply)).toBe(false);
+  unlinkSync(reply);
+  expect(replyReady(reply)).toBe(false);
+  writeFileSync(reply, 'ok\n');
+  expect(replyReady(reply)).toBe(true);
+});
+
 test.skipIf(bash === null)('a link left under any name the helper writes is written through by nobody: a file elsewhere on the machine stays as it was', async () => {
   const p = place();
   const victim = join(p.outside, 'bashrc');
@@ -67,7 +86,7 @@ test.skipIf(bash === null)('a link left under any name the helper writes is writ
   for (const name of ['.dat-7.tmp', '.rep-7.tmp', 'dat-7', 'rep-7', '.helper.tmp', 'helper']) symlinkSync(victim, join(p.dir, name));
   const h = start(p);
   ask(p.dir, 7, 'file', payload);
-  expect(await until(() => existsSync(join(p.dir, 'rep-7')) && !isLink(join(p.dir, 'rep-7')))).toBe(true);
+  expect(await until(() => replyReady(join(p.dir, 'rep-7')))).toBe(true);
   // The answer came, as files of the directory itself, and the file outside was never opened for writing.
   expect(readFileSync(victim, 'utf8')).toBe('the owner\'s own\n');
   expect(readFileSync(join(p.dir, 'rep-7'), 'utf8')).toBe('ok\n');
@@ -86,7 +105,7 @@ test.skipIf(bash === null)('a link to a directory under an answer\'s name does n
   symlinkSync(p.outside, join(p.dir, 'rep-8'));
   const h = start(p);
   ask(p.dir, 8, 'file', payload);
-  expect(await until(() => existsSync(join(p.dir, 'rep-8')) && !isLink(join(p.dir, 'rep-8')))).toBe(true);
+  expect(await until(() => replyReady(join(p.dir, 'rep-8')))).toBe(true);
   expect(readdirSync(p.outside)).toEqual([]);
   expect(readFileSync(join(p.dir, 'rep-8'), 'utf8')).toBe('ok\n');
   h.stop();
