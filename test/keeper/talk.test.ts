@@ -221,7 +221,7 @@ test('the history stays short whatever the journal holds', () => {
 // --- the client itself, against a stand-in for the body ---
 
 /** Takes the owner's lines the way the body's sensor does and answers each `delayMs` later. */
-function standIn(journal: string, owner: string, delayMs = 30) {
+function standIn(journal: string, owner: string, delayMs = 30, onReply?: () => void) {
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const poll = setInterval(() => {
     if (!existsSync(owner)) return;
@@ -233,6 +233,7 @@ function standIn(journal: string, owner: string, delayMs = 30) {
         timers.delete(timer);
         appendEvent(journal, A, { type: 'tool.intent', callId: 'c', name: 'echo', args: { text } });
         appendEvent(journal, A, { type: 'assistant', text: `you said: ${text}`, toolCalls: [] });
+        onReply?.();
       }, delayMs);
       timers.add(timer);
     }
@@ -376,20 +377,30 @@ test('a person attaching sees the last exchanges, then replies as they come, and
 test('two clients at once both see the reply, and each sees the other\'s line once', async () => {
   const s = setup();
   const other = { out: [] as string[] };
-  const stop = standIn(s.journal, s.owner, 40);
-  async function* slow(line: string) {
+  // Ctrl-D detaches immediately. Keep both keyboards open until both replies are in the journal.
+  const answered = Promise.withResolvers<void>();
+  let replies = 0;
+  const stop = standIn(s.journal, s.owner, 40, () => {
+    if (++replies === 2) answered.resolve();
+  });
+  // A missing reply must fail the assertion without leaving the clients attached.
+  const watchdog = setTimeout(() => answered.resolve(), 5000);
+  async function* typing(line: string) {
     yield line;
-    await Bun.sleep(400);
+    await answered.promise;
   }
   try {
     const [a, b] = await Promise.all([
-      talk({ ...s.base, lines: slow('from a'), interactive: true }),
-      talk({ ...s.base, write: (t) => { other.out.push(t); }, lines: slow('from b'), interactive: true }),
+      talk({ ...s.base, lines: typing('from a'), interactive: true }),
+      talk({ ...s.base, write: (t) => { other.out.push(t); }, lines: typing('from b'), interactive: true }),
     ]);
     expect([a, b]).toEqual([0, 0]);
   } finally {
+    clearTimeout(watchdog);
+    answered.resolve();
     stop();
   }
+  expect(replies).toBe(2);
   const a = s.out.join('');
   const b = other.out.join('');
   for (const seen of [a, b]) {
