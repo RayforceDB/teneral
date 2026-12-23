@@ -524,3 +524,14 @@ test('list summarizes delivered history unless full is requested', async () => {
   expect(full).toContain('old-0: returned, branch subagent/old-0. Review changes.');
   expect(full).toContain('old-999: returned');
 });
+
+test('a branchless name becomes reusable only after report delivery, even across restart', async () => {
+  const l = life(async () => say('First result.'));
+  l.all.start('reader', 'Read.');
+  await l.until('reader ends', () => l.record('reader')?.state === 'ended');
+  const restarted = l.body();
+  expect(() => restarted.start('reader', 'Replace.')).toThrow('pending report');
+  expect(endedSubagent(l.journal, 'g1', readEvents(l.journal))?.text).toContain('First result.');
+  expect(restarted.start('reader', 'Next.')).toContain('Started subagent reader');
+  await l.until('reader ends again', () => l.endedCount() === 2);
+});

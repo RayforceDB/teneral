@@ -351,6 +351,14 @@ export class Subagents {
     return found;
   }
 
+  private checkStartName(name: string): void {
+    if (this.running.has(name) || this.waiting(name) !== undefined) throw new Error(`a subagent named ${name} is ${this.running.has(name) ? 'running' : 'waiting for a place'} already`);
+    // Only the latest record per name survives in the delivery queue.
+    const earlier = this.known().get(name);
+    if (earlier?.state === 'ended') throw new Error(`${name} has a pending report: wait for delivery or choose another name`);
+    if (earlier?.resting === true) throw new Error(`${name} rests: send it a message to go on with it, or close it first`);
+  }
+
   /**
    * Starts one, or has it wait for a place when as many run as may.
    */
@@ -363,7 +371,7 @@ export class Subagents {
       if (value !== undefined && value !== '') throw new ToolRefusal(`${field} is for a worker of another kind (who); a subagent of your own works in a copy of your workspace, on your model`);
     }
     if (typeof task !== 'string' || task.trim() === '' || task.length > TASK_CHARS) throw new ToolRefusal(`a subagent needs a task of 1 to ${TASK_CHARS} characters: it is all it will know`);
-    if (this.running.has(name) || this.waiting(name) !== undefined) throw new Error(`a subagent named ${name} is ${this.running.has(name) ? 'running' : 'waiting for a place'} already`);
+    this.checkStartName(name);
     const branch = branchOf(name);
     // The work of an earlier subagent of this name is never written over: the agent takes it or deletes it first.
     if (git(this.o.workspace, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).ok) throw new Error(`the branch ${branch} still holds what an earlier subagent of that name changed: take it or delete it (git branch -D ${branch}), or choose another name`);
@@ -526,9 +534,7 @@ export class Subagents {
     if (typeof task !== 'string' || task.trim() === '' || task.length > TASK_CHARS) throw new Error(`a worker needs a task of 1 to ${TASK_CHARS} characters: it is all it will know`);
     const ready = this.drivers.get(who)!.ready();
     if (!ready.ok) throw new Error(ready.why);
-    if (this.running.has(name) || this.waiting(name) !== undefined) throw new Error(`a subagent named ${name} is ${this.running.has(name) ? 'running' : 'waiting for a place'} already`);
-    const earlier = this.known().get(name);
-    if (earlier?.resting === true) throw new Error(`${name} rests: send it a message to go on with it, or close it first`);
+    this.checkStartName(name);
     let from: Subagent | undefined;
     if (kind.from !== undefined && kind.from !== '') {
       from = this.known().get(this.named(kind.from));
