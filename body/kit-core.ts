@@ -6,7 +6,7 @@ import { MaybeSent, chatReply, register, unregister, type ChatService } from './
 import { KIT_SENSOR_NAMES, type Stimulus } from './sensors';
 import type { Tool, ToolContext } from './tools';
 import { appendEvent } from '../brain/journal';
-import { GATHERED_KIND, GATHERING_KIND } from './gather';
+import { GATHERING_KIND, withWaiting } from './gather';
 import { mended } from '../brain/loop';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SCRIPT_CALLS, journaled } from './script';
@@ -449,9 +449,7 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
           if (about !== null && !deps.concerns(about)) { deps.notes.put(QUIET_KIND, { source, about, text }); return; }
           if (about !== null && deps.gathering !== undefined) { deps.notes.put(GATHERING_KIND, { source, about, text }); return; }
           // Said to the agent, and not only of its work: told now, after what was gathered before it.
-          const waiting = about === null ? deps.gathering?.(source) ?? [] : [];
-          emit({ source, text: [...waiting.map((one) => one.text), text].join('\n\n') });
-          if (waiting.length > 0) deps.notes.put(GATHERED_KIND, { of: waiting.map((one) => one.id) });
+          emit(withWaiting({ source, text }, about === null ? deps.gathering?.(source) ?? [] : []));
         },
         delivered: () => [
           ...deps.delivered([source]).flatMap((e) => (e.type === 'stimulus' ? [{ source: e.source, text: e.text }] : [])),

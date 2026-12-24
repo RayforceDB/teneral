@@ -34,7 +34,9 @@ export function together(parts: (Stimulus | null)[]): Stimulus | null {
  * some 190 fewer, for a wait of about a minute and a half. What the kit says to the agent itself waits for nothing,
  * and takes with it what was gathered.
  *
- * An event is a note from the moment it comes, so a restart loses none: `{ source, about, text }`, waiting until a note names it as told.
+ * An event is a note from the moment it comes: `{ source, about, text }`, waiting until a note names it as told. That note and the
+ * stimuli are one write (`recordStimulus`), so a process killed at any point loses none and tells none twice. Each event stays a
+ * stimulus of its own, since a kit knows what it told by how the text begins; written together they are one wake.
  */
 export const GATHERING_KIND = 'kit.gathering.v1';
 /** The gathered events that were told: `{ of }`, the ids of their notes. */
@@ -57,8 +59,15 @@ export function waitingEvents(past: Pick<Past, 'states'>, source?: string): Wait
   }).filter((one) => source === undefined || one.source === source);
 }
 
-/** Of what waits, that of the source whose first event has waited `GATHER_MS`, or null. One source at a time: a stimulus has one. */
-export function dueEvents(waiting: Waiting[], now: number): Waiting[] | null {
+/** Of what waits, that of the source whose first event has waited `GATHER_MS`, as one stimulus, or null. */
+export function dueEvents(waiting: Waiting[], now: number): Stimulus | null {
   const first = waiting.find((one) => now - one.at >= GATHER_MS);
-  return first === undefined ? null : waiting.filter((one) => one.source === first.source);
+  if (first === undefined) return null;
+  const own = waiting.filter((one) => one.source === first.source), last = own.pop()!;
+  return { source: last.source, text: last.text, gathered: { before: own.map((one) => one.text), of: [...own, last].map((one) => one.id) } };
+}
+
+/** `s`, told now, with what waited of its source before it. */
+export function withWaiting(s: Stimulus, waiting: { id: string; text: string }[]): Stimulus {
+  return waiting.length === 0 ? s : { ...s, gathered: { before: waiting.map((one) => one.text), of: waiting.map((one) => one.id) } };
 }

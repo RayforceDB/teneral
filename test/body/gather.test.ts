@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GATHERED_KIND, GATHERING_KIND, GATHER_MS, dueEvents, gathered, together, waitingEvents } from '../../body/gather';
 import { kitCore } from '../../body/kit-core';
-import type { Stimulus } from '../../body/sensors';
-import { appendEvent, type JournalEvent } from '../../brain/journal';
+import { recordStimulus } from '../../body/sensors';
+import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal';
 import { journalPast, type Past } from '../../brain/past';
 
 test('an ending is told at once when nothing more runs, and otherwise once it has waited for the rest', () => {
@@ -32,8 +32,13 @@ test('what kits tell of the agent\'s own work waits for more of it, one source a
   const waiting = waitingEvents(journalPast(journal));
   expect(waiting.map((one) => one.text)).toEqual(['one', 'elsewhere', 'two']);
   expect(dueEvents(waiting, at + GATHER_MS - 1)).toBeNull();
-  expect(dueEvents(waiting, at + GATHER_MS)!.map((one) => one.text)).toEqual(['one', 'two']);
-  appendEvent(journal, 'g', { type: 'note', kind: GATHERED_KIND, data: { of: [first.id, third.id] } });
+  const due = dueEvents(waiting, at + GATHER_MS)!;
+  expect(due).toEqual({ source: 'agent:toy', text: 'two', gathered: { before: ['one'], of: [first.id, third.id] } });
+  // Not written yet, by a process killed here or a write that failed: all of it still waits, and is due.
+  expect(() => recordStimulus(join(journal, 'no-such'), 'g', due)).toThrow();
+  expect(dueEvents(waitingEvents(journalPast(journal)), at + GATHER_MS)).toEqual(due);
+  recordStimulus(journal, 'g', due);
+  expect(readEvents(journal).slice(-3).map((e) => (e.type === 'stimulus' ? e.text : e.type === 'note' ? e.kind : e.type))).toEqual(['one', 'two', GATHERED_KIND]);
   expect(waitingEvents(journalPast(journal)).map((one) => one.text)).toEqual(['elsewhere']);
   expect(waitingEvents(journalPast(journal), 'agent:toy')).toEqual([]);
 });
@@ -41,19 +46,25 @@ test('what kits tell of the agent\'s own work waits for more of it, one source a
 test('a kit\'s word to the agent is told at once and takes with it what was gathered; the kit is told all of it was delivered', () => {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-gather-')), 'journal.jsonl');
   const past = (): Past => journalPast(journal);
-  const told: Stimulus[] = [];
+  let broken = false;
+  const told = (): string[] => readEvents(journal).flatMap((e) => (e.type === 'stimulus' ? [`${e.source} ${e.text}`] : []));
   const line = kitCore('toy', {
-    api: 2, id: 'me', emit: () => (s) => { told.push(s); }, owners: () => ({ is: () => false, claim: () => false, any: () => false }), who: () => '', peer: () => () => false, mode: () => 'ambient', heard: () => () => {},
+    api: 2, id: 'me', emit: () => (s) => { if (broken) throw new Error('the disk is full'); recordStimulus(journal, 'g', s); }, owners: () => ({ is: () => false, claim: () => false, any: () => false }), who: () => '', peer: () => () => false, mode: () => 'ambient', heard: () => () => {},
     delivered: () => [], concerns: (address) => address.endsWith('/1'), gathering: (source) => waitingEvents(past(), source), entered: () => '', keepImage: async () => '', imageMaxBytes: 0, say: () => {}, gen: 'g', species: () => null, worker: () => () => {},
     notes: { put: (kind, data) => { appendEvent(journal, 'g', { type: 'note', kind, data }); }, all: (kind) => past().notes([kind]) },
   }).core.line();
   line.emit('mine', { about: 'https://example.org/1' });
   line.emit('not mine', { about: 'https://example.org/2' });
   line.emit('mine again', { about: 'https://example.org/1' });
-  expect(told).toEqual([]);
+  expect(told()).toEqual([]);
   expect(line.delivered().map((one) => one.text).sort()).toEqual(['mine', 'mine again', 'not mine']);
+  broken = true;
+  expect(() => line.emit('a question for you')).toThrow('the disk is full');
+  expect(waitingEvents(past())).toHaveLength(2);
+  broken = false;
   line.emit('a question for you');
   line.emit('another');
-  expect(told).toEqual([{ source: 'agent:toy', text: 'mine\n\nmine again\n\na question for you' }, { source: 'agent:toy', text: 'another' }]);
+  // Each is a stimulus of its own: a kit knows what it told by how the text begins.
+  expect(told()).toEqual(['agent:toy mine', 'agent:toy mine again', 'agent:toy a question for you', 'agent:toy another']);
   expect(waitingEvents(past())).toEqual([]);
 });
