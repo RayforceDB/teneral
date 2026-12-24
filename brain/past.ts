@@ -40,7 +40,7 @@ import { clip } from '../body/text';
 export interface Past {
   /** `store` when the database answers, `journal` when the journal is read through. */
   by: 'store' | 'journal';
-  /** The events that answer `question` best, each with the event itself: `limit` of them, and where no `kinds` narrow it a few memories after them (`memoriesBeside`). */
+  /** The events that answer `question` best, each with the event itself: `limit` of them, and where no `kinds` narrow it a few memories after them (`MEMORIES_BESIDE`). */
   find(question: string, options?: { kinds?: Kind[]; limit?: number; /** Journal offset of the current stimulus to skip. */ skip?: number | null; /** Only what shares words with the question: nothing found by meaning alone (brain/vectors.ts). */ words?: boolean; /** `false`: as if the agent had written no questions (brain/exam.ts). */ keys?: boolean }): Found[];
   /** Where the line of the latest thing said to the agent begins: what it is answering now, which is no find of its own past. Null when nothing was said yet. */
   asked(): number | null;
@@ -275,37 +275,34 @@ function finder(
 }
 
 /**
- * How many memories a search that nothing narrows is sure to show, as a share of its length. Calls and their
- * outputs are most of a journal and repeat one another, so on a question put in other words than
- * its answer they took every place, though the memory of the right stretch was easily found among memories.
+ * How many memories come beside what a search that nothing narrows finds, however few finds it was asked for.
+ * Calls and their outputs are most of a journal and repeat one another, so on a question put in other words than its
+ * answer they take every place, though the memory of the right stretch is easily found among memories. It was a share
+ * of the length asked for (0.4) until 24 Dec 2026, which left one memory to a search for two or three, and that is what
+ * an agent asks for: 83 of 92 searches of one individual. On its journal and another's, 60 and 54 questions with none
+ * of them in the index, five finds and two memories led to the answer for 19 and 19, two finds and five memories, no
+ * longer to read, for 26 and 28, five and five for 30 and 28.
  */
-const MEMORIES_SHARE = 0.4;
-
-/** How many memories may come beside `limit` finds. */
-export const memoriesBeside = (limit: number): number => Math.round(limit * MEMORIES_SHARE);
+export const MEMORIES_BESIDE = 5;
 
 /**
- * `find`, and after its finds the best memories, until there are as many as `memoriesBeside` says. They come beside the
+ * `find`, and after its finds the best memories that are not among them, `MEMORIES_BESIDE` at most. They come beside the
  * finds and take no place from them. From 22 to 23 Dec 2026 they took the last places, and what was
  * pushed out was at times the answer itself: of 77 questions of one individual the search found 12 where
- * it had found 18. On the journals of two others, 42 and 54 questions with none of them in the index, first five finds:
- * the answering event was found for 5 and 7 with no memories sure of a place, 4 and 6 with places
- * taken, 5 and 7 with memories beside; it or a memory of its stretch for 8 and 8, 11 and 22, 11 and 22.
+ * it had found 18.
  */
 function withMemories(find: Past['find']): Past['find'] {
   return (question, options) => {
     const limit = options?.limit ?? 10;
     let found = find(question, options);
-    // Replace the current question before adding memories: the extra place must not raise their quota.
+    // Replace the current question before adding memories: the extra place is for a find, not for one more memory.
     const skip = options?.skip;
     if (skip != null && found.some((hit) => hit.doc === skip)) {
       found = find(question, { ...options, limit: limit + 1 }).filter((hit) => hit.doc !== skip).slice(0, limit);
     }
     if (options?.kinds !== undefined) return found;
-    const missing = memoriesBeside(limit) - found.filter((hit) => hit.kind === 'memory').length;
-    if (missing <= 0) return found;
     const had = new Set(found.map((hit) => hit.doc));
-    return [...found, ...find(question, { ...options, kinds: ['memory'], limit }).filter((hit) => !had.has(hit.doc)).slice(0, missing)];
+    return [...found, ...find(question, { ...options, kinds: ['memory'], limit: had.size + MEMORIES_BESIDE }).filter((hit) => !had.has(hit.doc)).slice(0, MEMORIES_BESIDE)];
   };
 }
 
