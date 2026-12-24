@@ -95,6 +95,12 @@ export function verdict(kind: FailureKind, inARow: number): 'retry' | 'record' |
   return kind === 'own' ? 'exit' : 'record';
 }
 
+/**
+ * The codes of a request the provider's safety filter stopped. Until 24 Dec 2026 they counted as a server's fault: one
+ * individual's request was sent again seven times, up to 15 minutes apart, and its owner saw only that it said nothing.
+ */
+const FILTERED = /"code":\s*"(cyber_policy|invalid_prompt)"/;
+
 /** The reply journaled in place of the one the provider would not give. */
 export function refusalNote(err: ProviderError, kind: FailureKind): string {
   const said = err.body.trim().slice(0, 500).toWellFormed();
@@ -102,6 +108,11 @@ export function refusalNote(err: ProviderError, kind: FailureKind): string {
     return `[not from the model] The provider refused the request as too long in ${PATIENCE} turns in a row, with status ${err.status}: ${said}\n` +
       'It was refused even with the conversation cut down to almost nothing: the prompt and the tools alone are too long for this model. The messages before this one could not be answered. ' +
       'Owner, please choose a model with a larger window, or have kits dropped.';
+  }
+  if (FILTERED.test(err.body)) {
+    return `[not from the model] The provider's safety filter stopped the request ${PATIENCE} times in a row: ${said}\n` +
+      'The messages before this one could not be answered; they stay in the conversation, and it is tried again when something new arrives. ' +
+      'Owner, if this goes on: what the filter objects to may be anything in the recent conversation. The provider says above how to ask for access, and `/model` shows and changes the model.';
   }
   return `[not from the model] The provider refused the request ${PATIENCE} times in a row with status ${err.status}: ${said}\n` +
     'The messages before this one could not be answered. Owner, please look: something in the journal or in how the request is built is not accepted.';

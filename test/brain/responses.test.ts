@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import {
   ProviderError, connect, readResponsesStream, responsesProvider, tidyReasoning, toResponsesInput, toResponsesTools, type ChatMessage,
 } from '../../brain/provider';
-import { failureKind, saysTooLong, verdict } from '../../brain/retry';
+import { failureKind, refusalNote, saysTooLong, verdict } from '../../brain/retry';
 import { bashEnv } from '../../body/tools';
 import { saveCredentials, type Credentials } from '../../brain/signin';
 
@@ -216,6 +216,25 @@ test('an account that may not use the plan is refused, not asked again for ever;
   expect(failureKind(new ProviderError('x', 403, '{"detail":"region"}'))).toBe('passing');
   expect(failureKind(new ProviderError('x', 401, body('subscription_sharing_invalid_user')))).toBe('passing');
   expect(failureKind(new ProviderError('x', 503, '{"detail":"Direct routing is unavailable"}'))).toBe('passing');
+});
+
+test('a request the provider\'s safety filter stopped is refused, not asked again for ever, and the record says so', () => {
+  for (const code of ['cyber_policy', 'invalid_prompt']) {
+    const failed = { type: 'response.failed', response: { status: 'failed', error: { code, message: 'This content was flagged.' } } };
+    const err = (() => { try { readResponsesStream(sse(CREATED, failed)); } catch (e) { return e; } return null; })() as ProviderError;
+    expect(err.status).toBe(400);
+    expect(failureKind(err)).toBe('refused');
+    expect(saysTooLong(err)).toBe(false);
+    expect([1, 2, 3].map((n) => verdict(failureKind(err), n))).toEqual(['retry', 'retry', 'record']);
+    const note = refusalNote(err, 'refused');
+    expect(note).toStartWith('[not from the model]');
+    expect(note).toContain('This content was flagged.');
+    expect(note).toMatch(/safety filter/);
+    expect(note).toMatch(/tried again when something new arrives/);
+    expect(note).toMatch(/owner/i);
+  }
+  // Another refusal keeps its own words.
+  expect(refusalNote(new ProviderError('x', 400, 'unknown model'), 'refused')).not.toMatch(/filter/);
 });
 
 test('a response the provider cut short gives what was complete, marked as cut off', () => {
