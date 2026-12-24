@@ -1,3 +1,4 @@
+import { calledByCode } from '../brain/choose';
 import { join } from 'node:path';
 import { appendEvent } from '../brain/journal';
 import { mended } from '../brain/loop';
@@ -129,7 +130,7 @@ export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
               const callId = `${within}/${made}`;
               appendEvent(ctx.journal, ctx.gen, { type: 'tool.intent', callId, name, args: journaled(message.args), within });
               try {
-                output = String(await tool.run(mended(tool.spec.parameters, message.args), ctx, stop.signal, call));
+                output = String(await tool.run(mended(tool.spec.parameters, message.args), calledByCode(name, ctx), stop.signal, call));
               } catch (err) {
                 ok = false;
                 output = `error: ${err instanceof Error ? err.message : String(err)}`;
