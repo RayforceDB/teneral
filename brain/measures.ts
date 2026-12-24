@@ -69,6 +69,8 @@ export interface Measure<T = unknown> {
   agent(value: T, src: Pick<Source, 'tools'>): string;
   /** What the owner is shown: '' when there is nothing to remark. */
   owner(value: T): string;
+  /** How high it stands, for telling whether it has grown much worse; left out where only being told at all says something. */
+  level?(value: T): number;
 }
 
 const spendText = (v: Spend) => `own work in the last 24h: ${v.tokens} tokens; daily cap: ${v.cap ?? 'unset'}`;
@@ -188,6 +190,7 @@ const failures: Measure<Failures> = {
   count: (src) => { const f = src.worked.failures(src.at - DAY_MS); return f.calls === 0 ? null : f; },
   agent: (v) => (v.again.length === 0 ? '' : `in the last day ${v.failed} of your ${v.calls} calls failed, and these failed the same way again: ${v.again.map((a) => `\`${a.tool}\` ${a.times} times with "${a.said}"`).join('; ')}. `
     + 'A failure that comes again is not bad luck, it is something in you: a program your body does not have (a package of your own to add), an argument a tool describes badly, a habit of another system. For each, mend what causes it, or record why it is to be left'),
+  level: (v) => v.again.reduce((sum, a) => sum + a.times, 0),
   owner: (v) => (v.again.length === 0 ? `${v.failed} of ${v.calls} calls failed, none of them the same way again` : `${v.failed} of ${v.calls} calls failed; again: ${v.again.slice(0, 3).map((a) => `${a.tool} ×${a.times} "${a.said.slice(0, 50)}"`).join(', ')}`),
 };
 
@@ -302,6 +305,7 @@ const waits: Measure<Waits> = {
       + 'Your owner cannot tell work from a hang. Decide what you say first, before the work, when something is asked of you that will take long, and whether a turn of yours may end without a word to the one who began it';
   },
   // Stored notes from the old measure cannot distinguish inference from evidence.
+  level: (v) => v.wordless / Math.max(1, v.lines),
   owner: (v) => typeof v.unknown !== 'number' ? '' : `${v.lines} lines from you: ${v.answered ? `first word after ${mins(v.median)} (median), ${mins(v.p90)} (slowest tenth)` : 'no confirmed first word'}${missingVisibility(v)}${v.wordless === 0 ? '' : `, ${v.wordless} got no word${updateContext(v)}`}`,
 };
 
@@ -443,6 +447,7 @@ const voice: Measure<Voice> = {
   agent: (v) => (!v.example ? ''
     : `of the ${v.said} messages you sent people in the last day, ${v.insides} carried your insides (hashes, paths, commits, generations), as "${v.example}". `
       + 'Say it again here as you would to that person, about what it changed for them, and name the lesson of it, what you would say next time: it goes on your agenda, to set down with `lesson`'),
+  level: (v) => v.insides / Math.max(1, v.said),
   owner: (v) => `${v.insides} of ${v.said} messages to people in a day spoke of its insides`,
 };
 
@@ -708,12 +713,25 @@ export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, w
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;
 
+/** What there was to tell the agent of itself, by name, and how high each stood. */
+export type Told = Record<string, number>;
+/** A thing told before is told as news again when it stands this many times as high. */
+const MUCH_WORSE = 2;
+/**
+ * What is new in `told` against what the agent already looked at: the look at itself is taken for these alone. A
+ * measure that is merely still bad is not news: one always was, and every look turned to the agent itself.
+ */
+export const freshOf = (told: Told, seen: Told | null): string[] =>
+  Object.keys(told).filter((id) => seen?.[id] === undefined || told[id]! >= MUCH_WORSE * seen[id]! && told[id]! > 0);
+
 /**
  * Every measure counted and put in words for the agent. A measure that cannot be counted is left
  * out and said so on the error stream; the others are not lost for it.
  */
-export function measure(src: Source, list: readonly Measure<never>[] = MEASURES): { counted: Measured; text: string } {
+export function measure(src: Source, list: readonly Measure<never>[] = MEASURES): { counted: Measured; text: string; told: Told; each: Record<string, string> } {
   const counted: Measured = {};
+  const told: Told = {};
+  const each: Record<string, string> = {};
   const said: string[] = [];
   for (const m of list as unknown as readonly Measure[]) {
     try {
@@ -721,12 +739,14 @@ export function measure(src: Source, list: readonly Measure<never>[] = MEASURES)
       if (value === null) continue;
       counted[m.id] = value;
       const text = m.agent(value, src).trim();
-      if (text !== '') said.push(`${text[0]!.toUpperCase()}${text.slice(1).replace(/\.$/, '')}.`);
+      if (text === '') continue;
+      said.push(each[m.id] = `${text[0]!.toUpperCase()}${text.slice(1).replace(/\.$/, '')}.`);
+      told[m.id] = m.level?.(value) ?? 1;
     } catch (err) {
       console.error(`[memory] the measure ${m.id} was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return { counted, text: said.join(' ') };
+  return { counted, text: said.join(' '), told, each };
 }
 
 /** The same counts as the owner is shown them, one line a measure, from the note the look ahead left: empty for a note that holds none. */

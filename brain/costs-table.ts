@@ -29,6 +29,8 @@ export interface Spent {
 export const REMEMBERING = 'remembering';
 /** The requests in which the agent looks over what it is doing and sets down its agenda (brain/agenda.ts). */
 export const LOOKING_AHEAD = 'looking ahead';
+/** The look at itself (`SELF_KIND` in brain/agenda.ts) is a request of its own, counted with the look ahead it follows. */
+const LOOKED_AT_ITSELF = 'agenda.self.v1';
 /** And for what the agent's subagents cost. */
 export const SUBAGENTS = 'subagents';
 /** And the glances at talk that addressed nobody, each a small request made before, or in place of, a turn (heart/glance.ts). */
@@ -57,7 +59,7 @@ export function costStep(state: CostState, e: JournalEvent): Cost | null {
     state.source = typeof f.source === 'string' && f.source !== '' ? f.source.slice(0, 40) : 'unknown';
   }
   const noted = e.type === 'note' && typeof f.data === 'object' && f.data !== null;
-  const memory = noted && typeof f.kind === 'string' && f.kind.startsWith('memory.');
+  const memory = noted && typeof f.kind === 'string' && (f.kind.startsWith('memory.') || f.kind === LOOKED_AT_ITSELF);
   // The note of a subagent's end carries all that its requests cost, which no turn of the agent's shows.
   const subagent = noted && f.kind === SUBAGENT_KIND && (f.data as Record<string, unknown>).state === 'ended';
   const glanced = noted && f.kind === GLANCE_KIND;
@@ -70,7 +72,7 @@ export function costStep(state: CostState, e: JournalEvent): Cost | null {
   const at = Date.parse(typeof f.ts === 'string' ? f.ts : '');
   return {
     ms: Number.isFinite(at) ? at : 0, gen: typeof f.gen === 'string' ? f.gen : '',
-    name: kit ? KITS_ASKING : glanced ? GLANCING : subagent ? SUBAGENTS : memory ? (f.kind === 'memory.reflection.v1' ? LOOKING_AHEAD : REMEMBERING) : state.source,
+    name: kit ? KITS_ASKING : glanced ? GLANCING : subagent ? SUBAGENTS : memory ? (f.kind === 'memory.reflection.v1' || f.kind === LOOKED_AT_ITSELF ? LOOKING_AHEAD : REMEMBERING) : state.source,
     stimuli: Number(e.type === 'stimulus'), missingUsage: Number(!measured && e.type === 'assistant'),
     input, cached: Math.min(tokenCount(u.cached), input), output: tokenCount(u.output), requests: !measured ? 0 : subagent ? Math.max(1, tokenCount(u.requests)) : 1,
   };

@@ -591,7 +591,7 @@ test('an empty agenda is offered as time of its own, with an idea asked for befo
 
 test('looking ahead does not name what has only waited for days: a thing is closed when it is settled, not when days have passed', () => {
   const fresh = intention('Wait for the review', { work: { status: 'waiting', next: 'The review.', attempts: 0, resumeAt: 0 } });
-  expect(reflectQuestion(known([fresh]), '', Date.parse(fresh.ts) + 10 * DAY)).not.toContain('have waited');
+  expect(reflectQuestion(known([fresh]))).not.toContain('have waited');
   expect(DONE_KIND).not.toBe(WORK_KIND);
 });
 

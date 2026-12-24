@@ -48,7 +48,7 @@ test('the prompt says what makes a tool rather than a skill, that equipment belo
 
 test('the prompt keeps the agent\'s measures in its sight: where to see them, when they are told, how one is made and tied to a task', () => {
   expect(core).toContain('`measure` with `list` shows them all');
-  expect(core).toContain('counted from your journal at every look ahead, told to you when one is bad');
+  expect(core).toContain('counted from your journal at every look ahead, told to you when one turns bad or grows much worse');
   expect(core).toContain('`measure` with `add` makes one');
   expect(core).toContain('it is done when the measure says so, not when you close it');
   expect(TOOLS.map(tool => tool.spec.name)).toContain('measure');

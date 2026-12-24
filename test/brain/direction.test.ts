@@ -2,9 +2,10 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { offered, parseLook, reflect, reflectQuestion } from '../../brain/agenda';
+import { SELF_KIND, inwardQuestion, offered, parseLook, reflect, reflectQuestion } from '../../brain/agenda';
 import { GOALS_KIND, GOALS_MAX, goalsOf, ownerLately, towardTick } from '../../brain/direction';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
+import { costStart, costStep } from '../../brain/costs-table';
 import { INTENTION_KIND, known } from '../../brain/known';
 import { journalPast } from '../../brain/past';
 import type { ChatMessage, Provider } from '../../brain/provider';
@@ -14,22 +15,23 @@ let n = 0;
 const ev = (body: EventBody, ts = '2026-12-22T10:00:00.000Z'): JournalEvent => ({ ...body, v: 1, id: `d${++n}`, ts, gen: 'g' }) as JournalEvent;
 const zulip = (content: string, source = 'owner:zulip'): EventBody => ({ type: 'stimulus', source, text: `API-verified owner message.\n${JSON.stringify({ sender: 'Anton', content })}\nWho is speaking, and what you know of each:\n- Ann: a stranger` });
 
-async function look(events: JournalEvent[], reply: string, places = '', formation?: { skipped: boolean }) {
+async function look(events: JournalEvent[], reply: string, places = '', formation?: { skipped: boolean }, kits = '') {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-direction-')), 'journal.jsonl');
   writeFileSync(journal, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
   const seen: ChatMessage[][] = [];
   const provider: Provider = async (messages) => { seen.push(messages); return { text: reply, toolCalls: [] }; };
   const past = journalPast(journal);
-  await reflect({ budgetChars: 200_000, journal, asked: past, gen: 'g2', provider, specs: [], system: () => 'SYS', now: () => NOW, places: () => places }, past.notes([]), true, formation);
-  return { asked: String(seen[0]!.at(-1)!.content), after: readEvents(journal) };
+  await reflect({ budgetChars: 200_000, journal, asked: past, gen: 'g2', provider, specs: [], system: () => 'SYS', now: () => NOW, places: (words) => (words ? places : places.replace(/said: .*/, '')), kits: async () => kits }, past.notes([]), true, formation);
+  return { asked: String(seen[0]!.at(-1)!.content), all: seen.map((m) => String(m.at(-1)!.content)), after: readEvents(journal) };
 }
 
-test('a look ahead begins with what the owner said and where people talk, before the agent itself', async () => {
+test('a look ahead is of what the owner said and where people talk, and asks nothing of the agent itself', async () => {
   const { asked } = await look([ev(zulip('the nodes stand idle again')), ev({ type: 'assistant', text: 'ok', toolCalls: [] })], 'Nothing', '- #Discuss on zulip: conversations you began there: none');
   const owner = asked.indexOf('the nodes stand idle again');
   expect(owner).toBeGreaterThan(0);
   expect(asked.indexOf('#Discuss on zulip')).toBeGreaterThan(owner);
-  expect(asked.indexOf('And yourself:')).toBeGreaterThan(asked.indexOf('#Discuss on zulip'));
+  for (const inward of ['And yourself:', 'How you work', 'What has come of your ideas']) expect(asked).not.toContain(inward);
+  expect(asked).toContain('What do you wonder about?');
   expect(asked).toContain('never repeated or hinted at');
   expect(asked).toContain('You hold no goals yet');
   expect(asked).toContain('Goals:\n- ');
@@ -113,10 +115,37 @@ test('the number of a goal is read from the list of the same look when it says o
   expect(known(after).intentions[0]!.goal).toBe('Releases come weekly');
 });
 
-test('a bad measure is told after the rest and does not turn the look to the agent itself', () => {
-  const asked = reflectQuestion(known([]), '', NOW, 'Three calls failed the same way.', { review: true }, '', '', '', 'TOWARD');
-  expect(asked.indexOf('TOWARD')).toBeLessThan(asked.indexOf('Three calls failed the same way.'));
-  expect(asked.indexOf('Agenda is for what')).toBeLessThan(asked.indexOf('Three calls failed the same way.'));
-  expect(asked).not.toContain('begins with yourself');
-  expect(asked).toContain('Mend one only where');
+test('the look ahead holds no count of the agent itself; the look at itself holds what is new, and may end in nothing', () => {
+  expect(reflectQuestion(known([]), 'TOWARD')).toContain('TOWARD');
+  const inward = inwardQuestion(known([]), { fresh: ['Three calls failed the same way.'], working: 'Three calls failed the same way. You hold no lesson.' });
+  expect(inward).toContain('What is new or much worse since you last looked at yourself:\nThree calls failed the same way.');
+  expect(inward).toContain('You hold no lesson.');
+  expect(inward).toContain('reply with the one word: Nothing');
+  expect(inward).not.toContain('Offer:');
+});
+
+test('the agent looks at itself in a question of its own when something there is new, and not again while it only stands', async () => {
+  const first = await look([ev(zulip('hello'))], 'Nothing', '', undefined, 'zulip is behind');
+  expect(first.all).toHaveLength(2);
+  expect(first.all[0]).not.toContain('zulip is behind');
+  expect(first.all[1]).toContain('zulip is behind');
+  expect(first.after.filter((e) => e.type === 'note' && e.kind === SELF_KIND)).toHaveLength(1);
+  const second = await look(first.after, 'Nothing', '', undefined, 'zulip is behind');
+  expect(second.all).toHaveLength(1);
+  // Gone and come again, it is new again.
+  const gone = await look(second.after, 'Nothing');
+  expect(gone.all).toHaveLength(1);
+  expect((await look(gone.after, 'Nothing', '', undefined, 'zulip is behind')).all).toHaveLength(2);
+});
+
+test('what people said is not shown when the writer of memories refused a dialogue', async () => {
+  expect((await look([ev(zulip('x'))], 'Nothing', '- #Discuss\nsaid: words of Ann')).asked).toContain('words of Ann');
+  const refused = (await look([ev(zulip('x'))], 'Nothing', '- #Discuss\nsaid: words of Ann', { skipped: true })).asked;
+  expect(refused).toContain('#Discuss');
+  expect(refused).not.toContain('words of Ann');
+});
+
+test('what a look at itself costs is counted with looking ahead', () => {
+  const noted = ev({ type: 'note', kind: SELF_KIND, data: { what: 'review', seen: {}, usage: { input: 900, cached: 800, output: 5 } } });
+  expect(costStep(costStart(), noted)).toMatchObject({ name: 'looking ahead', input: 900, cached: 800, output: 5, requests: 1 });
 });

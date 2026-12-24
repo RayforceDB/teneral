@@ -54,7 +54,7 @@ import { foregroundPrompt } from './prompt';
 import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce, enter, meet, supposeAll, whoLines } from './participants';
 import type { ChatMessage, Mode, Speaker } from './chat';
 import { GOALS_KIND, goalsOf, towardTick } from '../brain/direction';
-import { whereabouts } from './whereabouts';
+import { LATELY_MS, whereabouts } from './whereabouts';
 import { HEARD_KIND, communityReads, openCommunity, type Heard, type How } from './community';
 import { QUIET_RUN, attentionChosen, ensureHeard, modeFrom, typingFor } from './chat-tools';
 import { Heart, REST_MINUTES, heartCommand, restInOf } from '../heart/coordinator';
@@ -703,7 +703,7 @@ async function rest(): Promise<boolean> {
       append: (bodies) => { if (working) formed.push(bodies); else appendEvents(journal, gen, bodies); },
       asked: past,
       species: () => { const s = speciesStanding(workspace, process.env.TENERAL_UPSTREAM); return s === null ? '' : standingText({ name: s.name, behind: s.behind }); },
-      places: () => placesNow(Date.now()),
+      places: (words) => placesNow(Date.now(), words),
       own: () => { const ref = speciesRef(workspace, process.env.TENERAL_UPSTREAM); const own = ownChanges(workspace, process.env.TENERAL_UPSTREAM); return 'problem' in ref || own === null ? '' : ownText(ref.name, own); },
       // A kit taken from another place, before kits came only from the species and the agent itself, cannot be taken again: it is not told as behind.
       kits: async () => kitsText((await kitsBehind(kitsDir, { primal })).filter((k) => k.source === (process.env.TENERAL_KITS_REPOSITORY ?? KITS_REPOSITORY) || k.source === ownKitsOf(kitsDir))),
@@ -769,7 +769,15 @@ function sinceReport(): JournalEvent[] {
 /** What a tick asks when it is time to tell the owner what the agent did on its own; '' when it is not. */
 const report = (now: number, everyMs: number | undefined = reportHours * 3_600_000): string => reportAsk(sinceReport(), now, everyMs, past.known());
 /** Where the agent is among people, and with its goals what its own time is for (brain/direction.ts). */
-const placesNow = (now: number): string => whereabouts(past.notes([HEARD_KIND]), now);
+/** The most stimuli read for what people said last: a busy week of a channel is under this. */
+const WORDS_READ = 3000;
+const placesNow = (now: number, words = false): string => {
+  const heard = past.notes([HEARD_KIND]);
+  // Asked of the services something was heard on, not of everything that ever woke the agent.
+  const services = [...new Set(heard.map((e) => (e.type === 'note' ? (e.data as { service?: unknown } | null)?.service : undefined)).filter((s): s is string => typeof s === 'string'))];
+  const sources = services.flatMap((s) => [s, `agent:${s}`, `owner:${s}`]);
+  return whereabouts(heard, now, words && sources.length > 0 ? past.chosen({ type: 'stimulus', sources, since: new Date(now - LATELY_MS).toISOString() }, true, WORDS_READ).reverse() : []);
+};
 const toward = (now: number): string => towardTick(goalsOf(past.notes([GOALS_KIND])), placesNow(now));
 /** The agenda as a tick offers it (`agendaFor` in heart/coordinator.ts), a pulse asked for by hand and a glance read it: with a report asked for only as often as the owner set, and never when they set none. */
 const agendaNow = (now: number): string => offered(past.known(), now, past.stands().idle, report(now), toward(now));

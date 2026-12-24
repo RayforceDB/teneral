@@ -1,7 +1,7 @@
 import { DECISION, quotaView } from './quota-view';
 import { requestBudget } from './budget';
 import { WORKING_KIND } from './working';
-import { MEASURES, measure, workedOf, type Source } from './measures';
+import { MEASURES, measure, workedOf, type Source, freshOf, type Told } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
 import { type EventBody, type JournalEvent, type Usage, appendEvents, DAY_MS } from './journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
@@ -63,12 +63,12 @@ export const REFLECTION_KIND = 'memory.reflection.v1';
 /** The agent looks over what it is doing once this many memories of episodes have been formed since it last did. */
 export const REFLECT_EVERY = 6;
 /**
- * That the look ahead turned to the agent itself: `{ what }`, `review` for the look at its own
- * working, how others solve the worst of it included. It is what the next one is timed by, and what
- * the owner can see was asked. A journal from before holds `outward` too, for a look of its own once a week.
+ * That the agent looked at itself: `{ what, seen }`, `review` for the look at its own working, and what stood
+ * there then, by name and height. The next such look is taken when something is new against `seen`, which each
+ * look ahead carries on (REFLECTION_KIND) without what has passed, so that what comes again is new again.
+ * A journal from before holds `outward` too, for a look of its own once a week, and no `seen`.
  */
 export const SELF_KIND = 'agenda.self.v1';
-export interface Turned { review: boolean }
 
 /** The most lines of one list that a look may set down: a longer list is not a list of what matters. */
 const LIST_MAX = 12;
@@ -235,42 +235,59 @@ export function kitsText(behind: { name: string; yours: string; published: strin
   return `${each.join('; ')}. Take each now with \`kit\` (\`take\`), or say what holds it up and put that on your agenda.`;
 }
 
-/** What the agent is asked, after everything a turn would show it. */
-export function reflectQuestion(held: Known, measured = '', now = Date.now(), working = '', turned: Turned = { review: false }, species = '', kits = '', lain = '', toward = ''): string {
+const SET_DOWN = 'Set each down so that it can be understood on its own, weeks from now, with what it came from. What adds to a line already in your list is a step of that one, not a new line.';
+const DONE_LINES = 'Done:\n- I1a2b3c4 [done] <how it ended>\n- I1a2b3c4 [dropped] <why it is given up>';
+
+/** What the agent is asked when it looks ahead, after everything a turn would show it: of the world it lives in, and nothing of itself. */
+export function reflectQuestion(held: Known, toward = ''): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
   return [
     `${MEMORY_MARK} Nothing is asked of you at this moment. Look over your memories, what you know and what you mean to do, all above. Think ahead, not back: what follows from it?`,
     ...(toward === '' ? [] : [toward]),
-    'What was left unfinished that nobody is holding? What keeps coming back, the same failure, the same request, the same detour, and could be dealt with once? '
-    + 'What would your owner be glad to find done without having asked? A way of doing something that you worked out, and would have to work out again next time, is worth setting down as a skill of your own.',
-    // Between a look at itself only when a measure is bad, which left it nothing to make better while every number was fine, and one owed to the day,
-    // which had something mended whether or not anything was wrong: each look asks it of what it has just lived, and owes nothing.
-    'And yourself: in what you did since you last looked, where did how you are made stand in your way, or could serve you better? '
-      + 'A step you take by hand every time, a tool that hid what you needed, a thing you looked up twice, something your owner had to say again. '
-      + 'What you would change there goes under Agenda as a change to your body, and is yours to carry out; where nothing did, leave it out.',
-    'Set each down so that it can be understood on its own, weeks from now, with what it came from. What adds to a line already in your list is a step of that one, not a new line.'
-    + (own >= OWN_OPEN_MANY ? ` You already hold ${own} ideas of your own that are open: close under Done those that no longer matter.` : ''),
+    'What was left unfinished that nobody is holding? What keeps coming back for those you live among, the same failure, the same request, the same detour, and could be dealt with once? '
+    + 'What would your owner be glad to find done without having asked?',
+    SET_DOWN + (own >= OWN_OPEN_MANY ? ` You already hold ${own} ideas of your own that are open: close under Done those that no longer matter.` : ''),
     'Agenda is for what you carry out yourself, in your owner\'s world as in your own: everything that does not speak for your owner, write in private to people they did not ask you to reach or open what is theirs. A channel you are a member of is yours to speak in. '
     + 'Offer is for what needs their word, put so that they can take it up or leave it in a word: you put it to them where you judge they will see it, and go on with the rest. Ask is for what only someone else can tell you.',
-    // How it works comes last, as something to know. It stood before its other ideas, with the worst of it to be mended first, whenever a measure was bad;
-    // one always is, so all of Morsel's first 37 looks (17 to 22 Dec 2026) turned to itself, and what it set down did too.
-    ...(working === '' ? [] : [`How you work, counted from your journal, for you to know: ${working} `
-      + 'Mend one only where it keeps you from a goal, or somebody has felt it, or it has grown worse; then it goes on your agenda like any other, and where the fault is in how you are made, the description of a tool, a word of your prompt, a share fixed in your code, mending it is work of your own. '
-      + 'Others may have met it before you: while you mend it, look how they solve it. Otherwise leave it: the measure goes on counting.']),
-    ...(!turned.review || species === '' ? [] : [`Where you stand with your species: ${species}`]),
-    ...(!turned.review || kits === '' ? [] : [`Kits of yours that are behind: ${kits}`]),
-    ...(lain === '' ? [] : [lain]),
-    ...(measured === '' ? [] : [`What has come of your ideas so far: ${measured}.`]),
     'Call no tool. Reply with these lists and nothing else, each only when there is something for it:',
     'Goals:\n- <what is to be true>',
     'Under Agenda put what leads to a goal first, with the number of that goal; what leads to none goes after, without a number.',
     'Agenda:\n- [] (goal 1) <a thing you mean to do, that nobody asked for>\n- [YYYY-MM-DD] (goal 2) <the same, when it has a day>\n- [] <a thing that leads to no goal>',
     'Offer:\n- <what you would do for your owner, said so that they can take it up or leave it in a word>',
     'Ask:\n- [whom it is for, and where you will reach them] <a question, put so that it can be answered in a line>\n- [] <the same, when it is for your owner>',
-    'Done:\n- I1a2b3c4 [done] <how it ended>\n- I1a2b3c4 [dropped] <why it is given up>\n'
+    `${DONE_LINES}\n`
     + 'A question your work waits on for your owner\'s word is answered only by them: when their answer has come, close it in a turn with `done` and their own words. '
     + 'When it no longer matters, because the thing was settled another way or is not wanted any more, it is yours to give up here as [dropped], and what waited for it is put before you again.',
     'If there is nothing for any of them, reply with the one word: Nothing',
+  ].join('\n\n');
+}
+
+/** What the agent is shown of itself when something there is new: `fresh` says what, the rest is everything that stands. */
+export interface Inward { fresh: string[]; working?: string; species?: string; kits?: string; lain?: string; measured?: string }
+
+/**
+ * What the agent is asked of itself, apart from the look ahead and only when something in it is new. The two were one
+ * question, and with one measure or another always bad all of Morsel's looks turned to itself (17 to 23 Dec 2026).
+ */
+export function inwardQuestion(held: Known, about: Inward): string {
+  const own = held.intentions.filter((i) => i.origin === 'own').length;
+  const { fresh, working = '', species = '', kits = '', lain = '', measured = '' } = about;
+  return [
+    `${MEMORY_MARK} This is about you yourself, and is asked because something here has changed. What is new or much worse since you last looked at yourself:\n${fresh.join('\n')}`,
+    'In what you did since then, where did how you are made stand in your way, or could serve you better? A step you take by hand every time, a tool that hid what you needed, a thing you looked up twice, something your owner had to say again. '
+    + 'What you would change goes under Agenda as a change to your body, and is yours to carry out. A way of doing something that you worked out, and would have to work out again next time, is worth setting down as a skill of your own.',
+    ...(working === '' ? [] : [`How you work, counted from your journal, for you to know: ${working} `
+      + 'Mend one only where it keeps you from a goal, or somebody has felt it, or it has grown worse; where the fault is in how you are made, the description of a tool, a word of your prompt, a share fixed in your code, mending it is work of your own. '
+      + 'Others may have met it before you: while you mend it, look how they solve it. Otherwise leave it: the measure goes on counting.']),
+    ...(species === '' ? [] : [`Where you stand with your species: ${species}`]),
+    ...(kits === '' ? [] : [`Kits of yours that are behind: ${kits}`]),
+    ...(lain === '' ? [] : [lain]),
+    ...(measured === '' ? [] : [`What has come of your ideas so far: ${measured}.`]),
+    SET_DOWN + (own >= OWN_OPEN_MANY ? ` You already hold ${own} ideas of your own that are open: close under Done those that no longer matter.` : ''),
+    'Call no tool. Reply with these lists and nothing else, each only when there is something for it:',
+    'Agenda:\n- [] <a thing you mean to change in yourself>\n- [YYYY-MM-DD] <the same, when it has a day>',
+    DONE_LINES,
+    'If nothing here is worth your time, reply with the one word: Nothing',
   ].join('\n\n');
 }
 
@@ -339,6 +356,38 @@ export function parseLook(reply: string): Looked | { problem: string } {
 /** The most events one measure is handed of its own kinds over its stretch: a busy week of calls and their results is under this. */
 const MEASURED_MOST = 200_000;
 
+/** What the agent has looked at in itself that still stood at its last look, by name and height; null when it never was noted. */
+function seenLast(notes: readonly JournalEvent[]): Told | null {
+  for (const e of [...notes].reverse()) {
+    const seen = e.type === 'note' ? (e.data as { seen?: unknown } | null)?.seen : undefined;
+    if (typeof seen === 'object' && seen !== null) return seen as Told;
+  }
+  return null;
+}
+
+/** Asks the agent of itself, once: an answer that is not in form, or a request that failed, leaves it to the next look, for nothing is noted as seen. */
+async function lookInward(d: SleepDeps, held: Known, messages: ChatMessage[], told: Told): Promise<void> {
+  try {
+    const reply = await d.provider(messages, d.specs, d.signal && { signal: d.signal });
+    if (d.signal?.aborted) return;
+    const looked = unfinished(reply) ?? (reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseLook(reply.text));
+    if ('problem' in looked) return;
+    const said = new Set(held.intentions.map((i) => i.text));
+    for (const { goal: _goal, ...i } of looked.own) {
+      if (said.has(i.text) || held.intentions.some((open) => i.text.includes(open.mark))) continue;
+      said.add(i.text);
+      put(d, { type: 'note', kind: INTENTION_KIND, data: { ...i, origin: 'own' } satisfies IntentionData });
+    }
+    for (const settled of looked.done) {
+      const open = held.intentions.find((i) => i.mark === settled.mark);
+      if (open !== undefined) put(d, { type: 'note', kind: DONE_KIND, data: { intention: open.id, how: settled.how, ...(settled.ended === undefined ? {} : { ended: settled.ended }) } });
+    }
+    put(d, { type: 'note', kind: SELF_KIND, data: { what: 'review', seen: told, ...(reply.usage ? { usage: reply.usage } : {}) } });
+  } catch (err) {
+    if (!d.signal?.aborted) console.error(`[memory] the agent did not look at itself: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /**
  * Looks ahead once, when it is time: asks the agent what follows from what it remembers, and
  * journals what it sets down. Whatever comes of it, a record that it looked is journaled, so that
@@ -381,55 +430,56 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   const all = measure(src, list);
   const tally = all.counted;
   // What it dropped while bad, and what it closed as done that its measure says is not: said beside the counts.
+  let account = '';
   try {
-    const account = heldToAccount(asked.notes(MEASURE_NOTES), held.closed, src, asked.notes([WORKING_KIND]).at(-1)?.ts ?? '');
-    if (account !== '') all.text = [all.text, account].filter(Boolean).join(' ');
+    account = heldToAccount(asked.notes(MEASURE_NOTES), held.closed, src, asked.notes([WORKING_KIND]).at(-1)?.ts ?? '');
   } catch (err) {
     console.error(`[memory] the agent's own measures were not held to account: ${err instanceof Error ? err.message : String(err)}`);
   }
-  // Whether this look turns to the agent itself: when one of its measures stands past where it is bad, not once a day.
-  // Every day, with nothing bad, it asked for the worst thing to be mended all the same, and something was.
-  const turned: Turned = { review: all.text.trim() !== '' };
   let evidence = formation?.skipped ? formation.evidence : undefined;
   // What the kinds of worker this body has say of their plans: none of them, and nothing is read or said of it.
   let quotas: ReturnType<NonNullable<SleepDeps['quotas']>> = [];
   try { quotas = d.quotas?.() ?? []; } catch { /* a kind that cannot say is not asked about */ }
   const quota = quotaView(quotas, quotas.length === 0 ? [] : asked.notes([DECISION, 'memory.withdraw.v1']), when);
   // Worker status is context, not a measure asking for action. Only quotaView asks for a quota choice.
-  // Counted by git in the body's checkout, and only on the day the look turns to the agent itself.
+  // Of itself it is asked apart, and only when something of all this is new.
   let species = '';
-  if (turned.review) try { species = d.species?.() ?? ''; } catch { /* asked another day */ }
-  // Asked of the kits' repository, on the same day.
+  try { species = d.species?.() ?? ''; } catch { /* asked another day */ }
   let kits = '';
-  if (turned.review) try { kits = await d.kits?.() ?? ''; } catch { /* asked another day */ }
-  // At every look, not only the one that turns to the agent itself: a change that waits is no fault of a measure.
-  let own = '';
-  try { own = d.own?.() ?? ''; } catch { /* asked at the next look */ }
+  try { kits = await d.kits?.() ?? ''; } catch { /* asked another day */ }
+  let lain = '';
+  try { lain = d.own?.() ?? ''; } catch { /* asked at the next look */ }
+  const facts: Record<string, string> = { ...all.each, ...(account === '' ? {} : { account }), ...(species === '' ? {} : { species }), ...(kits === '' ? {} : { kits }), ...(lain === '' ? {} : { lain }) };
+  const told: Told = { ...Object.fromEntries(Object.keys(facts).map((id) => [id, 1])), ...all.told };
+  const seen = seenLast(asked.notes([REFLECTION_KIND, SELF_KIND]));
+  const news = freshOf(told, seen);
   // What the owner said and where people talk come first. Dialogue the writer of memories refused is not put before it here either.
   const goals = goalsOf(asked.notes([GOALS_KIND]));
   let toward = '';
   try {
     const since = new Date(at - OWNER_LATELY_MS).toISOString();
-    toward = towardQuestion(goals, formation?.skipped ? '' : ownerLately(asked.chosen({ type: 'stimulus', since }, true, MEASURED_MOST), at), d.places?.() ?? '');
+    toward = towardQuestion(goals, formation?.skipped ? '' : ownerLately(asked.chosen({ type: 'stimulus', since }, true, MEASURED_MOST), at), d.places?.(formation?.skipped !== true) ?? '');
   } catch (err) {
     console.error(`[memory] what the owner said and where people talk was not read for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
   }
-  const question = [reflectQuestion(held, initiativeText(counted), at, all.text, turned, species, kits, own, toward), quota.text].filter(Boolean).join('\n\n');
+  const question = [reflectQuestion(held, toward), quota.text].filter(Boolean).join('\n\n');
   // The ordinary frame can contain the very dialogue (or component memories) the writer refused.
   // When anything is skipped, send the agenda and measured metadata, not that frame.
   const system = d.system();
-  let messages: ChatMessage[];
+  const messagesFor = (question: string): ChatMessage[] => {
+    if (formation?.skipped) {
+      const heldText = knownText(held, new Date(at).toISOString().slice(0, 10), MEMORY_MARK);
+      return [{ role: 'system', content: system.toWellFormed() }, { role: 'user', content: heldText && heldText.length + question.length + 2 <= budget - system.length ? heldText + '\n\n' + question : question }];
+    }
+    return requestFrom(d.asked, events, system, budget, undefined, { ask: question, ...(d.tailChars === undefined ? {} : { tailChars: d.tailChars }) });
+  };
+  let first = question;
   if (formation?.skipped) {
-    const room = budget - system.length;
     const extra = evidence && formationQuestion(evidence);
-    const ask = extra && question.length + 2 + extra.length <= room ? question + '\n\n' + extra : question;
-    if (ask === question) evidence = undefined; // Never acknowledge evidence that did not fit.
-    const heldText = knownText(held, new Date(at).toISOString().slice(0, 10), MEMORY_MARK);
-    messages = [{ role: 'system', content: system.toWellFormed() }, { role: 'user',
-      content: heldText && heldText.length + ask.length + 2 <= room ? heldText + '\n\n' + ask : ask }];
-  } else {
-    messages = requestFrom(d.asked, events, system, budget, undefined, { ask: question, ...(d.tailChars === undefined ? {} : { tailChars: d.tailChars }) });
+    if (extra && question.length + 2 + extra.length <= budget - system.length) first = question + '\n\n' + extra;
+    else evidence = undefined; // Never acknowledge evidence that did not fit.
   }
+  let messages = messagesFor(first);
   let usage: Usage | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {
     let reply;
@@ -475,10 +525,15 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
         put(d, { type: 'note', kind: DONE_KIND, data: { intention: open.id, how: settled.how, ...(settled.ended === undefined ? {} : { ended: settled.ended }) } });
         closed += 1;
       }
-      // What it was shown of how it works, for the owner's status line and for whoever asks later what it was told.
+      // The counts, for the owner's status line and for `measure`.
       put(d, { type: 'note', kind: WORKING_KIND, data: tally });
-      if (turned.review) put(d, { type: 'note', kind: SELF_KIND, data: { what: 'review' } });
-      put(d, { type: 'note', kind: REFLECTION_KIND, data: { own: own.length, unsure: unsure.length, asks: asks.length, closed, ...(usage ? { usage } : {}) } });
+      // Of what it has looked at in itself, what still stands: what has passed is new when it comes again.
+      put(d, { type: 'note', kind: REFLECTION_KIND, data: { own: own.length, unsure: unsure.length, asks: asks.length, closed, ...(seen === null ? {} : { seen: Object.fromEntries(Object.entries(seen).filter(([id]) => told[id] !== undefined)) }), ...(usage ? { usage } : {}) } });
+      // Refused dialogue is not put before it in this question either: it waits for a look that holds the ordinary frame.
+      if (news.length > 0 && !formation?.skipped) await lookInward(d, held, messagesFor(inwardQuestion(held, {
+        fresh: news.map((id) => facts[id]!), species, kits, lain, measured: initiativeText(counted),
+        working: Object.entries({ ...all.each, account }).filter(([id, text]) => text !== '' && !news.includes(id)).map(([, text]) => text).join(' '),
+      })), told);
       return 'reflected';
     }
     messages = [
