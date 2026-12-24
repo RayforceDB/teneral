@@ -117,10 +117,10 @@ export interface SleepDeps {
   asked: Past;
   /** Where the agent stands with its species, as the look at itself is told it (`standingText` in brain/agenda.ts); '' when there is nothing to say. */
   species?: () => string;
-  /** The agent's own changes that its species does not have and that have lain a day or more, as every look ahead is told them (`ownText` in brain/agenda.ts); '' when there is none. */
+  /** The agent's own changes that its species does not have and that have lain a day or more, as a look at itself is told them (`ownText` in brain/agenda.ts); '' when there is none. */
   own?: () => string;
-  /** The channels the agent shares with others and what was talked of there (body/whereabouts.ts), as every look ahead is told them; '' when it is in none. */
-  places?: () => string;
+  /** The channels the agent shares with others and what was talked of there (body/whereabouts.ts), as every look ahead is told them, with what each person said last when `words`; '' when it is in none. */
+  places?: (words: boolean) => string;
   /** Which of the agent's kits are behind what is published, as the look at itself is told it (`kitsText` in brain/agenda.ts); '' when none is. */
   kits?: () => Promise<string>;
   /** The files of code that lie loose in the workspace and the memory (`looseCode` in body/kits.ts), which the look at itself names when no skill and no kit holds them. */

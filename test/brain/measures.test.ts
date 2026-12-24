@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { chosenOf, talliedOf } from '../../brain/past';
-import { MEASURES, voiceOf, workedOf, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source } from '../../brain/measures';
+import { MEASURES, freshOf, voiceOf, workedOf, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source } from '../../brain/measures';
 import type { JournalEvent } from '../../brain/journal';
 
 const at = Date.parse('2026-12-03T12:00:00Z');
@@ -62,7 +62,7 @@ test('a measure that cannot be counted is left out, and the others are not lost 
   const broken: Measure<number> = { id: 'broken', what: 'something that throws', count: () => { throw new Error('no'); }, agent: () => 'x', owner: () => 'x' };
   const quiet: Measure<number> = { id: 'quiet', what: 'something with nothing to decide', count: () => 3, agent: () => '', owner: (v) => `${v}` };
   const all = measure(source([]), [broken, quiet] as never);
-  expect(all).toEqual({ counted: { quiet: 3 }, text: '' });
+  expect(all).toEqual({ counted: { quiet: 3 }, text: '', told: {}, each: {} });
 });
 
 test('a failure that comes again is told by what it said; a command that ran and failed is not one', () => {
@@ -362,4 +362,11 @@ test('partial working tally does not rewind voice coaching', () => {
   const prior = ev({ type: 'note', kind: 'working.counted.v1', data: { voice: m.count(source(messages)) } });
   const partial = ev({ type: 'note', kind: 'working.counted.v1', data: { spend: {} } });
   expect(m.count(source(messages, { notes: () => [prior, partial] }))).toMatchObject({ example: 'brain/b.ts', insides: 2 });
+});
+
+test('a measure is new when it was not told before or stands twice as high as when it was, and not while it only stands', () => {
+  expect(freshOf({ failures: 4, voice: 0.3 }, null)).toEqual(['failures', 'voice']);
+  expect(freshOf({ failures: 5, voice: 0.3 }, { failures: 4, voice: 0.3 })).toEqual([]);
+  expect(freshOf({ failures: 8, voice: 0.3 }, { failures: 4, voice: 0.3 })).toEqual(['failures']);
+  expect(freshOf({ failures: 4 }, { voice: 0.3 })).toEqual(['failures']);
 });

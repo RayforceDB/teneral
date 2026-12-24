@@ -4,7 +4,9 @@ import { fromOwner, ownWords } from './owned';
 // What the agent's own time is for. An agenda holds steps, and an agent that knows only its steps finds
 // new ones in what is nearest: itself. Morsel's first 36 looks ahead (17 to 22 Dec 2026) set down 205 things
 // to do, most of them checks of its own working, and not one offer to its owner nor one question to anyone;
-// its owner saw an agent that did nothing. So a look begins with what its owner said, and keeps a few goals,
+// its owner saw an agent that did nothing. Told last and as something only to know, its own counts still drew the look: of the next 22, all held
+// them, and none asked anybody anything. So a look holds what its owner and others said and nothing of itself, which has a question of its own
+// (`inwardQuestion` in brain/agenda.ts) when something there is new. It keeps a few goals,
 // and time of its own shows them, whatever else is ready. None of it is owed: no number of
 // steps, no day by which, and "Nothing" is still an answer.
 
@@ -55,11 +57,12 @@ export function towardQuestion(goals: readonly string[], owner: string, places: 
   return [
     'Begin with those you live among, not with yourself.',
     ...(owner === '' ? [] : [`What your owner said to you lately, in their words:\n${owner}\nWhat do they want that is not there yet? What did they have to ask that you could have brought them? What did they notice before you did? What they said to you alone is for you to act on: it is never repeated or hinted at anywhere else, nor put among your goals.`]),
-    ...(places === '' ? [] : [`Where you are among people:\n${places}\nWhat was talked of there that you could take further: a question left open that you can now answer, something you found or finished that bears on it, a thing you wonder and they would know? You need nobody's mention to come back to it or to begin a conversation. Put it under Agenda, with the channel and the topic; what came to you in private stays out of it.`]),
+    ...(places === '' ? [] : [`Where you are among people:\n${places}\nWho are they, and what is each of them busy with or stuck on? Whom did nobody answer? What was talked of there that you could take further: a question left open that you can now answer, something you found or finished that bears on it, a thing you wonder and they would know? You need nobody's mention to come back to it or to begin a conversation. Put it under Agenda, with the channel and the topic; what came to you in private stays out of it. Much of what people say needs nothing from you.`]),
+    'What do you wonder about? Something in their work or in the world that you do not understand and would like to, whether or not anything comes of it. Whoever would know can be asked; what you can find out yourself, find out.',
     goals.length === 0
       ? `You hold no goals yet. Under Goals, set down up to ${GOALS_MAX}: what is to be true for your owner or their projects when you have done well, not what you do for it.`
       : `Your goals:\n${goals.map((g, i) => `${i + 1}. ${g}`).join('\n')}\nIf one is reached, or your owner wants something else now, write the whole list anew under Goals, or "- None" to hold none; left out, it stays as it is.`,
-    'An idea is worth the more the nearer it brings a goal, or the more it matters to somebody besides you. Checking yourself once more, when nothing went wrong, is not one.',
+    'An idea is worth the more the nearer it brings a goal, or the more it matters to somebody besides you. How you yourself work is not asked here: you are asked it apart, when something in it is new. But what somebody told you of how you work or speak is theirs, and belongs here.',
   ].join('\n\n');
 }
 

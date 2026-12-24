@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SELF_KIND, ownText, reflectQuestion, standingText } from '../../brain/agenda';
+import { SELF_KIND, inwardQuestion, ownText, reflectQuestion, standingText } from '../../brain/agenda';
 import type { JournalEvent } from '../../brain/journal';
 import { known } from '../../brain/known';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
@@ -57,28 +57,14 @@ test('which of its tools the agent never calls is counted once there are calls e
   // An agent with no tool for lessons, or too few calls to judge by: nothing of that is said.
   expect(workingBadge([note({ spend: { tokens: 1 } })])).toBe('');
 
-  // The look ahead is asked with it, and without it is asked as it was.
+  // The look ahead is not asked with it; the look at itself is.
   const held = known([]);
-  expect(reflectQuestion(held, '', NOW)).not.toContain('How you work');
-  const asked = reflectQuestion(held, '', NOW, 'You hold no lesson.');
+  expect(reflectQuestion(held)).not.toContain('How you work');
+  const asked = inwardQuestion(held, { fresh: ['x'], working: 'You hold no lesson.' });
   expect(asked).toContain('How you work, counted from your journal, for you to know: You hold no lesson.');
   expect(asked).toContain('mending it is work of your own');
-});
-
-test('the look ahead asks about the agent itself every time, and a bad measure does not put it before all else', () => {
-  const held = known([]);
-  const plain = reflectQuestion(held);
-  // With no measure bad the look still asks it of what it has just lived, and owes nothing: neither clamped to a bad number nor owed to the day.
-  expect(plain).toContain('where did how you are made stand in your way, or could serve you better?');
-  expect(plain).toContain('where nothing did, leave it out');
-  expect(plain).not.toContain('begins with yourself');
-  // A bad measure is something to know, told last, and no order: the question of what it lived is asked all the same.
-  const review = reflectQuestion(held, '', NOW, 'Three calls failed.', { review: true });
-  expect(review).toContain('where nothing did, leave it out');
-  expect(review.indexOf('Three calls failed.')).toBeGreaterThan(review.indexOf('And yourself:'));
-  expect(review).toContain('Mend one only where it keeps you from a goal');
-  // Nothing in it weighs cost or says that nothing is owed.
-  for (const q of [plain, review]) expect(q).not.toMatch(/\b(cost|budget|owe)\b/);
+  // Nothing in either weighs cost or says that nothing is owed.
+  for (const q of [reflectQuestion(held), asked]) expect(q).not.toMatch(/\b(cost|budget|owe)\b/);
 });
 
 test('an agent that did nearly all of its work alone is told so and asked for two decisions; one that gave work away is not', () => {
@@ -137,18 +123,14 @@ test('on the day the look turns to the agent itself it is told what its species 
   expect(none).toBe('');
   const both = standingText({ name: 'origin/main', behind: 3 });
   expect(both).toBe('origin/main holds 3 commits you have not taken. Take the species now, with `update`, or say what holds it up and put that on your agenda.');
-  const at = Date.parse('2026-06-01T12:00:00.000Z');
-  expect(reflectQuestion(held, '', at, '', { review: true }, both)).toContain(`Where you stand with your species: ${both}`);
-  // Not on a look that does not turn to the agent itself, and not when there is nothing to say.
-  expect(reflectQuestion(held, '', at, '', { review: false }, both)).not.toContain('Where you stand with your species');
-  expect(reflectQuestion(held, '', at, '', { review: true }, none)).not.toContain('Where you stand with your species');
-  // The same day, and the same way, it is told which of its kits are behind what is published.
-  expect(reflectQuestion(held, '', at, '', { review: true }, none, 'zulip (…).')).toContain('Kits of yours that are behind: zulip (…).');
-  expect(reflectQuestion(held, '', at, '', { review: false }, none, 'zulip (…).')).not.toContain('Kits of yours');
-  expect(reflectQuestion(held, '', at, '', { review: true }, none, '')).not.toContain('Kits of yours');
+  const all = inwardQuestion(held, { fresh: ['x'], species: both, kits: 'zulip (…).' });
+  expect(all).toContain(`Where you stand with your species: ${both}`);
+  expect(all).toContain('Kits of yours that are behind: zulip (…).');
+  // Nothing is said of what there is nothing to say of, and none of it at a look ahead.
+  for (const q of [inwardQuestion(held, { fresh: ['x'] }), reflectQuestion(held)]) for (const part of ['Where you stand with your species', 'Kits of yours']) expect(q).not.toContain(part);
 });
 
-test('every look names the changes of its own that have lain a day or more without being offered, the longest first', () => {
+test('a look at itself names the changes of its own that have lain a day or more without being offered, the longest first', () => {
   const now = Date.parse('2026-06-10T12:00:00.000Z');
   const day = 24 * 60 * 60 * 1000;
   const own = [
@@ -172,7 +154,5 @@ test('every look names the changes of its own that have lain a day or more witho
   expect(cut[0]).toBe('Changes of your own that origin/main does not have, each untouched for a day or more (8 of 11, the longest first):');
   expect(cut).toHaveLength(10);
   expect(cut[1]).toBe('body/f10.ts, 12 days, last changed by "change 10"');
-  // It is said at a look that does not turn to the agent itself, too.
-  expect(reflectQuestion(known([]), '', now, '', { review: false }, '', '', said)).toContain(said);
-  expect(reflectQuestion(known([]), '', now, '', { review: true }, '', '', said)).toContain(said);
+  expect(inwardQuestion(known([]), { fresh: ['x'], lain: said })).toContain(said);
 });
