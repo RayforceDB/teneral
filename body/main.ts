@@ -274,6 +274,7 @@ for (const { kit, why, without } of taking) {
   catch (err) { say(`[kits] ${why}, and it could not be taken: ${err instanceof Error ? err.message : String(err)}. It is tried again at the next start, and you can take it yourself (\`kit\` with \`take\`, name \`${kit}\`); until then ${without}.`); }
 }
 const ctx: ToolContext = { isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
+ctx.chooser = { provider: glanceProvider, note: (body) => { appendEvent(journal, gen, body); } };
 toolsOf = ctx;
 /**
  * The tools that wait for something now (a command that has not ended), each told when something arrives for the

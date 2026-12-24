@@ -477,7 +477,7 @@ Settings, in `.env`:
 | `TENERAL_HEARTBEAT_MINUTES` | Minutes between clock stimuli. Default 30; 0 turns the clock off. A tick is given at rest for ready work or an unfinished introduction. |
 | `TENERAL_REST_MINUTES` | Minutes of your silence after which the agent is at rest: it then forms its memories, looks ahead and gets its ticks. While you are talking with it none of that runs. Default 10; 0 means always at rest. |
 | `TENERAL_GLANCE` | `0`: talk in a chat that addressed nobody gets a turn like anything else. Unset: it is first glanced at, in one small request that says whether it concerns the agent, and only then costs a turn. What addresses the agent is never glanced at. |
-| `TENERAL_GLANCE_MODEL` | A model for those glances, of the same provider. Unset: the agent's own model. |
+| `TENERAL_GLANCE_MODEL` | A model for those glances, and for choosing among the memories a search found, of the same provider. Unset: the agent's own model. |
 | `TENERAL_SUBAGENTS` | How many subagents the agent may have running at a time. Unset: 3. See [Subagents](#subagents). |
 | `TENERAL_SUBAGENT_STEPS` | Steps one subagent may take: a request to the model and the calls it asked for. Unset: 80. At the limit it is asked once more, with no tools, for what it has. |
 | `TENERAL_SUBAGENT_MINUTES` | How long one subagent may run. Unset: 40. |

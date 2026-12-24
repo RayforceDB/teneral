@@ -231,3 +231,18 @@ test('strict open rejects clipped documents and clipped windows, not literal mar
   await expect(run(large)).rejects.toThrow('clipped event');
   await expect(run(first,'8')).rejects.toThrow('clipped window');
 });
+
+test('a search made by a script asks no model, and the agent\'s own asks one', { timeout: 30_000 }, async () => {
+  const { ctx } = setup();
+  for (let i = 0; i < 9; i++) {
+    const at = '2026-11-11T08:00:00.000Z';
+    const [a, b] = [appendEvent(ctx.journal, 'g1', { type: 'stimulus', source: 'terminal', text: `matter ${i}` }), appendEvent(ctx.journal, 'g1', { type: 'assistant', text: 'noted', toolCalls: [] })];
+    appendEvent(ctx.journal, 'g1', { type: 'note', kind: 'memory.episode.v1', data: { from: a.id, to: b.id, start: at, end: at, title: `Heron ${i}`, text: `The heron nest ${i}.`, outcome: 'done' } });
+  }
+  let asked = 0;
+  ctx.chooser = { provider: async () => { asked += 1; return { text: '9', toolCalls: [] } as unknown as Reply; }, note: () => {} };
+  expect(await scriptTool(tools).run({ code: 'return await tools.recall({ query: "heron nest", limit: "2" })' }, ctx)).toContain('The heron nest');
+  expect(asked).toBe(0);
+  await TOOLS.find((t) => t.spec.name === 'recall')!.run({ query: 'heron nest', limit: '2' }, ctx);
+  expect(asked).toBe(1);
+});
