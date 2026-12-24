@@ -14,8 +14,8 @@ const PAIRING_SUFFIX = '.pairing';
 import { QUIET_REPLY } from '../brain/quiet';
 
 export interface Stimulus {
-  /** What was gathered and is told just before this, each as a stimulus of its own from the same source, and the ids of the notes that are told with it (body/gather.ts). */
-  gathered?: { before: string[]; of: string[] };
+  /** What was gathered and is told just before this, each as a stimulus of its own, and the ids of the notes that are told with it (body/gather.ts). */
+  gathered?: { before: { source: string; text: string }[]; of: string[] };
   /** Internal routing evidence, never rendered. */
   privateRoute?: import('./private-route').PrivateRoute;
   /**
@@ -38,7 +38,7 @@ export function recordStimulus(path: string, gen: string, s: Stimulus): void {
   const { before, of } = s.gathered ?? { before: [], of: [] };
   // One write: what was gathered is told and noted as told, or a process killed here leaves it waiting.
   const stimulus = appendEvents(path, gen, [
-    ...before.map((text): EventBody => ({ type: 'stimulus', source: s.source, text })),
+    ...before.map(({ source, text }): EventBody => ({ type: 'stimulus', source, text })),
     { type: 'stimulus', source: s.source, text: s.text, ...(s.conversation ? { conversation: s.conversation } : {}) },
     ...(of.length > 0 ? [{ type: 'note', kind: GATHERED_KIND, data: { of } } satisfies EventBody] : []),
   ])[before.length]!;

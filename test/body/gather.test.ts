@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GATHERED_KIND, GATHERING_KIND, GATHER_MS, dueEvents, gathered, together, waitingEvents } from '../../body/gather';
+import { GATHERED_KIND, GATHERING_KIND, GATHER_MS, alongWith, dueEvents, gathered, together, waitingEvents } from '../../body/gather';
 import { kitCore } from '../../body/kit-core';
 import { recordStimulus } from '../../body/sensors';
 import { appendEvent, readEvents, type JournalEvent } from '../../brain/journal';
@@ -33,7 +33,7 @@ test('what kits tell of the agent\'s own work waits for more of it, one source a
   expect(waiting.map((one) => one.text)).toEqual(['one', 'elsewhere', 'two']);
   expect(dueEvents(waiting, at + GATHER_MS - 1)).toBeNull();
   const due = dueEvents(waiting, at + GATHER_MS)!;
-  expect(due).toEqual({ source: 'agent:toy', text: 'two', gathered: { before: ['one'], of: [first.id, third.id] } });
+  expect(due).toEqual({ source: 'agent:toy', text: 'two', gathered: { before: [{ source: 'agent:toy', text: 'one' }], of: [first.id, third.id] } });
   // Not written yet, by a process killed here or a write that failed: all of it still waits, and is due.
   expect(() => recordStimulus(join(journal, 'no-such'), 'g', due)).toThrow();
   expect(dueEvents(waitingEvents(journalPast(journal)), at + GATHER_MS)).toEqual(due);
@@ -67,4 +67,18 @@ test('a kit\'s word to the agent is told at once and takes with it what was gath
   // Each is a stimulus of its own: a kit knows what it told by how the text begins.
   expect(told()).toEqual(['agent:toy mine', 'agent:toy mine again', 'agent:toy a question for you', 'agent:toy another']);
   expect(waitingEvents(past())).toEqual([]);
+});
+
+test('what wakes the agent for its own work takes with it all that kits told of that work, each under its own source', () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-gather-')), 'journal.jsonl');
+  const put = (source: string, text: string): JournalEvent => appendEvent(journal, 'g', { type: 'note', kind: GATHERING_KIND, data: { source, about: 'https://example.org/1', text } });
+  put('agent:toy', 'one');
+  put('agent:other', 'elsewhere');
+  const waiting = waitingEvents(journalPast(journal));
+  // Nothing of its own to tell: the events wait for their time.
+  expect(alongWith(null, waiting)).toBeNull();
+  expect(alongWith({ source: 'work', text: 'a job ended' }, [])).toEqual({ source: 'work', text: 'a job ended' });
+  recordStimulus(journal, 'g', alongWith({ source: 'work', text: 'a job ended' }, waiting)!);
+  expect(readEvents(journal).slice(-4).map((e) => (e.type === 'stimulus' ? `${e.source} ${e.text}` : e.type === 'note' ? e.kind : e.type))).toEqual(['agent:toy one', 'agent:other elsewhere', 'work a job ended', GATHERED_KIND]);
+  expect(waitingEvents(journalPast(journal))).toEqual([]);
 });

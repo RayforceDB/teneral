@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BRIEF, EXAM_KIND, TOP, byMemory, bySubstring, cloze, examine, lastResult, leadsIn, questionsOf, report, sit, unaided } from '../../brain/exam';
+import { BRIEF, EXAM_KIND, TOP, byMemory, bySubstring, cloze, examine, lastResult, leadsIn, questionsOf, report, sit, sitPortion, sittingOf, unaided } from '../../brain/exam';
 import type { EventBody, JournalEvent } from '../../brain/journal';
 import { MEMORIES_BESIDE, journalPast } from '../../brain/past';
 import { heldOut } from '../../brain/recall';
@@ -166,4 +166,28 @@ test('the exam says apart what a short search leads to, and looks no further tha
   expect(lastResult([ev({ type: 'note', kind: 'memory.exam.result.v1', data: { ...result } })])?.brief).toEqual(result.brief!);
   const row = report(result.recall, result.plain, 'journal', false, { held: result.held!, keys: result.recall, led: result.led!, brief: result.brief! }).at(-1);
   expect(row).toMatch(/^the same, asked for 2 +1 of 1 +100% +1\.000$/);
+});
+
+test('the exam is sat a little at a time, and comes to what it comes to when sat at once', () => {
+  const targets = Array.from({ length: 4 }, (_, i) => said(`zebra${i} quota${i} rises on monday`));
+  const events = [...targets, ...targets.map((t, i) => ev({ type: 'note', kind: EXAM_KIND, data: { question: `zebra${i} quota${i}`, events: [t.id] } }))];
+  const whole = sit(journalPast(journalOf(events)), events);
+  const past = journalPast(journalOf(events));
+  const asked: string[] = [];
+  const find = past.find.bind(past);
+  past.find = (question, options) => { asked.push(`${question} ${options?.limit} ${options?.keys} ${options?.kinds}`); return find(question, options); };
+  const sitting = sittingOf(past, events);
+  // The clock moves on by 60 ms whenever it is read: a portion of 100 ms ends after two steps.
+  let clock = 0;
+  const portion = () => sitPortion(sitting, 100, () => (clock += 60));
+  let before = 0, portions = 0, result = portion();
+  for (; result === null; result = portion()) {
+    expect(asked.length - before).toBeLessThanOrEqual(3);
+    before = asked.length;
+    portions += 1;
+  }
+  expect(portions).toBeGreaterThan(5);
+  expect(result).toEqual(whole);
+  // No search is made twice over: the questions held out were asked with all the others.
+  expect(new Set(asked).size).toBe(asked.length);
 });
