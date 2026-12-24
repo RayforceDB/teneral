@@ -117,9 +117,9 @@ export function documentOf(e: JournalEvent): { kind: Kind; text: string } | null
   else if (e.type === 'tool.intent') found = { kind: 'did', text: asText(r.args) };
   else if (e.type === 'tool.result') found = { kind: 'tool', text: asText(r.output) };
   else if (e.type === 'note' && (r.kind === EPISODE_KIND || r.kind === MERGE_KIND) && typeof r.data === 'object' && r.data !== null) {
-    const d = r.data as { title?: unknown; text?: unknown; outcome?: unknown };
+    const d = r.data as { title?: unknown; text?: unknown; outcome?: unknown; matters?: unknown };
     // A stretch in which nothing happened is not worth finding.
-    if (d.outcome !== 'quiet') found = { kind: 'memory', text: `${asText(d.title)}\n${asText(d.text)}` };
+    if (d.outcome !== 'quiet') found = { kind: 'memory', text: [asText(d.title), asText(d.text), ...(Array.isArray(d.matters) ? d.matters.map(asText) : [])].join('\n') };
   }
   // A fact is found like a memory: it is something the agent chose to keep.
   else if (e.type === 'note' && r.kind === FACT_KIND && typeof r.data === 'object' && r.data !== null) {

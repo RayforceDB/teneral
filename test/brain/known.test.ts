@@ -11,6 +11,7 @@ import { buildMessages } from '../../brain/memory';
 import { journalPast } from '../../brain/past';
 import { WITHDRAW_KIND } from '../../brain/owned';
 import type { ChatMessage, Provider, Reply } from '../../brain/provider';
+import { EPISODE_KIND } from '../../brain/remembered';
 import { parseMemory, question, sleep } from '../../brain/sleep';
 import { TOOLS, type ToolContext } from '../../body/tools';
 
@@ -177,7 +178,7 @@ test('the two lists after a memory are read line by line, and a line that is not
       { source: 'owner', text: 'The owner wants answers in Russian', replaces: ['F1a2b3c4', 'Fdeadbeef'] },
     ],
     intentions: [{ text: 'Send the weekly report', due: '2026-11-20' }, { text: 'Ask about the staging quota' }],
-    done: [], questions: [], outdated: [], confirmed: [], about: [], procedures: [], lessons: [],
+    done: [], questions: [], outdated: [], confirmed: [], about: [], procedures: [], lessons: [], matters: [],
   });
 });
 
@@ -281,6 +282,25 @@ test('a memory sets questions for the exam, each tied to the one message that an
   await sleep(s.deps);
   expect(questionsOf(readEvents(s.journal))).toMatchObject([{ question: 'Where should the weekly summaries be delivered?', events: [s.first[0]!.id] }]);
   expect(readEvents(s.journal).find((e) => e.type === 'note' && e.kind === EXAM_KIND)).toMatchObject({ data: { episode: s.first[0]!.id } });
+});
+
+test('a memory names each matter of its stretch, and is found by those words though its text has none of them', async () => {
+  const s = asleep([], [{ text: `${MEMORY}\n\nMatters:\n- Parcel courier went bankrupt and a replacement was chosen\n- no\n${Array.from({ length: 9 }, (_, i) => `- Separate matter number ${i}`).join('\n')}`, toolCalls: [] }]);
+  await sleep(s.deps);
+  expect(s.seen[0]!.at(-1)!.content).toContain('One line for each separate thing the stretch dealt with');
+  const events = readEvents(s.journal);
+  const memory = events.find((e) => e.type === 'note' && e.kind === EPISODE_KIND)! as unknown as { id: string; data: { text: string; matters: string[] } };
+  // The one too short to say anything is left out, and past eight the list is no list of what mattered.
+  expect(memory.data.matters).toEqual(['Parcel courier went bankrupt and a replacement was chosen', ...Array.from({ length: 7 }, (_, i) => `Separate matter number ${i}`)]);
+  expect(memory.data.text).not.toContain('courier');
+  expect(journalPast(s.journal).find('bankrupt courier', { kinds: ['memory'] }).map((hit) => hit.event.id)).toEqual([memory.id]);
+});
+
+test('a memory with no matters named is as it was', async () => {
+  const s = asleep([], [{ text: MEMORY, toolCalls: [] }]);
+  await sleep(s.deps);
+  const memory = readEvents(s.journal).find((e) => e.type === 'note' && e.kind === EPISODE_KIND) as unknown as { data: object };
+  expect(memory.data).not.toHaveProperty('matters');
 });
 
 test('the lists are read whatever marks a model puts around their names, and an outcome is asked for the main thing, not for life going on', () => {
