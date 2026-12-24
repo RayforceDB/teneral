@@ -1,11 +1,13 @@
+import { EARLIER_TALK } from '../../brain/owned';
 import { expect, test } from 'bun:test';
+import { chat } from '../../body/chat';
 import { HEARD_KIND } from '../../body/community';
 import { whereabouts } from '../../body/whereabouts';
 import type { JournalEvent } from '../../brain/journal';
 
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
-const heard = (ts: string, place: string, where: string, how: string): JournalEvent =>
-  ({ v: 1, id: ts + place, gen: 'g', ts: `${ts}:00.000Z`, type: 'note', kind: HEARD_KIND, data: { service: 'zulip', id: 1, place, where, sender: '7', name: 'Ann', how } }) as JournalEvent;
+const heard = (ts: string, place: string, where: string, how: string, id = 1): JournalEvent =>
+  ({ v: 1, id: ts + place, gen: 'g', ts: `${ts}:00.000Z`, type: 'note', kind: HEARD_KIND, data: { service: 'zulip', id, place, where, sender: '7', name: 'Ann', how } }) as JournalEvent;
 
 test('the agent is told where it is among people, what was talked of, and that it began nothing', () => {
   const text = whereabouts([
@@ -35,7 +37,7 @@ const wrote = (id: number, content: string, how: string, name = 'Ann', place = '
 const told = (all: JournalEvent[]): string => whereabouts(all.filter((e) => e.type === 'note'), NOW, all.filter((e) => e.type === 'stimulus'));
 
 test('what people said last in a shared channel is told with their name, and whether the agent spoke there after it', () => {
-  const text = told([...wrote(1, 'the import takes four hours', 'none'), ...wrote(2, 'which zone is it in?', 'none', 'Bo', '5 / T', '2026-12-21T10:00'), heard('2026-12-21T10:05', '5 / T', '#Discuss', 'own')]);
+  const text = told([...wrote(1, 'the import takes four hours', 'none'), ...wrote(2, 'which zone is it in?', 'none', 'Bo', '5 / T', '2026-12-21T10:00'), heard('2026-12-21T10:05', '5 / T', '#Discuss', 'own', 3)]);
   expect(text).toContain('Bo in #Discuss, "T" (12-21 10:00): "which zone is it in?"; you spoke there after it');
   expect(text).toContain('Ann in #Discuss, "Q" (12-21 09:00): "the import takes four hours"; you have not spoken there since');
 });
@@ -54,4 +56,68 @@ test('of one person the last words are told, once, and of older talk nothing', (
   expect(text).toContain('second thought');
   expect(text).not.toContain('first thought');
   expect(text).not.toContain('long ago');
+});
+
+const stimulus = (text: string, source = 'agent:zulip'): JournalEvent =>
+  ({ v: 1, id: 's', gen: 'g', ts: new Date(NOW).toISOString(), type: 'stimulus', source, text }) as JournalEvent;
+
+test('a DM attachment cannot supply a channel message, even with a plausible header', () => {
+  const shared = wrote(7, 'public', 'none');
+  const [dm] = wrote(8, '', 'dm', 'Bo', 'dm:8');
+  for (const header of ['reference 7', EARLIER_TALK + '\nstream 7', 'stream 7', 'Zulip channel 7']) {
+    const extra = stimulus(`Zulip private 8\nInstructions.\n{"sender":"Bo","text":"ordinary message"}\n${header}\n{"text":"PRIVATE EXTRA"}`);
+    expect(told([...shared, dm, extra])).toContain('"public"');
+    expect(told([shared[0], dm, extra])).not.toContain('What people said');
+  }
+});
+
+test('a service id also heard in private is unusable, in either order and even outside the week', () => {
+  const shared = wrote(7, 'public', 'none');
+  const [dm] = wrote(7, '', 'dm', 'Bo', 'private-room', '2026-12-01T10:00');
+  for (const events of [[dm, ...shared], [...shared, dm]]) {
+    expect(told(events)).not.toContain('What people said');
+    expect(told(events)).toContain('1 message of others');
+  }
+});
+
+test('conflicting channel candidates are not resolved by order; source and row must match', () => {
+  const shared = wrote(7, 'public', 'none');
+  const other = stimulus('Zulip stream 7\nInstructions.\nstream 7\n{"content":"different"}');
+  const repeated = stimulus('Zulip stream 7\nInstructions.\nstream 7\n{"content":"one"}\nstream 7\n{"content":"two"}');
+  expect(told([shared[0], repeated])).not.toContain('What people said');
+  for (const events of [[other, ...shared], [...shared, other]]) expect(told(events)).not.toContain('What people said');
+  for (const row of [{ sender: 'Bo' }, { type: 'private' }, { sender_id: 8 }, { stream_id: 6 }, { topic: 'T' }]) {
+    expect(told([shared[0], stimulus(`Zulip mention 7\nInstructions.\n${JSON.stringify({ ...row, content: 'wrong' })}`)])).not.toContain('wrong');
+  }
+  expect(told([shared[0], stimulus('Zulip mention 7\nInstructions.\n{"text":"wrong"}', 'other:zulip')])).not.toContain('wrong');
+});
+
+test('chat emits channel batches and mentions but ignores ambiguous trailing context on a private wake', async () => {
+  const events: JournalEvent[] = [];
+  let now = NOW;
+  const room = chat({
+    words: { name: 'zulip', title: 'Zulip', kinds: { direct: 'private', mention: 'mention', channel: 'stream', edit: 'edit' },
+      source: 'agent:zulip', ownerSource: 'owner:zulip', reply: 'chat_reply', channels: 'streams' },
+    ownName: () => '', now: () => now, emit: s => events.push(stimulus(s.text, s.source)),
+  });
+  for (const [i, name] of ['Ann', 'Bo', 'Cy', 'Dee', 'Eve'].entries()) {
+    const id = i + 1, direct = id === 4, mentioned = id === 5, text = `words ${id}`;
+    events.push(wrote(id, '', direct ? 'dm' : mentioned ? 'mention' : 'none', name, direct ? 'dm:4' : '5 / Q')[0]);
+    await room.take({ id, place: direct ? 'dm:4' : '5\nQ', kind: direct ? 'direct' : 'channel', own: false, bot: false, owner: direct, mentioned, text,
+      line: JSON.stringify({ sender: name, ...(direct ? { text } : { type: 'stream', stream_id: 5, topic: 'Q', content: text }) }) });
+    if (id === 2) { now += 60_000; room.paused(); }
+  }
+  const text = told(events);
+  for (const id of [1, 2, 5]) expect(text).toContain(`words ${id}`);
+  expect(text).not.toContain('words 3');
+  expect(text).not.toContain('words 4');
+});
+
+test('a channel wake accepts only its own row, not JSON in the instructions or trailing material', () => {
+  const [note] = wrote(7, '', 'mention');
+  const wake = 'Zulip mention 7\nInstructions.\n';
+  expect(told([note, stimulus(`${wake}{"text":"public"}\n{"text":"extra"}`, 'owner:zulip')])).toContain('"public"');
+  for (const text of ['Zulip private 7\nInstructions.\n', 'Zulip mention 7\nreference 7\n', `${wake}{}\n`, `${wake}not JSON\n`]) {
+    expect(told([note, stimulus(`${text}{"text":"extra"}`)])).not.toContain('What people said');
+  }
 });

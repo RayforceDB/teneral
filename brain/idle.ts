@@ -59,8 +59,10 @@ export const ownStart = (): OwnState => ({ own: false, started: [], marks: [] })
 
 /** The most marks of its own commitments that are held: the newest, which are the ones a reminder can still name. */
 const OWN_MARKS = 256;
+/** Billed attempts that neither complete a reflection nor acknowledge a review. */
+export const LOOK_ATTEMPT_KIND = 'agenda.look.attempt.v1';
 /** The notes of what the agent asks of its model with nobody asking it to: a memory formed, memories made into one, lessons made into one, a lesson held against those there are, the judge of what is the same, the owner's word held against the rules carried, a look ahead. */
-const UNASKED_NOTES: readonly string[] = ['memory.episode.v1', 'memory.merge.v1', 'memory.lesson.looked.v1', 'memory.lesson.weighed.v1', 'memory.identity.v1', 'memory.against.v1', 'memory.reflection.v1', 'agenda.self.v1'];
+const UNASKED_NOTES: readonly string[] = ['memory.episode.v1', 'memory.merge.v1', 'memory.lesson.looked.v1', 'memory.lesson.weighed.v1', 'memory.identity.v1', 'memory.against.v1', 'memory.reflection.v1', 'agenda.self.v1', LOOK_ATTEMPT_KIND];
 /** The note of what a turn left behind (brain/agenda.ts). It belongs to the turn it settles: the agent's own time when that turn was. */
 const SETTLE_NOTE = 'memory.settle.v1';
 /** The mark of an intention as the agent is shown it: `markOf` in brain/known.ts, said again here so that this file needs nothing else. */
@@ -68,7 +70,7 @@ export const intentionMark = (id: string): string => `I${id.replace(/[^0-9a-zA-Z
 
 /** A count of tokens as the journal has it, whole: what is no finite number, or is under nothing, counts for nothing. */
 export const tokenCount = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0);
-const usageOf = (usage: unknown): number => {
+export const usageOf = (usage: unknown): number => {
   const u = (typeof usage === 'object' && usage !== null ? usage : {}) as { input?: unknown; output?: unknown };
   return tokenCount(u.input) + tokenCount(u.output);
 };

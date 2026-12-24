@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SELF_KIND, inwardQuestion, offered, parseLook, reflect, reflectQuestion } from '../../brain/agenda';
 import { GOALS_KIND, GOALS_MAX, goalsOf, ownerLately, towardTick } from '../../brain/direction';
-import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
+import { appendEvents, readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { costStart, costStep } from '../../brain/costs-table';
 import { INTENTION_KIND, known } from '../../brain/known';
 import { journalPast } from '../../brain/past';
@@ -148,4 +148,101 @@ test('what people said is not shown when the writer of memories refused a dialog
 test('what a look at itself costs is counted with looking ahead', () => {
   const noted = ev({ type: 'note', kind: SELF_KIND, data: { what: 'review', seen: {}, usage: { input: 900, cached: 800, output: 5 } } });
   expect(costStep(costStart(), noted)).toMatchObject({ name: 'looking ahead', input: 900, cached: 800, output: 5, requests: 1 });
+});
+
+const repair = 'Repair the broken deployment tool';
+const idea = `Agenda:\n- [] ${repair}`;
+const charge = (text: string, tokens = 100) => ({ text, toolCalls: [], usage: { input: tokens - 1, cached: tokens - 1, output: 1 } });
+
+function review() {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-review-')), 'journal.jsonl');
+  writeFileSync(journal, '');
+  const spent = () => journalPast(journal).ownSpent(0);
+  const run = async (cap: number, replies: (ReturnType<typeof charge> | (() => ReturnType<typeof charge>))[], buffered: boolean | 'flush' = false) => {
+    const calls: ChatMessage[][] = [];
+    const pending: EventBody[] = [];
+    const provider: Provider = async messages => {
+      calls.push(messages);
+      if (buffered === 'flush' && pending.length) appendEvents(journal, 'g', pending.splice(0));
+      const reply = replies.shift();
+      return typeof reply === 'function' ? reply() : reply ?? charge('Nothing', 1);
+    };
+    await reflect({ journal, asked: journalPast(journal), gen: 'g', provider, specs: [], system: () => 'SYS', budgetChars: 200_000,
+      kits: async () => 'deployment is behind', ownTokensDay: cap,
+      ...(buffered ? { append: (bodies: EventBody[]) => pending.push(...bodies) } : {}),
+    }, readEvents(journal), true);
+    appendEvents(journal, 'g', pending);
+    return calls;
+  };
+  return { journal, run, spent, events: () => readEvents(journal) };
+}
+
+test('outward reaching the cap leaves the review new, even with buffered writes', async () => {
+  const s = review();
+  expect(await s.run(100, [charge('Nothing')], true)).toHaveLength(1);
+  expect(s.spent()).toBe(100);
+  expect(await s.run(100, [])).toHaveLength(0);
+  expect(await s.run(300, [charge('Nothing'), charge('Nothing')])).toHaveLength(2);
+});
+
+test('inward sees fresh intentions and cannot duplicate the outward idea', async () => {
+  const s = review();
+  const calls = await s.run(300, [charge(idea), charge(idea)]);
+  expect(known(s.events()).intentions.map(i => i.text)).toEqual([repair]);
+  expect(JSON.stringify(calls[1])).toContain(repair);
+  expect(s.spent()).toBe(200);
+  const buffered = review();
+  await buffered.run(300, [charge(idea), charge(idea)], true);
+  expect(known(buffered.events()).intentions).toHaveLength(1);
+});
+
+test('malformed inward usage survives restart without consuming novelty', async () => {
+  const s = review();
+  expect(await s.run(200, [charge('Nothing'), charge('malformed')])).toHaveLength(2);
+  expect(s.spent()).toBe(200);
+  expect(await s.run(200, [])).toHaveLength(0);
+  expect(await s.run(500, [charge('Nothing'), charge('Nothing')])).toHaveLength(2);
+  expect(await s.run(500, [charge('Nothing', 1)])).toHaveLength(1);
+  const state = costStart();
+  expect(s.events().map(e => costStep(state, e)).filter(c => c?.name === 'looking ahead')).toHaveLength(5);
+});
+
+test('each outward attempt spends against the cap before retry or review', async () => {
+  const s = review();
+  expect(await s.run(100, [charge('malformed')])).toHaveLength(1);
+  expect(s.spent()).toBe(100);
+  expect(await s.run(300, [charge('malformed'), charge(idea)], true)).toHaveLength(2);
+  expect(s.spent()).toBe(300);
+  expect(known(s.events()).intentions).toHaveLength(1);
+});
+
+test('inward can refer to an intention just opened outward by its fresh mark', async () => {
+  const s = review();
+  await s.run(201, [charge(idea), () => {
+    const mark = known(s.events()).intentions[0]!.mark;
+    return charge(`Agenda:\n- [] Continue ${mark} tomorrow\nDone:\n- ${mark} [done] Fixed the tool`);
+  }]);
+  const held = known(s.events());
+  expect(held.intentions).toHaveLength(0);
+  expect(held.closed.map(i => i.text)).toEqual([repair]);
+});
+
+test('concurrent journal charges add to pending outward usage before retry and inward', async () => {
+  for (const text of ['Nothing', 'malformed']) {
+    const s = review();
+    const calls = await s.run(100, [() => {
+      appendEvents(s.journal, 'other', [{ type: 'note', kind: SELF_KIND, data: { what: 'review', seen: {}, usage: charge('', 60).usage } }]);
+      return charge(text, 40);
+    }], true);
+    expect(calls).toHaveLength(1);
+    expect(s.spent()).toBe(100);
+  }
+});
+
+test('direct and flushed outward charges count only once across retry and inward', async () => {
+  for (const mode of [false, 'flush'] as const) {
+    const s = review();
+    expect(await s.run(100, [charge('malformed', 60), charge('Nothing', 39)], mode)).toHaveLength(3);
+    expect(s.spent()).toBe(100);
+  }
 });

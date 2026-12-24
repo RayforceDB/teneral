@@ -1,4 +1,4 @@
-import { GLANCE_KIND, SUBAGENT_KIND, tokenCount } from './idle';
+import { GLANCE_KIND, LOOK_ATTEMPT_KIND, SUBAGENT_KIND, tokenCount } from './idle';
 import type { JournalEvent } from './journal';
 import { nums, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
@@ -15,7 +15,7 @@ import { boundAs, type Projection } from './store';
 
 export const COSTS = 'costs';
 /** Changed with `costStep` or with the columns below. */
-export const COSTS_VERSION = 3;
+export const COSTS_VERSION = 4;
 
 export interface Spent {
   requests: number;
@@ -59,7 +59,8 @@ export function costStep(state: CostState, e: JournalEvent): Cost | null {
     state.source = typeof f.source === 'string' && f.source !== '' ? f.source.slice(0, 40) : 'unknown';
   }
   const noted = e.type === 'note' && typeof f.data === 'object' && f.data !== null;
-  const memory = noted && typeof f.kind === 'string' && (f.kind.startsWith('memory.') || f.kind === LOOKED_AT_ITSELF);
+  const looking = f.kind === 'memory.reflection.v1' || f.kind === LOOKED_AT_ITSELF || f.kind === LOOK_ATTEMPT_KIND;
+  const memory = noted && typeof f.kind === 'string' && (f.kind.startsWith('memory.') || looking);
   // The note of a subagent's end carries all that its requests cost, which no turn of the agent's shows.
   const subagent = noted && f.kind === SUBAGENT_KIND && (f.data as Record<string, unknown>).state === 'ended';
   const glanced = noted && f.kind === GLANCE_KIND;
@@ -72,7 +73,7 @@ export function costStep(state: CostState, e: JournalEvent): Cost | null {
   const at = Date.parse(typeof f.ts === 'string' ? f.ts : '');
   return {
     ms: Number.isFinite(at) ? at : 0, gen: typeof f.gen === 'string' ? f.gen : '',
-    name: kit ? KITS_ASKING : glanced ? GLANCING : subagent ? SUBAGENTS : memory ? (f.kind === 'memory.reflection.v1' || f.kind === LOOKED_AT_ITSELF ? LOOKING_AHEAD : REMEMBERING) : state.source,
+    name: kit ? KITS_ASKING : glanced ? GLANCING : subagent ? SUBAGENTS : memory ? (looking ? LOOKING_AHEAD : REMEMBERING) : state.source,
     stimuli: Number(e.type === 'stimulus'), missingUsage: Number(!measured && e.type === 'assistant'),
     input, cached: Math.min(tokenCount(u.cached), input), output: tokenCount(u.output), requests: !measured ? 0 : subagent ? Math.max(1, tokenCount(u.requests)) : 1,
   };

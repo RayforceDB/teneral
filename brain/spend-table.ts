@@ -15,7 +15,7 @@ import { boundAs, type Projection } from './store';
 
 export const SPEND = 'spend';
 /** Changed with the step in brain/idle.ts or with the columns below. */
-export const SPEND_VERSION = 2;
+export const SPEND_VERSION = 3;
 
 /** The cost of the agent's own time, kept in tables. The store drives it (brain/store.ts). */
 export function spendProjection(): Projection {
