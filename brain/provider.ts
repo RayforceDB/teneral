@@ -418,6 +418,9 @@ const CODE_STATUS: Record<string, number> = {
   subscription_sharing_invalid_user: 401,
   subscription_sharing_unsupported_capability: 400,
   context_length_exceeded: 400,
+  // What the provider's safety filter would not take: about the request, not a fault of the server that a wait mends.
+  cyber_policy: 400,
+  invalid_prompt: 400,
 };
 
 /** Where the owner looks when their ChatGPT plan's limit, or this app's share of it, is used up. */
