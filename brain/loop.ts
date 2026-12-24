@@ -379,6 +379,9 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
     }
     shown = events.length;
+    // The reminder and offer callbacks above may have journaled a stimulus while running; sample it now,
+    // before the request, so an arrival during lookup is not settled silently.
+    pendingArrival = pendingArrival || arrivedSince(events, shown);
     const system = d.system();
     // Refusals for length in this round.
     let shrunk = 0;
@@ -522,14 +525,18 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     // not in what the model saw, so it gets the feedback round (and a round of its own) rather than a close.
     const shortcut = quietTick && idleRounds >= 1 && reply.text.trim() === '';
     if (idleRounds >= 2 || shortcut) {
+      // The arrival exception is a one-shot feedback opportunity: grant it, then restore the limit so a
+      // single arrival cannot disable the no-op cap for the rest of the turn.
       if (pendingArrival) {
+        pendingArrival = false;
         for (const call of reply.toolCalls) appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: NO_OP_RESULT });
         continue;
       }
       for (const call of reply.toolCalls) appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: NO_OP_RESULT });
       // As at the round limit: over something the model never saw, no finished reply is written, so that stays owed.
+      // An arrival during the provider call was not in what the model saw: it is owed a feedback round, not a close.
       journal.refresh();
-      if (arrivedSince(journal.read(), shown)) return 'done';
+      if (arrivedSince(journal.read(), shown)) { pendingArrival = true; continue; }
       appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : NO_OP_REPLY, toolCalls: [], loopCloseFor: requestMarker });
       return 'done';
     }

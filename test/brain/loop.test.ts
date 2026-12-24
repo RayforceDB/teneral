@@ -1366,3 +1366,69 @@ test('a question that arrives mid-turn keeps the feedback round even on a quiet-
   expect(await runTurn(deps)).toBe('done');
   expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'answered the mid-turn question', toolCalls: [] });
 });
+
+test('a single arrival does not disable the no-op limit: repeated padding after the question still stops', async () => {
+  // Bug 1: pendingArrival was never cleared, so after one arrival every later no-op round took the
+  // `continue` branch and the turn ran away to the round cap. After the feedback round the limit is
+  // restored, so the padding stops. Provide many padding replies: a runaway would consume them all.
+  let round = 0;
+  const asker: Tool = { spec: { name: 'ask', description: '', parameters: {} }, async run(_args, ctx) { appendEvent(ctx.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'a question arrived mid-turn' }); return 'asked'; } };
+  const padReplies = Array.from({ length: 30 }, (_, i) => ({ text: `pad ${i}`, toolCalls: [bash(`pad${i}`)] }));
+  const replies = [ { text: '', toolCalls: [{ id: 'a1', name: 'ask', args: {} }] }, ...padReplies, { text: 'never asked', toolCalls: [] } ];
+  const s = setup(replies, [asker]);
+  const provider: Provider = async () => {
+    round += 1;
+    return replies[round - 1]!;
+  };
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'clock', text: 'tick' });
+  expect(await runTurn({ ...s.deps, provider })).toBe('done');
+  // Round 1 = the real `ask`; round 2 = the arrival's feedback round; round 3 = padding that the restored
+  // limit must stop. With the bug it kept going toward the cap. Well under it is the proof.
+  expect(round).toBeLessThan(10);
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', toolCalls: [] });
+});
+
+test('an arrival during reminder lookup is not settled silently; the feedback round reaches the model', async () => {
+  // Bug 2: the reminder/offer callbacks journal a note and refresh events after pendingArrival was sampled,
+  // so a stimulus they record was missed and the turn could settle on a following no-op round.
+  let round = 0;
+  const s = setup([
+    { text: '', toolCalls: [bash('pad1')] },
+    { text: 'saw the reminder-time question', toolCalls: [] },
+  ]);
+  const provider: Provider = async () => {
+    round += 1;
+    if (round === 1) {
+      appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'question journaled during reminder lookup' });
+      return { text: '', toolCalls: [bash('pad1')] };
+    }
+    return { text: 'saw the reminder-time question', toolCalls: [] };
+  };
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'clock', text: 'tick' });
+  expect(await runTurn({ ...s.deps, provider })).toBe('done');
+  expect(round).toBe(2);
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'saw the reminder-time question', toolCalls: [] });
+});
+
+test('an arrival during the provider call gets a feedback round, not a silent close', async () => {
+  // Bug 3: the settle path returned 'done' when an arrival landed during the provider call, dropping the
+  // owed feedback round. It must continue so the model sees the arrival and answers.
+  let round = 0;
+  const s = setup([
+    { text: '', toolCalls: [bash('pad1')] },
+    { text: 'answered the during-call arrival', toolCalls: [] },
+  ]);
+  const provider: Provider = async () => {
+    round += 1;
+    if (round === 1) {
+      // Simulate a stimulus arriving while the provider call is in flight.
+      appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'arrival during the provider call' });
+      return { text: '', toolCalls: [bash('pad1')] };
+    }
+    return { text: 'answered the during-call arrival', toolCalls: [] };
+  };
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'clock', text: 'tick' });
+  expect(await runTurn({ ...s.deps, provider })).toBe('done');
+  expect(round).toBe(2);
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'answered the during-call arrival', toolCalls: [] });
+});
