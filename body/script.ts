@@ -1,3 +1,4 @@
+import { calledByCode } from '../brain/choose';
 import { join } from 'node:path';
 import { appendEvent } from '../brain/journal';
 import { mended } from '../brain/loop';
@@ -87,8 +88,6 @@ export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
       if (signal?.aborted) return 'not run: interrupted by your owner before it started\n';
       const most = o.calls ?? SCRIPT_CALLS;
       const within = call?.id ?? 'script';
-      // A script may search many times over: it is given the search's own order, and asks no model each time.
-      const looking = Object.create(ctx, { chooser: { value: undefined } }) as typeof ctx;
 
       let made = 0;
       let ended: { ok: boolean; value: string } | null = null;
@@ -131,7 +130,7 @@ export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
               const callId = `${within}/${made}`;
               appendEvent(ctx.journal, ctx.gen, { type: 'tool.intent', callId, name, args: journaled(message.args), within });
               try {
-                output = String(await tool.run(mended(tool.spec.parameters, message.args), name === 'recall' ? looking : ctx, stop.signal, call));
+                output = String(await tool.run(mended(tool.spec.parameters, message.args), calledByCode(name, ctx), stop.signal, call));
               } catch (err) {
                 ok = false;
                 output = `error: ${err instanceof Error ? err.message : String(err)}`;

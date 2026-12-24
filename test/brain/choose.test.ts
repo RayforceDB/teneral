@@ -85,3 +85,27 @@ test('an answer is numbers alone', () => {
   expect(named('I think 3', 5)).toBeNull();
   expect(named('', 5)).toBeNull();
 });
+
+test('beside the finds the model is shown only memories they do not hold, so each it names is one more', async () => {
+  const { past } = life();
+  for (const limit of [8, 20]) {
+    const plain = past.find('heron nest', { limit }), s = by('1,2,3,4,5');
+    const found = await findChosen(past, s.chooser, 'heron nest', { limit });
+    expect(found).toHaveLength(plain.length);
+    const given = new Set(ids(plain).slice(0, limit));
+    const left = past.find('heron nest', { kinds: ['memory'], limit: 60 }).filter((one) => !given.has(one.event.id));
+    const chosen = (s.notes[0] as unknown as { data: { from: number; chosen: string[] } }).data;
+    expect(chosen.from).toBe(Math.min(LOOKED_THROUGH, left.length));
+    expect(chosen.chosen).toEqual(ids(left).slice(0, MEMORIES_BESIDE));
+    expect(ids(found).slice(limit)).toEqual(chosen.chosen);
+  }
+});
+
+test('a request that failed is noted as one, and an answer that names no place shown as having named none', async () => {
+  const { past } = life();
+  const failed = by(async () => { throw new Error('refused'); }), none = by('0, 21');
+  await findChosen(past, failed.chooser, 'heron nest', { limit: 2 });
+  await findChosen(past, none.chooser, 'heron nest', { limit: 2 });
+  expect(failed.notes).toEqual([{ type: 'note', kind: CHOSEN_KIND, data: { from: LOOKED_THROUGH, chosen: [], failed: true } }] as unknown as EventBody[]);
+  expect(none.notes).toEqual([{ type: 'note', kind: CHOSEN_KIND, data: { from: LOOKED_THROUGH, chosen: [], usage: { input: 10, output: 1 } } }] as unknown as EventBody[]);
+});

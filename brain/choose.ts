@@ -9,12 +9,12 @@ import { cutReason } from './quiet';
 // twenty and not among the first five: on the journals of two individuals, 36 and 24 of 60
 // questions, 35 and 28 of 54. Whoever reads the twenty sees at once which one it is. So a small
 // request of its own is shown them with the question and names the best; the agent is given those.
-// On an invented life of 40 stretches a small model named the right one among five for 113 of 120
-// questions, where the search had it there for 100, and first for 89, where the search had 66.
+// On an invented life of 40 stretches and 120 questions, a search that gives two finds and five memories
+// beside them held the right one 104 times with the search's five, and 116 with those a small model chose.
 //
 // It only puts in order what was found. When it fails, is late or names nothing, the order is the search's.
 
-/** The note of that request: `{ from, chosen, usage? }`, how many were shown and the ids of those named. */
+/** The note of that request: `{ from, chosen, failed?, usage? }`, how many were shown and the ids of those named; `failed` where no answer came. */
 export const CHOSEN_KIND = 'memory.chosen.v1';
 /** How many memories are looked through, and how much of one is shown. */
 export const LOOKED_THROUGH = 20;
@@ -57,25 +57,36 @@ export async function choose(by: Chooser, question: string, memories: Found[], s
       { role: 'system', content: SYSTEM },
       { role: 'user', content: `The question: ${question}\n\nThe memories:\n\n${memories.map((one, i) => `${i + 1}. ${told(one)}`).join('\n\n')}` },
     ], [], { signal: stop, mayPulse: () => false });
-  } catch { return memories; }
+  } catch {
+    by.note({ type: 'note', kind: CHOSEN_KIND, data: { from: memories.length, chosen: [], failed: true } });
+    return memories;
+  }
   const places = reply.toolCalls.length > 0 || cutReason(reply) !== null ? null : named(reply.text, memories.length);
   const first = (places ?? []).map((at) => memories[at]!);
   by.note({ type: 'note', kind: CHOSEN_KIND, data: { from: memories.length, chosen: first.map((one) => one.event.id), ...(reply.usage ? { usage: reply.usage } : {}) } });
   return [...first, ...memories.filter((one) => !first.includes(one))];
 }
 
-/** What `past` finds, as `find` gives it, with its memories chosen: beside the finds, or as the finds where memories alone were asked for. */
+/**
+ * What `past` finds, as `find` gives it, with its memories chosen. Where memories alone were asked for they are the
+ * finds. Where nothing narrows the search they come beside the finds, and are chosen among those the finds do not
+ * hold already: one that is given anyway needs no choosing, and choosing it would leave its place to the search.
+ */
 export async function findChosen(past: Past, by: Chooser | undefined, question: string, options: NonNullable<Parameters<Past['find']>[1]>, signal?: AbortSignal): Promise<Found[]> {
   const found = past.find(question, options);
   const alone = options.kinds?.length === 1 && options.kinds[0] === 'memory';
   if (by === undefined || (options.kinds !== undefined && !alone)) return found;
   const limit = options.limit ?? 10;
-  const memories = past.find(question, { ...options, kinds: ['memory'], limit: Math.max(LOOKED_THROUGH, limit) });
+  const finds = alone ? [] : found.slice(0, limit), given = new Set(finds.map((one) => one.doc));
+  const most = alone ? limit : MEMORIES_BESIDE;
+  const memories = past.find(question, { ...options, kinds: ['memory'], limit: given.size + Math.max(LOOKED_THROUGH, most) })
+    .filter((one) => !given.has(one.doc)).slice(0, Math.max(LOOKED_THROUGH, most));
   // As many as are given anyway: there is nothing to choose.
-  if (memories.length <= (alone ? limit : MEMORIES_BESIDE)) return found;
-  const chosen = await choose(by, question, memories, signal);
-  if (alone) return chosen.slice(0, limit);
-  // The finds keep their places; the memories came after them.
-  const finds = found.slice(0, limit), had = new Set(finds.map((one) => one.doc));
-  return [...finds, ...chosen.filter((one) => !had.has(one.doc)).slice(0, MEMORIES_BESIDE)];
+  if (memories.length <= most) return found;
+  return [...finds, ...(await choose(by, question, memories, signal)).slice(0, most)];
+}
+
+/** What a tool called by code is handed, a script's call or a kit's: such code may search many times over, so its `recall` has the search's own order and asks no model. */
+export function calledByCode<T extends { chooser?: Chooser }>(name: string, ctx: T): T {
+  return name === 'recall' ? Object.create(ctx, { chooser: { value: undefined } }) as T : ctx;
 }
