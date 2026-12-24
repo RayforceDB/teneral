@@ -308,6 +308,40 @@ test('on the plan route the system prompt is the first message, where its cache 
   }
 });
 
+test('signed in to the plan, the prompt goes first too; and with no prompt nothing is sent in its place', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'teneral-auth-'));
+  credentials(dir, 'https://api.signed-in.test/v1');
+  const user = { role: 'user' as const, content: 'x' };
+  const sent: Sent[] = [];
+  const plan = connect({ TENERAL_PROVIDER: 'chatgpt', TENERAL_AUTH: dir, TENERAL_MODEL: 'm' }, recorder([okStream, okStream], sent));
+  await plan([{ role: 'system', content: 'SYSTEM' }, user], []);
+  await plan([user], []);
+  const keyed = connect({ TENERAL_PROVIDER: 'openai', TENERAL_BASE_URL: 'https://api.test/v1', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'm' }, recorder([okStream], sent));
+  await keyed([user], []);
+  expect(sent.map((s) => s.body.input)).toEqual([[{ role: 'developer', content: 'SYSTEM' }, user], [user], [user]]);
+  expect(sent.some((s) => 'instructions' in s.body)).toBe(false);
+});
+
+test('asked again, after a 401 or without the summary, the request has the prompt first, and once', async () => {
+  const again = [
+    () => new Response('{"error":{"code":"invalid_api_key"}}', { status: 401 }),
+    () => new Response('{"error":{"code":"subscription_sharing_unsupported_capability","param": "reasoning"}}', { status: 400 }),
+  ];
+  for (const refusal of again) {
+    const sent: Sent[] = [];
+    const provider = responsesProvider({
+      baseUrl: () => 'https://api.test/v1', token: async (rejected) => (rejected === undefined ? 'old' : 'new'), model: 'm', promptFirst: true,
+      fetch: recorder([refusal, okStream], sent),
+    });
+    await provider([{ role: 'system', content: 'SYSTEM' }, { role: 'user', content: 'x' }], []);
+    expect(sent).toHaveLength(2);
+    for (const { body } of sent) {
+      expect(body.input).toEqual([{ role: 'developer', content: 'SYSTEM' }, { role: 'user', content: 'x' }]);
+      expect('instructions' in body).toBe(false);
+    }
+  }
+});
+
 test('the cache probe tells a changed prompt from a changed conversation, wherever the prompt goes', async () => {
   for (const promptFirst of [true, false]) {
     const probes: (boolean | null)[] = [];
