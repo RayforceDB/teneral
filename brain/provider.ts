@@ -367,8 +367,8 @@ export interface ResponsesConfig {
 type Item = Record<string, unknown>;
 
 /**
- * The system text goes in `instructions`: the ChatGPT plan route rejects system messages among the
- * input. A call is a `function_call` item and its result a `function_call_output`, paired by
+ * The system text is given apart, as `instructions`: the ChatGPT plan route rejects system messages among the
+ * input, and the request carries it as a `developer` message before them (`responsesProvider`). A call is a `function_call` item and its result a `function_call_output`, paired by
  * `call_id`. No item has an `id`: ids name items stored at the provider, and nothing is stored.
  * Images are `input_image` parts: beside the text in a user message, and in the output of a call,
  * which on this protocol may be a list of parts instead of a string.
@@ -514,10 +514,12 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
     const limit = outputLimit(options);
     const tell = (pulse: Omit<Pulse, 'at'> | null): void => { if (options?.mayPulse?.() !== false) say(pulse); };
     const { instructions, input } = toResponsesInput(knownFirst(messages), cfg.namespace);
-    const body: Record<string, unknown> = { model: cfg.model, input, store: false, stream: true };
+    // The system prompt goes as the first message. As `instructions`, on the ChatGPT plan route, it was never read from the cache:
+    // in each of 43 sizes it had on two individuals, exactly that many tokens were counted anew in every request (24 Dec 2026).
+    const said: Item[] = instructions === '' ? input : [{ role: 'developer', content: instructions }, ...input];
+    const body: Record<string, unknown> = { model: cfg.model, input: said, store: false, stream: true };
     if (limit !== undefined) body.max_output_tokens = limit;
     if (cfg.cacheKey) body.prompt_cache_key = cfg.cacheKey;
-    if (instructions !== '') body.instructions = instructions;
     if (tools.length > 0) body.tools = toResponsesTools(tools, cfg.namespace);
     // Without this the reasoning comes back with no summary at all. `auto` is the most detailed one the model has.
     if (summaries) body.reasoning = { summary: 'auto' };
@@ -533,7 +535,7 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
       try {
         // Cancelled while the token was fetched or renewed: the request is not made.
         if (options?.signal?.aborted) throw cancelled();
-        if (options?.onCacheProbe) options.onCacheProbe(probeFor(options.cacheProbeScope)(body));
+        if (options?.onCacheProbe) options.onCacheProbe(probeFor(options.cacheProbeScope)({ ...body, input, instructions }));
         tell({ asked, step: 'asked', received: 0 });
         const res = await send(`${cfg.baseUrl().replace(/\/+$/, '')}/responses`, {
           method: 'POST',

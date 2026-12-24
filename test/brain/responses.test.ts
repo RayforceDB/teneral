@@ -262,11 +262,24 @@ test('the request is stateless and streamed, carries only supported fields, and 
   expect(sent[0]!.url).not.toContain('backend-api');
   expect(sent[0]!.headers.authorization).toBe('Bearer tok');
   expect(sent[0]!.headers['user-agent']).toBe(`teneral/${version}`);
-  expect(Object.keys(sent[0]!.body).sort()).toEqual(['input', 'instructions', 'model', 'reasoning', 'store', 'stream', 'tools']);
+  expect(Object.keys(sent[0]!.body).sort()).toEqual(['input', 'model', 'reasoning', 'store', 'stream', 'tools']);
   // The one field added for the owner's sake: a summary of the reasoning. It is not among the fields the plan route says to omit.
   expect(sent[0]!.body.reasoning).toEqual({ summary: 'auto' });
-  expect(sent[0]!.body).toMatchObject({ model: 'm', store: false, stream: true, instructions: 'SYSTEM' });
+  expect(sent[0]!.body).toMatchObject({ model: 'm', store: false, stream: true });
   expect((sent[0]!.body.tools as { type: string }[])[0]!.type).toBe('namespace');
+});
+
+test('the system prompt is sent as the first message, where the provider caches it, and never as `instructions`', async () => {
+  const sent: Sent[] = [];
+  const probes: { staticEqual: boolean | null }[] = [];
+  const provider = responsesProvider({ baseUrl: () => 'https://api.test/v1', token: async () => 't', model: 'm', fetch: recorder([okStream, okStream, okStream], sent) });
+  for (const system of ['SYSTEM', 'SYSTEM', 'CHANGED']) {
+    await provider([{ role: 'system', content: system }, { role: 'user', content: 'x' }], [], { onCacheProbe: (probe) => { probes.push(probe); } });
+  }
+  expect(sent.map((s) => s.body.input)).toEqual(['SYSTEM', 'SYSTEM', 'CHANGED'].map((content) => [{ role: 'developer', content }, { role: 'user', content: 'x' }]));
+  expect(sent.some((s) => 'instructions' in s.body)).toBe(false);
+  // The probe still tells a changed prompt from a changed conversation.
+  expect(probes.map((p) => p.staticEqual)).toEqual([null, true, false]);
 });
 
 test('without tools none are sent', async () => {
