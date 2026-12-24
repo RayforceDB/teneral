@@ -1005,7 +1005,9 @@ for (;;) {
       say(`[giving up] ${PATIENCE} turns in a row failed in this generation's own code; exiting so the stem can act`);
       leave(1);
     }
-    if (next === 'record' && error instanceof ProviderError) {
+    // What was said while the turn ran is not answered by the record of its refusal: it gets a try of its own first, below.
+    const spokenTo = saidArrived !== before;
+    if (next === 'record' && !spokenTo && error instanceof ProviderError) {
       // The one failure that is journaled: as a reply, it ends the owed turn, and it is where the owner will read it.
       const note = refusalNote(error, kind);
       appendEvent(journal, gen, { type: 'assistant', text: note, toolCalls: [] });
@@ -1016,7 +1018,6 @@ for (;;) {
       continue;
     }
     const delay = retryDelayMs(failures, error instanceof ProviderError ? error.retryAfterMs : null);
-    const spokenTo = saidArrived !== before;
     const note = {
       type: 'note' as const,
       kind: 'turn.failed',
