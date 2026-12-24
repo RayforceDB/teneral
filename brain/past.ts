@@ -280,8 +280,8 @@ function finder(
  * answer they take every place, though the memory of the right stretch is easily found among memories. It was a share
  * of the length asked for (0.4) until 24 Dec 2026, which left one memory to a search for two or three, and that is what
  * an agent asks for: 83 of 92 searches of one individual. On its journal and another's, 60 and 54 questions with none
- * of them in the index, five finds and two memories led to the answer for 19 and 19, two finds and five memories, no
- * longer to read, for 26 and 28, five and five for 30 and 28.
+ * of them in the index, a search for two led to the answer for 11 and 13 with the share, and for 25 and 28 with five;
+ * a search for five for 19 and 19, and 30 and 28. A search for two is some 3,200 characters longer for it.
  */
 export const MEMORIES_BESIDE = 5;
 
