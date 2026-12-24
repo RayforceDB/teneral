@@ -1,3 +1,4 @@
+import { calledByCode } from '../brain/choose';
 import { WHO_SPEAKS } from '../brain/owned';
 import type { JournalEvent } from '../brain/journal';
 import { chat, type Chat, type ChatMessage, type ChatWords, type Mode, type Speaker } from './chat';
@@ -354,7 +355,7 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
       appendEvent(ctx.journal, ctx.gen, { type: 'tool.intent', callId, name, args: journaled(args), within });
       let output: string, failed: { err: unknown } | null = null;
       try {
-        output = String(await tool.run(mended(tool.spec.parameters, args), ctx, run?.signal, run?.id === undefined ? undefined : { id: run.id }));
+        output = String(await tool.run(mended(tool.spec.parameters, args), calledByCode(name, ctx), run?.signal, run?.id === undefined ? undefined : { id: run.id }));
       } catch (err) {
         failed = { err };
         output = `error: ${err instanceof Error ? err.message : String(err)}`;

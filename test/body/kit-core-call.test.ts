@@ -96,3 +96,12 @@ test('a kit\'s tool never calls another kit\'s, so that no two kits call each ot
   await expect(core.call('other_go', {})).rejects.toThrow('other_go cannot be called from a kit\'s tool: other_go is a kit\'s tool; a kit\'s tool can call: echo');
   expect(readEvents(ctx.journal)).toEqual([]);
 });
+
+test('a kit that searches asks no model to choose among what is found', async () => {
+  const seen: unknown[] = [];
+  const recall: Tool = { spec: { name: 'recall', description: '', parameters: {} }, scripted: true, async run(_args, given) { seen.push(given.chooser, given.journal); return 'found'; } };
+  const { ctx, core } = setup([recall]);
+  ctx.chooser = { provider: async () => { throw new Error('asked'); }, note: () => {} };
+  expect(await core.call('recall', { query: 'x' })).toBe('found');
+  expect(seen).toEqual([undefined, ctx.journal]);
+});

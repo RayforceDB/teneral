@@ -19,6 +19,7 @@ import { learnedAgain } from '../brain/lesson-again';
 import { ownMessage, wordsBeside } from '../brain/standing';
 import { suspectIn } from '../brain/suspect';
 import { ALLOWED_KIND, DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, byMark, known, named, ownerSaid, type FactData, type Intention, type IntentionData } from '../brain/known';
+import { findChosen, type Chooser } from '../brain/choose';
 import { shown, sinceLines, timeline as timelineOf, when, type Past } from '../brain/past';
 import type { Kind } from '../brain/recall';
 import { imageStore, keepImage, rootOf, splitMarkers } from './images';
@@ -49,6 +50,8 @@ export interface ToolContext {
   images?: string;
   /** The agent's past, for the tools that ask it: a tool reads nothing of the journal for itself. */
   past: Past;
+  /** Who chooses among the memories a search found (brain/choose.ts); without it they come as the search has them. */
+  chooser?: Chooser;
   /** Who said what where, laid out for asking (body/community.ts). */
   community: Community;
   /** Immutable know-how packages in Rayforce, when the database is available. */
@@ -628,14 +631,14 @@ const recallTool: Tool = {
       required: ['query'],
     },
   },
-  async run(args, ctx) {
+  async run(args, ctx, signal) {
     const query = str(args, 'query');
     const where = optional(args, 'in') ?? 'everything';
     if (!Object.hasOwn(IN, where)) throw new Error(`in must be one of: ${Object.keys(IN).join(', ')}`);
     const past = ctx.past;
     const limit = count(args, 'limit', 8, 20);
     // The question being answered is already in front of the agent.
-    const found = past.find(query, { kinds: IN[where], limit, skip: past.asked() });
+    const found = await findChosen(past, ctx.chooser, query, { kinds: IN[where], limit, skip: past.asked() }, signal);
     if (found.length === 0) return `Nothing in your journal holds these words${where === 'everything' ? '' : ` in "${where}"`}. Try other words, or the words another language would use for it.`;
     // A memory says what was so then: what a later one made of it stands under it.
     return cap(found.map((hit) => [shown(hit.event, FOUND_CHARS), ...sinceLines(past, hit.event)].join('\n')).join('\n\n'));
