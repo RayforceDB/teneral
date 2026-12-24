@@ -26,6 +26,12 @@ export interface ProviderEntry {
    * namespace, which is what the ChatGPT plan route asks for.
    */
   tools: 'flat' | 'namespace';
+  /**
+   * On the Responses wire, the system prompt goes as the first message, from `developer`, and not as `instructions`.
+   * Only for a route it was tried on. On the ChatGPT plan's, `instructions` were never counted as read from the cache: in
+   * each of 43 sizes two individuals' prompts had, exactly that many tokens were read anew in every request (24 Dec 2026).
+   */
+  promptFirst?: true;
   /** Shown during setup, before anything is asked. */
   notes: readonly string[];
 }
@@ -42,6 +48,7 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     baseUrl: 'https://api.openai.com/v1',
     models: ['gpt-6.1-sol'],
     tools: 'namespace',
+    promptFirst: true,
     notes: [
       'Uses your ChatGPT Plus or Pro plan for the agent\'s requests, through OpenAI\'s sign-in for open-source apps that run locally.',
       'You sign in on a page at OpenAI in your own browser. teneral never sees your password.',
