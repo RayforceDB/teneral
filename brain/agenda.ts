@@ -561,7 +561,9 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       let taken = 0;
       // A step written under Agenda with the mark of what stands is the same word in another list. Such a line was dropped as a
       // repetition, and nothing said so: asked of invented work, 9 of 10 looks named the right step there, and it was lost.
-      const named = looked.own.flatMap(({ text }) => stands.filter((s) => text.includes(s.item.mark)).slice(0, 1).map((s) => ({ mark: s.item.mark, step: text })));
+      const today = new Date(when).toISOString().slice(0, 10);
+      // One that has a later day is a wait still, and not a step to take now.
+      const named = looked.own.flatMap(({ text, due }) => stands.filter((s) => (due === undefined || due <= today) && text.includes(s.item.mark)).slice(0, 1).map((s) => ({ mark: s.item.mark, step: text })));
       for (const { mark, step } of [...looked.yours, ...named]) {
         const item = stands.find((s) => s.item.mark === mark)?.item;
         const now = item && still.get(item.id);

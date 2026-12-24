@@ -289,6 +289,7 @@ test('a step written under Agenda with the mark of what stands is taken up, not 
   const one = known((await look(events, 'Agenda:\n- [] (goal 1) Icccc3333: mend the two failing tests')).after).intentions;
   expect(one).toHaveLength(1);
   expect(one[0]!.work).toMatchObject({ status: 'queued' });
+  expect(known((await look(events, 'Agenda:\n- [2026-12-27] Icccc3333: read their answer')).after).intentions[0]!.work!.status).toBe('waiting');
   const both = known((await look(events, 'Agenda:\n- [] Icccc3333: the later words\nYours:\n- Icccc3333 mend the two failing tests')).after).intentions;
   expect(both[0]!.work!.next).toStartWith('mend the two failing tests');
 });
