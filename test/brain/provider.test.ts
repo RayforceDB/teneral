@@ -427,7 +427,7 @@ test('Responses sends a stable explicit prompt cache routing key', async () => {
  await expect(provider([{role:'system',content:'fixed'},{role:'user',content:'one'}],[])).rejects.toThrow();
  await expect(provider([{role:'system',content:'fixed'},{role:'user',content:'two'}],[])).rejects.toThrow();
  expect(bodies.map(b=>b.prompt_cache_key)).toEqual(['individual-test','individual-test']);
- expect(bodies.map(b=>(b.input as unknown[])[0])).toEqual([{role:'developer',content:'fixed'},{role:'developer',content:'fixed'}]);
+ expect(bodies.map(b=>b.instructions)).toEqual(['fixed','fixed']);
 });
 
 test('plan affinity uses our session identity and retains cache key and byte-stable static fields', async () => {
@@ -445,7 +445,7 @@ test('plan affinity uses our session identity and retains cache key and byte-sta
  expect(headers[0]!.has('originator')).toBe(false);
  expect(bodies.map(b=>b.prompt_cache_key)).toEqual(['our-id','our-id']);
  expect(JSON.stringify(bodies[0]!.tools)).toBe(JSON.stringify(bodies[1]!.tools));
- expect((bodies[0]!.input as unknown[])[0]).toEqual((bodies[1]!.input as unknown[])[0]);
+ expect(bodies[0]!.instructions).toBe(bodies[1]!.instructions);
  const api=connect({TENERAL_PROVIDER:'chatgpt',TENERAL_MODEL:'m',TENERAL_API_KEY:'test-only',TENERAL_BASE_URL:cfg.baseUrl,TENERAL_ID:'our-id'},send);
  await expect(api([],[])).rejects.toThrow();
  expect(headers.at(-1)!.has('session-id')).toBe(false);

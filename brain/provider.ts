@@ -349,6 +349,8 @@ export interface ResponsesConfig {
   model: string;
   /** Set where the provider wants function tools grouped in a namespace (brain/providers.ts). */
   namespace?: string;
+  /** Set where the system prompt goes as the first message (brain/providers.ts). */
+  promptFirst?: boolean;
   /** False where a summary of the reasoning must not be asked for. Default: asked for, and no longer once the provider refuses the field. */
   summaries?: boolean;
   fetch?: typeof fetch;
@@ -367,8 +369,8 @@ export interface ResponsesConfig {
 type Item = Record<string, unknown>;
 
 /**
- * The system text is given apart, as `instructions`: the ChatGPT plan route rejects system messages among the
- * input, and the request carries it as a `developer` message before them (`responsesProvider`). A call is a `function_call` item and its result a `function_call_output`, paired by
+ * The system text is given apart: the ChatGPT plan route rejects system messages among the input. `responsesProvider`
+ * sends it as `instructions`, or as a `developer` message before the input (`promptFirst` in brain/providers.ts). A call is a `function_call` item and its result a `function_call_output`, paired by
  * `call_id`. No item has an `id`: ids name items stored at the provider, and nothing is stored.
  * Images are `input_image` parts: beside the text in a user message, and in the output of a call,
  * which on this protocol may be a list of parts instead of a string.
@@ -517,12 +519,11 @@ export function responsesProvider(cfg: ResponsesConfig): Provider {
     const limit = outputLimit(options);
     const tell = (pulse: Omit<Pulse, 'at'> | null): void => { if (options?.mayPulse?.() !== false) say(pulse); };
     const { instructions, input } = toResponsesInput(knownFirst(messages), cfg.namespace);
-    // The system prompt goes as the first message. As `instructions`, on the ChatGPT plan route, it was never read from the cache:
-    // in each of 43 sizes it had on two individuals, exactly that many tokens were counted anew in every request (24 Dec 2026).
-    const said: Item[] = instructions === '' ? input : [{ role: 'developer', content: instructions }, ...input];
-    const body: Record<string, unknown> = { model: cfg.model, input: said, store: false, stream: true };
+    const first = cfg.promptFirst === true && instructions !== '';
+    const body: Record<string, unknown> = { model: cfg.model, input: first ? [{ role: 'developer', content: instructions }, ...input] : input, store: false, stream: true };
     if (limit !== undefined) body.max_output_tokens = limit;
     if (cfg.cacheKey) body.prompt_cache_key = cfg.cacheKey;
+    if (!first && instructions !== '') body.instructions = instructions;
     if (tools.length > 0) body.tools = toResponsesTools(tools, cfg.namespace);
     // Without this the reasoning comes back with no summary at all. `auto` is the most detailed one the model has.
     if (summaries) body.reasoning = { summary: 'auto' };
@@ -824,13 +825,14 @@ export function connect(env: Record<string, string | undefined>, send?: typeof f
   }));
   const cacheKey = env.TENERAL_ID;
   const namespace = entry.tools === 'namespace' ? 'teneral' : undefined;
+  const { promptFirst } = entry;
   if (entry.auth === 'key' || env.TENERAL_API_KEY) {
     const baseUrl = need('TENERAL_BASE_URL');
     const key = need('TENERAL_API_KEY');
-    return timedProvider(responsesProvider({ baseUrl: () => baseUrl, token: async () => key, model, namespace, cacheKey, fetch: send }));
+    return timedProvider(responsesProvider({ baseUrl: () => baseUrl, token: async () => key, model, namespace, promptFirst, cacheKey, fetch: send }));
   }
   const dir = need('TENERAL_AUTH');
   return timedProvider(responsesProvider({
-    baseUrl: () => apiBase(dir, entry.id), token: (rejected) => accessToken(dir, { id: entry.id, rejected }), model, namespace, cacheKey, sessionId: env.TENERAL_ID, fetch: send,
+    baseUrl: () => apiBase(dir, entry.id), token: (rejected) => accessToken(dir, { id: entry.id, rejected }), model, namespace, promptFirst, cacheKey, sessionId: env.TENERAL_ID, fetch: send,
   }));
 }

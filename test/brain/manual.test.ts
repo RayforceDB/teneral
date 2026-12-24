@@ -114,7 +114,7 @@ test('it names the wire protocols by the functions that speak them, and says whi
   }
   expect(flat).toMatch(/Chat-completions \(`openAiProvider`\) is what an unset or unknown `TENERAL_PROVIDER` gets/);
   expect(flat).toMatch(/streamed and stateless/);
-  expect(flat).toMatch(/system prompt goes as the first message, from `developer`/);
+  expect(flat).toMatch(/system prompt goes as `instructions`/);
   expect(flat).toMatch(/reasoning is not carried from one request to the next/);
   expect(flat).toMatch(/setup \(`keeper\/setup\.ts`\) calls it too/);
 });

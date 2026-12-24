@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   ProviderError, connect, readResponsesStream, responsesProvider, tidyReasoning, toResponsesInput, toResponsesTools, type ChatMessage,
 } from '../../brain/provider';
+import { PROVIDERS } from '../../brain/providers';
 import { failureKind, refusalNote, saysTooLong, verdict } from '../../brain/retry';
 import { bashEnv } from '../../body/tools';
 import { saveCredentials, type Credentials } from '../../brain/signin';
@@ -285,24 +286,37 @@ test('the request is stateless and streamed, carries only supported fields, and 
   expect(sent[0]!.url).not.toContain('backend-api');
   expect(sent[0]!.headers.authorization).toBe('Bearer tok');
   expect(sent[0]!.headers['user-agent']).toBe(`teneral/${version}`);
-  expect(Object.keys(sent[0]!.body).sort()).toEqual(['input', 'model', 'reasoning', 'store', 'stream', 'tools']);
+  expect(Object.keys(sent[0]!.body).sort()).toEqual(['input', 'instructions', 'model', 'reasoning', 'store', 'stream', 'tools']);
   // The one field added for the owner's sake: a summary of the reasoning. It is not among the fields the plan route says to omit.
   expect(sent[0]!.body.reasoning).toEqual({ summary: 'auto' });
-  expect(sent[0]!.body).toMatchObject({ model: 'm', store: false, stream: true });
+  expect(sent[0]!.body).toMatchObject({ model: 'm', store: false, stream: true, instructions: 'SYSTEM' });
   expect((sent[0]!.body.tools as { type: string }[])[0]!.type).toBe('namespace');
 });
 
-test('the system prompt is sent as the first message, where the provider caches it, and never as `instructions`', async () => {
-  const sent: Sent[] = [];
-  const probes: { staticEqual: boolean | null }[] = [];
-  const provider = responsesProvider({ baseUrl: () => 'https://api.test/v1', token: async () => 't', model: 'm', fetch: recorder([okStream, okStream, okStream], sent) });
-  for (const system of ['SYSTEM', 'SYSTEM', 'CHANGED']) {
-    await provider([{ role: 'system', content: system }, { role: 'user', content: 'x' }], [], { onCacheProbe: (probe) => { probes.push(probe); } });
+test('on the plan route the system prompt is the first message, where its cache holds it; every other route gets it as `instructions`', async () => {
+  const lead = { role: 'developer', content: 'SYSTEM' };
+  for (const { id } of PROVIDERS.filter((p) => p.wire === 'responses')) {
+    const sent: Sent[] = [];
+    const provider = connect({ TENERAL_PROVIDER: id, TENERAL_BASE_URL: 'https://api.test/v1', TENERAL_API_KEY: 'k', TENERAL_MODEL: 'm' }, recorder([okStream, okStream], sent));
+    await provider(CONVERSATION.slice(0, 2), []);
+    await provider(CONVERSATION, []);
+    const { input } = toResponsesInput(CONVERSATION, id === 'chatgpt' ? 'teneral' : undefined);
+    expect(sent.map((s) => s.body.instructions)).toEqual(id === 'chatgpt' ? [undefined, undefined] : ['SYSTEM', 'SYSTEM']);
+    // Once, before a conversation that grew by calls and their results.
+    expect(sent[0]!.body.input).toEqual(id === 'chatgpt' ? [lead, input[0]] : [input[0]]);
+    expect(sent[1]!.body.input).toEqual(id === 'chatgpt' ? [lead, ...input] : input);
   }
-  expect(sent.map((s) => s.body.input)).toEqual(['SYSTEM', 'SYSTEM', 'CHANGED'].map((content) => [{ role: 'developer', content }, { role: 'user', content: 'x' }]));
-  expect(sent.some((s) => 'instructions' in s.body)).toBe(false);
-  // The probe still tells a changed prompt from a changed conversation.
-  expect(probes.map((p) => p.staticEqual)).toEqual([null, true, false]);
+});
+
+test('the cache probe tells a changed prompt from a changed conversation, wherever the prompt goes', async () => {
+  for (const promptFirst of [true, false]) {
+    const probes: (boolean | null)[] = [];
+    const provider = responsesProvider({ baseUrl: () => 'https://api.test/v1', token: async () => 't', model: 'm', promptFirst, fetch: recorder([okStream, okStream, okStream], []) });
+    for (const [system, text] of [['SYSTEM', 'x'], ['SYSTEM', 'y'], ['CHANGED', 'y']]) {
+      await provider([{ role: 'system', content: system! }, { role: 'user', content: text! }], [], { onCacheProbe: (probe) => { probes.push(probe.staticEqual); } });
+    }
+    expect(probes).toEqual([null, true, false]);
+  }
 });
 
 test('without tools none are sent', async () => {
