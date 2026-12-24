@@ -286,10 +286,10 @@ export function* sittingOf(past: Past, events: JournalEvent[], request?: { text:
   // Two of the rows are the same search put to some of the same questions: made once.
   const found = new Map<string, string[]>(), search = byMemory(past);
   const memory: Finder = (question, limit) => {
-    const before = found.get(question);
+    const key = `${limit}\n${question}`, before = found.get(key);
     if (before !== undefined) return before;
     const now = search(question, limit);
-    found.set(question, now);
+    found.set(key, now);
     return now;
   };
   const recall = yield* examining(memory, questions);

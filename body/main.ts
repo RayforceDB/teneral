@@ -690,6 +690,8 @@ function journalFormed(): void {
  */
 async function rest(): Promise<boolean> {
   if (background === null) {
+    // An exam under way is of the memory as it is: nothing is written into it, or looked for to write, between two portions.
+    if (sitting !== null) return false;
     if (Date.now() < restNotBefore) return false;
     const stop = new AbortController();
     const done = sleep({
