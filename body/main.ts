@@ -25,7 +25,7 @@ import { runTurn, mayStayQuiet } from '../brain/loop';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { PATIENCE, describeDelay, failureKind, refusalNote, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
 import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, watchJournal, type Sensor, type Stimulus } from './sensors';
-import { RESULT_KIND, due, sit } from '../brain/exam';
+import { RESULT_KIND, due, sitPortion, sittingOf, type Sitting } from '../brain/exam';
 import { passagesOf } from '../brain/standing';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
@@ -49,7 +49,7 @@ import { updateTool } from './update-tool';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
 import { JOB_KIND, endedJob, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
-import { GATHER_MS, dueEvents, gathered, together, waitingEvents } from './gather';
+import { GATHER_MS, alongWith, dueEvents, gathered, together, waitingEvents } from './gather';
 import { foregroundPrompt } from './prompt';
 import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce, enter, meet, supposeAll, whoLines } from './participants';
 import type { ChatMessage, Mode, Speaker } from './chat';
@@ -690,6 +690,8 @@ function journalFormed(): void {
  */
 async function rest(): Promise<boolean> {
   if (background === null) {
+    // An exam under way is of the memory as it is: nothing is written into it, or looked for to write, between two portions.
+    if (sitting !== null) return false;
     if (Date.now() < restNotBefore) return false;
     const stop = new AbortController();
     const done = sleep({
@@ -819,6 +821,8 @@ function tickAgenda(now: number): string {
 }
 /** The length of the journal when the store was last written out before a sleep. */
 let tidiedAt = -1;
+/** The memory's exam under way: gone on with a portion at a time, between looks whether anything arrived (`sitPortion`). */
+let sitting: Sitting | null = null;
 /** The store is written out at most this often while the body runs, and once more when it ends. */
 const STORE_WRITE_MS = 5 * 60_000;
 let storeWrittenAt = Date.now();
@@ -885,7 +889,8 @@ const heart = new Heart({
     // Each asks for what it reads: an interruption lies after the latest thing said, a job and a subagent are notes of their own, and work is what is known.
     const own = heldByInterrupt(sinceSaid()) ? null : stoppedJobsTold() ?? endings(now) ?? (endingSince !== undefined ? null : dueWorkOf(journal, gen, now, past.known()) ?? dueSchedule(journal, gen, now, past));
     // And the species, heard from now and then: an offer it has moved past is retired, and the agent told.
-    return own ?? dueEvents(waitingEvents(past), now) ?? staleOffers(now);
+    const waiting = waitingEvents(past);
+    return alongWith(own, waiting) ?? dueEvents(waiting, now) ?? staleOffers(now);
   },
   nextLook: () => {
     const now = Date.now(), held = heldByInterrupt(sinceSaid());
@@ -1044,7 +1049,7 @@ for (;;) {
     // the result is journaled, for the owner to see and for a later change of the memory to be held against (immune/gates.ts).
     try {
       // Whether it is due is read in the notes of the memories and of the last exam; the exam itself reads the conversation, asked of the past for that once.
-      if (due(noted(RESULT_KIND, EPISODE_KIND, MERGE_KIND))) {
+      if (sitting === null && due(noted(RESULT_KIND, EPISODE_KIND, MERGE_KIND))) {
         // The request as a turn would be sent it now: the exam also asks whether it leads to what the questions ask (`listed` in brain/exam.ts).
         const system = composeSystem(prompt, soulDir, journal);
         const view = { tailChars, ...(logbookChars === undefined ? {} : { logbookChars }) };
@@ -1052,9 +1057,20 @@ for (;;) {
         const frame = frameFrom(past, room, view);
         const told = swapped(frame.head, room, view);
         const text = assemble(frame, system, room + system.toWellFormed().length, undefined, view).map((m) => m.content ?? '').join('\n');
-        appendEvent(journal, gen, { type: 'note', kind: RESULT_KIND, data: { ...sit(past, past.standingFrom(0), { text, tailFrom: told === 0 ? 0 : frame.head.kept[told - 1]!.to }), skills: skillUse(ctx) } });
+        sitting = sittingOf(past, past.standingFrom(0), { text, tailFrom: told === 0 ? 0 : frame.head.kept[told - 1]!.to });
+      }
+      if (sitting !== null) {
+        const result = sitPortion(sitting);
+        if (result === null) {
+          // Not over: what came meanwhile is let in, and the round begins again, with whatever is owed or due before the next portion.
+          await Bun.sleep(1);
+          continue;
+        }
+        sitting = null;
+        appendEvent(journal, gen, { type: 'note', kind: RESULT_KIND, data: { ...result, skills: skillUse(ctx) } });
       }
     } catch (err) {
+      sitting = null;
       say(`[memory] the exam could not be sat: ${err instanceof Error ? err.message : String(err)}`);
     }
     // And what the store gained is written out, so that the next start finds it on disk. Not after every turn:

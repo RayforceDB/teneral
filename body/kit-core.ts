@@ -261,7 +261,7 @@ export interface CoreDeps {
   /** Whether this address is of something the agent holds as its own work: it stands in an open commitment, or is of what it published. */
   concerns: (address: string) => boolean;
   /** What this source told of the agent's own work that waits to be told with more (body/gather.ts). Left out, nothing is gathered. */
-  gathering?: (source: string) => { id: string; text: string }[];
+  gathering?: (source: string) => { id: string; source: string; text: string }[];
   /** Sets a place down as entered, and gives what is said of it (body/community.ts). */
   entered: (service: string, place: { id: string; name: string }, members: { id: string; name: string; bot?: boolean }[] | null) => string;
   notes: { put: (kind: string, data: unknown) => void; all: (kind: string) => JournalEvent[] };

@@ -91,6 +91,20 @@ export function leadsIn(events: JournalEvent[]): Passes {
 
 /** Puts `questions` to `find` and counts, strictly unless told by what a find passes. Of a list no more is looked at than a search gives: one long enough holds every answer. */
 export function examine(find: Finder, questions: Question[], passes: Passes = isAnswer, top = TOP): Score {
+  return whole(examining(find, questions, passes, top));
+}
+
+/** A count made step by step, a question at a time: between any two the agent can look whether something arrived. */
+type Steps<T> = Generator<void, T, void>;
+/** Every step, one after another. */
+function whole<T>(steps: Steps<T>): T {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+function* examining(find: Finder, questions: Question[], passes: Passes = isAnswer, top = TOP): Steps<Score> {
   let passed = 0;
   let nearness = 0;
   for (const q of questions) {
@@ -99,6 +113,7 @@ export function examine(find: Finder, questions: Question[], passes: Passes = is
       passed += 1;
       nearness += 1 / (rank + 1);
     }
+    yield;
   }
   return { questions: questions.length, passed, nearness: questions.length === 0 ? 0 : nearness / questions.length };
 }
@@ -186,6 +201,10 @@ export function cloze(events: JournalEvent[], most = 200): Question[] {
  * memories, of whether what mattered in a stretch got into what was written of it.
  */
 export function told(past: Past, events: JournalEvent[], questions: Question[]): Score {
+  return whole(telling(past, events, questions));
+}
+
+function* telling(past: Past, events: JournalEvent[], questions: Question[]): Steps<Score> {
   const at = new Map(events.map((e, i) => [e.id, i]));
   let passed = 0;
   let nearness = 0;
@@ -200,6 +219,7 @@ export function told(past: Past, events: JournalEvent[], questions: Question[]):
       passed += 1;
       nearness += 1 / (rank + 1);
     }
+    yield;
   }
   return { questions: questions.length, passed, nearness: questions.length === 0 ? 0 : nearness / questions.length };
 }
@@ -252,16 +272,53 @@ export interface Result {
 
 /** Sits the whole exam on `events` with `past`: the questions the journal holds, or ones made from it when it holds too few. */
 export function sit(past: Past, events: JournalEvent[], request?: { text: string; tailFrom: number }): Result {
+  return whole(sittingOf(past, events, request));
+}
+
+/** An exam under way, to be gone on with by `sitPortion`. */
+export type Sitting = Steps<Result>;
+
+/** `sit`, step by step. What arrives between two steps may be found by the later ones; what is asked was settled at the first. */
+export function* sittingOf(past: Past, events: JournalEvent[], request?: { text: string; tailFrom: number }): Sitting {
   const own = questionsOf(events);
   const written = own.length >= QUESTIONS_MIN;
   const questions = written ? own : [...own, ...cloze(events)];
-  return {
-    recall: examine(byMemory(past), questions), plain: examine(bySubstring(events), questions), told: told(past, events, own), written,
-    ...(request === undefined ? {} : { listed: listed(events, past.remembered(), own, request) }),
-    held: examine(byMemory(past), own.filter((q) => q.held === true)),
-    led: examine(unaided(past), own, leadsIn(events)),
-    brief: examine(unaided(past), own, leadsIn(events), BRIEF),
+  // Two of the rows are the same search put to some of the same questions: made once.
+  const found = new Map<string, string[]>(), search = byMemory(past);
+  const memory: Finder = (question, limit) => {
+    const key = `${limit}\n${question}`, before = found.get(key);
+    if (before !== undefined) return before;
+    const now = search(question, limit);
+    found.set(key, now);
+    return now;
   };
+  const recall = yield* examining(memory, questions);
+  const plain = yield* examining(bySubstring(events), questions);
+  const tells = yield* telling(past, events, own);
+  const leads = leadsIn(events);
+  return {
+    recall, plain, told: tells, written,
+    ...(request === undefined ? {} : { listed: listed(events, past.remembered(), own, request) }),
+    held: yield* examining(memory, own.filter((q) => q.held === true)),
+    led: yield* examining(unaided(past), own, leads),
+    brief: yield* examining(unaided(past), own, leads, BRIEF),
+  };
+}
+
+/**
+ * How long an exam is gone on with before the agent looks up from it. The searches hold the process: sat at once, an
+ * exam of one individual's kept it from hearing anything for 133 seconds.
+ */
+export const PORTION_MS = 300;
+
+/** Goes on with an exam for `ms`, at least a step; its result once it is over, or null. */
+export function sitPortion(sitting: Sitting, ms = PORTION_MS, clock: () => number = Date.now): Result | null {
+  const until = clock() + ms;
+  do {
+    const step = sitting.next();
+    if (step.done) return step.value;
+  } while (clock() < until);
+  return null;
 }
 
 /** The latest result journaled in `events`, or null. */
@@ -270,9 +327,9 @@ export function lastResult(events: JournalEvent[]): (Result & { at: string }) | 
     const e = events[i]!;
     if (e.type !== 'note' || e.kind !== RESULT_KIND || typeof e.data !== 'object' || e.data === null) continue;
     const d = e.data as Partial<Result>;
-    const whole = (s: unknown): s is Score => typeof s === 'object' && s !== null && typeof (s as Score).questions === 'number' && typeof (s as Score).passed === 'number';
-    if (whole(d.recall) && whole(d.plain) && whole(d.told)) {
-      return { recall: d.recall, plain: d.plain, told: d.told, written: d.written === true, ...(whole(d.listed) ? { listed: d.listed } : {}), ...(whole(d.held) ? { held: d.held } : {}), ...(whole(d.led) ? { led: d.led } : {}), ...(whole(d.brief) ? { brief: d.brief } : {}), at: e.ts };
+    const isScore = (s: unknown): s is Score => typeof s === 'object' && s !== null && typeof (s as Score).questions === 'number' && typeof (s as Score).passed === 'number';
+    if (isScore(d.recall) && isScore(d.plain) && isScore(d.told)) {
+      return { recall: d.recall, plain: d.plain, told: d.told, written: d.written === true, ...(isScore(d.listed) ? { listed: d.listed } : {}), ...(isScore(d.held) ? { held: d.held } : {}), ...(isScore(d.led) ? { led: d.led } : {}), ...(isScore(d.brief) ? { brief: d.brief } : {}), at: e.ts };
     }
   }
   return null;

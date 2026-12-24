@@ -64,10 +64,19 @@ export function dueEvents(waiting: Waiting[], now: number): Stimulus | null {
   const first = waiting.find((one) => now - one.at >= GATHER_MS);
   if (first === undefined) return null;
   const own = waiting.filter((one) => one.source === first.source), last = own.pop()!;
-  return { source: last.source, text: last.text, gathered: { before: own.map((one) => one.text), of: [...own, last].map((one) => one.id) } };
+  return { source: last.source, text: last.text, gathered: { before: own.map(({ source, text }) => ({ source, text })), of: [...own, last].map((one) => one.id) } };
 }
 
-/** `s`, told now, with what waited of its source before it. */
-export function withWaiting(s: Stimulus, waiting: { id: string; text: string }[]): Stimulus {
-  return waiting.length === 0 ? s : { ...s, gathered: { before: waiting.map((one) => one.text), of: waiting.map((one) => one.id) } };
+/** `s`, told now, with what waited before it. */
+export function withWaiting(s: Stimulus, waiting: { id: string; source: string; text: string }[]): Stimulus {
+  return waiting.length === 0 ? s : { ...s, gathered: { before: waiting.map(({ source, text }) => ({ source, text })), of: waiting.map((one) => one.id) } };
+}
+
+/**
+ * What the agent is woken for of its own work (an ending, work come due), with all that waits to be told: it wakes
+ * anyway, and what is left waiting would be a wake of its own right after. Told only when it was due and nothing of the
+ * agent's own was, an event waited behind every such wake: on the first day one individual's waited 440 seconds, not 120.
+ */
+export function alongWith(own: Stimulus | null, waiting: Waiting[]): Stimulus | null {
+  return own === null ? null : withWaiting(own, waiting);
 }
