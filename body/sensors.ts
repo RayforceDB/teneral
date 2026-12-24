@@ -4,7 +4,8 @@ import { onChange } from '../brain/changes';
 import { dirname, join } from 'node:path';
 import { archive, collect, type Arrival } from './envelope';
 import { peerName, readPeers } from './peers';
-import { appendEvent, type JournalEvent } from '../brain/journal';
+import { appendEvent, appendEvents, type EventBody, type JournalEvent } from '../brain/journal';
+import { GATHERED_KIND } from './gather';
 import { fromOwner } from '../brain/owned';
 import { INTERRUPT_SUFFIX, MEMORY_SUFFIX } from '../keeper/owner';
 
@@ -13,6 +14,8 @@ const PAIRING_SUFFIX = '.pairing';
 import { QUIET_REPLY } from '../brain/quiet';
 
 export interface Stimulus {
+  /** What was gathered and is told just before this, each as a stimulus of its own from the same source, and the ids of the notes that are told with it (body/gather.ts). */
+  gathered?: { before: string[]; of: string[] };
   /** Internal routing evidence, never rendered. */
   privateRoute?: import('./private-route').PrivateRoute;
   /**
@@ -32,7 +35,13 @@ export interface Stimulus {
 }
 
 export function recordStimulus(path: string, gen: string, s: Stimulus): void {
-  const stimulus = appendEvent(path, gen, { type: 'stimulus', source: s.source, text: s.text, ...(s.conversation ? { conversation: s.conversation } : {}) });
+  const { before, of } = s.gathered ?? { before: [], of: [] };
+  // One write: what was gathered is told and noted as told, or a process killed here leaves it waiting.
+  const stimulus = appendEvents(path, gen, [
+    ...before.map((text): EventBody => ({ type: 'stimulus', source: s.source, text })),
+    { type: 'stimulus', source: s.source, text: s.text, ...(s.conversation ? { conversation: s.conversation } : {}) },
+    ...(of.length > 0 ? [{ type: 'note', kind: GATHERED_KIND, data: { of } } satisfies EventBody] : []),
+  ])[before.length]!;
   if (s.privateRoute) appendEvent(path, gen, { type: 'note', kind: PRIVATE_ROUTE_KIND, data: { stimulus: stimulus.id, key: s.privateRoute.key, message: s.privateRoute.message } });
 }
 
