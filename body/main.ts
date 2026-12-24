@@ -49,7 +49,7 @@ import { updateTool } from './update-tool';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
 import { JOB_KIND, endedJob, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
-import { GATHER_MS, gathered, together } from './gather';
+import { GATHERED_KIND, GATHER_MS, dueEvents, gathered, together, waitingEvents } from './gather';
 import { foregroundPrompt } from './prompt';
 import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce, enter, meet, supposeAll, whoLines } from './participants';
 import type { ChatMessage, Mode, Speaker } from './chat';
@@ -213,6 +213,7 @@ const coreOf = (kit: string) => {
     // The agent's own work, as it wrote it down itself: what it holds open and does not wait for its owner's word on, and what it published.
     concerns: (address) => past.known().intentions.some((i) => !i.waits && [i.text, i.work?.next, i.work?.outcome, i.work?.evidence, i.work?.recovery].some((said) => said !== undefined && names(said, address)))
       || past.ofType('offer.published').some((e) => e.type === 'offer.published' && names(e.url, address)),
+    gathering: (source) => waitingEvents(past, source),
     entered: (service, place, members) => enter(journal, gen, noted(PLACE_KIND, PARTICIPANT_KIND, CONTACT_KIND), service, place, members === null ? null : members.map((m) => ({ service, ...m }))),
     notes: { put: (kind, data) => { appendEvent(journal, gen, { type: 'note', kind, data }); }, all: (kind) => past.notes([kind]) },
     // A kit's own database lies beside the agent's store, and is asked through the same server (brain/base.ts).
@@ -844,6 +845,13 @@ function endings(now: number): ReturnType<typeof together> {
   const ahead = told === null ? '' : aheadText(past.known(), since.length === 0 ? undefined : Math.min(...since), now);
   return told === null || ahead === '' ? told : { ...told, text: `${told.text}\n\n${ahead}` };
 }
+/** What kits told of the agent's own work and was gathered long enough, as one wake (body/gather.ts). */
+function gatheredEvents(now: number): ReturnType<typeof together> {
+  const due = dueEvents(waitingEvents(past), now);
+  if (due === null) return null;
+  appendEvent(journal, gen, { type: 'note', kind: GATHERED_KIND, data: { of: due.map((one) => one.id) } });
+  return { source: due[0]!.source, text: due.map((one) => one.text).join('\n\n') };
+}
 const heart = new Heart({
   // What the heart reads for itself, asked of the past.
   asks: { owed: () => turnOwed(past, journal), owner: () => past.stands().owner, known: () => past.known(), pulse: (now) => ({ source: 'clock', text: `${clockText(new Date(now))} ${agendaNow(now)}` }) },
@@ -883,7 +891,7 @@ const heart = new Heart({
     // Each asks for what it reads: an interruption lies after the latest thing said, a job and a subagent are notes of their own, and work is what is known.
     const own = heldByInterrupt(sinceSaid()) ? null : stoppedJobsTold() ?? endings(now) ?? (endingSince !== undefined ? null : dueWorkOf(journal, gen, now, past.known()) ?? dueSchedule(journal, gen, now, past));
     // And the species, heard from now and then: an offer it has moved past is retired, and the agent told.
-    return own ?? staleOffers(now);
+    return own ?? gatheredEvents(now) ?? staleOffers(now);
   },
   nextLook: () => {
     const now = Date.now(), held = heldByInterrupt(sinceSaid());
@@ -893,7 +901,9 @@ const heart = new Heart({
     const job = !held && past.states('job', { state: 'running', gen }).length > 0;
     // Endings being gathered are told when their time is up, whether or not anything else happens by then.
     const gathering = held || endingSince === undefined ? [] : [Math.max(0, endingSince + GATHER_MS - now)];
-    return Math.min(offersLookAt - now, ...(due === undefined ? [] : [due - now]), ...(round === undefined ? [] : [Math.max(0, round - now)]), ...(job ? [JOB_LOOK_MS] : []), ...gathering);
+    // What kits told is no part of what an interruption holds: it is news, as any other that arrives.
+    const news = waitingEvents(past)[0];
+    return Math.min(offersLookAt - now, ...(news === undefined ? [] : [Math.max(0, news.at + GATHER_MS - now)]), ...(due === undefined ? [] : [due - now]), ...(round === undefined ? [] : [Math.max(0, round - now)]), ...(job ? [JOB_LOOK_MS] : []), ...gathering);
   },
   // The clock: time of the agent's own, offered at rest when a tick is due and there is something to offer.
   tick: () => {

@@ -5,6 +5,7 @@ import { MaybeSent, chatReply, register, unregister, type ChatService } from './
 import { KIT_SENSOR_NAMES, type Stimulus } from './sensors';
 import type { Tool, ToolContext } from './tools';
 import { appendEvent } from '../brain/journal';
+import { GATHERED_KIND, GATHERING_KIND } from './gather';
 import { mended } from '../brain/loop';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SCRIPT_CALLS, journaled } from './script';
@@ -159,7 +160,9 @@ export interface KitCore {
    * say and not the kit's: such an event begins a turn only when that address stands in a commitment
    * the agent holds open or is of something it published. Otherwise it is set down (a note of
    * QUIET_KIND, which the agent may ask its journal for) and wakes nobody; `delivered` holds it all
-   * the same, so that it is not told twice. An event with no `about` is always told.
+   * the same, so that it is not told twice. Such an event that does concern the agent is gathered with the others of
+   * its kind for a short while and told with them (body/gather.ts). An event with no `about` is always told, at once,
+   * and what was gathered before it is told with it: it is for what is said to the agent or waits for its answer.
    */
   line: () => { emit: (text: string, o?: { about?: string }) => void; delivered: () => { source: string; text: string }[] };
   /**
@@ -256,6 +259,8 @@ export interface CoreDeps {
   delivered: (sources: string[]) => JournalEvent[];
   /** Whether this address is of something the agent holds as its own work: it stands in an open commitment, or is of what it published. */
   concerns: (address: string) => boolean;
+  /** What this source told of the agent's own work that waits to be told with more (body/gather.ts). Left out, nothing is gathered. */
+  gathering?: (source: string) => { id: string; text: string }[];
   /** Sets a place down as entered, and gives what is said of it (body/community.ts). */
   entered: (service: string, place: { id: string; name: string }, members: { id: string; name: string; bot?: boolean }[] | null) => string;
   notes: { put: (kind: string, data: unknown) => void; all: (kind: string) => JournalEvent[] };
@@ -441,11 +446,15 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
           if (emit === null) throw new Error(`the kit ${kit} spoke before the body listened: a kit tells from its sensor, not while it loads`);
           const about = aboutOf(o?.about);
           if (about !== null && !deps.concerns(about)) { deps.notes.put(QUIET_KIND, { source, about, text }); return; }
-          emit({ source, text });
+          if (about !== null && deps.gathering !== undefined) { deps.notes.put(GATHERING_KIND, { source, about, text }); return; }
+          // Said to the agent, and not only of its work: told now, after what was gathered before it.
+          const waiting = about === null ? deps.gathering?.(source) ?? [] : [];
+          emit({ source, text: [...waiting.map((one) => one.text), text].join('\n\n') });
+          if (waiting.length > 0) deps.notes.put(GATHERED_KIND, { of: waiting.map((one) => one.id) });
         },
         delivered: () => [
           ...deps.delivered([source]).flatMap((e) => (e.type === 'stimulus' ? [{ source: e.source, text: e.text }] : [])),
-          ...deps.notes.all(QUIET_KIND).flatMap((e) => {
+          ...[QUIET_KIND, GATHERING_KIND].flatMap((kind) => deps.notes.all(kind)).flatMap((e) => {
             const d = e.type === 'note' ? e.data as { source?: unknown; text?: unknown } | null : null;
             return d !== null && typeof d === 'object' && d.source === source && typeof d.text === 'string' ? [{ source, text: d.text }] : [];
           }),
