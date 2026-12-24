@@ -36,6 +36,8 @@ interface TurnInputs {
   onDelta?: (delta: string) => void;
   /** Called with a tool's name just before it runs. */
   onTool?: (name: string) => void;
+  /** Called when the round limit cuts off the turn. */
+  onRoundLimit?: () => void | Promise<void>;
   /** When the agent is next woken by itself, as far as is known: the provider keeps its cache warm until then (brain/provider.ts). */
   nextWake?: () => number | undefined;
   maxRounds?: number;
@@ -639,5 +641,9 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   journal.refresh();
   if (arrivedSince(journal.read(), shown)) return 'done';
   appendEvent(d.journal, d.gen, { type: 'assistant', text: ROUND_LIMIT_REPLY, toolCalls: [], loopCloseFor: requestMarker });
+  if (!quietTick) {
+    d.onText?.(ROUND_LIMIT_REPLY);
+    await d.onRoundLimit?.();
+  }
   return 'done';
 }
