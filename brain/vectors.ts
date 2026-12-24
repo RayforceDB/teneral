@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { JournalEvent } from './journal';
-import { EPISODE_KIND, type MemoryData } from './remembered';
 import { RayError, dayName, type Ray } from './ray';
 import { documentOf, type Kind } from './recall';
 
@@ -95,17 +94,6 @@ export interface Vectors {
   near(question: string, limit: number, kinds?: Kind[]): { doc: number; kind: Kind }[];
   /** Writes the days that have gained vectors. What is not written is embedded again after a restart. */
   persist(): void;
-}
-
-/**
- * The text of a document in the order the model is to read it: it is given the beginning and no more (`TEXT_MAX`, `TOKENS`).
- * So of a memory that names its matters (brain/sleep.ts) they come before the text, which is as long as that by itself;
- * whoever reads the memory is shown the text first (`documentOf`).
- */
-export function meantBy(e: JournalEvent, text: string): string {
-  if (e.type !== 'note' || e.kind !== EPISODE_KIND) return text;
-  const d = e.data as Partial<MemoryData> | null;
-  return !Array.isArray(d?.matters) || d.matters.length === 0 ? text : [d.title, ...d.matters, d.text].join('\n');
 }
 
 /** The text of a document as the model is given it. */
@@ -231,7 +219,7 @@ export function openVectors(
           looked += 1;
           const d = documentOf(row.event);
           // A question of the exam is found among questions, by its words: it is no document of what happened.
-          if (d !== null && d.kind !== 'key') docs.push({ off: row.off, day: row.day, kind: d.kind, text: passage(meantBy(row.event, d.text)) });
+          if (d !== null && d.kind !== 'key') docs.push({ off: row.off, day: row.day, kind: d.kind, text: passage(d.text) });
           if (docs.length === PORTION) break;
         }
         for (let from = 0; from < docs.length;) {
