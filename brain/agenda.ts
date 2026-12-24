@@ -112,7 +112,7 @@ export function ownWake(source: string, text: string, held: Pick<Known, 'intenti
 
 import { GOALS_KIND, OWNER_LATELY_MS, goalsKept, goalsOf, ownerLately, towardQuestion } from './direction';
 export { idleOf, idleStart, idleStep, idleTicks, type IdleState } from './idle';
-import { REPORT_MARK, SUBAGENT_KIND, idleTicks } from './idle';
+import { LOOK_ATTEMPT_KIND, REPORT_MARK, SUBAGENT_KIND, idleTicks, usageOf } from './idle';
 
 /**
  * What the agent's initiative has come to, counted from the journal with no model asked. A memory
@@ -365,14 +365,21 @@ function seenLast(notes: readonly JournalEvent[]): Told | null {
   return null;
 }
 
+// A billed failure alone must not advance the reflection cooldown or mark anything seen.
+function failedAttempt(d: SleepDeps, what: 'outward' | 'inward', usage?: Usage, attemptId?: string): void {
+  if (usage) put(d, { type: 'note', kind: LOOK_ATTEMPT_KIND, data: { what, failed: true, usage, ...(attemptId ? { attemptId } : {}) } });
+}
+
 /** Asks the agent of itself, once: an answer that is not in form, or a request that failed, leaves it to the next look, for nothing is noted as seen. */
-async function lookInward(d: SleepDeps, held: Known, messages: ChatMessage[], told: Told): Promise<void> {
+async function lookInward(d: SleepDeps, messages: ChatMessage[], told: Told, said: Set<string>, ended: Set<string>): Promise<void> {
   try {
     const reply = await d.provider(messages, d.specs, d.signal && { signal: d.signal });
     if (d.signal?.aborted) return;
     const looked = unfinished(reply) ?? (reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseLook(reply.text));
-    if ('problem' in looked) return;
-    const said = new Set(held.intentions.map((i) => i.text));
+    if ('problem' in looked) return failedAttempt(d, 'inward', reply.usage);
+    // The journal can change while the provider answers; outward writes may also still be buffered.
+    const held = d.asked.known();
+    for (const i of held.intentions) said.add(i.text);
     for (const { goal: _goal, ...i } of looked.own) {
       if (said.has(i.text) || held.intentions.some((open) => i.text.includes(open.mark))) continue;
       said.add(i.text);
@@ -380,7 +387,9 @@ async function lookInward(d: SleepDeps, held: Known, messages: ChatMessage[], to
     }
     for (const settled of looked.done) {
       const open = held.intentions.find((i) => i.mark === settled.mark);
-      if (open !== undefined) put(d, { type: 'note', kind: DONE_KIND, data: { intention: open.id, how: settled.how, ...(settled.ended === undefined ? {} : { ended: settled.ended }) } });
+      if (!open || ended.has(open.id)) continue;
+      ended.add(open.id);
+      put(d, { type: 'note', kind: DONE_KIND, data: { intention: open.id, how: settled.how, ...(settled.ended === undefined ? {} : { ended: settled.ended }) } });
     }
     put(d, { type: 'note', kind: SELF_KIND, data: { what: 'review', seen: told, ...(reply.usage ? { usage: reply.usage } : {}) } });
   } catch (err) {
@@ -405,12 +414,21 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   }, d.now?.() ?? Date.now());
   if (!now && !due) return 'nothing';
   const when = d.now?.() ?? Date.now();
-  if (d.ownTokensDay != null && asked.ownSpent(when - DAY_MS) >= d.ownTokensDay) return 'nothing';
+  const spend = { tokens: asked.ownSpent(when - DAY_MS), cap: d.ownTokensDay ?? null };
+  if (spend.cap !== null && spend.tokens >= spend.cap) return 'nothing';
+  // Check before writing the current reply. A previous failed attempt may still be
+  // buffered, or may have reached the journal while the retry was in flight.
+  let pending: { id: string; tokens: number } | undefined;
+  const atCap = (usage?: Usage) => {
+    if (spend.cap === null) return false;
+    const prior = pending;
+    const buffered = prior && !asked.notes([LOOK_ATTEMPT_KIND]).some(e =>
+      e.type === 'note' && (e.data as { attemptId?: string } | null)?.attemptId === prior.id);
+    return asked.ownSpent((d.now?.() ?? Date.now()) - DAY_MS) + usageOf(usage) + (buffered ? prior.tokens : 0) >= spend.cap;
+  };
   const held = asked.known();
-  const counted = initiativeOf(held, asked.ofType('generation.rolledback'), asked.stands().idle);
   const budget = d.budgetChars - JSON.stringify(d.specs).length;
   const at = Date.parse(events.at(-1)?.ts ?? '') || Date.now();
-  const spend = { tokens: asked.ownSpent(when - DAY_MS), cap: d.ownTokensDay ?? null };
   let src: Source = { at, spend, events: () => [], tallied: (_q, by) => (by === null ? [{ key: '', n: 0 }] : []), worked: workedOf([]), tools: [], lessons: [], called: () => [], notes: () => [] };
   let list = MEASURES.filter(m => m.id === 'spend');
   try {
@@ -518,24 +536,33 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       }
       for (const text of unsure) put(d, { type: 'note', kind: INTENTION_KIND, data: { text, origin: 'own', unsure: true } satisfies IntentionData });
       for (const ask of asks) put(d, { type: 'note', kind: INTENTION_KIND, data: { ...ask, origin: 'ask' } satisfies IntentionData });
-      let closed = 0;
+      const ended = new Set<string>();
       for (const settled of looked.done) {
         const open = held.intentions.find((i) => i.mark === settled.mark);
-        if (open === undefined) continue;
+        if (open === undefined || ended.has(open.id)) continue;
         put(d, { type: 'note', kind: DONE_KIND, data: { intention: open.id, how: settled.how, ...(settled.ended === undefined ? {} : { ended: settled.ended }) } });
-        closed += 1;
+        ended.add(open.id);
       }
       // The counts, for the owner's status line and for `measure`.
       put(d, { type: 'note', kind: WORKING_KIND, data: tally });
+      const review = news.length > 0 && !formation?.skipped && !atCap(usage);
       // Of what it has looked at in itself, what still stands: what has passed is new when it comes again.
-      put(d, { type: 'note', kind: REFLECTION_KIND, data: { own: own.length, unsure: unsure.length, asks: asks.length, closed, ...(seen === null ? {} : { seen: Object.fromEntries(Object.entries(seen).filter(([id]) => told[id] !== undefined)) }), ...(usage ? { usage } : {}) } });
+      put(d, { type: 'note', kind: REFLECTION_KIND, data: { own: own.length, unsure: unsure.length, asks: asks.length, closed: ended.size, ...(seen === null ? {} : { seen: Object.fromEntries(Object.entries(seen).filter(([id]) => told[id] !== undefined)) }), ...(usage ? { usage } : {}) } });
       // Refused dialogue is not put before it in this question either: it waits for a look that holds the ordinary frame.
-      if (news.length > 0 && !formation?.skipped) await lookInward(d, held, messagesFor(inwardQuestion(held, {
-        fresh: news.map((id) => facts[id]!), species, kits, lain, measured: initiativeText(counted),
-        working: Object.entries({ ...all.each, account }).filter(([id, text]) => text !== '' && !news.includes(id)).map(([, text]) => text).join(' '),
-      })), told);
+      if (review) {
+        const current = asked.known();
+        const counted = initiativeOf(current, asked.ofType('generation.rolledback'), asked.stands().idle);
+        const question = inwardQuestion(current, {
+          fresh: news.map((id) => facts[id]!), species, kits, lain, measured: initiativeText(counted),
+          working: Object.entries({ ...all.each, account }).filter(([id, text]) => text !== '' && !news.includes(id)).map(([, text]) => text).join(' '),
+        });
+        await lookInward(d, messagesFor(question), told, said, ended);
+      }
       return 'reflected';
     }
+    if (attempt === 2 || atCap(usage)) break;
+    if (usage && d.append && spend.cap !== null) pending = { id: crypto.randomUUID(), tokens: usageOf(usage) };
+    failedAttempt(d, 'outward', usage, pending?.id);
     messages = [
       ...messages,
       { role: 'assistant', content: reply.text.trim() === '' ? '(no text)' : reply.text },
