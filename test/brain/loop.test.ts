@@ -910,24 +910,21 @@ test('calls that do nothing are recognised, and nothing else is', () => {
 
 const bash = (id: string, command = 'true') => ({ id, name: 'bash', args: { command, name: id } });
 
-test('a clock turn that only calls `true` is settled quietly on the second such round, and nothing is run', async () => {
+test('a clock turn that only calls `true` is settled quietly on the first such round, and nothing is run', async () => {
   let ran = 0;
   const shell: Tool = { spec: { name: 'bash', description: '', parameters: {} }, async run() { ran++; return 'exit 0'; } };
   const s = setup([
     { text: '', toolCalls: [bash('settle-clock-tick')] },
-    { text: QUIET_REPLY, toolCalls: [bash('end-clock-tick')] },
     { text: 'never asked', toolCalls: [] },
   ], [shell]);
   appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'clock', text: 'tick' });
   expect(await runTurn(s.deps)).toBe('done');
   expect(ran).toBe(0);
-  expect(s.seen.length).toBe(2);
+  expect(s.seen.length).toBe(1);
   const events = readEvents(s.journal);
   expect(events.filter(e => e.type === 'tool.intent')).toEqual([]);
-  expect(events.filter(e => e.type === 'tool.result').map(e => e.type === 'tool.result' && e.output)).toEqual([NO_OP_RESULT, NO_OP_RESULT]);
+  expect(events.filter(e => e.type === 'tool.result').map(e => e.type === 'tool.result' && e.output)).toEqual([NO_OP_RESULT]);
   expect(events.at(-1)).toMatchObject({ type: 'assistant', text: QUIET_REPLY, toolCalls: [] });
-  // What the model was told after the first one.
-  expect(JSON.stringify(s.seen[1])).toContain('A turn ends with a reply that has no tool call');
 });
 
 test('at the owner terminal the stop is visible, and a real call between no-ops resets the count', async () => {
@@ -1333,4 +1330,39 @@ test('the round limit ends the turn with a note and notifies onText and onRoundL
   expect(s.seen).toHaveLength(2);
   expect(texts).toEqual([ROUND_LIMIT_REPLY]);
   expect(limited).toBe(1);
+});
+
+test('consecutive no-op call sets are counted regardless of accompanying text, so progress plus `true` still stops', async () => {
+  let ran = 0;
+  const shell: Tool = { spec: { name: 'bash', description: '', parameters: {} }, async run() { ran++; return 'exit 0'; } };
+  const s = setup([
+    { text: 'progress', toolCalls: [bash('p1')] },
+    { text: 'progress', toolCalls: [bash('p2')] },
+    { text: 'more', toolCalls: [bash('p3')] },
+    { text: 'never asked', toolCalls: [] },
+  ], [shell]);
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'go' });
+  expect(await runTurn(s.deps)).toBe('done');
+  expect(ran).toBe(0);
+  expect(s.seen.length).toBe(2);
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: NO_OP_REPLY, toolCalls: [] });
+});
+
+test('a question that arrives mid-turn keeps the feedback round even on a quiet-eligible wake; the shortcut does not cut it off', async () => {
+  let round = 0;
+  const asker: Tool = { spec: { name: 'ask', description: '', parameters: {} }, async run(_args, ctx) { appendEvent(ctx.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'a question arrived mid-turn' }); return 'asked'; } };
+  const s = setup([
+    { text: '', toolCalls: [{ id: 'a1', name: 'ask', args: {} }] },
+    { text: '', toolCalls: [bash('pad')] },
+    { text: 'answered the mid-turn question', toolCalls: [] },
+  ], [asker]);
+  const provider: Provider = async () => {
+    round += 1;
+    const next = [ { text: '', toolCalls: [{ id: 'a1', name: 'ask', args: {} }] }, { text: '', toolCalls: [bash('pad')] }, { text: 'answered the mid-turn question', toolCalls: [] } ][round - 1];
+    return next;
+  };
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'clock', text: 'tick' });
+  const deps = { ...s.deps, provider };
+  expect(await runTurn(deps)).toBe('done');
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'answered the mid-turn question', toolCalls: [] });
 });
