@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { JournalEvent } from './journal';
 import type { Remembered } from './remembered';
-import { journalPast, memoriesBeside, openPast, type Past } from './past';
+import { MEMORIES_BESIDE, journalPast, openPast, type Past } from './past';
 import { libraryAt } from './ray';
 import { FACT_KIND } from './known';
 import { KEY_KIND, documentOf, heldOut, words } from './recall';
@@ -28,6 +28,8 @@ export const RESULT_KIND = 'memory.exam.result.v1';
 export const QUESTIONS_MIN = 20;
 /** A question is passed when an answering event is among this many finds. */
 export const TOP = 5;
+/** How many finds a short search is for: what an agent mostly asks for, whatever the tool gives unasked. */
+export const BRIEF = 2;
 
 export interface Question {
   question: string;
@@ -39,7 +41,7 @@ export interface Question {
 
 export interface Score {
   questions: number;
-  /** How many were passed: an answering event among the first TOP finds or the memories beside them. */
+  /** How many were passed: an answering event among the first finds, TOP unless told, or the memories beside them. */
   passed: number;
   /** The mean of 1/rank of the first answering event, 0 when there was none: how near the top the answers are. */
   nearness: number;
@@ -88,11 +90,11 @@ export function leadsIn(events: JournalEvent[]): Passes {
 }
 
 /** Puts `questions` to `find` and counts, strictly unless told by what a find passes. Of a list no more is looked at than a search gives: one long enough holds every answer. */
-export function examine(find: Finder, questions: Question[], passes: Passes = isAnswer): Score {
+export function examine(find: Finder, questions: Question[], passes: Passes = isAnswer, top = TOP): Score {
   let passed = 0;
   let nearness = 0;
   for (const q of questions) {
-    const rank = find(q.question, TOP).slice(0, TOP + memoriesBeside(TOP)).findIndex((id) => passes(id, q));
+    const rank = find(q.question, top).slice(0, top + MEMORIES_BESIDE).findIndex((id) => passes(id, q));
     if (rank !== -1) {
       passed += 1;
       nearness += 1 / (rank + 1);
@@ -244,6 +246,8 @@ export interface Result {
    * by having been written. Absent in results from before it was measured.
    */
   led?: Score;
+  /** `led` for a search for BRIEF finds, as an agent makes it. Absent in results from before it was measured. */
+  brief?: Score;
 }
 
 /** Sits the whole exam on `events` with `past`: the questions the journal holds, or ones made from it when it holds too few. */
@@ -256,6 +260,7 @@ export function sit(past: Past, events: JournalEvent[], request?: { text: string
     ...(request === undefined ? {} : { listed: listed(events, past.remembered(), own, request) }),
     held: examine(byMemory(past), own.filter((q) => q.held === true)),
     led: examine(unaided(past), own, leadsIn(events)),
+    brief: examine(unaided(past), own, leadsIn(events), BRIEF),
   };
 }
 
@@ -267,7 +272,7 @@ export function lastResult(events: JournalEvent[]): (Result & { at: string }) | 
     const d = e.data as Partial<Result>;
     const whole = (s: unknown): s is Score => typeof s === 'object' && s !== null && typeof (s as Score).questions === 'number' && typeof (s as Score).passed === 'number';
     if (whole(d.recall) && whole(d.plain) && whole(d.told)) {
-      return { recall: d.recall, plain: d.plain, told: d.told, written: d.written === true, ...(whole(d.listed) ? { listed: d.listed } : {}), ...(whole(d.held) ? { held: d.held } : {}), ...(whole(d.led) ? { led: d.led } : {}), at: e.ts };
+      return { recall: d.recall, plain: d.plain, told: d.told, written: d.written === true, ...(whole(d.listed) ? { listed: d.listed } : {}), ...(whole(d.held) ? { held: d.held } : {}), ...(whole(d.led) ? { led: d.led } : {}), ...(whole(d.brief) ? { brief: d.brief } : {}), at: e.ts };
     }
   }
   return null;
@@ -295,7 +300,7 @@ export const rate = (score: Score): number => (score.questions === 0 ? 1 : score
 const percent = (score: Score): string => (score.questions === 0 ? '-' : `${Math.round((score.passed / score.questions) * 100)}%`);
 
 /** The exam's result as lines of plain text. */
-export function report(memory: Score, plain: Score, by: Past['by'], made: boolean, apart?: { held: Score; keys: Score; led?: Score }): string[] {
+export function report(memory: Score, plain: Score, by: Past['by'], made: boolean, apart?: { held: Score; keys: Score; led?: Score; brief?: Score }): string[] {
   const row = (name: string, s: Score): string => `${name.padEnd(28)}${String(s.passed).padStart(5)} of ${String(s.questions).padEnd(5)} ${percent(s).padStart(5)}   ${s.nearness.toFixed(3)}`;
   return [
     `${memory.questions} questions${made ? ', made from what the owner said (see `cloze` in brain/exam.ts)' : ''}. Passed: an answering event among the first ${TOP} finds or the memories shown beside them.`,
@@ -305,6 +310,7 @@ export function report(memory: Score, plain: Score, by: Past['by'], made: boolea
     // What the index was told the answer to, and what it was not: only the second says how well the memory finds (brain/skill-packages/measured-change).
     ...(apart === undefined || apart.held.questions + apart.keys.questions === 0 ? [] : [row('  of them, held out', apart.held), row('  of them, keys', apart.keys)]),
     ...(apart?.led === undefined ? [] : [row('led to it, keys left out', apart.led)]),
+    ...(apart?.brief === undefined ? [] : [row(`the same, asked for ${BRIEF}`, apart.brief)]),
   ];
 }
 
@@ -332,7 +338,7 @@ if (import.meta.main) {
   const organs = process.env.TENERAL_ORGANS ?? '';
   // An exam must not change the agent's store while the agent runs: it asks the journal unless told to use the database.
   const past = process.env.TENERAL_EXAM_STORE === '1' && organs !== '' ? openPast(journal, libraryAt(organs)) : journalPast(journal);
-  const apart = { held: examine(byMemory(past), questions.filter((q) => q.held === true)), keys: examine(byMemory(past), questions.filter((q) => q.held !== true)), led: examine(unaided(past), questions, leadsIn(events)) };
+  const apart = { held: examine(byMemory(past), questions.filter((q) => q.held === true)), keys: examine(byMemory(past), questions.filter((q) => q.held !== true)), led: examine(unaided(past), questions, leadsIn(events)), brief: examine(unaided(past), questions, leadsIn(events), BRIEF) };
   for (const line of report(examine(byMemory(past), questions), examine(bySubstring(events), questions), past.by, written.length === 0, written.length === 0 ? undefined : apart)) console.log(line);
   past.close();
 }

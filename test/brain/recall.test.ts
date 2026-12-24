@@ -134,9 +134,9 @@ for (const [name, open] of ways) test(`${name}: a memory is among the finds thou
   const found = past.find('why billing deploy failed', { limit: 5 });
   // Every find keeps its place, and the memory comes after them.
   expect(found.map((hit) => hit.event.id)).toEqual([...plain, memory.id]);
-  // One that is among the finds already is not told twice, and a search for one thing gives one.
+  // One that is among the finds already is not told twice, and a search for one thing has the memory beside it too.
   expect(past.find('why billing deploy failed quota namespace', { limit: 20 }).filter((hit) => hit.event.id === memory.id)).toHaveLength(1);
-  expect(past.find('why billing deploy failed', { limit: 1 })).toHaveLength(1);
+  expect(past.find('why billing deploy failed', { limit: 1 }).map((hit) => hit.event.id)).toEqual([plain[0]!, memory.id]);
   // A search narrowed to a kind stays narrowed.
   expect(past.find('why billing deploy failed', { kinds: ['tool'], limit: 5 }).every((hit) => hit.kind === 'tool')).toBe(true);
   past.close();
@@ -327,7 +327,7 @@ test('the recall tool asked for only two finds gives both and a memory after the
   expect(out.match(/why billing deploy failed, billing/g)).toHaveLength(2);
 });
 
-for (const [limit, extra] of [[1, 0], [8, 3]] as const) {
+for (const [limit, extra] of [[1, 5], [8, 5]] as const) {
   test(`excluding the current question keeps ${limit} ranked finds and ${extra} extra memories`, async () => {
     const query = 'quartz lantern';
     const earlier = Array.from({ length: 10 }, () => said(query));

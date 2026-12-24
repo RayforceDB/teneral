@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EXAM_KIND, TOP, byMemory, bySubstring, cloze, examine, lastResult, leadsIn, questionsOf, report, sit, unaided } from '../../brain/exam';
+import { BRIEF, EXAM_KIND, TOP, byMemory, bySubstring, cloze, examine, lastResult, leadsIn, questionsOf, report, sit, unaided } from '../../brain/exam';
 import type { EventBody, JournalEvent } from '../../brain/journal';
-import { journalPast, memoriesBeside } from '../../brain/past';
+import { MEMORIES_BESIDE, journalPast } from '../../brain/past';
 import { heldOut } from '../../brain/recall';
 
 let n = 0;
@@ -118,6 +118,52 @@ test('on a life told in more than one form of its words, recall passes what the 
 test('a list longer than a search gives is not counted past what a search gives', () => {
   const asked = [{ question: 'where is it', events: ['answer'] }];
   const at = (place: number) => examine(() => [...Array.from({ length: place - 1 }, (_, i) => `other-${i}`), 'answer'], asked).passed;
-  expect(at(TOP + memoriesBeside(TOP))).toBe(1);
-  expect(at(TOP + memoriesBeside(TOP) + 1)).toBe(0);
+  expect(at(TOP + MEMORIES_BESIDE)).toBe(1);
+  expect(at(TOP + MEMORIES_BESIDE + 1)).toBe(0);
+});
+
+test('a search as short as an agent makes it is still shown the best memories, and one narrowed is not', () => {
+  const events: JournalEvent[] = [];
+  const memories: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const a = said(`the falcon grant number ${i} was talked over`), b = replied('noted');
+    const memory = ev({ type: 'note', kind: 'memory.episode.v1', data: { from: a.id, to: b.id, start: a.ts, end: b.ts, title: `Grant ${i}`, text: `The falcon grant ${i} waits for a signature.`, outcome: 'done' } });
+    events.push(a, b, memory);
+    memories.push(memory.id);
+  }
+  // What happened repeats the words more often than any memory does, and takes every place of its own.
+  for (let i = 0; i < 12; i++) events.push(said(`falcon grant falcon grant falcon grant ${i}`));
+  const past = journalPast(journalOf(events));
+  for (const limit of [1, 2, 3, 5]) {
+    const ids = past.find('falcon grant', { limit }).map((hit) => hit.event.id);
+    expect(ids).toHaveLength(limit + MEMORIES_BESIDE);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.slice(limit).every((id) => memories.includes(id))).toBe(true);
+  }
+  expect(past.find('falcon grant', { limit: 2, kinds: ['owner'] })).toHaveLength(2);
+});
+
+test('memories the finds hold already are not shown twice, and do not lessen those beside them', () => {
+  const events: JournalEvent[] = [];
+  for (let i = 0; i < 8; i++) {
+    const a = said(`matter ${i}`), b = replied('noted');
+    events.push(a, b, ev({ type: 'note', kind: 'memory.episode.v1', data: { from: a.id, to: b.id, start: a.ts, end: b.ts, title: `Heron ${i}`, text: `The heron nest ${i}.`, outcome: 'done' } }));
+  }
+  const ids = journalPast(journalOf(events)).find('heron nest', { limit: 2 }).map((hit) => hit.event.id);
+  expect(ids).toHaveLength(2 + MEMORIES_BESIDE);
+  expect(new Set(ids).size).toBe(ids.length);
+});
+
+test('the exam says apart what a short search leads to, and looks no further than one shows', () => {
+  const asked = [{ question: 'where is it', events: ['answer'] }];
+  const at = (place: number) => examine(() => [...Array.from({ length: place - 1 }, (_, i) => `other-${i}`), 'answer'], asked, undefined, BRIEF).passed;
+  expect(at(BRIEF + MEMORIES_BESIDE)).toBe(1);
+  expect(at(BRIEF + MEMORIES_BESIDE + 1)).toBe(0);
+  const target = said('zebra quota rises on monday');
+  const events = [target, replied('ok'), ev({ type: 'note', kind: EXAM_KIND, data: { question: 'zebra quota', events: [target.id] } })];
+  const result = sit(journalPast(journalOf(events)), events);
+  expect(result.brief).toEqual({ questions: 1, passed: 1, nearness: 1 });
+  expect(lastResult([ev({ type: 'note', kind: 'memory.exam.result.v1', data: { ...result } })])?.brief).toEqual(result.brief!);
+  const row = report(result.recall, result.plain, 'journal', false, { held: result.held!, keys: result.recall, led: result.led!, brief: result.brief! }).at(-1);
+  expect(row).toMatch(/^the same, asked for 2 +1 of 1 +100% +1\.000$/);
 });

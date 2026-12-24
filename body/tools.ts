@@ -623,7 +623,7 @@ const recallTool: Tool = {
       properties: {
         query: { type: 'string', description: 'Words to look for' },
         in: { type: 'string', enum: Object.keys(IN), description: 'Narrow the search: memories (what you remembered of episodes), told (what your owner and others said to you), said (your own replies), done (your tool calls and their output). Default: everything' },
-        limit: { type: 'string', description: 'How many matches to return, 8 unless given, at most 20; memories may come on top' },
+        limit: { type: 'string', description: 'How many matches to return, 8 unless given, at most 20; the best of your memories come on top' },
       },
       required: ['query'],
     },
