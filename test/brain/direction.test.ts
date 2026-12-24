@@ -15,11 +15,11 @@ let n = 0;
 const ev = (body: EventBody, ts = '2026-12-22T10:00:00.000Z'): JournalEvent => ({ ...body, v: 1, id: `d${++n}`, ts, gen: 'g' }) as JournalEvent;
 const zulip = (content: string, source = 'owner:zulip'): EventBody => ({ type: 'stimulus', source, text: `API-verified owner message.\n${JSON.stringify({ sender: 'Anton', content })}\nWho is speaking, and what you know of each:\n- Ann: a stranger` });
 
-async function look(events: JournalEvent[], reply: string, places = '', formation?: { skipped: boolean }, kits = '') {
+async function look(events: JournalEvent[], reply: string, places = '', formation?: { skipped: boolean }, kits = '', late: EventBody[] = []) {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-direction-')), 'journal.jsonl');
   writeFileSync(journal, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
   const seen: ChatMessage[][] = [];
-  const provider: Provider = async (messages) => { seen.push(messages); return { text: reply, toolCalls: [] }; };
+  const provider: Provider = async (messages) => { seen.push(messages); if (late.length) appendEvents(journal, 'other', late.splice(0)); return { text: reply, toolCalls: [] }; };
   const past = journalPast(journal);
   await reflect({ budgetChars: 200_000, journal, asked: past, gen: 'g2', provider, specs: [], system: () => 'SYS', now: () => NOW, places: (words) => (words ? places : places.replace(/said: .*/, '')), kits: async () => kits }, past.notes([]), true, formation);
   return { asked: String(seen[0]!.at(-1)!.content), all: seen.map((m) => String(m.at(-1)!.content)), after: readEvents(journal) };
@@ -292,4 +292,42 @@ test('a step written under Agenda with the mark of what stands is taken up, not 
   expect(known((await look(events, 'Agenda:\n- [2026-12-27] Icccc3333: read their answer')).after).intentions[0]!.work!.status).toBe('waiting');
   const both = known((await look(events, 'Agenda:\n- [] Icccc3333: the later words\nYours:\n- Icccc3333 mend the two failing tests')).after).intentions;
   expect(both[0]!.work!.next).toStartWith('mend the two failing tests');
+});
+
+test('incidental, empty and ambiguous references do not resume waits', async () => {
+  const day = '2026-12-10T10:00:00.000Z';
+  const task = id('aaaa1111', intend('Deploy the guide', day));
+  for (const line of ['Write a guide while Iaaaa1111 stays blocked', 'Iaaaa1111', 'Iaaaa1111 wait for Ibbbb2222']) {
+    const result = await look([task, waits(task, 'the review', day)], `Agenda:\n- [] ${line}`);
+    expect(known(result.after).intentions[0]?.work?.status).toBe('waiting');
+  }
+});
+
+test('late owner wait survives a stale closure and resets ordinary waiting age', async () => {
+  const day = '2026-12-10T10:00:00.000Z';
+  const task = id('aaaa1111', intend('Deploy the guide', day));
+  const owner = waits(task, 'owner confirmation', day, { ownerDecision: 'ask' });
+  const result = await look([task, waits(task, 'the review', day)], 'Done:\n- Iaaaa1111 [dropped] no longer needed', '', undefined, '', [owner]);
+  expect(known(result.after).intentions[0]?.work?.ownerDecision).toBe('ask');
+  const events = [task, owner, waits(task, 'fresh review', '2026-12-22T11:00:00.000Z')];
+  expect(standingWaits(known(events), events, [], NOW)).toHaveLength(0);
+});
+
+test('short steps and ordinary verbs starting with I resume the named wait', async () => {
+  const day = '2026-12-10T10:00:00.000Z';
+  const task = id('aaaa1111', intend('Deploy the guide', day));
+  for (const step of ['Inspect the logs', 'Investigate the cause', 'Fix bug']) {
+    const result = await look([task, waits(task, 'the review', day)], `Agenda:\n- [] (goal 1) Iaaaa1111: ${step}`);
+    expect(known(result.after).intentions[0]?.work?.status).toBe('queued');
+  }
+});
+
+test('inward closure cannot override an owner wait recorded during the answer', async () => {
+  const s = review();
+  await s.run(201, [charge(idea), () => {
+    const task = known(s.events()).intentions[0]!;
+    appendEvents(s.journal, 'other', [{ type: 'note', kind: WORK_KIND, data: { intention: task.id, work: { status: 'waiting', next: 'owner confirmation', attempts: 0, ownerDecision: 'ask' } } }]);
+    return charge(`Done:\n- ${task.mark} [dropped] no longer needed`);
+  }]);
+  expect(known(s.events()).intentions[0]?.work?.ownerDecision).toBe('ask');
 });

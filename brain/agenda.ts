@@ -377,7 +377,7 @@ function failedAttempt(d: SleepDeps, what: 'outward' | 'inward', usage?: Usage, 
 }
 
 /** Asks the agent of itself, once: an answer that is not in form, or a request that failed, leaves it to the next look, for nothing is noted as seen. */
-async function lookInward(d: SleepDeps, messages: ChatMessage[], told: Told, said: Set<string>, ended: Set<string>): Promise<void> {
+async function lookInward(d: SleepDeps, snapshot: Known, messages: ChatMessage[], told: Told, said: Set<string>, ended: Set<string>): Promise<void> {
   try {
     const reply = await d.provider(messages, d.specs, d.signal && { signal: d.signal });
     if (d.signal?.aborted) return;
@@ -393,7 +393,7 @@ async function lookInward(d: SleepDeps, messages: ChatMessage[], told: Told, sai
     }
     for (const settled of looked.done) {
       const open = held.intentions.find((i) => i.mark === settled.mark);
-      if (!open || ended.has(open.id)) continue;
+      if (!open || ended.has(open.id) || JSON.stringify(snapshot.intentions.find(i => i.id === open.id)) !== JSON.stringify(open)) continue;
       ended.add(open.id);
       put(d, { type: 'note', kind: DONE_KIND, data: { intention: open.id, how: settled.how, ...(settled.ended === undefined ? {} : { ended: settled.ended }) } });
     }
@@ -549,10 +549,11 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       }
       for (const text of unsure) put(d, { type: 'note', kind: INTENTION_KIND, data: { text, origin: 'own', unsure: true } satisfies IntentionData });
       for (const ask of asks) put(d, { type: 'note', kind: INTENTION_KIND, data: { ...ask, origin: 'ask' } satisfies IntentionData });
+      const latest = new Map(asked.known().intentions.map((i) => [i.id, i]));
       const ended = new Set<string>();
       for (const settled of looked.done) {
         const open = held.intentions.find((i) => i.mark === settled.mark);
-        if (open === undefined || ended.has(open.id)) continue;
+        if (open === undefined || ended.has(open.id) || JSON.stringify(latest.get(open.id)) !== JSON.stringify(open)) continue;
         put(d, { type: 'note', kind: DONE_KIND, data: { intention: open.id, how: settled.how, ...(settled.ended === undefined ? {} : { ended: settled.ended }) } });
         ended.add(open.id);
       }
@@ -563,11 +564,16 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       // repetition, and nothing said so: asked of invented work, 9 of 10 looks named the right step there, and it was lost.
       const today = new Date(when).toISOString().slice(0, 10);
       // One that has a later day is a wait still, and not a step to take now.
-      const named = looked.own.flatMap(({ text, due }) => stands.filter((s) => (due === undefined || due <= today) && text.includes(s.item.mark)).slice(0, 1).map((s) => ({ mark: s.item.mark, step: text })));
+      const named = looked.own.flatMap(({ text, due }) => {
+        if (due !== undefined && due > today) return [];
+        const match = DONE_LINE.exec('- ' + text);
+        if (!match || !/[\p{L}\p{N}]/u.test(match[2]!) || /\bI[0-9a-f]{8}\b/.test(match[2]!) || held.intentions.some(i => match[2]!.includes(i.mark))) return [];
+        return [{ mark: match[1]!, step: text }];
+      });
       for (const { mark, step } of [...looked.yours, ...named]) {
         const item = stands.find((s) => s.item.mark === mark)?.item;
         const now = item && still.get(item.id);
-        if (!item || !now || ended.has(item.id) || now.work?.status !== 'waiting' || now.work.at !== item.work!.at) continue;
+        if (!item || !now || ended.has(item.id) || now.work?.status !== 'waiting' || JSON.stringify(now.work) !== JSON.stringify(item.work)) continue;
         ended.add(item.id);
         taken += 1;
         const { at: _at, checkAt: _checkAt, ...kept } = now.work;
@@ -586,7 +592,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
           fresh: news.map((id) => facts[id]!), species, kits, lain, measured: initiativeText(counted),
           working: Object.entries({ ...all.each, account }).filter(([id, text]) => text !== '' && !news.includes(id)).map(([, text]) => text).join(' '),
         });
-        await lookInward(d, messagesFor(question), told, said, ended);
+        await lookInward(d, current, messagesFor(question), told, said, ended);
       }
       return 'reflected';
     }

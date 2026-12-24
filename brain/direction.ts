@@ -69,9 +69,9 @@ export function standingWaits(held: Known, work: readonly JournalEvent[], asked:
   const since = new Map<string, string>();
   for (const e of work) {
     if (e.type !== 'note' || e.kind !== WORK_KIND) continue;
-    const d = e.data as { intention?: unknown; work?: { status?: unknown } } | null;
+    const d = e.data as { intention?: unknown; work?: { status?: unknown; ownerDecision?: unknown; after?: unknown } } | null;
     if (typeof d?.intention !== 'string') continue;
-    if (d.work?.status !== 'waiting') since.delete(d.intention);
+    if (d.work?.status !== 'waiting' || d.work.ownerDecision !== undefined || d.work.after !== undefined) since.delete(d.intention);
     else if (!since.has(d.intention)) since.set(d.intention, e.ts);
   }
   const last = new Map<string, number>();
