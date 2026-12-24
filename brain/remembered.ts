@@ -41,6 +41,8 @@ export interface MemoryData extends Span {
   end: string;
   title: string;
   text: string;
+  /** Each separate thing the stretch dealt with, in the words it would be asked for by: the memory is found by them too (`documentOf` in brain/recall.ts). Memories from before 24 Dec 2026 have none. */
+  matters?: string[];
   outcome: Outcome;
   /** Whose words the stretch was made of. Memories from before this was counted have none. */
   voices?: Voices;

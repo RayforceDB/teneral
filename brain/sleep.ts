@@ -221,6 +221,9 @@ export function question(episode: Episode, events: JournalEvent[], chars: number
     + 'A name is not a person: several people may be called the same. After a person\'s name give who they are, as you were shown it when they spoke, in brackets, the service, a colon and their id there; '
     + 'someone named without it is kept apart, as a name that may be anyone\'s. '
     + 'They tie this stretch to the others about the same ones: `about` shows them together. Not everyone and everything mentioned in passing.',
+    'Matters:\n- <one thing this stretch dealt with>\n'
+    + `One line for each separate thing the stretch dealt with, the small ones too, ${MATTERS_MAX} at the most. Say what it was and what came of it as someone would ask for it some later month, who remembers what it was about and not how it was said: `
+    + 'in everyday words, and in other words than the memory used where there are any. The title names one or two of them; it is by these lines that you find the others.',
     'Questions:\n- <a question> => <the first words of the message above that answers it>\n'
     + 'One or two questions that you or your owner might ask some later month and that this stretch answers. Put each in other words than the stretch used, '
     + 'as someone would who remembers what it was about and not how it was said. After => copy exactly the first six words or so of the one message in this stretch that holds the answer. '
@@ -305,6 +308,8 @@ export interface Formed {
   intentions: { text: string; due?: string }[];
   /** Intentions this stretch settled: the mark of each, and how it ended. */
   done: { mark: string; how: string }[];
+  /** Each separate thing the stretch dealt with, in the words it would be asked for by. */
+  matters: string[];
   /** Questions this stretch answers, each with the beginning of the message that answers it. */
   questions: { question: string; begins: string }[];
   /** Earlier memories this stretch made outdated: the mark each was shown with, and what no longer holds. */
@@ -324,12 +329,21 @@ const INTENTION_LINE = /^-\s*\[\s*(\d{4}-\d{2}-\d{2})?\s*\]\s*(.+)$/;
 const DONE_LINE = /^-\s*(I[0-9a-zA-Z]{4,12})\b[\s:,-]*(.*)$/;
 const QUESTION_LINE = /^-\s*(.+?)\s*=>\s*(.+)$/;
 const OUTDATED_LINE = /^-\s*(M[0-9a-zA-Z]{4,12})\b[\s:,-]*(.+)$/;
+const MATTER_LINE = /^-\s*(.+)$/;
+/**
+ * The most matters one memory may name, and the most characters of each. A memory tells of five to eight things and its title names
+ * one or two, so a question about another found other memories. On an invented life of 40 stretches of six matters each, 120
+ * questions written by another model that saw no memory: the right memory was among the first five for 79 without these lines
+ * and for 100 with them, and the very first for 42 and 66.
+ */
+const MATTERS_MAX = 8;
+const MATTER_CHARS = 240;
 /** The most questions one stretch may set: they are a sample, not an index. */
 const QUESTIONS_MAX = 2;
 /** The most of either that one episode may set down: a list longer than this is not a list of what matters. */
 const LIST_MAX = 12;
 
-type List = 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'about' | 'procedures' | 'lessons';
+type List = 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'about' | 'procedures' | 'lessons';
 /** A lesson a stretch gives: `- topic: the lesson => how the message that shows it begins`. One stretch gives one at most. */
 const LESSON_LINE = /^-\s*([^:]{3,120}?)\s*:\s*(.+?)\s*=>\s*(.+)$/;
 const LESSONS_MAX = 1;
@@ -342,13 +356,13 @@ export interface KeptSkill { id: string; summary: string }
 /** The note that a stretch named a procedure: `{ op, id, what, episode }`. */
 export const PROCEDURE_KIND = 'skill.proposed.v1';
 const ABOUT_LINE = /^-\s*\[\s*([a-z]+)\s*\]\s*(.+)$/i;
-const HEADINGS: Record<string, List> = { 'facts:': 'facts', 'intentions:': 'intentions', 'done:': 'done', 'questions:': 'questions', 'outdated:': 'outdated', 'about:': 'about', 'procedures:': 'procedures', 'lessons:': 'lessons' };
+const HEADINGS: Record<string, List> = { 'matters:': 'matters', 'facts:': 'facts', 'intentions:': 'intentions', 'done:': 'done', 'questions:': 'questions', 'outdated:': 'outdated', 'about:': 'about', 'procedures:': 'procedures', 'lessons:': 'lessons' };
 
 /** The lists at the end of an answer, and the answer without them. A line that is not in form is left out. */
-function lists(lines: string[]): Pick<Formed, 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'confirmed' | 'about' | 'procedures' | 'lessons'> & { body: string[] } {
+function lists(lines: string[]): Pick<Formed, 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'confirmed' | 'about' | 'procedures' | 'lessons'> & { body: string[] } {
   const heading = (line: string): List | null => HEADINGS[plain(line).toLowerCase()] ?? null;
   const first = lines.findIndex((line) => heading(line) !== null);
-  const found: Pick<Formed, 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'confirmed' | 'about' | 'procedures' | 'lessons'> = { facts: [], intentions: [], done: [], questions: [], outdated: [], confirmed: [], about: [], procedures: [], lessons: [] };
+  const found: Pick<Formed, 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'confirmed' | 'about' | 'procedures' | 'lessons'> = { matters: [], facts: [], intentions: [], done: [], questions: [], outdated: [], confirmed: [], about: [], procedures: [], lessons: [] };
   if (first === -1) return { body: lines, ...found };
   let list: List | null = null;
   for (const line of lines.slice(first)) {
@@ -376,6 +390,9 @@ function lists(lines: string[]): Pick<Formed, 'facts' | 'intentions' | 'done' | 
     } else if (list === 'done' && found.done.length < LIST_MAX * 2) {
       const m = DONE_LINE.exec(item);
       if (m) found.done.push({ mark: m[1]!, how: m[2]!.trim() });
+    } else if (list === 'matters' && found.matters.length < MATTERS_MAX) {
+      const m = MATTER_LINE.exec(item);
+      if (m && m[1]!.trim().length >= 8) found.matters.push(m[1]!.trim().slice(0, MATTER_CHARS));
     } else if (list === 'questions' && found.questions.length < QUESTIONS_MAX) {
       const m = QUESTION_LINE.exec(item);
       if (m && m[1]!.trim().length >= 8 && m[2]!.trim().length >= 4) found.questions.push({ question: m[1]!.trim(), begins: m[2]!.trim().replace(/^["'«“]+|["'»”…. ]+$/g, '') });
@@ -607,7 +624,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
     usage = reply.usage;
     const memory = unfinished(reply) ?? (reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseMemory(reply.text, chars));
     if (!('problem' in memory)) {
-      const { facts: noted, intentions, done, questions, outdated, confirmed, about, procedures, lessons: taught, ...kept } = memory;
+      const { facts: noted, intentions, done, questions, outdated, confirmed, about, procedures, lessons: taught, matters, ...kept } = memory;
       // Whether what this stretch gave is something already held is decided apart, by a request that never sees the stretch
       // (brain/identity.ts), before anything is written: should the agent be woken meanwhile, the memory is formed another time.
       const held = read.knownAsOf(episode);
@@ -657,7 +674,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       const formed: EventBody[] = [];
       formed.push({
         type: 'note', kind: EPISODE_KIND,
-        data: { ...span(episode), ...kept, ...conversationOf(lived), voices: voicesOf(lived), ...(usage ? { usage } : {}) } satisfies MemoryData & { usage?: Usage },
+        data: { ...span(episode), ...kept, ...(matters.length > 0 ? { matters } : {}), ...conversationOf(lived), voices: voicesOf(lived), ...(usage ? { usage } : {}) } satisfies MemoryData & { usage?: Usage },
       });
       // A fact may name the one it replaces only by a mark it was shown: a mark that names nothing, or an intention, replaces nothing.
       // The owner's word is theirs to give; anything else that reads as an instruction is kept but held back (brain/suspect.ts).
