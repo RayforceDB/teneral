@@ -229,10 +229,14 @@ test('a request the provider\'s safety filter stopped is refused, not asked agai
     const note = refusalNote(err, 'refused');
     expect(note).toStartWith('[not from the model]');
     expect(note).toContain('This content was flagged.');
+    // The other code says only that the prompt was not taken, for whatever reason.
+    if (code === 'invalid_prompt') { expect(note).not.toMatch(/filter/); continue; }
     expect(note).toMatch(/safety filter/);
     expect(note).toMatch(/tried again when something new arrives/);
     expect(note).toMatch(/owner/i);
   }
+  // The same answer before the stream, as the provider spells it there.
+  expect(refusalNote(new ProviderError('x', 400, '{"error": {"code": "cyber_policy", "message": "m"}}'), 'refused')).toMatch(/safety filter/);
   // Another refusal keeps its own words.
   expect(refusalNote(new ProviderError('x', 400, 'unknown model'), 'refused')).not.toMatch(/filter/);
 });

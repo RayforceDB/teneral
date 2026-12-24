@@ -96,10 +96,10 @@ export function verdict(kind: FailureKind, inARow: number): 'retry' | 'record' |
 }
 
 /**
- * The codes of a request the provider's safety filter stopped. Until 24 Dec 2026 they counted as a server's fault: one
+ * The code of a request the provider's safety filter stopped. Until 24 Dec 2026 it counted as a server's fault: one
  * individual's request was sent again seven times, up to 15 minutes apart, and its owner saw only that it said nothing.
  */
-const FILTERED = /"code":\s*"(cyber_policy|invalid_prompt)"/;
+const FILTERED = /"code":\s*"cyber_policy"/;
 
 /** The reply journaled in place of the one the provider would not give. */
 export function refusalNote(err: ProviderError, kind: FailureKind): string {

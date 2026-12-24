@@ -540,3 +540,22 @@ test('a command that never ends does not hold the turn once something arrives: i
     Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
   }
 }, 20_000);
+
+test('what is said while a third refusal is on its way is tried itself, not answered by the record of that refusal', async () => {
+  const refused = (): Response => new Response('{"error": {"code": "cyber_policy", "message": "flagged"}}', { status: 400 });
+  let third: (r: Response) => void = () => {};
+  const one = life((n) => (n < 3 ? refused() : n === 3 ? new Promise<Response>((done) => { third = done; }) : says('Heard the last one.')));
+  const failed = () => one.events().filter((e) => e.type === 'note' && e.kind === 'turn.failed').length;
+  await one.until('ready', () => one.types().includes('generation.ready'));
+  for (const [i, line] of ['first', 'second'].entries()) {
+    tell(one.owner, line);
+    await one.until(`refused ${i + 1}`, () => failed() === i + 1);
+  }
+  tell(one.owner, 'third');
+  await one.until('the third request', () => one.asked.length === 3);
+  tell(one.owner, 'last');
+  await one.until('the last line is journaled', () => one.events().some((e) => e.type === 'stimulus' && e.text === 'last'));
+  third(refused());
+  await one.until('an answer', () => one.events().some((e) => e.type === 'assistant' && e.text === 'Heard the last one.'));
+  expect(one.events().some((e) => e.type === 'assistant' && e.text.startsWith('[not from the model]'))).toBe(false);
+});
