@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { JournalEvent } from '../../brain/journal';
 import { projections, storePast, type Past } from '../../brain/past';
-import { fused, FUSE_K, placed } from '../../brain/recall';
+import { documentOf, fused, FUSE_K, placed } from '../../brain/recall';
 import { EPISODE_KIND } from '../../brain/remembered';
+import { MATTERS_MAX, MATTER_CHARS } from '../../brain/sleep';
 import { openStore } from '../../brain/store';
-import { modelDir, openVectors, passage, PORTION, TEXT_MAX, vectorsDir } from '../../brain/vectors';
+import { meantBy, modelDir, openVectors, passage, PORTION, TEXT_MAX, vectorsDir } from '../../brain/vectors';
 import { library, ray } from './rayforce';
 
 // The model these tests open is test/brain/embed-tiny: an encoder of two layers and eight
@@ -139,6 +140,19 @@ test.skipIf(!capable)('what shares no word with a question is found by its meani
   // The questions of the exam are found among themselves by their words, as they were.
   expect(past.find('world', { kinds: ['key'] })).toEqual([]);
   past.close();
+});
+
+test('the longest memory is given to the model with its title and every matter before its text, and is shown as it was written', () => {
+  const matters = Array.from({ length: MATTERS_MAX }, (_, i) => `${i} `.padEnd(MATTER_CHARS - 4, 'm') + `end${i}`);
+  const kept = ev({ type: 'note', kind: EPISODE_KIND, data: { from: 'a', to: 'b', start: '', end: '', title: 't'.repeat(120), text: `The body. ${'x'.repeat(1600)}`, matters, outcome: 'done' } });
+  const seen = passage(meantBy(kept, documentOf(kept)!.text));
+  for (let i = 0; i < MATTERS_MAX; i++) expect(seen).toContain(`end${i}`);
+  expect(seen).toContain('The body.');
+  expect(documentOf(kept)!.text.indexOf('The body.')).toBeLessThan(documentOf(kept)!.text.indexOf('end0'));
+  // Anything else is given as it is, so what was embedded before stays right.
+  const plain = ev({ type: 'note', kind: EPISODE_KIND, data: { from: 'a', to: 'b', start: '', end: '', title: 'one', text: 'two', outcome: 'done' } });
+  expect(meantBy(plain, documentOf(plain)!.text)).toBe('one\ntwo');
+  expect(meantBy(said('hello'), 'hello')).toBe('hello');
 });
 
 test('an answer keeps its first places for the best by words, and fills the rest from the two rankings made one', () => {

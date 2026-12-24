@@ -334,10 +334,11 @@ const MATTER_LINE = /^-\s*(.+)$/;
  * The most matters one memory may name, and the most characters of each. A memory tells of five to eight things and its title names
  * one or two, so a question about another found other memories. On an invented life of 40 stretches of six matters each, 120
  * questions written by another model that saw no memory: the right memory was among the first five for 79 without these lines
- * and for 100 with them, and the very first for 42 and 66.
+ * and for 100 with them, and the very first for 42 and 66. All of them at their longest, with the title, are within
+ * what is embedded of a memory (`TEXT_MAX` in brain/vectors.ts).
  */
-const MATTERS_MAX = 8;
-const MATTER_CHARS = 240;
+export const MATTERS_MAX = 8;
+export const MATTER_CHARS = 160;
 /** The most questions one stretch may set: they are a sample, not an index. */
 const QUESTIONS_MAX = 2;
 /** The most of either that one episode may set down: a list longer than this is not a list of what matters. */
