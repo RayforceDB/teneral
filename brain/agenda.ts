@@ -110,7 +110,7 @@ export function ownWake(source: string, text: string, held: Pick<Known, 'intenti
   return item?.origin === 'own' && (item.unsure !== true || item.allowed !== undefined);
 }
 
-import { GOALS_KIND, OWNER_LATELY_MS, goalsKept, goalsOf, ownerLately, towardQuestion } from './direction';
+import { GOALS_KIND, OWNER_LATELY_MS, goalsKept, goalsOf, ownerLately, standingWaits, standsQuestion, towardQuestion, type Standing } from './direction';
 export { idleOf, idleStart, idleStep, idleTicks, type IdleState } from './idle';
 import { LOOK_ATTEMPT_KIND, REPORT_MARK, SUBAGENT_KIND, idleTicks, usageOf } from './idle';
 
@@ -239,7 +239,7 @@ const SET_DOWN = 'Set each down so that it can be understood on its own, weeks f
 const DONE_LINES = 'Done:\n- I1a2b3c4 [done] <how it ended>\n- I1a2b3c4 [dropped] <why it is given up>';
 
 /** What the agent is asked when it looks ahead, after everything a turn would show it: of the world it lives in, and nothing of itself. */
-export function reflectQuestion(held: Known, toward = ''): string {
+export function reflectQuestion(held: Known, toward = '', stands = false): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
   return [
     `${MEMORY_MARK} Nothing is asked of you at this moment. Look over your memories, what you know and what you mean to do, all above. Think ahead, not back: what follows from it?`,
@@ -250,6 +250,7 @@ export function reflectQuestion(held: Known, toward = ''): string {
     'Agenda is for what you carry out yourself, in your owner\'s world as in your own: everything that does not speak for your owner, write in private to people they did not ask you to reach or open what is theirs. A channel you are a member of is yours to speak in. '
     + 'Offer is for what needs their word, put so that they can take it up or leave it in a word: you put it to them where you judge they will see it, and go on with the rest. Ask is for what only someone else can tell you.',
     'Call no tool. Reply with these lists and nothing else, each only when there is something for it:',
+    ...(stands ? ['Yours:\n- I1a2b3c4 <the step you take now, of something that stands>'] : []),
     'Goals:\n- <what is to be true>',
     'Under Agenda put what leads to a goal first, with the number of that goal; what leads to none goes after, without a number.',
     'Agenda:\n- [] (goal 1) <a thing you mean to do, that nobody asked for>\n- [YYYY-MM-DD] (goal 2) <the same, when it has a day>\n- [] <a thing that leads to no goal>',
@@ -302,11 +303,13 @@ export interface Looked {
   unsure: string[];
   asks: { text: string; to?: string }[];
   done: { mark: string; how: string; ended?: 'dropped' }[];
+  /** Of what stood as waiting: the step the agent takes itself. */
+  yours: { mark: string; step: string }[];
 }
 
 const plain = (line: string): string => line.replace(/^[\s#*_>-]+/, '').replace(/[*_]+/g, '').trim();
 // `unsure:` is the older name of `offer:`, still read from a look written for it.
-const HEADINGS: Record<string, keyof Looked> = { 'goals:': 'goals', 'agenda:': 'own', 'offer:': 'unsure', 'unsure:': 'unsure', 'ask:': 'asks', 'done:': 'done' };
+const HEADINGS: Record<string, keyof Looked> = { 'goals:': 'goals', 'agenda:': 'own', 'offer:': 'unsure', 'unsure:': 'unsure', 'ask:': 'asks', 'done:': 'done', 'yours:': 'yours' };
 const OWN_LINE = /^-\s*\[\s*(\d{4}-\d{2}-\d{2})?\s*\]\s*(.+)$/;
 const ASK_LINE = /^-\s*(.+)$/;
 const TO_LINE = /^-\s*\[([^\]]*)\]\s*(.+)$/;
@@ -315,7 +318,7 @@ const DONE_LINE = /^-\s*(I[0-9a-zA-Z]{4,12})\b[\s:,-]*(.*)$/;
 /** What a reply sets down, or the reason it is not in form. A line that is not in form is left out. */
 export function parseLook(reply: string): Looked | { problem: string } {
   const lines = reply.replaceAll('\r', '').split('\n');
-  const found: Looked = { goals: [], own: [], unsure: [], asks: [], done: [] };
+  const found: Looked = { goals: [], own: [], unsure: [], asks: [], done: [], yours: [] };
   if (/^nothing\.?$/i.test(plain(reply.trim()))) return found;
   let list: keyof Looked | null = null;
   let headed = false;
@@ -344,6 +347,9 @@ export function parseLook(reply: string): Looked | { problem: string } {
       const m = TO_LINE.exec(item) ?? ASK_LINE.exec(item);
       const [to, text] = m === null ? ['', ''] : m.length === 3 ? [m[1]!.trim(), m[2]!.trim()] : ['', m[1]!.trim()];
       if (text.length >= 8) found.asks.push({ text, ...(to !== '' && !/^(your |my |the )?owner$/i.test(to) ? { to } : {}) });
+    } else if (list === 'yours' && found.yours.length < LIST_MAX) {
+      const m = DONE_LINE.exec(item.replace(/^-\s*\[\s*(I[0-9a-zA-Z]{4,12})\s*\]/, '- $1'));
+      if (m && m[2]!.trim().length >= 8) found.yours.push({ mark: m[1]!, step: m[2]!.trim() });
     } else if (list === 'done' && found.done.length < 24) {
       const m = DONE_LINE.exec(item);
       const how = /^\[\s*(done|dropped)\s*\]\s*(.*)$/i.exec(m?.[2]?.trim() ?? '');
@@ -474,13 +480,20 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   // What the owner said and where people talk come first. Dialogue the writer of memories refused is not put before it here either.
   const goals = goalsOf(asked.notes([GOALS_KIND]));
   let toward = '';
+  let stands: Standing[] = [];
+  try {
+    const before = asked.notes([REFLECTION_KIND]).map((e) => (e.type === 'note' ? (e.data as { stood?: unknown } | null)?.stood : undefined));
+    stands = standingWaits(held, asked.notes([WORK_KIND]), before.map((ids) => (Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [])), when);
+  } catch (err) {
+    console.error(`[memory] what stands was not read for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
+  }
   try {
     const since = new Date(at - OWNER_LATELY_MS).toISOString();
-    toward = towardQuestion(goals, formation?.skipped ? '' : ownerLately(asked.chosen({ type: 'stimulus', since }, true, MEASURED_MOST), at), d.places?.(formation?.skipped !== true) ?? '');
+    toward = towardQuestion(goals, formation?.skipped ? '' : ownerLately(asked.chosen({ type: 'stimulus', since }, true, MEASURED_MOST), at), d.places?.(formation?.skipped !== true) ?? '', standsQuestion(stands));
   } catch (err) {
     console.error(`[memory] what the owner said and where people talk was not read for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
   }
-  const question = [reflectQuestion(held, toward), quota.text].filter(Boolean).join('\n\n');
+  const question = [reflectQuestion(held, toward, stands.length > 0), quota.text].filter(Boolean).join('\n\n');
   // The ordinary frame can contain the very dialogue (or component memories) the writer refused.
   // When anything is skipped, send the agenda and measured metadata, not that frame.
   const system = d.system();
@@ -543,11 +556,28 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
         put(d, { type: 'note', kind: DONE_KIND, data: { intention: open.id, how: settled.how, ...(settled.ended === undefined ? {} : { ended: settled.ended }) } });
         ended.add(open.id);
       }
+      // Only of what it was asked about, as it stands now: what came to it, or was closed, while the model answered is left alone.
+      const still = new Map(asked.known().intentions.map((i) => [i.id, i]));
+      let taken = 0;
+      // A step written under Agenda with the mark of what stands is the same word in another list. Such a line was dropped as a
+      // repetition, and nothing said so: asked of invented work, 9 of 10 looks named the right step there, and it was lost.
+      const today = new Date(when).toISOString().slice(0, 10);
+      // One that has a later day is a wait still, and not a step to take now.
+      const named = looked.own.flatMap(({ text, due }) => stands.filter((s) => (due === undefined || due <= today) && text.includes(s.item.mark)).slice(0, 1).map((s) => ({ mark: s.item.mark, step: text })));
+      for (const { mark, step } of [...looked.yours, ...named]) {
+        const item = stands.find((s) => s.item.mark === mark)?.item;
+        const now = item && still.get(item.id);
+        if (!item || !now || ended.has(item.id) || now.work?.status !== 'waiting' || now.work.at !== item.work!.at) continue;
+        ended.add(item.id);
+        taken += 1;
+        const { at: _at, checkAt: _checkAt, ...kept } = now.work;
+        put(d, { type: 'note', kind: WORK_KIND, data: { intention: item.id, work: { ...kept, status: 'queued', attempts: 0, resumeAt: when + 15_000, next: `${step.slice(0, 2000)} (It stood waiting for: ${now.work.next.slice(0, 1500)})` } satisfies WorkState } });
+      }
       // The counts, for the owner's status line and for `measure`.
       put(d, { type: 'note', kind: WORKING_KIND, data: tally });
       const review = news.length > 0 && !formation?.skipped && !atCap(usage);
       // Of what it has looked at in itself, what still stands: what has passed is new when it comes again.
-      put(d, { type: 'note', kind: REFLECTION_KIND, data: { own: own.length, unsure: unsure.length, asks: asks.length, closed: ended.size, ...(seen === null ? {} : { seen: Object.fromEntries(Object.entries(seen).filter(([id]) => told[id] !== undefined)) }), ...(usage ? { usage } : {}) } });
+      put(d, { type: 'note', kind: REFLECTION_KIND, data: { own: own.length, unsure: unsure.length, asks: asks.length, closed: ended.size - taken, ...(stands.length === 0 ? {} : { stood: stands.map((s) => s.item.id), taken }), ...(seen === null ? {} : { seen: Object.fromEntries(Object.entries(seen).filter(([id]) => told[id] !== undefined)) }), ...(usage ? { usage } : {}) } });
       // Refused dialogue is not put before it in this question either: it waits for a look that holds the ordinary frame.
       if (review) {
         const current = asked.known();

@@ -1,4 +1,6 @@
 import type { JournalEvent } from './journal';
+import type { Known, Intention } from './known';
+import { WORK_KIND } from './known';
 import { fromOwner, ownWords } from './owned';
 
 // What the agent's own time is for. An agenda holds steps, and an agent that knows only its steps finds
@@ -52,11 +54,51 @@ export function ownerLately(stimuli: readonly JournalEvent[], now: number): stri
   return said.slice(-OWNER_LINES).join('\n');
 }
 
+/** What waits is asked about once it has stood so long, and so many of them at one look. */
+const STANDS_MS = 86_400_000;
+const STANDS_SHOWN = 5;
+export interface Standing { item: Intention; since: string }
+
+/**
+ * What the agent recorded as waiting and that has waited a day or more without a break, those it was asked about longest
+ * ago first. On 24 Dec 2026 56 of Morsel's 67 open commitments waited, two of them for somebody to take over what was its
+ * own to lead: each look at them found that nobody had, and recorded the wait anew. What waits for the owner's word, or
+ * for another commitment to be closed, has its own way back and is left out. `asked`: the ids each look before asked about.
+ */
+export function standingWaits(held: Known, work: readonly JournalEvent[], asked: readonly (readonly string[])[], now: number): Standing[] {
+  const since = new Map<string, string>();
+  for (const e of work) {
+    if (e.type !== 'note' || e.kind !== WORK_KIND) continue;
+    const d = e.data as { intention?: unknown; work?: { status?: unknown } } | null;
+    if (typeof d?.intention !== 'string') continue;
+    if (d.work?.status !== 'waiting') since.delete(d.intention);
+    else if (!since.has(d.intention)) since.set(d.intention, e.ts);
+  }
+  const last = new Map<string, number>();
+  asked.forEach((ids, at) => { for (const id of ids) last.set(id, at); });
+  return held.intentions
+    .filter((i) => !i.waits && i.work?.status === 'waiting' && i.work.after === undefined && i.work.ownerDecision === undefined)
+    .map((item) => ({ item, since: since.get(item.id) ?? item.at }))
+    .filter((s) => now - Date.parse(s.since) >= STANDS_MS)
+    .sort((a, b) => (last.get(a.item.id) ?? -1) - (last.get(b.item.id) ?? -1) || a.since.localeCompare(b.since))
+    .slice(0, STANDS_SHOWN);
+}
+
+/** What the agent is asked of them: whose move each is. '' when none stands. */
+export function standsQuestion(stands: readonly Standing[]): string {
+  if (stands.length === 0) return '';
+  return `What stands. You recorded each of these as waiting, a day ago or more:\n${stands.map(({ item, since }) => `- ${item.mark} ${cut(flat(item.text), 200)} (waits since ${since.slice(5, 10)}, for: ${cut(flat(item.work!.next), 300)})`).join('\n')}\n`
+    + 'Read each as if you saw it for the first time. Who is to act, do they know it, and what have you seen that shows they will? Waiting for somebody to take a thing over, or for nobody you can name, is waiting for yourself. '
+    + 'A way that was closed, by a refusal, by spent attempts, by a stop, closes that way and not the aim: is there another that is yours to take? What somebody who may decide has forbidden stays forbidden, and an aim they gave up is given up. '
+    + 'Where the move is yours, write it under Yours: it goes back to work with that step. What truly waits for another stays as it is, and you say nothing of it.';
+}
+
 /** What a look ahead is shown before anything about the agent itself, and the question it begins with. */
-export function towardQuestion(goals: readonly string[], owner: string, places: string): string {
+export function towardQuestion(goals: readonly string[], owner: string, places: string, stands = ''): string {
   return [
     'Begin with those you live among, not with yourself.',
     ...(owner === '' ? [] : [`What your owner said to you lately, in their words:\n${owner}\nWhat do they want that is not there yet? What did they have to ask that you could have brought them? What did they notice before you did? What they said to you alone is for you to act on: it is never repeated or hinted at anywhere else, nor put among your goals.`]),
+    ...(stands === '' ? [] : [stands]),
     ...(places === '' ? [] : [`Where you are among people:\n${places}\nWho are they, and what is each of them busy with or stuck on? Whom did nobody answer? What was talked of there that you could take further: a question left open that you can now answer, something you found or finished that bears on it, a thing you wonder and they would know? You need nobody's mention to come back to it or to begin a conversation. Put it under Agenda, with the channel and the topic; what came to you in private stays out of it. Much of what people say needs nothing from you.`]),
     'What do you wonder about? Something in their work or in the world that you do not understand and would like to, whether or not anything comes of it. Whoever would know can be asked; what you can find out yourself, find out.',
     goals.length === 0

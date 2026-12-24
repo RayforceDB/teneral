@@ -3,10 +3,10 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SELF_KIND, inwardQuestion, offered, parseLook, reflect, reflectQuestion } from '../../brain/agenda';
-import { GOALS_KIND, GOALS_MAX, goalsOf, ownerLately, towardTick } from '../../brain/direction';
+import { GOALS_KIND, GOALS_MAX, goalsOf, ownerLately, standingWaits, towardTick } from '../../brain/direction';
 import { appendEvents, readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { costStart, costStep } from '../../brain/costs-table';
-import { INTENTION_KIND, known } from '../../brain/known';
+import { INTENTION_KIND, WORK_KIND, known } from '../../brain/known';
 import { journalPast } from '../../brain/past';
 import type { ChatMessage, Provider } from '../../brain/provider';
 
@@ -245,4 +245,51 @@ test('direct and flushed outward charges count only once across retry and inward
     expect(await s.run(100, [charge('malformed', 60), charge('Nothing', 39)], mode)).toHaveLength(3);
     expect(s.spent()).toBe(100);
   }
+});
+
+const intend = (text: string, ts: string) => ev({ type: 'note', kind: INTENTION_KIND, data: { text } }, ts);
+const waits = (of: JournalEvent, next: string, ts: string, more: object = {}) => ev({ type: 'note', kind: WORK_KIND, data: { intention: of.id, work: { status: 'waiting', next, attempts: 0, resumeAt: 0, ...more } } }, ts);
+const id = (prefix: string, e: JournalEvent): JournalEvent => ({ ...e, id: `${prefix}00000000` }) as JournalEvent;
+
+test('what has waited a day is asked about before new ideas, and goes back to work with the step the agent names', async () => {
+  const task = id('aaaa1111', intend('Land the export fix', '2026-12-17T10:00:00.000Z'));
+  const { asked, after } = await look([task, waits(task, 'a maintainer to take it over', '2026-12-18T10:00:00.000Z', { checkAt: NOW + 9e8, evidence: 'two rounds spent' }), waits(task, 'a maintainer to take it over', '2026-12-22T09:00:00.000Z', { checkAt: NOW + 9e8, evidence: 'two rounds spent' })],
+    'Yours:\n- Iaaaa1111 Take the branch over and mend the two failing tests');
+  expect(asked).toContain('Iaaaa1111 Land the export fix (waits since 12-18, for: a maintainer to take it over)');
+  expect(asked.indexOf('What stands.')).toBeLessThan(asked.indexOf('What do you wonder about?'));
+  const work = known(after).intentions[0]!.work!;
+  expect(work).toMatchObject({ status: 'queued', attempts: 0, evidence: 'two rounds spent' });
+  expect(work.next).toStartWith('Take the branch over and mend the two failing tests');
+  expect(work.checkAt).toBeUndefined();
+});
+
+test('of what was not asked about, or waits for the owner, a step under Yours changes nothing; with nothing standing it is not asked', async () => {
+  const young = id('bbbb2222', intend('Read the new review', '2026-12-22T08:00:00.000Z'));
+  const { asked, after } = await look([young, waits(young, 'the review', '2026-12-22T08:00:00.000Z')], 'Yours:\n- Ibbbb2222 Read it at once and answer');
+  expect(asked).not.toContain('What stands.');
+  expect(asked).not.toContain('Yours:');
+  expect(known(after).intentions[0]!.work!.status).toBe('waiting');
+});
+
+test('what stands is asked about in turn, five at a time, and what waits for the owner or for another step is left out', () => {
+  const day = '2026-12-10T10:00:00.000Z';
+  const tasks = Array.from({ length: 7 }, (_, i) => intend(`task number ${i}`, day));
+  const owner = intend('needs a word', day), second = intend('comes after', day);
+  const work = [...tasks.map((t, i) => waits(t, 'somebody', `2026-12-1${i}T10:00:00.000Z`)), waits(owner, 'yes', day, { ownerDecision: 'x' }), waits(second, 'first', day, { after: tasks[0]!.id })];
+  const held = known([...tasks, owner, second, ...work]);
+  const first = standingWaits(held, work, [], NOW).map((s) => s.item.text);
+  expect(first).toEqual([0, 1, 2, 3, 4].map((i) => `task number ${i}`));
+  const next = standingWaits(held, work, [tasks.slice(0, 5).map((t) => t.id)], NOW).map((s) => s.item.text);
+  expect(next).toEqual([5, 6, 0, 1, 2].map((i) => `task number ${i}`));
+});
+
+test('a step written under Agenda with the mark of what stands is taken up, not dropped as a repetition; Yours goes before it', async () => {
+  const task = id('cccc3333', intend('Land the export fix', '2026-12-17T10:00:00.000Z'));
+  const events = [task, waits(task, 'somebody', '2026-12-18T10:00:00.000Z')];
+  const one = known((await look(events, 'Agenda:\n- [] (goal 1) Icccc3333: mend the two failing tests')).after).intentions;
+  expect(one).toHaveLength(1);
+  expect(one[0]!.work).toMatchObject({ status: 'queued' });
+  expect(known((await look(events, 'Agenda:\n- [2026-12-27] Icccc3333: read their answer')).after).intentions[0]!.work!.status).toBe('waiting');
+  const both = known((await look(events, 'Agenda:\n- [] Icccc3333: the later words\nYours:\n- Icccc3333 mend the two failing tests')).after).intentions;
+  expect(both[0]!.work!.next).toStartWith('mend the two failing tests');
 });
