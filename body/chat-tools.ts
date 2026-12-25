@@ -315,8 +315,8 @@ function wordsOf(now: Stimulus): string {
   return words.length === 1 ? words[0]!.trim() : '';
 }
 // Match a positive request, not the mere occurrence of a name in prose or in a quote.
-function recipient(now: Stimulus) {
-  const words = wordsOf(now);
+function recipient(now: Stimulus) { return recipientWords(wordsOf(now)); }
+function recipientWords(words: string) {
   const ru = /^(?:пожалуйста,? |можешь |можете )?(?:напиши(?:те)?|написать|отправь(?:те)?) (?:сообщение )?(?:(?:в|через) ([a-z][a-z0-9_-]*) )?(.+?)(?: (?:в|через) ([a-z][a-z0-9_-]*))?(?:(?:,? что |: | про | насчёт ).+|[.!?])?$/iu.exec(words);
   if (ru && !(ru[1] && ru[3])) return { name: ru[2]!, service: (ru[1] ?? ru[3])?.toLowerCase(), ru: true };
   const match = /^(?:(?:can|could|would) you (?:please )?|please )?(?:dm|message|write to|send a (?:dm|message) to) (.+?)(?: on ([a-z][a-z0-9_-]*))?(?:(?: that | saying | about |: ).+|[.?!])?$/iu.exec(words);
@@ -330,7 +330,8 @@ interface Lookup { request: string; ts: string; source: string; service: string;
 const LOOKUP_KIND = 'chat.lookup.v1';
 const pending = new Map<string, Lookup>();
 /** What a restart of the body does to the lookups it held in memory: the journal still has them. */
-export function forgetLookups(): void { pending.clear(); }
+const attempts = new Map<string, symbol>();
+export function forgetLookups(): void { pending.clear(); attempts.clear(); }
 function lookupOf(ctx: ToolContext): Lookup | undefined {
   const held = pending.get(ctx.journal);
   if (held) return held;
@@ -365,18 +366,22 @@ function selectedAccount(ctx: ToolContext): { service: ChatService; user: string
   // Several match: the owner's answer to the question, given after it on the same private route. A second answer
   // that corrects the first counts as well; a new request to write to someone is not an answer.
   const bound = p.question?.route;
-  if (!bound || now.source !== p.source) return;
+  if (!bound || now.source !== p.source || !(Date.now() - Date.parse(p.ts) < 24 * 60 * 60_000)) return;
   // Only lines since the question, by their place in the journal and not by their time, which two lines may share to the
   // millisecond: a new request to write to someone ends it, and an old question is not answered days on.
   const since = ctx.past.chosen({ type: 'stimulus' }, true, 32);
   const at = since.findIndex(e => e.id === p.request);
-  if (at < 0 || since.slice(0, at).some(e => e.type === 'stimulus' && e.source === p.source && recipient(e))) return;
+  // Any verified line can retire a request. Granting one still requires a single message.
+  const replaces = (line: string) => recipientWords(line.trim()) ||
+    /^(?:message each:|напиши каждому:|(?:stop|cancel|стоп|отмена|не отправляй|скасуй)(?:[.! ]|$))/iu.test(line.trim());
+  if (at < 0 || since.slice(0, at).some(e => e.type === 'stimulus' && ownWords(e).some(replaces))) return;
   const consoleQuestion = now.source === 'terminal' && bound === 'terminal' && ctx.past.around(now.id, 32, 0)?.events.some((e,i,events) =>
     e.type === 'assistant' && !e.toolCalls.length && e.text === p.question?.receipt && events.slice(0,i).some(x => x.id === p.request));
   if (!consoleQuestion && routeFor(ctx.past, now)?.key !== bound) return;
   const typed = wordsOf(now).replace(/(?:,? please)?[.!]?$/iu, '');
   const [selection, ...rest] = typed.split(/, | — /u);
   const detail = rest.length === 1 && RELATION.test(rest[0]!.toLowerCase()) ? rest[0]!.toLowerCase() : undefined;
+  if (rest.length && !detail) return;
   const said = selection!.toLowerCase();
   // Account IDs are opaque and may be case-sensitive. Fold human labels, not IDs.
   const matches = p.rows.filter((row, i) => selection === `${p.service}:${row.id}` || (p.distinct && [row.label.toLowerCase(), String(i + 1),
@@ -392,29 +397,52 @@ function requested(ctx: ToolContext, service: ChatService, user: string): boolea
     (target.name === user && /^(?:@[\w.-]+|u?\d+)$/u.test(user) && (now.source === 'terminal' || now.source === `owner:${service.name}`)));
 }
 
+// A private list is a request for separate lookups, not a bulk send. A successful DM establishes normal correspondence.
+function listTarget(ctx: ToolContext, now: Stimulus, list: string | undefined, profile: string | undefined) {
+  const route = routeFor(ctx.past, now);
+  const [header, ...names] = wordsOf(now).split(/\r?\n/u).map(line => line.trim());
+  if (!route || now.source !== 'owner:zulip' || list !== 'zulip:' + route.message || !profile ||
+      !/^(?:message each|напиши каждому):$/iu.test(header ?? '') || names.length < 2 || names.length > 12 ||
+      !names.every(name => /^\p{L}{2,30} \p{L}{2,30}$/u.test(name)) ||
+      names.filter(name => name === profile).length !== 1 || new Set(names.map(name => name.toLowerCase())).size !== names.length) {
+    throw new Error('need the latest private owner list and an exact full name from it');
+  }
+  return { service: 'zulip', name: profile, ru: header?.startsWith('Н') };
+}
+
 export const chatLookup: Tool = {
-  spec: { name: 'chat_lookup', description: 'Resolve the person the owner is currently asking you to message, by the exact name they gave. One account with that name: it is returned and you write to it with chat_send. Several: relay a returned terminal question verbatim; otherwise the tool asks privately which one. When the owner answers, look up again; a later answer that corrects the first counts too.',
-    parameters: { type: 'object', properties: {}, required: [] } },
+  spec: { name: 'chat_lookup', description: 'Resolve the person the owner is currently asking you to message, by the exact name they gave. One account with that name: it is returned and you write to it with chat_send. Several: relay a returned terminal question verbatim; otherwise the tool asks privately which one. When the owner answers, look up again; a later answer that corrects the first counts too. For a current private Zulip request headed Message each: or Напиши каждому: with two words of 2–30 letters per line, supply list (zulip:message) and profile (one exact full name).',
+    parameters: { type: 'object', properties: { list: { type: 'string' }, profile: { type: 'string' } }, required: [] } },
   async run(_args, ctx, signal) {
+    const attempt = Symbol();
+    attempts.set(ctx.journal, attempt);
     const now = ctx.past.latest('stimulus');
     if (now?.type !== 'stimulus') throw new Error('need an owner request');
     const waiting = lookupOf(ctx);
-    if (waiting?.question && now.id !== waiting.request && !recipient(now)) {
+    // A second list lookup can fail before or during directory access. Retire the
+    // previous selection first, including on replay after a restart.
+    if (waiting?.request === now.id && waiting.rows.length === 1 && !recipient(now)) {
+      appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: LOOKUP_KIND, data: { cleared: true } });
+      pending.delete(ctx.journal);
+    }
+    const list = text(_args, 'list'), profile = text(_args, 'profile');
+    if (!list && !profile && waiting?.question && now.id !== waiting.request && !recipient(now)) {
       const chosen = selectedAccount(ctx);
       if (chosen) return JSON.stringify({ account: `${chosen.service.name}:${chosen.user}` });
     }
-    const target = recipient(now);
+    const target = list || profile ? listTarget(ctx, now, list, profile) : recipient(now);
     if (!target || !/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,62}$/u.test(target.name)) throw new Error('need a current owner request to message someone by name');
     const capable = [...services.values()].filter(s => s.lookupPerson && s.send);
     const service = target.service ? named(target.service) : now.source.startsWith('owner:') ? named(now.source.slice(6)) : capable.length === 1 ? capable[0] : undefined;
     if (!service?.lookupPerson || !service.send) throw new Error('no chat here can look a person up by name: ask your owner which account it is, the chat and the id there');
     const prior = lookupOf(ctx);
-    if (prior?.request === now.id && prior.service === service.name) {
+    if (prior?.request === now.id && prior.service === service.name && prior.name === target.name) {
       if (prior.rows.length === 1) return JSON.stringify({ account: `${service.name}:${prior.rows[0]!.id}` });
       if (!prior.question) throw new Error('private question unavailable; ask for an exact account');
       return prior.question.route === 'terminal' ? JSON.stringify({question: prior.question.receipt}) : 'Private question sent; wait for the owner’s answer.';
     }
     const rows = await service.lookupPerson(target.name, signal);
+    if (list && (!Array.isArray(rows) || rows.length !== 1)) throw new Error('Need one unique profile for this list entry');
     if (!Array.isArray(rows) || rows.length > 8) throw new Error('the directory gave more accounts of that name than can be told apart, or nothing usable: ask your owner for the name exactly as the profile shows it, or for the account');
     const ids = new Set<string>();
     const choices = rows.map(row => {
@@ -425,7 +453,7 @@ export const chatLookup: Tool = {
       ids.add(row.id);
       return { id: row.id, label: row.label.trim().normalize('NFC').replace(/ +/g, ' ') };
     });
-    if (ctx.past.latest('stimulus')?.id !== now.id || lookupOf(ctx) !== prior) throw new Error('lookup superseded');
+    if (attempts.get(ctx.journal) !== attempt || ctx.past.latest('stimulus')?.id !== now.id || lookupOf(ctx) !== prior) throw new Error('lookup superseded');
     if (!choices.length) throw new Error(target.ru ? 'Как имя указано в профиле?' : 'What is the name exactly as displayed?');
     const distinct = new Set(choices.map(row => row.label.trim().toLowerCase())).size === choices.length;
     const lookup: Lookup = { request: now.id, ts: now.ts, source: now.source, service: service.name, name: target.name, rows: choices, distinct };
@@ -452,6 +480,8 @@ export const chatLookup: Tool = {
     let receipt: string;
     try { receipt = await service.reply(ctx, route.message, question, false, signal); }
     catch { throw new Error('private question delivery unconfirmed; ask for an exact account'); }
+    // The question is already reserved in pending. A duplicate attempt cannot
+    // replace that object and must not invalidate its eventual receipt.
     if (typeof receipt !== 'string' || !receipt.trim() || ctx.past.latest('stimulus')?.id !== now.id || pending.get(ctx.journal) !== lookup) throw new Error('choice question not confirmed for current request');
     lookup.question = { route: route.key, receipt };
     keep(ctx, lookup);
