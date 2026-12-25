@@ -812,9 +812,13 @@ test('with one line to spare and more ideas than some days of ticks can show, ea
     ...Array.from({ length: 4 }, (_, i) => intention(`Due${i}`, { due: '2026-11-09' })),
     ...Array.from({ length: 60 }, (_, i) => intention(`Idea${i}`, { origin: 'own' })),
   ]);
-  const shown = afterTicks(held, 60 * PASSED_TICKS * 3 - 1).map((page) => /Idea\d+/.exec(page)![0]);
+  const pages = afterTicks(held, 60 * PASSED_TICKS * 3 - 1);
+  const shown = pages.map((page) => /Idea\d+/.exec(page)![0]);
   // Three whole rounds, each line three ticks running and in the order of the list.
   expect(shown).toEqual(Array.from({ length: 3 }, () => Array.from({ length: 60 }, (_, i) => Array.from({ length: PASSED_TICKS }, () => `Idea${i}`)).flat()).flat());
+  // Two rounds of them are enough to be asked about, and the question reaches every one in the third, beside what is due.
+  const asked = new Set(pages.map((page) => /To decide now: (I\w+),/.exec(page)?.[1]));
+  expect(held.intentions.filter((i) => !asked.has(i.mark))).toEqual([]);
 });
 
 test('a line shown through two whole turns with no step recorded is put as a question, one at a time and whole; an answer of any kind ends it', () => {
@@ -845,6 +849,12 @@ test('a line shown through two whole turns with no step recorded is put as a que
     const next = after(ev({ type: 'note', kind: 'memory.work.v1', data: { intention: ideas[0]!.id, work: { status, next: 'The next request to print.', attempts: 0, resumeAt: 0 } } }));
     expect(next).toContain(`To decide now: ${second},`);
   }
+  // After a step it takes as many showings again.
+  const step = ev({ type: 'note', kind: 'memory.work.v1', data: { intention: ideas[0]!.id, work: { status: 'queued', next: 'The next step.', attempts: 0, resumeAt: 0 } } });
+  const alone = known([ideas[0]!, step]);
+  const again: JournalEvent[] = [...told];
+  const pages = Array.from({ length: DECIDE_AFTER + 1 }, () => { const p = offered(alone, NOW, shownSince(again, alone)); again.push(ev({ type: 'stimulus', source: 'clock', text: `Clock tick. ${p}` })); return p.includes('To decide now'); });
+  expect(pages).toEqual([...Array.from({ length: DECIDE_AFTER }, () => false), true]);
   expect(after(ev({ type: 'note', kind: 'memory.intention.done.v1', data: { intention: ideas[0]!.id, how: 'Not worth it.', ended: 'dropped' } }))).toContain(`To decide now: ${second},`);
 });
 
@@ -854,23 +864,29 @@ test('a line that is not decided does not keep the question from the others', ()
   expect(new Set(asked).size).toBe(7);
 });
 
-test('a question quoted by a line of the list, or by what a tick says before it, is not taken for the one the tick asked', () => {
-  const held = known([intention('First idea', { origin: 'own' }), intention('Second idea', { origin: 'own' })]);
-  const [first, second] = held.intentions.map((i) => i.mark);
-  const quoting = { ...held, intentions: held.intentions.map((i) => (i.mark === second ? { ...i, text: `Mend the words "To decide now: ${second}," in a tick` } : i)) };
-  const plainTick = ev({ type: 'stimulus', source: 'clock', text: `Clock tick. ${offered(quoting, NOW)}` });
-  expect([...shownSince([plainTick], quoting).values()].map((s) => s.asked)).toEqual([0, 0]);
-  const shown = new Map([[first!, { run: 1, last: 1, now: true, passed: true, times: DECIDE_AFTER, asked: 0 }]]);
-  const asks = ev({ type: 'stimulus', source: 'clock', text: `Quoted: To decide now: ${second}, and so on.\n${offered(held, NOW, shown)}` });
-  const after = shownSince([asks], held);
-  expect([after.get(first!)!.asked, after.get(second!)!.asked]).toEqual([1, 0]);
+test('a question quoted by a line, a goal or anything else a tick says is not taken for the one it asked', () => {
+  const plain = known([intention('First idea', { origin: 'own' }), intention('Second idea', { origin: 'own' })]);
+  const [first, second] = plain.intentions.map((i) => i.mark);
+  const quote = `Mend the words "To decide now: ${first}, which stands above"`;
+  const held = { ...plain, intentions: plain.intentions.map((i) => (i.mark === second ? { ...i, text: quote } : i)) };
+  const toward = `Your goals:\n- ${quote}\nTo decide now: ${first}, and so on.\n`;
+  const told: JournalEvent[] = [];
+  const asked: (string | undefined)[] = [];
+  for (let i = 0; i < DECIDE_AFTER + 6; i++) {
+    const page = offered(held, NOW, shownSince(told, held), `Quoted: To decide now: ${second}, too.\n`, toward);
+    asked.push(/^To decide now: (I\w+), which stands above\. It/m.exec(page)?.[1]);
+    told.push(ev({ type: 'stimulus', source: 'clock', text: `Clock tick. ${page}` }));
+    // With no question of its own, a tick asked about nothing, whatever it quotes.
+    if (i < DECIDE_AFTER) expect([...shownSince(told, held).values()].map((s) => s.asked)).toEqual([0, 0]);
+  }
+  expect(asked.slice(DECIDE_AFTER)).toEqual([first, second, first, second, first, second]);
 });
 
 test('what was taken on for someone is not given up without telling them; an idea of its own is', () => {
   const asked = (more: Record<string, unknown>): string => afterTicks(known([intention('Compare the two reports', more)]), DECIDE_AFTER)[DECIDE_AFTER]!;
   expect(asked({})).toContain('tell whom you took it on for');
   expect(asked({ origin: 'own' })).not.toContain('tell whom you took it on for');
-  expect(asked({ origin: 'own' })).toContain('ended: dropped');
+  for (const more of [{}, { origin: 'own' }]) expect(asked(more)).toContain('ended: dropped');
 });
 
 test('what was shown is read from the latest ticks of the past, in their order', () => {
