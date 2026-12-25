@@ -100,6 +100,8 @@ export function toAsk(held: Known, now: number): Intention[] {
 
 /** A line of the agenda shown by this many ticks with no step of it recorded gives way to those shown less. So many ticks in a row in which nothing was done make the next ones rarer (`tickDueOf`), and a look ahead due. */
 export const PASSED_TICKS = 3;
+/** A line shown this many times with no step of it recorded, two whole turns, is put as a question. */
+export const DECIDE_AFTER = PASSED_TICKS * 2;
 
 /** Whether a wake is time of the agent's own: a clock tick, or a reminder of a commitment the agent itself proposed. */
 export function ownWake(source: string, text: string, held: Pick<Known, 'intentions' | 'closed'>): boolean {
@@ -800,15 +802,21 @@ export function tickDueAt(idle: number, clock: string, startedAt: number, interv
 /** The words the lines a tick puts forward stand under, and those that end them, by which they are found again in the journal (`shownSince`). */
 const MEANT = 'What you meant to do';
 const MEANT_END = 'What is due, or taken on for someone,';
-/** The list a tick ends with: what a tick says before it may quote another, and nothing of a tick follows its own. */
-const MEANT_ROWS = new RegExp(`${MEANT}(?: \\([^\\n]*\\))?:\\n((?:I[0-9a-zA-Z]{4,12} [^\\n]*\\n)+)${MEANT_END}[^\\n]*\\s*$`);
+/** The words the question about a line begins with. It stands right after the lines, each of which begins with a mark, so nothing a tick quotes is taken for it. */
+const DECIDE = 'To decide now';
+/** The list a tick ends with, and the line it asks about: what a tick says before it may quote another, and nothing of a tick follows its own. */
+const MEANT_ROWS = new RegExp(`${MEANT}(?: \\([^\\n]*\\))?:\\n((?:I[0-9a-zA-Z]{4,12} [^\\n]*\\n)+)(?:${DECIDE}: (I[0-9a-zA-Z]{4,12}),[^\\n]*\\n)?${MEANT_END}[^\\n]*\\s*$`);
 /** The fewest latest ticks read for what was shown: three days of them at one every half hour. */
 const TICKS_READ = 144;
-/** The latest ticks to read: never fewer than one whole round of the agenda takes, with a line shown at a time. What was shown before a round is forgotten; within one, that would put the first lines before the last for good. */
-export const ticksRead = (held: Known): number => Math.max(TICKS_READ, PASSED_TICKS * (held.intentions.length + 1));
+/**
+ * The latest ticks to read: never fewer than three whole rounds of the agenda take, with a line shown at a time. What was
+ * shown before is forgotten: within one round, that would put the first lines before the last for good; and it takes the
+ * turns of two before a line is asked about (DECIDE_AFTER), in the third.
+ */
+export const ticksRead = (held: Known): number => Math.max(TICKS_READ, (DECIDE_AFTER + PASSED_TICKS) * (held.intentions.length + 1));
 
-/** How a line of the agenda has been shown: by how many ticks running up to `last` (counted anew after PASSED_TICKS), the place of the latest among the ticks with a list, whether that is the latest of all, and whether it was ever shown PASSED_TICKS running. */
-export interface Shown { run: number; last: number; now: boolean; passed: boolean }
+/** How a line of the agenda has been shown: by how many ticks running up to `last` (counted anew after PASSED_TICKS), the place of the latest among the ticks with a list, whether that is the latest of all, whether it was ever shown PASSED_TICKS running, by how many ticks in all, and the place of the latest that asked for a decision on it (0 for none). */
+export interface Shown { run: number; last: number; now: boolean; passed: boolean; times: number; asked: number }
 
 /**
  * How these ticks, in their order, put each open line forward since it was set down, or since the last step of it was
@@ -821,16 +829,18 @@ export function shownSince(events: JournalEvent[], held: Known): Map<string, Sho
   let at = 0;
   for (const e of events) {
     if (e.type !== 'stimulus' || e.source !== 'clock') continue;
-    const rows = MEANT_ROWS.exec(e.text)?.[1];
-    if (rows === undefined) continue;
+    const list = MEANT_ROWS.exec(e.text);
+    if (list === null) continue;
+    const rows = list[1]!;
     at += 1;
+    const decide = list[2];
     for (const row of rows.trimEnd().split('\n')) {
       const mark = row.split(' ', 1)[0]!;
       const since = from.get(mark);
       if (since === undefined || e.ts <= since) continue;
       const was = shown.get(mark);
       const run = was !== undefined && was.last === at - 1 && was.run < PASSED_TICKS ? was.run + 1 : 1;
-      shown.set(mark, { run, last: at, now: false, passed: was?.passed === true || run === PASSED_TICKS });
+      shown.set(mark, { run, last: at, now: false, passed: was?.passed === true || run === PASSED_TICKS, times: (was?.times ?? 0) + 1, asked: mark === decide ? at : was?.asked ?? 0 });
     }
   }
   for (const s of shown.values()) s.now = s.last === at;
@@ -840,6 +850,19 @@ export function shownSince(events: JournalEvent[], held: Known): Map<string, Sho
 /** The same from the past: of its latest ticks, as many as a round of the agenda needs. */
 export function shownLately(past: { chosen(q: { type: string; sources: string[] }, newest: boolean, limit: number): JournalEvent[] }, held: Known): Map<string, Shown> {
   return shownSince(past.chosen({ type: 'stimulus', sources: ['clock'] }, true, ticksRead(held)).reverse(), held);
+}
+
+/**
+ * What a tick asks of a line it has shown DECIDE_AFTER times with no step recorded. A tick lets any line pass, and one
+ * that nobody waits for was passed over without being weighed at all: Kocia was shown four ideas of its own up to 43
+ * times, and waited for nothing in any of them (25 Dec 2026). The body closes nothing itself: the decision is the agent's.
+ */
+function decideQuestion(i: Intention, times: number): string {
+  return `${DECIDE}: ${i.mark}, which stands above. It was shown to you ${times} times and no step of it is recorded, so to pass over it once more decides nothing. `
+    + 'Is it still worth doing? Then take a first step small enough to finish now, and record with `work` what comes next. '
+    + 'Does it wait for something? Record it with `work` as waiting, and name what brings it back: an event, or a time to look again. '
+    + (i.origin === 'own' ? 'Otherwise give it up with `done`, ended: dropped, and say why. ' : 'If it is not to be done after all, tell whom you took it on for, and then close it with `done`, ended: dropped. ')
+    + 'Each of these is a good answer.';
 }
 
 /**
@@ -901,16 +924,21 @@ export function offered(held: Known, now: number, shown: ReadonlyMap<string, Sho
       + `When you want nothing now, answer exactly ${QUIET_REPLY}.`;
     return `${report}${ask}${toward === '' ? '' : `Nothing on your agenda is ready now, so this is time of your own as well. ${toward}`}${look(waiting, line)}`;
   }
+  // One line a tick: of those here that were passed over through whole turns, the one never asked about or asked about
+  // longest ago. The first on the page would not do: some lines never come first, and one left undecided would hold the question.
+  const askedAt = (i: Intention): number => shown.get(i.mark)?.asked ?? 0;
+  const stuck = todo.filter((i) => (shown.get(i.mark)?.times ?? 0) >= DECIDE_AFTER).sort((a, b) => askedAt(a) - askedAt(b))[0];
   const rows = todo.map((i) => {
     const why = i.due !== undefined && i.due <= today ? `[due ${i.due}, which has come] ` : i.origin === 'own' ? `[your own idea${i.goal === undefined ? '' : `, towards: ${line(i.goal)}`}] ` : '';
-    return `${i.mark} ${why}${line(i.text)}`;
+    return `${i.mark} ${why}${i === stuck ? i.text.replace(/\s+/g, ' ') : line(i.text)}`;
   });
   return report + ask + (waiting.length === 0 ? '' : `${look(waiting, line)}\n`) + [
     `${waiting.length === 0 ? 'This' : 'Otherwise this'} is time of your own. ${toward}${MEANT}${whole.length > OFFERED ? ` (${OFFERED} of ${whole.length}${rotated ? '; lines you passed over several times gave way to these, and they stay on it' : ''})` : ''}:`,
     ...rows,
+    ...(stuck === undefined ? [] : [decideQuestion(stuck, shown.get(stuck.mark)!.times)]),
     `${MEANT_END} is still yours to carry out. ` + 'The rest reminds you and sets no order: take one up and carry it through, begin something else, ask somebody what you wonder about, or let this time pass. '
     + 'Close with `done` what is finished or what you will not do, and say how it ended; a line you keep passing over is better dropped. '
-    + `When you want nothing now, answer exactly ${QUIET_REPLY}: nobody is shown it.`,
+    + `When ${stuck === undefined ? '' : `${stuck.mark} is decided and `}you want nothing now, answer exactly ${QUIET_REPLY}: nobody is shown it.`,
   ].join('\n');
 }
 
