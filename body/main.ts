@@ -29,7 +29,7 @@ import { RESULT_KIND, due, sitPortion, sittingOf, type Sitting } from '../brain/
 import { passagesOf } from '../brain/standing';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, reportAsk, settle, kitsText, ownText, standingText, tickDueAt, tickDueOf } from '../brain/agenda';
+import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, shownSince, SHOWN_TICKS, reportAsk, settle, kitsText, ownText, standingText, tickDueAt, tickDueOf } from '../brain/agenda';
 import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -784,7 +784,11 @@ const placesNow = (now: number, words = false): string => {
 };
 const toward = (now: number): string => towardTick(goalsOf(past.notes([GOALS_KIND])), placesNow(now));
 /** The agenda as a tick offers it (`agendaFor` in heart/coordinator.ts), a pulse asked for by hand and a glance read it: with a report asked for only as often as the owner set, and never when they set none. */
-const agendaNow = (now: number): string => offered(past.known(), now, past.stands().idle, report(now), toward(now));
+const agendaNow = (now: number): string => {
+  const held = past.known();
+  const ticks = past.chosen({ type: 'stimulus', sources: ['clock'] }, true, SHOWN_TICKS);
+  return offered(held, now, shownSince(ticks, held), report(now), toward(now));
+};
 /** When the next tick of the clock is due; undefined with no clock. */
 function nextTickAt(): number | undefined {
   const s = past.stands();
