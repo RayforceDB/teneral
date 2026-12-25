@@ -589,7 +589,15 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
         const current = asked.known();
         const counted = initiativeOf(current, asked.ofType('generation.rolledback'), asked.stands().idle);
         const question = inwardQuestion(current, {
-          fresh: news.map((id) => facts[id]!), species, kits, lain, measured: initiativeText(counted),
+          fresh: news.map((id) => {
+            if (id === 'species') return 'Where you stand with your species: ' + species;
+            if (id === 'kits') return 'Kits of yours that are behind: ' + kits;
+            return facts[id]!;
+          }),
+          species: news.includes('species') ? '' : species,
+          kits: news.includes('kits') ? '' : kits,
+          lain: news.includes('lain') ? '' : lain,
+          measured: initiativeText(counted),
           working: Object.entries({ ...all.each, account }).filter(([id, text]) => text !== '' && !news.includes(id)).map(([, text]) => text).join(' '),
         });
         await lookInward(d, current, messagesFor(question), told, said, ended);
