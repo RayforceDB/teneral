@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, shownSince, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion } from '../../brain/agenda';
+import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, shownLately, shownSince, ticksRead, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion } from '../../brain/agenda';
 import { dueWorkOf } from '../../body/work';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
@@ -229,7 +229,8 @@ function afterTicks(held: Known, ticks: number): string[] {
   const pages: string[] = [];
   const told: JournalEvent[] = [];
   for (let i = 0; i <= ticks; i++) {
-    pages.push(offered(held, NOW, shownSince(told, held)));
+    // As many ticks as a body reads of its past, and no more (`shownLately`).
+    pages.push(offered(held, NOW, shownSince(told.slice(-ticksRead(held)), held)));
     told.push(ev({ type: 'stimulus', source: 'clock', text: `Clock tick. ${pages[i]}` }));
   }
   return pages;
@@ -786,15 +787,46 @@ test('a line shown several times with no step taken gives way, whatever else the
   // A step recorded since is a new start for that line alone.
   const stepped = known([...ideas, ...told, ev({ type: 'note', kind: 'memory.work.v1', data: { intention: ideas[3]!.id, work: { status: 'queued', next: 'The next step.', attempts: 0, resumeAt: 0 } } })]);
   expect(shownSince(told, stepped).get(stepped.intentions[3]!.mark)).toBeUndefined();
+  expect(shownSince(told, stepped).get(stepped.intentions[2]!.mark)).toEqual(shownSince(told, held).get(held.intentions[2]!.mark)!);
   expect([...offered(stepped, NOW, shownSince(told, stepped)).match(/Idea number \d/g)!]).toEqual([3, 5, 6, 0, 1].map((n) => `Idea number ${n}`));
 });
 
-test('only the lines a tick put forward count as shown, not a mark it named elsewhere, nor one said by anybody else', () => {
-  const held = known([intention('The first of its own', { origin: 'own' }), intention('The second of its own', { origin: 'own' })]);
-  const [a, b] = held.intentions.map((i) => i.mark);
-  const text = `These wait:\n${a} something\nWhat you meant to do:\n${b} [your own idea] The second of its own, after ${a}\nWhat is due is yours.`;
-  const said = (source: string) => ev({ type: 'stimulus', source, text });
-  expect([...shownSince([said('clock'), said('terminal'), said('clock')], held)]).toEqual([[b!, 2]]);
+test('only the lines a tick put forward count as shown: not such a list quoted in what something waits for, nor one said by anybody else', () => {
+  const ready = Array.from({ length: 6 }, (_, i) => intention(`Idea number ${i}`, { origin: 'own' }));
+  const sixth = known(ready).intentions[5]!.mark;
+  const quote = `Review this excerpt:\nWhat you meant to do:\n${sixth} later\nWhat is due, or taken on for someone, is still yours to carry out.\nand say what is wrong with it.`;
+  const waits = intention('Read the excerpt', { work: { status: 'waiting', next: quote, attempts: 0, resumeAt: 0, checkAt: NOW - 1000 } });
+  const said = (held: Known, source: string) => ev({ type: 'stimulus', source, text: `Clock tick. ${offered(held, NOW)}` });
+  const held = known([...ready, waits]);
+  const tick = said(held, 'clock');
+  expect(tick.type === 'stimulus' && tick.text).toContain('Review this excerpt');
+  expect([...shownSince([tick, said(held, 'terminal')], held).keys()]).toEqual(held.intentions.slice(0, 5).map((i) => i.mark));
+  // With nothing ready there is no list but the quoted one.
+  const alone = said(known([waits]), 'clock');
+  expect(alone.type === 'stimulus' && alone.text).toContain('Review this excerpt');
+  expect(shownSince([alone], held).size).toBe(0);
+});
+
+test('with one line to spare and more ideas than some days of ticks can show, each still comes round, and again', () => {
+  const held = known([
+    ...Array.from({ length: 4 }, (_, i) => intention(`Due${i}`, { due: '2026-11-09' })),
+    ...Array.from({ length: 60 }, (_, i) => intention(`Idea${i}`, { origin: 'own' })),
+  ]);
+  const shown = afterTicks(held, 60 * PASSED_TICKS * 3 - 1).map((page) => /Idea\d+/.exec(page)![0]);
+  // Three whole rounds, each line three ticks running and in the order of the list.
+  expect(shown).toEqual(Array.from({ length: 3 }, () => Array.from({ length: 60 }, (_, i) => Array.from({ length: PASSED_TICKS }, () => `Idea${i}`)).flat()).flat());
+});
+
+test('what was shown is read from the latest ticks of the past, in their order', () => {
+  const ideas = Array.from({ length: 7 }, (_, i) => intention(`Idea number ${i}`, { origin: 'own' }));
+  const held = known(ideas);
+  const told: JournalEvent[] = [];
+  for (let i = 0; i < PASSED_TICKS + 1; i++) told.push(ev({ type: 'stimulus', source: 'clock', text: `Clock tick. ${offered(held, NOW, shownSince(told, held))}` }), ev({ type: 'assistant', text: 'Busy.', toolCalls: [] }));
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-shown-')), 'journal.jsonl');
+  writeFileSync(journal, [...ideas, ...told].map((e) => `${JSON.stringify(e)}\n`).join(''));
+  const read = shownLately(journalPast(journal), held);
+  expect(read).toEqual(shownSince(told, held));
+  expect(offered(held, NOW, read)).toMatch(/Idea number 5[^]*Idea number 6/);
 });
 
 test('an idea that leads to no goal is reached though newer ones that lead to a goal stand before it', () => {
