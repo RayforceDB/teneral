@@ -154,7 +154,7 @@ const repair = 'Repair the broken deployment tool';
 const idea = `Agenda:\n- [] ${repair}`;
 const charge = (text: string, tokens = 100) => ({ text, toolCalls: [], usage: { input: tokens - 1, cached: tokens - 1, output: 1 } });
 
-function review() {
+function review(species = () => 'species fixture') {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-review-')), 'journal.jsonl');
   writeFileSync(journal, '');
   const spent = () => journalPast(journal).ownSpent(0);
@@ -169,6 +169,7 @@ function review() {
     };
     await reflect({ journal, asked: journalPast(journal), gen: 'g', provider, specs: [], system: () => 'SYS', budgetChars: 200_000,
       kits: async () => 'deployment is behind', ownTokensDay: cap,
+      species, own: () => 'local fixture: kept for reason F12345678',
       ...(buffered ? { append: (bodies: EventBody[]) => pending.push(...bodies) } : {}),
     }, readEvents(journal), true);
     appendEvents(journal, 'g', pending);
@@ -330,4 +331,30 @@ test('inward closure cannot override an owner wait recorded during the answer', 
     return charge(`Done:\n- ${task.mark} [dropped] no longer needed`);
   }]);
   expect(known(s.events()).intentions[0]?.work?.ownerDecision).toBe('ask');
+});
+
+test('new review sections appear once with their labels and retention reasons', async () => {
+  const s = review();
+  const calls = await s.run(300, [charge('Nothing'), charge('Nothing')]);
+  const question = JSON.stringify(calls[1]);
+  for (const section of ['deployment is behind', 'species fixture', 'local fixture: kept for reason F12345678']) {
+    expect(question.split(section)).toHaveLength(2);
+  }
+  expect(question).toContain('Kits of yours that are behind: deployment is behind');
+  expect(question).toContain('Where you stand with your species: species fixture');
+});
+
+test('a newly available species section leaves stable context outside the news', async () => {
+  let status = '';
+  const s = review(() => status);
+  await s.run(300, [charge('Nothing'), charge('Nothing')]);
+  status = 'new species fixture';
+  const calls = await s.run(500, [charge('Nothing'), charge('Nothing')]);
+  const [news, context] = JSON.stringify(calls[1]).split('In what you did since then,');
+  expect(news).toContain('Where you stand with your species: new species fixture');
+  expect(context).not.toContain('new species fixture');
+  for (const section of ['deployment is behind', 'local fixture: kept for reason F12345678']) {
+    expect(news).not.toContain(section);
+    expect(context!.split(section)).toHaveLength(2);
+  }
 });
