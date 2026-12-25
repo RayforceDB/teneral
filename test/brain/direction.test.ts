@@ -64,12 +64,12 @@ test('only the owner\'s own words of the last week are told as theirs, each once
 test('time with nothing ready is asked for a step towards a goal and for people, also while everything waits', () => {
   const toward = towardTick(['No node stands idle'], '- #Discuss on zulip: conversations you began there: none');
   const waits = known([ev({ type: 'note', kind: INTENTION_KIND, data: { text: 'Follow the review', work: { status: 'waiting', next: 'the review', attempts: 0, resumeAt: 0 } } }, '2026-12-20T10:00:00.000Z')]);
-  for (const text of [offered(known([]), NOW, 0, '', toward), offered(waits, NOW, 0, '', toward)]) {
+  for (const text of [offered(known([]), NOW, undefined, '', toward), offered(waits, NOW, undefined, '', toward)]) {
     expect(text).toContain('- No node stands idle');
     expect(text).toContain('#Discuss');
     expect(text).toContain('[teneral: no reply]');
   }
-  expect(offered(waits, NOW, 0, '', toward)).toContain('It waits for: the review');
+  expect(offered(waits, NOW, undefined, '', toward)).toContain('It waits for: the review');
   expect(towardTick([], '')).toBe('');
 });
 

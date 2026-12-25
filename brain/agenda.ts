@@ -98,7 +98,7 @@ export function toAsk(held: Known, now: number): Intention[] {
   });
 }
 
-/** After this many ticks in a row in which nothing was done, a tick offers the next lines of the agenda instead of the same first ones. */
+/** A line of the agenda shown by this many ticks with no step of it recorded gives way to those shown less. So many ticks in a row in which nothing was done make the next ones rarer (`tickDueOf`), and a look ahead due. */
 export const PASSED_TICKS = 3;
 
 /** Whether a wake is time of the agent's own: a clock tick, or a reminder of a commitment the agent itself proposed. */
@@ -797,43 +797,67 @@ export function tickDueAt(idle: number, clock: string, startedAt: number, interv
   return Math.max(startedAt + intervalMs, last + gap);
 }
 
+/** The words the lines a tick puts forward stand under, by which they are found again in the journal (`shownSince`). */
+const MEANT = 'What you meant to do';
+const MEANT_ROWS = new RegExp(`${MEANT}(?: \\([^\\n]*\\))?:\\n((?:I[0-9a-zA-Z]{4,12} [^\\n]*(?:\\n|$))+)`);
+/** The latest ticks read for what was shown: three days of them at one every half hour. What was shown longer ago is forgotten. */
+export const SHOWN_TICKS = 144;
+
+/**
+ * How many of these ticks put each open line forward since it was set down, or since the last step of it was recorded,
+ * by its mark. It was the ticks in a row with nothing done at all that brought the next lines, and an agent that is
+ * always busy with something has none: Morsel was shown one line by 31 ticks of 42, and four others by none (25 Dec 2026).
+ */
+export function shownSince(events: JournalEvent[], held: Known): Map<string, number> {
+  const from = new Map(held.intentions.map((i) => [i.mark, i.work?.at ?? i.at]));
+  const shown = new Map<string, number>();
+  for (const e of events) {
+    if (e.type !== 'stimulus' || e.source !== 'clock') continue;
+    for (const row of (MEANT_ROWS.exec(e.text)?.[1] ?? '').split('\n')) {
+      const mark = row.split(' ', 1)[0]!;
+      const since = from.get(mark);
+      if (since !== undefined && e.ts > since) shown.set(mark, (shown.get(mark) ?? 0) + 1);
+    }
+  }
+  return shown;
+}
+
 /**
  * What a clock tick says of the agenda: its first lines in the order to take them, and what to do
  * with them. Ready work may continue across several commitments within the available budget.
  */
-export function offered(held: Known, now: number, idle = 0, report = '', toward = ''): string {
+export function offered(held: Known, now: number, shown: ReadonlyMap<string, number> = new Map(), report = '', toward = ''): string {
   const today = new Date(now).toISOString().slice(0, 10);
   const listed = agenda(held, today);
   // Ready work comes before waits. Otherwise a full page of dependencies can hide the one commitment
   // that can actually advance, leaving the agent silent while the scheduler waits behind it.
   const whole = listed.filter(i => !i.work || (i.work.status === 'queued' && i.work.resumeAt <= now));
-  // What was offered and passed over several ticks running gives way to what stands after it, so that nothing behind
-  // a line that cannot be acted on waits for ever. What is due keeps its place. What was taken on for someone comes
-  // round among itself, a page at a time, and so do the agent's own ideas, in the room the commitments leave; once a
-  // page has been passed over, one line is an idea's all the same, where there is room for two: commitments the agent
-  // keeps passing over must not hold every idea of its own back for good.
+  // What was shown several times with no step taken gives way to what was shown less, so that nothing behind a line that
+  // is not taken up waits for ever. What is due keeps its place. What was taken on for someone comes round among itself,
+  // and so do the agent's own ideas, in the room the commitments leave; once a commitment has been
+  // passed over, one line is an idea's all the same, where there is room for two: commitments the agent keeps passing
+  // over must not hold every idea of its own back for good.
   const come = whole.filter((i) => i.due !== undefined && i.due <= today);
   const rest = whole.filter((i) => !come.includes(i));
   const waiting = followUps(held, now);
-  const commitments = rest.filter(i => i.origin !== 'own');
-  // Of its own ideas, those that lead to a goal come first; the others are kept, and come round as before.
+  const passed = (i: Intention): number => Math.floor((shown.get(i.mark) ?? 0) / PASSED_TICKS);
+  const round = (items: Intention[]): Intention[] => [...items].sort((a, b) => passed(a) - passed(b));
+  const listedTasks = rest.filter(i => i.origin !== 'own');
+  // Of its own ideas, those that lead to a goal come first; the others are kept, and come round as well.
   const mine = rest.filter(i => i.origin === 'own');
-  const ideas = [...mine.filter(i => i.goal !== undefined), ...mine.filter(i => i.goal === undefined)];
+  const listedIdeas = [...mine.filter(i => i.goal !== undefined), ...mine.filter(i => i.goal === undefined)];
+  const commitments = round(listedTasks);
+  const ideas = round(listedIdeas);
   const capacity = Math.max(0, OFFERED - come.length);
-  const round = Math.floor(idle / PASSED_TICKS);
-  const ideaSlots = Math.min(ideas.length, Math.max(capacity - commitments.length, round > 0 && capacity >= 2 ? 1 : 0, 0));
-  let rotated = false;
-  const take = (items: typeof rest, slots: number) => {
-    if (slots === 0 || items.length <= slots) return items.slice(0, slots);
-    const offset = round * slots % items.length;
-    if (offset > 0) rotated = true;
-    return Array.from({ length: slots }, (_, i) => items[(offset + i) % items.length]!);
-  };
+  const ideaSlots = Math.min(ideas.length, Math.max(capacity - commitments.length, capacity >= 2 && commitments.some((i) => passed(i) > 0) ? 1 : 0, 0));
   const todo = [
     ...come.slice(0, OFFERED),
-    ...take(commitments, capacity - ideaSlots),
-    ...take(ideas, ideaSlots),
+    ...commitments.slice(0, capacity - ideaSlots),
+    ...ideas.slice(0, ideaSlots),
   ];
+  // Said only when a line that stands before one of these is not here: the page is then not the head of the list.
+  const gaveWay = (listed: Intention[]): boolean => listed.some((i, n) => passed(i) > 0 && !todo.includes(i) && listed.slice(n + 1).some((after) => todo.includes(after)));
+  const rotated = gaveWay(listedTasks) || gaveWay(listedIdeas);
   const line = (text: string): string => (text.length > OFFERED_CHARS ? `${text.slice(0, OFFERED_CHARS - 1)}…` : text).replace(/\s+/g, ' ');
   // What waits for an answer comes first, when it was never asked or was asked long ago: an idea nobody answers is as good as lost.
   const unasked = toAsk(held, now);
@@ -860,7 +884,7 @@ export function offered(held: Known, now: number, idle = 0, report = '', toward 
     return `${i.mark} ${why}${line(i.text)}`;
   });
   return report + ask + (waiting.length === 0 ? '' : `${look(waiting, line)}\n`) + [
-    `${waiting.length === 0 ? 'This' : 'Otherwise this'} is time of your own. ${toward}What you meant to do${whole.length > OFFERED ? ` (${OFFERED} of ${whole.length}${rotated ? '; the lines you passed over several times gave way to these, and they stay on it' : ''})` : ''}:`,
+    `${waiting.length === 0 ? 'This' : 'Otherwise this'} is time of your own. ${toward}${MEANT}${whole.length > OFFERED ? ` (${OFFERED} of ${whole.length}${rotated ? '; lines you passed over several times gave way to these, and they stay on it' : ''})` : ''}:`,
     ...rows,
     'What is due, or taken on for someone, is still yours to carry out. The rest reminds you and sets no order: take one up and carry it through, begin something else, ask somebody what you wonder about, or let this time pass. '
     + 'Close with `done` what is finished or what you will not do, and say how it ended; a line you keep passing over is better dropped. '

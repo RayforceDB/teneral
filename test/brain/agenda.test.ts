@@ -2,11 +2,11 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion } from '../../brain/agenda';
+import { PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, shownSince, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion } from '../../brain/agenda';
 import { dueWorkOf } from '../../body/work';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
-import { ALLOWED_KIND, DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, known, knownText, ownerSaid } from '../../brain/known';
+import { ALLOWED_KIND, DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, known, knownText, ownerSaid, type Known } from '../../brain/known';
 import type { ChatMessage, Provider, Reply } from '../../brain/provider';
 import { EPISODE_KIND } from '../../brain/remembered';
 import { sleep } from '../../brain/sleep';
@@ -224,6 +224,17 @@ test('initiative is counted from the journal: what came of the agent\'s own idea
   expect(initiativeText(initiative([]))).toBe('');
 });
 
+/** The pages of so many ticks, one after another, and the one after them: each is told what those before it showed. */
+function afterTicks(held: Known, ticks: number): string[] {
+  const pages: string[] = [];
+  const told: JournalEvent[] = [];
+  for (let i = 0; i <= ticks; i++) {
+    pages.push(offered(held, NOW, shownSince(told, held)));
+    told.push(ev({ type: 'stimulus', source: 'clock', text: `Clock tick. ${pages[i]}` }));
+  }
+  return pages;
+}
+
 test('ticks that end with nothing done are counted, and after a few a tick offers what stands further down the agenda', () => {
   const tick = () => ev({ type: 'stimulus', source: 'clock', text: 'Clock tick.' }, LONG);
   const idle = () => [tick(), ev({ type: 'assistant', text: 'Nothing I can act on now.', toolCalls: [] })];
@@ -234,18 +245,19 @@ test('ticks that end with nothing done are counted, and after a few a tick offer
   expect(idleTicks([...idle(), ev({ type: 'stimulus', source: 'terminal', text: 'hello' }), ev({ type: 'assistant', text: 'Hello.', toolCalls: [] }), ...idle(), tick()])).toBe(2);
 
   const held = known(Array.from({ length: 8 }, (_, i) => intention(`Thing number ${i} that is to be done`)));
-  const first = (idleCount: number): string => /Thing number (\d)/.exec(offered(held, NOW, idleCount))![0];
+  const pages = afterTicks(held, PASSED_TICKS * 2);
+  const first = (ticks: number): string => /Thing number (\d)/.exec(pages[ticks]!)![0];
   expect(first(0)).toBe('Thing number 0');
   expect(first(PASSED_TICKS - 1)).toBe('Thing number 0');
   expect(first(PASSED_TICKS)).toBe('Thing number 5');
-  expect(offered(held, NOW, PASSED_TICKS)).toContain('you passed over several times gave way to these, and they stay on it');
-  // It comes round again.
+  expect(pages[PASSED_TICKS]).toContain('lines you passed over several times gave way to these, and they stay on it');
+  // It comes round again: what was shown least stands first, and the page is filled up from the start.
+  expect([...pages[PASSED_TICKS]!.match(/Thing number \d/g)!]).toEqual([5, 6, 7, 0, 1].map((n) => `Thing number ${n}`));
   expect(first(PASSED_TICKS * 2)).toBe('Thing number 2');
 
   // Rotation can reorder peers but must not bury an owed result among unrelated ideas.
   const mixed = known([intention('Deliver the requested result'), ...Array.from({ length: 8 }, (_, i) => intention(`Unrelated idea ${i}`, { origin: 'own' }))]);
-  for (const skips of [0, PASSED_TICKS, PASSED_TICKS * 2]) {
-    const page = offered(mixed, NOW, skips);
+  for (const page of afterTicks(mixed, PASSED_TICKS * 2)) {
     expect(page.indexOf('Deliver the requested result')).toBeGreaterThanOrEqual(0);
     expect(page.indexOf('Deliver the requested result')).toBeLessThan(page.indexOf('Unrelated idea'));
   }
@@ -347,7 +359,7 @@ test('once a day, when there is something to tell, a tick asks for one message t
   expect(ask).toContain('- done: Make the deploy retry by itself');
   expect(ask).toContain('Waiting for their word:');
   expect(ask).toContain('Steps of work in time of your own: 1.');
-  expect(offered(known(events), NOW, 0, ask).startsWith('It is time to tell your owner')).toBe(true);
+  expect(offered(known(events), NOW, undefined, ask).startsWith('It is time to tell your owner')).toBe(true);
   // Asked of a tick whose turn sent it without the mark, or not at all: it is not asked again with every tick, only a day on.
   clock = NOW;
   const tick = ev({ type: 'stimulus', source: 'clock', text: `tick\n${ask}` });
@@ -571,7 +583,7 @@ test('an empty agenda is offered as time of its own, with an idea asked for befo
   expect(empty).toContain('Nothing is on your agenda. This is time of your own.');
   expect(empty).toContain('something you would like to do, try, or ask somebody');
   expect(empty.indexOf('`intend`')).toBeLessThan(empty.indexOf('[teneral: no reply]'));
-  expect(offered(known([]), NOW, 0, 'It is time to tell your owner. ')).toContain('Nothing else is on your agenda. When that is done, this is time of your own.');
+  expect(offered(known([]), NOW, undefined, 'It is time to tell your owner. ')).toContain('Nothing else is on your agenda. When that is done, this is time of your own.');
   const HALF = 30 * 60_000;
   const idle = (): JournalEvent[] => [ev({ type: 'stimulus', source: 'clock', text: 'tick' }, HALF), ev({ type: 'assistant', text: '[teneral: no reply]', toolCalls: [] })];
   let events = [...idle(), ...idle()];
@@ -705,8 +717,9 @@ for (const [dueCount, commitments, ideas, rounds] of [
     ]);
     const seen = new Set<string>();
     const capacity = 5 - dueCount;
+    const pages = afterTicks(held, Math.max(rounds, 60) * PASSED_TICKS);
     for (let round = 0; round < Math.max(rounds, 60); round++) {
-      const page = offered(held, NOW, round * PASSED_TICKS);
+      const page = pages[round * PASSED_TICKS]!;
       const rows = page.match(/(?:Due|Task|Idea)\d+/g) ?? [];
       expect(new Set(rows).size).toBe(5);
       // Ideas have the room commitments leave; once a page was passed over, one line all the same, where there is room for two.
@@ -735,7 +748,7 @@ test('earlier idle ticks cannot give ideas seats taken by new commitments', () =
   expect(page.match(/New task/g)).toHaveLength(3);
   expect(page).not.toMatch(/Optional idea|Delayed task|Pending task|passed over several times/);
   // Passed over, the page gives its last line to the idea, after the commitments; what is due and what cannot be acted on stay as they were.
-  const later = offered(held, NOW, PASSED_TICKS);
+  const later = afterTicks(held, PASSED_TICKS)[PASSED_TICKS]!;
   expect(later).toContain('Due idea');
   expect(later.match(/Ready task|New task/g)).toHaveLength(3);
   expect(later.indexOf('Optional idea')).toBeGreaterThan(later.lastIndexOf('task'));
@@ -751,9 +764,44 @@ test('an idea of its own that waits for something does not hold back the look ah
 });
 
 test('goals and people stand in every tick, also beside what is ready, and what is ready reminds and sets no order', () => {
-  const tick = offered(known([intention('sweep the logs', { origin: 'own' })]), NOW, 0, '', 'Your goals: a calm release\n');
+  const tick = offered(known([intention('sweep the logs', { origin: 'own' })]), NOW, undefined, '', 'Your goals: a calm release\n');
   expect(tick.indexOf('a calm release')).toBeGreaterThan(-1);
   expect(tick.indexOf('a calm release')).toBeLessThan(tick.indexOf('sweep the logs'));
   expect(tick).toContain('sets no order');
   expect(tick).not.toContain('Take the first one');
+});
+
+test('a line shown several times with no step taken gives way, whatever else the agent did in those ticks; a step puts it back in its place', () => {
+  const ideas = Array.from({ length: 7 }, (_, i) => intention(`Idea number ${i} of its own`, { origin: 'own' }));
+  const held = known(ideas);
+  const tick = (of: Known, told: JournalEvent[]): JournalEvent => ev({ type: 'stimulus', source: 'clock', text: `Clock tick. ${offered(of, NOW, shownSince(told, of))}` });
+  const busy = () => [ev({ type: 'assistant', text: '', toolCalls: [{ id: 'c', name: 'bash', args: {} }] }), ev({ type: 'assistant', text: 'Did another thing.', toolCalls: [] })];
+  const told: JournalEvent[] = [];
+  for (let i = 0; i < PASSED_TICKS; i++) told.push(tick(held, told), ...busy());
+  expect(idleTicks(told)).toBe(0);
+  const page = offered(held, NOW, shownSince(told, held));
+  expect([...page.match(/Idea number \d/g)!]).toEqual([5, 6, 0, 1, 2].map((n) => `Idea number ${n}`));
+  expect(page).toContain('gave way to these, and they stay on it');
+
+  // A step recorded since is a new start for that line alone.
+  const stepped = known([...ideas, ...told, ev({ type: 'note', kind: 'memory.work.v1', data: { intention: ideas[3]!.id, work: { status: 'queued', next: 'The next step.', attempts: 0, resumeAt: 0 } } })]);
+  expect(shownSince(told, stepped).get(stepped.intentions[3]!.mark)).toBeUndefined();
+  expect([...offered(stepped, NOW, shownSince(told, stepped)).match(/Idea number \d/g)!]).toEqual([3, 5, 6, 0, 1].map((n) => `Idea number ${n}`));
+});
+
+test('only the lines a tick put forward count as shown, not a mark it named elsewhere, nor one said by anybody else', () => {
+  const held = known([intention('The first of its own', { origin: 'own' }), intention('The second of its own', { origin: 'own' })]);
+  const [a, b] = held.intentions.map((i) => i.mark);
+  const text = `These wait:\n${a} something\nWhat you meant to do:\n${b} [your own idea] The second of its own, after ${a}\nWhat is due is yours.`;
+  const said = (source: string) => ev({ type: 'stimulus', source, text });
+  expect([...shownSince([said('clock'), said('terminal'), said('clock')], held)]).toEqual([[b!, 2]]);
+});
+
+test('an idea that leads to no goal is reached though newer ones that lead to a goal stand before it', () => {
+  const goal = intention('A calm release', { origin: 'own' });
+  const held = known([intention('Idea without a goal', { origin: 'own' }), ...Array.from({ length: 6 }, (_, i) => intention(`Idea ${i} towards it`, { origin: 'own', goal: goal.id }))]);
+  const withGoals = { ...held, intentions: held.intentions.map((i, n) => (n === 0 ? i : { ...i, goal: 'A calm release' })) };
+  const pages = afterTicks(withGoals, PASSED_TICKS);
+  expect(pages[0]).not.toContain('Idea without a goal');
+  expect(pages[PASSED_TICKS]).toContain('Idea without a goal');
 });
