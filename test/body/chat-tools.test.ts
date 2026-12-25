@@ -335,6 +335,12 @@ test('verified Zulip-shaped owner turns: several matches are asked about; an ans
     expect(await chatLookup.run({}, ctx)).toBe('Private question sent; wait for the owner’s answer.');
     expect(sent.at(-1)).toEqual({ to: String(id), everyone: false, content: 'Which account?\n1. Alex (East) (zulip:701)\n2. Alex (West) (zulip:702)' });
   };
+  for (const interruption of ['Stop', 'Message each:\nDana Lee\nKai Reed', 'Напиши каждому:\nИван Петров\nИрина Белова']) {
+    await ask(); say(interruption); say('second'); await expect(dm('702')).rejects.toThrow();
+  }
+  for (const answer of ['second, don’t send', 'second, actually the first']) {
+    await ask(); say(answer); await expect(dm('702')).rejects.toThrow();
+  }
   // Another conversation, another sender, an agent: none of them answers the owner's question.
   await ask(); say('second', 9801, 'owner:zulip', 'room-b'); await expect(dm('702')).rejects.toThrow();
   await ask(); say('the second one', 801); await expect(dm('702')).rejects.toThrow();
@@ -440,4 +446,141 @@ test('do not guess a Russian dative: look up only the owner’s spelling', async
   await expect(chatLookup.run({},ctx)).rejects.toThrow('Как имя указано в профиле?');
   expect(queries).toEqual(['Ивану']);
   expect(sent).toHaveLength(0);
+});
+
+test('private lists require the latest verified request and an exact unambiguous entry', async () => {
+  const { ctx, sent } = parley({ name: 'zulip', lookupPerson: async name =>
+    (name === 'Robin Bell' ? ['21', '22'] : name === 'Dana Lee' ? ['23'] : ['24']).map(id => ({ name, id, label: name })) });
+  const say = (text: string, message: number, source = 'owner:zulip', privateDM = true) => {
+    const e = appendEvent(ctx.journal, 'g', { type: 'stimulus', source, text });
+    if (privateDM) appendEvent(ctx.journal, 'g', { type: 'note', kind: PRIVATE_ROUTE_KIND, data: {
+      stimulus: e.id, ...privateRoute('zulip', '101', message, { audience: 'one-to-one', conversationId: 'test' }) } });
+  };
+  const lookup = (profile: string) => chatLookup.run({ list: 'zulip:51', profile }, ctx);
+  const request = 'Message each:\nDana Lee\nRobin Bell\nKai Reed';
+  say(request, 51, 'agent:zulip');
+  await expect(lookup('Dana Lee')).rejects.toThrow();
+  say(request, 51, 'owner:zulip', false);
+  await expect(lookup('Dana Lee')).rejects.toThrow();
+  say('Напиши каждому:\nАнтону Иванову\nDana Lee', 51);
+  await expect(lookup('Anton Ivanov')).rejects.toThrow();
+  say(request, 51);
+  await expect(lookup('Dana Reed')).rejects.toThrow();
+  await expect(lookup('Robin Bell')).rejects.toThrow();
+  expect(await lookup('Dana Lee')).toContain('zulip:23');
+  await expect(lookup('Robin Bell')).rejects.toThrow();
+  forgetLookups();
+  await expect(chatSend.run({ service: 'zulip', user: '23', content: 'hi' }, ctx)).rejects.toThrow();
+  for (const args of [{}, { profile: 42 }, { list: '', profile: '' }]) {
+    await lookup('Dana Lee');
+    await expect(chatLookup.run(args, ctx)).rejects.toThrow();
+    forgetLookups();
+    await expect(chatSend.run({ service: 'zulip', user: '23', content: 'hi' }, ctx)).rejects.toThrow();
+  }
+  expect(await lookup('Kai Reed')).toContain('zulip:24');
+  await expect(chatSend.run({ service: 'zulip', user: '23', content: 'hi' }, ctx)).rejects.toThrow();
+  say('Stop', 52);
+  await expect(lookup('Kai Reed')).rejects.toThrow();
+  await expect(chatSend.run({ service: 'zulip', user: '24', content: 'hi' }, ctx)).rejects.toThrow();
+  expect(sent).toHaveLength(0);
+  say(request, 51);
+  expect(await lookup('Dana Lee')).toContain('zulip:23');
+  await chatSend.run({ service: 'zulip', user: '23', content: 'hi' }, ctx);
+  expect(sent).toHaveLength(1);
+});
+
+test('a newer failed lookup supersedes a deferred result even on replay', async () => {
+  const held = Promise.withResolvers<void>();
+  let count = 0;
+  const { ctx, sent } = parley({ name: 'zulip', lookupPerson: async name => {
+    if (name === 'Kai Reed') throw Error('directory offline');
+    if (name === 'Dana Lee' && ++count === 2) await held.promise;
+    return [{ name:'Dana Lee', label:'Dana Lee', id:'23' }];
+  }});
+  const e = appendEvent(ctx.journal,'g',{ type:'stimulus', source:'owner:zulip', text:'Напиши каждому:\nDana Lee\nKai Reed\nOther Name' });
+  appendEvent(ctx.journal,'g',{type:'note',kind:PRIVATE_ROUTE_KIND,data:{stimulus:e.id,
+    ...privateRoute('zulip','101',51,{audience:'one-to-one',conversationId:'test'})}});
+  const lookup = (profile:string) => chatLookup.run({list:'zulip:51',profile},ctx);
+  await expect(lookup('Other Name')).rejects.toThrow();
+  expect(await lookup('Dana Lee')).toContain('zulip:23');
+  const late = lookup('Dana Lee');
+  await expect(lookup('Kai Reed')).rejects.toThrow('offline');
+  held.resolve();
+  await expect(late).rejects.toThrow('superseded');
+  forgetLookups();
+  await expect(chatSend.run({service:'zulip',user:'23',content:'hi'},ctx)).rejects.toThrow();
+  expect(sent).toHaveLength(0);
+});
+
+test('verified replacements and cancellation retire pending choices across owner sources on replay', async () => {
+  const {ctx} = parley({name:'zulip',limit:500,lookupPerson:async name => ['East','West'].map((label,i)=>({name,label,id:String(701+i)}))});
+  const terminal = (text:string) => appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text});
+  const dm = (text:string,id:number) => {
+    const e = appendEvent(ctx.journal,'g',{type:'stimulus',source:'owner:zulip',text});
+    appendEvent(ctx.journal,'g',{type:'note',kind:PRIVATE_ROUTE_KIND,data:{stimulus:e.id,
+      ...privateRoute('zulip','101',id,{audience:'one-to-one',conversationId:'test'})}});
+  };
+  const send = () => chatSend.run({service:'zulip',user:'702',content:'hi'},ctx);
+  terminal('Please DM Alex on zulip.');
+  const {question} = JSON.parse(await chatLookup.run({},ctx));
+  appendEvent(ctx.journal,'g',{type:'assistant',text:question,toolCalls:[]});
+  dm('Message each:\nDana Lee\nKai Reed',51);
+  await expect(chatLookup.run({list:'zulip:51',profile:'Dana Lee'},ctx)).rejects.toThrow('unique');
+  forgetLookups(); terminal('second'); await expect(send()).rejects.toThrow();
+  dm('Please DM Alex.',52); await chatLookup.run({},ctx);
+  terminal('Stop'); forgetLookups(); dm('second',53); await expect(send()).rejects.toThrow();
+});
+
+test('a verified batch can cancel a choice but cannot grant one', async () => {
+  const {ctx} = parley({lookupPerson:async name => ['East','West'].map((label,i)=>({name,label,id:String(701+i)}))});
+  const say = (text:string,source='terminal') => appendEvent(ctx.journal,'g',{type:'stimulus',source,text});
+  say('Please DM Alex on parley.');
+  const {question} = JSON.parse(await chatLookup.run({},ctx));
+  appendEvent(ctx.journal,'g',{type:'assistant',text:question,toolCalls:[]});
+  say('channel\n{"content":"second"}\n{"content":"Stop"}', 'owner:zulip');
+  await expect(chatLookup.run({},ctx)).rejects.toThrow();
+  forgetLookups(); say('second');
+  await expect(chatSend.run({service:'parley',user:'702',content:'hi'},ctx)).rejects.toThrow();
+});
+
+test('duplicate lookup while a private question is being delivered preserves the receipt', async () => {
+  const started = Promise.withResolvers<void>(), delivery = Promise.withResolvers<string>();
+  const {ctx} = parley({limit:500,reply:async()=>{started.resolve();return delivery.promise;},
+    lookupPerson:async name => ['East','West'].map((label,i)=>({name,label,id:String(701+i)}))});
+  const say = (text:string,id:number) => {
+    const e=appendEvent(ctx.journal,'g',{type:'stimulus',source:'owner:parley',text});
+    appendEvent(ctx.journal,'g',{type:'note',kind:PRIVATE_ROUTE_KIND,data:{stimulus:e.id,
+      ...privateRoute('parley','101',id,{audience:'one-to-one',conversationId:'test'})}});
+  };
+  say('Please DM Alex.',1);
+  const first = chatLookup.run({},ctx);
+  await started.promise;
+  await expect(chatLookup.run({},ctx)).rejects.toThrow('unavailable');
+  delivery.resolve('confirmed');
+  await expect(first).resolves.toContain('Private question sent');
+  forgetLookups(); say('second',2);
+  expect(await chatLookup.run({},ctx)).toContain('parley:702');
+},2000);
+
+test('a replayed ambiguous choice expires exactly 24 hours after the original request', async () => {
+  const {ctx} = parley({lookupPerson: async name => ['East','West'].map((label,i)=>({name,label,id:String(701+i)}))});
+  const say = (text:string) => appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text});
+  const request = say('Please DM Alex on parley.');
+  const {question} = JSON.parse(await chatLookup.run({},ctx));
+  appendEvent(ctx.journal,'g',{type:'assistant',text:question,toolCalls:[]});
+  say('second');
+  const expires = Date.parse(request.ts) + 86_400_000;
+  const clock = Date.now;
+  try {
+    forgetLookups();
+    Date.now = () => expires - 1;
+    expect(await chatLookup.run({},ctx)).toContain('parley:702');
+    forgetLookups();
+    Date.now = () => expires;
+    await expect(chatSend.run({service:'parley',user:'702',content:'hi'},ctx)).rejects.toThrow();
+    await expect(chatLookup.run({},ctx)).rejects.toThrow();
+  } finally {
+    Date.now = clock;
+    forgetLookups();
+  }
 });
