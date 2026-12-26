@@ -39,6 +39,7 @@ import { REMINDED_KIND, chooseReminder, lately, lookedBy } from '../brain/remind
 import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
 import { sleep } from '../brain/sleep';
 import { birth, composeSystem, loadSoul } from '../brain/soul';
+import { WHO_ASKED_KIND, soulWritten, whoNow } from '../brain/self';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { roomOf } from './room';
@@ -822,7 +823,11 @@ function tickAgenda(now: number): string {
   for (const item of [...shown.untimed, ...shown.waiting]) {
     if (item.work !== undefined) appendEvent(journal, gen, { type: 'note', kind: WORK_KIND, data: { intention: item.id, work: lookedAt(item.work, now) } });
   }
-  return text;
+  // Who it is now, when it has lived enough since it last said (brain/self.ts). Asked in time of its own alone, where it can write.
+  const who = whoNow(past.notes([EPISODE_KIND, WHO_ASKED_KIND]), soulWritten(soulDir));
+  if (who === null) return text;
+  appendEvent(journal, gen, { type: 'note', kind: WHO_ASKED_KIND, data: { lived: who.lived } });
+  return `${text}\n\n${who.text}`;
 }
 /** The length of the journal when the store was last written out before a sleep. */
 let tidiedAt = -1;
