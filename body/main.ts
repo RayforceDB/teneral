@@ -41,6 +41,7 @@ import { sleep } from '../brain/sleep';
 import { birth, composeSystem, loadSoul } from '../brain/soul';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
+import { roomOf } from './room';
 import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, looseCode, ownKitsOf, readInstalled, type Kits, type KitSensor } from './kits';
 import { kitSettingsFile } from './kit-settings';
 import { asKitTools, kitCore, names } from './kit-core';
@@ -712,6 +713,7 @@ async function rest(): Promise<boolean> {
       // A kit taken from another place, before kits came only from the species and the agent itself, cannot be taken again: it is not told as behind.
       kits: async () => kitsText((await kitsBehind(kitsDir, { primal })).filter((k) => k.source === (process.env.TENERAL_KITS_REPOSITORY ?? KITS_REPOSITORY) || k.source === ownKitsOf(kitsDir))),
       files: () => looseCode(workspace, dirname(dirname(kitsDir))),
+      room: () => roomOf([dirname(journal), workspace, tmpdir()], tmpdir()),
       standing: () => passagesOf(soulDir, kitsNow.loaded),
     }).then((slept) => {
       const said = { remembered: 'formed a memory', merged: 'made several memories into one', sorted: 'looked for lessons that say the same', reflected: 'looked over what it is doing', quarantined: 'no memory could be formed of one stretch; it stays in the journal as it happened' };

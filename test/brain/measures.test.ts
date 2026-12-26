@@ -25,7 +25,7 @@ test('every measure supplies its evidence and displays it without requiring a pr
     ev({ type: 'tool.intent', callId: 'v2', name: 'chat_reply', args: { message: 'zulip:2', content: 'Принято: я на поколении 94e4965, species 425aee6 (#242).' } }),
     ...Array.from({ length: 6 }, (_, i) => [ev({ type: 'stimulus', source: 'terminal', text: 'Where is it?' }), ev({ type: 'note', kind: 'brain.shown.v1', data: { through: `e${n - 1}` } }), ev({ type: 'assistant', text: i < 3 ? '[teneral: no reply]' : 'Here.', toolCalls: [] })]).flat(),
   ];
-  const src = source(recent, { spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'] });
+  const src = source(recent, { spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'], room: () => ({ place: '/work', free: 4e9, total: 200e9, temp: '/tmp', entries: 6500 }) });
   for (const m of MEASURES as unknown as Measure[]) {
     expect(m.what.length).toBeGreaterThan(8);
     const value = m.count(src);
@@ -56,6 +56,26 @@ test('spend is recorded for the owner, and nothing is asked of the agent about i
     expect(all.text).not.toContain('own work in the last 24h');
     expect(all.text).not.toContain('should wait');
   }
+});
+
+test('the room left on the disk is told when little is left, as news again each time it has halved, and shown to the owner always', () => {
+  const GB = 1024 ** 3;
+  const look = (free: number, total: number) => measure(source([], { room: () => ({ place: '/work', free: free * GB, total: total * GB, temp: '/tmp', entries: 6534 }) }));
+  const told = look(20, 196);
+  expect(told.each.room).toContain('20 GB of 196 GB free (10%) at /work, 6534 entries in /tmp');
+  expect(told.each.room).toContain('exists nowhere else');
+  // Enough by share, or enough in all: nothing is asked, and the owner still sees the figure.
+  for (const [free, total] of [[87, 196], [3, 15], [60, 2000]] as const) {
+    const all = look(free, total);
+    expect(all.each.room).toBeUndefined();
+    expect(ownerLines(all.counted).find((l) => l.id === 'room')?.text).toContain(' free (');
+  }
+  expect(freshOf(look(19, 196).told, told.told)).not.toContain('room');
+  expect(freshOf(look(9.9, 196).told, told.told)).toContain('room');
+  // Nothing left at all is a figure like any other, and a body that cannot say is not asked about.
+  expect(look(0, 196).each.room).toContain('0.0 GB of 196 GB');
+  expect(measure(source([], { room: () => null })).counted.room).toBeUndefined();
+  expect(measure(source([])).counted.room).toBeUndefined();
 });
 
 test('a measure that cannot be counted is left out, and the others are not lost for it', () => {

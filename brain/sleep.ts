@@ -9,6 +9,7 @@ import { episodes, thin, type Episode } from './episodes';
 import { LESSON_KIND, type Lesson } from './lessons';
 import { LESSON_WEIGHED_KIND, heldAlready, learnedAgain } from './lesson-again';
 import { mergeLessons } from './lesson-merge';
+import type { Room } from './measures';
 import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
 import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, keyOf, named, type EntityKind } from './entities-table';
 import { suspectIn } from './suspect';
@@ -125,6 +126,8 @@ export interface SleepDeps {
   kits?: () => Promise<string>;
   /** The files of code that lie loose in the workspace and the memory (`looseCode` in body/kits.ts), which the look at itself names when no skill and no kit holds them. */
   files?: () => string[];
+  /** The room left where the agent writes (`roomOf` in body/room.ts), of which a look at itself is told when it runs out. */
+  room?: () => Room | null;
   /** What the agent carries into every request beside the species' own words, its soul and what its kits say (brain/standing.ts): a new word of its owner's is held against it. Without it nothing is. */
   standing?: () => Passage[];
 }
