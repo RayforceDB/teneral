@@ -1,7 +1,7 @@
 import { OUTDATED_KIND, WHY_CHARS, type OutdatedData } from '../brain/links';
 import { measureTool } from './measure-tool';
 import { eventsTool } from './events-tool';
-import { work } from './work';
+import { RAISED, raisedText, work } from './work';
 import { bashEnv, withCommands } from './path';
 export { bashEnv };
 import { CHAT_TOOLS } from './chat-tools';
@@ -18,7 +18,7 @@ import { nearest } from '../brain/identity';
 import { learnedAgain } from '../brain/lesson-again';
 import { ownMessage, wordsBeside } from '../brain/standing';
 import { suspectIn } from '../brain/suspect';
-import { ALLOWED_KIND, DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, byMark, known, named, ownerSaid, type FactData, type Intention, type IntentionData } from '../brain/known';
+import { ALLOWED_KIND, DONE_KIND, FACT_KIND, FORGET_KIND, INTENTION_KIND, RAISED_CHARS, byMark, known, named, ownerSaid, type FactData, type Intention, type IntentionData } from '../brain/known';
 import { findChosen, type Chooser } from '../brain/choose';
 import { shown, sinceLines, timeline as timelineOf, when, type Past } from '../brain/past';
 import type { Kind } from '../brain/recall';
@@ -763,6 +763,7 @@ const intend: Tool = {
         text: { type: 'string', description: 'What is to be done, and for whom' },
         due: { type: 'string', description: 'The day it is due, as YYYY-MM-DD, if a day was named' },
         origin: { type: 'string', enum: ['taken', 'own', 'unsure', 'ask'], description: 'taken: you took it on for your owner or someone else (the default). own: your own idea, that nobody asked for: whatever you can look into or try without speaking for your owner, reaching people they did not ask you to reach or opening what is theirs, in their world as in your own. unsure: an offer to your owner of what would need their word; you put it to them, and go on with the rest meanwhile. ask: a question, for your owner or for anyone else who can answer it' },
+        raised: { type: 'string', description: RAISED },
         to: { type: 'string', description: 'For a question: whom it is for and where you will reach them, in your own words, such as a person and the chat they are in, or the people of a channel. Leave out when it is for your owner' },
       },
       required: ['text'],
@@ -776,9 +777,10 @@ const intend: Tool = {
     const origin = optional(args, 'origin');
     if (origin !== undefined && !['taken', 'own', 'unsure', 'ask'].includes(origin)) throw new Error('origin must be one of taken, own, unsure, ask');
     const to = optional(args, 'to')?.trim();
+    const raised = optional(args, 'raised')?.trim().slice(0, RAISED_CHARS) ?? '';
     const note = appendEvent(ctx.journal, ctx.gen, {
       type: 'note', kind: INTENTION_KIND,
-      data: { text, ...(to !== undefined && to !== '' && (origin === 'ask' || origin === 'unsure') ? { to } : {}), ...(origin === 'own' || origin === 'ask' ? { origin } : origin === 'unsure' ? { origin: 'own' as const, unsure: true as const } : {}), ...(due === undefined ? {} : { due }) } satisfies IntentionData,
+      data: { text, ...(to !== undefined && to !== '' && (origin === 'ask' || origin === 'unsure') ? { to } : {}), ...(origin === 'own' || origin === 'ask' ? { origin } : origin === 'unsure' ? { origin: 'own' as const, unsure: true as const } : {}), ...(due === undefined ? {} : { due }), ...(raised === '' ? {} : { raised }) } satisfies IntentionData,
     });
     const mine = known([note]).intentions[0]!;
     if (mine.waits) {
@@ -841,7 +843,7 @@ const done: Tool = {
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: DONE_KIND, data: { intention: found.id, how: str(args, 'how'), ...(decision && said ? { answer: words, answerEvent: said.id } : {}), ...(ended === 'dropped' ? { ended } : {}) } });
     // A step that is done is where the larger thing it belonged to is most easily lost: nothing else asks what follows.
     const after = ended === 'dropped' ? '' : ' If it was one step of something larger, or whoever asked named something to go on to after it, that is not closed with it: unless it already stands on your agenda, set it down now with `work`, or nothing will take it up. (What you had set down as coming after this one is ready now, and you are woken for it.)';
-    return `Closed ${found.mark}: ${found.text}${kept}${after}`;
+    return `Closed ${found.mark}: ${found.text}${kept}${raisedText(found as Intention, ended === 'dropped')}${after}`;
   },
 };
 

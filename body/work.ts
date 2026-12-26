@@ -1,6 +1,6 @@
 import { InvalidToolArguments, ToolRefusal } from '../brain/tool-refusal';
 import { appendEvent } from '../brain/journal';
-import { DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, byMark, known, type Intention, type Known, type WorkState } from '../brain/known';
+import { DONE_KIND, INTENTION_KIND, RAISED_CHARS, WORK_KIND, agenda, byMark, known, raisedBy, type Intention, type Known, type WorkState } from '../brain/known';
 import type { Tool } from './tools';
 import type { Stimulus } from './sensors';
 import { lookedAt, ownerDecisions } from '../brain/agenda';
@@ -19,13 +19,33 @@ export interface WorkUpdate {
   /** With waiting: the mark of a commitment this one comes after. It is taken up when that one is closed. */
   after?: string;
   ownerAsk?: string;
+  raised?: string;
 }
+
+/** What the argument `raised` is for, in both tools that take a commitment on. */
+export const RAISED = 'Who besides your owner asked for or ran into this, and where to tell them: name; issue or channel and topic';
+
+/**
+ * What closing a commitment asks when somebody had raised it. A pull request closes an issue by itself, and then nobody
+ * wrote: of 18 issues of other people closed in a week, all four that Morsel closed by hand came with a word to whoever
+ * raised them, and one of the 14 that a pull request closed (18 to 26 Dec 2026).
+ */
+export function raisedText(i: Intention, dropped = false): string {
+  const who = raisedBy(i).replace(/\s+/g, ' ').replace(/[.\s]+$/, '');
+  if (who === '') return '';
+  if (dropped) return ` Raised by ${who}. If they still count on it, tell them there that it will not come, and why.`;
+  return ` Raised by ${who}. Does it change something for them? Then tell them there, once and in their terms: what they can do now, how to try it, as you tried it yourself, and what it does not cover. That it is merged or closed tells them none of this. `
+    + 'When it is not yet where they can get it, set that down as a step of its own. When they know already, or nothing changes for them, write nothing.';
+}
+
 function state(status: 'queued' | 'waiting', next: string, attempts: number, resumeAt: number, old?: WorkState, update?: WorkUpdate): WorkState {
   const result: WorkState = { status, next, attempts, resumeAt };
   for (const key of ['outcome', 'recovery', 'evidence'] as const) {
     const value = update?.[key] ?? old?.[key];
     if (value !== undefined) result[key] = value;
   }
+  const raised = update?.raised ?? old?.raised;
+  if (raised !== undefined) result.raised = raised;
   return result;
 }
 
@@ -55,9 +75,10 @@ export const work: Tool = {
         outcome: { type: 'string', description: 'Observable completion condition' },
         recovery: { type: 'string', description: 'Existing process or receipt pointers and checks before retry; no secrets' },
         evidence: { type: 'string', description: 'Verified progress, not intention' },
-        check: { type: 'number', minimum: 1, maximum: 43200, description: 'With waiting: minutes until you should look again. Leave out when what you wait for will arrive as a message' },
+        raised: { type: 'string', description: RAISED },
+        check: { type: 'number', minimum: 1, maximum: 43200, description: 'With waiting: minutes until you should look again' },
         ownerAsk: { type: 'string', description: 'With waiting: action or question only your owner can resolve. Repeat the same wording for tasks sharing one decision. Omit for self and third-party waits.' },
-        after: { type: 'string', description: 'With waiting: the mark of a commitment of yours that this one comes after ("finish that, then this"). You are woken to take this one when that one is closed' },
+        after: { type: 'string', description: 'With waiting: the mark of a commitment of yours that this one comes after ("finish that, then this")' },
       },
       required: ['status', 'task', 'next'],
     },
@@ -65,7 +86,7 @@ export const work: Tool = {
   async run(args, ctx) {
     const a = { ...args as WorkUpdate };
     // An unfilled wait selector is not a second wait mode.
-    for (const key of ['check', 'after', 'ownerAsk'] as const) {
+    for (const key of ['check', 'after', 'ownerAsk', 'raised'] as const) {
       const value = a[key];
       if (value === null || (typeof value === 'string' && !value.trim())) delete a[key];
     }
@@ -76,6 +97,7 @@ export const work: Tool = {
     for (const key of ['outcome', 'recovery', 'evidence'] as const) {
       if (a[key] !== undefined && (typeof a[key] !== 'string' || a[key].length > 2000)) throw new Error(`Invalid checkpoint: ${key}`);
     }
+    if (a.raised !== undefined) a.raised = String(a.raised).trim().slice(0, RAISED_CHARS);
     if (a.check !== undefined && (typeof a.check !== 'number' || !(a.check >= 1) || a.check > 60 * 24 * 30)) {
       const message = 'check is minutes from now, between 1 and 43200';
       if (a.status === 'waiting' && a.check === 0) throw new InvalidToolArguments(message, 'next');
@@ -148,6 +170,7 @@ export const work: Tool = {
       const goal = item.work?.outcome;
       return `Work done: ${item.mark} ${item.text}. ${a.next}`
         + (goal ? ` Recorded outcome: ${goal}.` : '')
+        + raisedText({ ...item, ...(a.raised === undefined ? {} : { work: { ...(item.work ?? state('queued', a.next, 0, 0)), raised: a.raised } }) })
         + ' Compare the result with the original request. If a check you recommended is still needed to answer it, is safe and in scope, do it or queue it now unless already recorded. Respect stops and requests for advice only. A recommendation alone is not permission.';
     }
     const previous = old?.work;
