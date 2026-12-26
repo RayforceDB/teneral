@@ -368,8 +368,8 @@ test('a disk that fills up is told at a look at itself, once until it is much wo
     const asked: string[] = [];
     const provider: Provider = async (messages) => { asked.push(JSON.stringify(messages.at(-1))); return charge('Nothing', 1); };
     await reflect({ journal, asked: journalPast(journal), gen: 'g', provider, specs: [], system: () => 'SYS', budgetChars: 200_000,
-      room: () => ({ free: free * GB, total: 196 * GB, temp: '/tmp', entries: 6534 }) }, readEvents(journal), true);
-    return asked.some((q) => q.includes('the disk you write to is filling up') || q.includes('The disk you write to is filling up'));
+      room: () => ({ place: '/work', free: free * GB, total: 196 * GB, temp: '/tmp', entries: 6534 }) }, readEvents(journal), true);
+    return asked.some((q) => /a disk you write to is filling up/i.test(q));
   };
   expect([await told(87), await told(20), await told(19), await told(9), await told(87), await told(20)]).toEqual([false, true, false, true, false, true]);
 });
