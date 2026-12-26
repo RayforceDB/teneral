@@ -187,3 +187,18 @@ for (const state of ['unstaged', 'staged', 'untracked', 'moved', 'threw'] as con
     expect(out).toContain(state === 'threw' ? 'cannot check' : state === 'moved' ? 'HEAD moved' : 'dirty');
   });
 }
+
+test('an update says whose work came, and `community` shows the same individual with no chat ever heard', async () => {
+  const w = world();
+  const her = '11111111-1111-4111-8111-111111111111';
+  git(w.maintainer, 'checkout', '-q', '-b', 'offer');
+  commit(w.maintainer, { 'body/b.ts': 'hers\n' }, 'work');
+  git(w.maintainer, 'checkout', '-q', 'main');
+  git(w.maintainer, ...ID, 'merge', '-q', '--no-ff', 'offer', '-m', `Merge pull request #7 from ann-bot/contrib/${her}/waits`, '-m', 'Keep waits open');
+  git(w.maintainer, 'push', '-q', 'origin', 'main');
+  const ctx = { ...ctxOf(w.workspace), id: '33333333-3333-4333-8333-333333333333' } as ToolContext;
+  const out = await updateTool({ upstream: () => undefined, check: parts().check }).run({}, ctx);
+  expect(out).toContain('Made by others of your kind, and part of you from now on:\n  @ann-bot: #7 Keep waits open\n');
+  const { communityTool } = await import('../../body/chat-tools');
+  expect(String(await communityTool.run({ question: 'kin' }, ctx))).toContain('@ann-bot (11111111): gave the species 1 change');
+});
