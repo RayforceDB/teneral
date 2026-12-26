@@ -97,6 +97,8 @@ export interface IntentionData {
   unsure?: true;
   /** Whom a question is for and where to reach them, in the agent's own words. Absent: the owner, wherever the agent reaches them. */
   to?: string;
+  /** Who besides the owner asked for it, ran into it or talks of it, and where they would see a word about it, in the agent's own words. What the work state says of it stands before this (`raisedBy`). */
+  raised?: string;
   /** The day it is due, as YYYY-MM-DD, when it has one. */
   due?: string;
   episode?: string;
@@ -150,7 +152,12 @@ export interface WorkState {
   outcome?: string;
   recovery?: string;
   evidence?: string;
+  raised?: string;
 }
+
+/** Who raised it, as it was last said; '' when nobody was named. */
+export const raisedBy = (i: Pick<Intention, 'raised' | 'work'>): string => i.work?.raised ?? i.raised ?? '';
+export const RAISED_CHARS = 300;
 
 /**
  * How a closed intention ended. `done`: it was carried out. `dropped`: it was given up. `refused`: an idea
@@ -189,6 +196,7 @@ function workState(d: Record<string, unknown>): WorkState | undefined {
     if (!short(w[key])) return undefined;
     state[key] = w[key] as string;
   }
+  if (short(w.raised, RAISED_CHARS)) state.raised = w.raised;
   return state;
 }
 
@@ -284,6 +292,7 @@ function step(state: KnownState, e: JournalEvent): boolean {
       ...(origin === 'ask' && !d.to && short(d.decision, 80) ? { decision: d.decision } : {}),
       ...(origin === undefined ? {} : { origin }), ...(unsure ? { unsure: true as const } : {}),
       ...((origin === 'ask' || unsure) && text(d.to) ? { to: d.to.trim().slice(0, 200) } : {}),
+      ...(short(d.raised, RAISED_CHARS) ? { raised: d.raised } : {}),
       ...(typeof d.due === 'string' && DAY.test(d.due) ? { due: d.due } : {}), ...(text(d.episode) ? { episode: d.episode } : {}),
       ...(origin === 'own' && short(d.goal, 300) ? { goal: d.goal } : {}), ...(text(d.word) ? { word: d.word } : {}),
       ...(workState(d) === undefined ? {} : { work: { ...workState(d)!, at: e.ts } }),
@@ -421,6 +430,7 @@ export function knownText(held: Pick<Known, 'facts' | 'intentions'>, today: stri
       const again = i.work?.status !== 'waiting' ? '' : i.work.after !== undefined ? `, to be taken up when ${before ?? 'what it comes after'} is closed` : i.work.checkAt === undefined ? ', until what it waits for arrives' : `, to look again ${new Date(i.work.checkAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
       const progress = i.work === undefined ? '' : ` [${i.work.status}${again}; ${i.work.status === 'waiting' ? 'for' : 'next'}: ${i.work.next.replace(/\s+/g, ' ').slice(0, 300)}]`;
       lines.push(`${i.mark}${i.origin === 'own' ? (i.allowed === undefined ? ' [your own idea]' : ' [your own idea, your owner said yes]') : ''}${due}${progress} ${i.text}`);
+      if (raisedBy(i) !== '') lines.push(`  raised by: ${raisedBy(i).replace(/\s+/g, ' ')}`);
       if (i.work !== undefined) for (const key of ['outcome', 'recovery', 'evidence'] as const) {
         const value = i.work[key];
         if (value !== undefined) lines.push(`  ${key}: ${value.replace(/\s+/g, ' ').slice(0, 600)}`);
