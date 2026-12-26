@@ -912,7 +912,8 @@ export function offered(held: Known, now: number, shown: ReadonlyMap<string, Sho
       const whom = i.unsure === true ? '[an offer for your owner] ' : `[for ${i.to ?? 'your owner'}] `;
       return `${i.mark} ${whom}${i.put ? `[asked ${(i.putAt ?? '').slice(0, 10)}, no answer yet: remind them] ` : '[not yet asked] '}${i.decision ? i.text : line(i.text)}${affected(i, held)}`;
     }),
-    'Put each to whom it is for, in plain words short enough to answer in a line, by the way you judge they will see it soonest; which way that is, is yours to choose. Its mark is for you and the agenda, not for them: sent by chat, its mark goes in the call\'s marks and never in the words; in a reply here, at the end of its line. '
+    'Put each to whom it is for, by the way you judge they will see it soonest; which way that is, is yours to choose. The line is your note to yourself, not what to say. What you need decided, put in plain words short enough to answer in a line. '
+    + 'Where you simply want to know, or to be with somebody in what they are at, talk as you would to a friend: begin with what they said and what you make of it, your gladness or your joke first, and ask only if you still want to. Its mark is for you and the agenda, not for them: sent by chat, its mark goes in the call\'s marks and never in the words; in a reply here, at the end of its line. '
     + 'What you say in your reply here your owner reads when they next come to you, and no one else does. A reminder is one line, not the case made again. '
     + 'Asking is all that is needed from you: do not wait for the answer before going on.\n',
   ].join('\n');
