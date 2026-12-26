@@ -5,7 +5,7 @@ import { writeFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOLS } from '../../body/tools';
-import { endedBatch, endedJob, jobHistory, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
+import { JOB_KIND, endedBatch, endedJob, jobHistory, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
 import { readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
 
@@ -149,15 +149,23 @@ test('a job left running is told once when it has ended, and its record is close
 });
 
 test('jobs that have ended are told together, in one message, and each once', async () => {
-  const { ctx } = setup();
-  await tool('bash').run({ name: 'first', command: 'sleep 0.2 >/dev/null 2>&1 &' }, ctx);
-  await tool('bash').run({ name: 'second', command: 'sleep 0.2 >/dev/null 2>&1 &' }, ctx);
-  expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 0, running: 2 });
-  await Bun.sleep(600);
-  expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 2, running: 0 });
-  // When the earliest of them was started, read before they are told.
-  const before = Date.now();
-  expect(jobsSince(readEvents(ctx.journal), 'g1')).toBeLessThanOrEqual(before - 500);
+  const { dir, ctx } = setup();
+  // Hold both processes until observed, even when starting the second is slow.
+  const command = '(for ((i=0;i<500;i++)); do [[ -f release ]] && break; sleep 0.02; done) >/dev/null 2>&1 &';
+  try {
+    await tool('bash').run({ name: 'first', command }, ctx);
+    await Bun.sleep(300); // Simulate slow startup of the second job.
+    await tool('bash').run({ name: 'second', command }, ctx);
+    expect(jobsNow(readEvents(ctx.journal), 'g1')).toEqual({ ended: 0, running: 2 });
+  } finally {
+    writeFileSync(join(dir, 'release'), '');
+  }
+  const deadline = performance.now() + 3000;
+  while (jobsNow(readEvents(ctx.journal), 'g1').ended !== 2 && performance.now() < deadline) await Bun.sleep(20);
+  const events = readEvents(ctx.journal);
+  expect(jobsNow(events, 'g1')).toEqual({ ended: 2, running: 0 });
+  const first = events.find(e => e.type === 'note' && e.kind === JOB_KIND);
+  expect(jobsSince(events, 'g1')).toBe(Date.parse(first!.ts));
   expect(jobsSince(readEvents(ctx.journal), 'g2')).toBeUndefined();
   const told = endedJob(ctx.journal, 'g1', readEvents(ctx.journal));
   expect(told?.text).toContain('The background job first');

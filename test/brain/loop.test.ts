@@ -14,7 +14,7 @@ import { BACK_KIND, standing } from '../../brain/owned';
 import { steady } from '../../brain/steady';
 import { decideBudget } from '../../body/adaptive-budget';
 
-import { appendEvent, readEvents } from '../../brain/journal';
+import { appendEvent, appendEvents, readEvents } from '../../brain/journal';
 import { INTENTION_KIND } from '../../brain/known';
 import { EPISODE_KIND } from '../../brain/remembered';
 import { buildMessages } from '../../brain/memory';
@@ -190,9 +190,10 @@ test('later rounds parse only the journal suffix, with requests identical to a f
     { text: '', toolCalls: [{ id: 'c2', name: 'echo', args: { round: 2 } }] },
     { text: 'finished', toolCalls: [] },
   ], [echo]);
-  for (let i = 0; i < 1000; i++) {
-    appendEvent(s.journal, 'g1', { type: 'note', kind: 'fixture.large.v1', data: { i, text: 'unchanged-prefix'.repeat(100) } });
-  }
+  // This tests the size of the prefix read, not the latency of 1000 separate fsyncs.
+  appendEvents(s.journal, 'g1', Array.from({ length: 1000 }, (_, i) => ({
+    type: 'note' as const, kind: 'fixture.large.v1', data: { i, text: 'unchanged-prefix'.repeat(100) },
+  })));
   const reads: { bytes: number }[] = [];
   expect(await runTurn({ ...s.deps, onJournalRead: (bytes) => { reads.push({ bytes }); } })).toBe('done');
   // Three requests and one final late-stimulus check. None reparses the unchanged prefix.
