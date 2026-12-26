@@ -42,6 +42,8 @@ export interface Source {
   looked?: number;
   /** The files of code that lie loose in the workspace and in the memory, by path: none of the body's own source, of a kit or of a skill. */
   files?: () => string[];
+  /** How much room is left where the agent writes (body/room.ts). */
+  room?: () => Room | null;
 }
 
 /**
@@ -708,7 +710,31 @@ const mechanics: Measure<Mechanics> = {
   ].filter(Boolean).join(', '),
 };
 
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, voice, mechanics, spend] as unknown as readonly Measure<never>[];
+// --- the room left on its disk ---
+
+/** The room left where the agent writes, in bytes, and how many entries lie in its temporary directory. */
+export interface Room { free: number; total: number; temp: string; entries: number }
+/** Told when less than this share of the disk is free, and less than so many bytes: a small share of a very large disk is still plenty. */
+const ROOM_SHARE = 0.15;
+const ROOM_BYTES = 40 * 1024 ** 3;
+const gb = (bytes: number): string => { const v = bytes / 1024 ** 3; return `${v < 10 ? v.toFixed(1) : Math.round(v)} GB`; };
+const roomText = (v: Room): string => `${gb(v.free)} of ${gb(v.total)} free (${Math.floor((100 * v.free) / v.total)}%), ${v.entries} entries in ${v.temp}`;
+
+/**
+ * A full disk is told by nothing until something fails for another reason: 320 MB of 196 GB were left when hundreds of
+ * the tests of an update of Morsel's failed at once, and 94 GB lay in its own temporary directory, copies and builds of
+ * work long closed (26 Dec 2026). Told again as news each time the room has halved (`level`).
+ */
+const room: Measure<Room> = {
+  id: 'room', what: 'the room left on its disk',
+  count: (src) => src.room?.() ?? null,
+  agent: (v) => (v.free >= v.total * ROOM_SHARE || v.free >= ROOM_BYTES ? '' : `the disk you write to is filling up: ${roomText(v)}. When it is full, your journal cannot be written, and others may share the disk. `
+    + 'Decide what of your own you no longer need: copies, builds and test data of work that is closed. See first what is large (`du`), leave what running jobs and open work use, and keep elsewhere what exists nowhere else, such as changes not committed or commits not pushed. What is not yours you leave, and tell your owner'),
+  owner: roomText,
+  level: (v) => v.total / Math.max(1, v.free),
+};
+
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, voice, mechanics, room, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;
