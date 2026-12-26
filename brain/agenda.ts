@@ -257,7 +257,7 @@ export function reflectQuestion(held: Known, toward = '', stands = false): strin
     'Under Agenda put what leads to a goal first, with the number of that goal; what leads to none goes after, without a number.',
     'Agenda:\n- [] (goal 1) <a thing you mean to do, that nobody asked for>\n- [YYYY-MM-DD] (goal 2) <the same, when it has a day>\n- [] <a thing that leads to no goal>',
     'Offer:\n- <what you would do for your owner, said so that they can take it up or leave it in a word>',
-    'Ask:\n- [whom it is for, and where you will reach them] <a question, put so that it can be answered in a line>\n- [] <the same, when it is for your owner>',
+    'Ask:\n- [whom it is for, and where you will reach them] <what you want to know of them and what makes you want to: a note to yourself, the words come when you talk>\n- [] <a question for your owner, put so that it can be answered in a line>',
     `${DONE_LINES}\n`
     + 'A question your work waits on for your owner\'s word is answered only by them: when their answer has come, close it in a turn with `done` and their own words. '
     + 'When it no longer matters, because the thing was settled another way or is not wanted any more, it is yours to give up here as [dropped], and what waited for it is put before you again.',
