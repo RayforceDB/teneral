@@ -1,3 +1,5 @@
+import { speciesRef } from '../species/species';
+import { kinIn, kinSaid, speciesAccount } from './kin';
 import { routeFor } from './private-route';
 import { QUESTION_SENT_KIND } from '../brain/known';
 import { REPORT_MARK } from '../brain/idle';
@@ -986,15 +988,22 @@ export const communityTool: Tool = {
       + 'people: everyone heard, the most heard first, with how often each addressed you and how often you answered. '
       + 'ties: the same people by the strength of your tie with each, 0 to 100, which grows with what they say to you and what you answer and halves every three weeks without it, beside their importance among the others, 0 to 100, from how many answer them, how much they are heard and in how many places. places: where talk happens, how many speak there, how much of it is yours. '
       + 'pairs: who speaks after whom, the nearest thing there is to who talks with whom. quiet: who was heard before and not in the last days (default 7). circles: how each circle your owner named stands. '
+      + 'kin: the other individuals of your kind, wherever they live, by what each gave the species, and where a word reaches them. '
       + 'For one person, use contact.',
     parameters: {
       type: 'object',
-      properties: { question: { type: 'string', enum: ['people', 'ties', 'places', 'pairs', 'quiet', 'circles'] }, days: { type: 'integer', description: 'For quiet: not heard in this many days' } },
+      properties: { question: { type: 'string', enum: ['people', 'ties', 'places', 'pairs', 'quiet', 'circles', 'kin'] }, days: { type: 'integer', description: 'For quiet: not heard in this many days' } },
       required: ['question'],
     },
   },
   async run(args, ctx) {
     const a = args as Record<string, unknown>;
+    // Of the species' history, not of any chat.
+    if (a.question === 'kin') {
+      const species = speciesRef(ctx.workspace, process.env.TENERAL_UPSTREAM);
+      if ('problem' in species) throw new Error(species.problem);
+      return kinSaid(kinIn(ctx.workspace, species.ref), ctx.id, speciesAccount(ctx.workspace, species.remote?.name));
+    }
     const c = communityOf(ctx, ctx.past.notes([CONTACT_KIND, HEARD_KIND]));
     if (c.messages() === 0) return 'Nothing has been heard in a chat yet.';
     const head = `From ${c.messages()} messages heard, asked of the ${c.by === 'database' ? 'database' : 'journal\'s notes'}.`;
@@ -1017,7 +1026,7 @@ export const communityTool: Tool = {
       case 'circles':
         return `${head}\n${c.circles().map((x) => `${x.circle === '' ? 'in no circle' : x.circle}: ${x.people} ${x.people === 1 ? 'one' : 'of them'}, heard ${x.heard}, answered ${x.answered}`).join('\n')}`;
       default:
-        throw new Error('question is one of people, ties, places, pairs, quiet, circles');
+        throw new Error('question is one of people, ties, places, pairs, quiet, circles, kin');
     }
   },
 };

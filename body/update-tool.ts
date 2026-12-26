@@ -2,6 +2,7 @@ import { isProtected } from '../immune/protected';
 import { COMMIT, gitRun, reasonOf, saidBy, short, type Ran } from '../immune/run';
 import { gitRemote } from '../species/github';
 import { speciesRef } from '../species/species';
+import { kinBrought, kinIn, speciesAccount } from './kin';
 import { bashEnv, withCommands } from './path';
 import type { Tool } from './tools';
 
@@ -173,6 +174,7 @@ export function updateTool(o: UpdateOptions = {}): Tool {
         ...notes,
         `Merged ${species.name} at ${short(head)}: ${came.length} ${came.length === 1 ? 'change' : 'changes'} came.`,
         ...listed(came),
+        ...kinBrought(kinIn(dir, `${before}..${head}`), ctx.id, speciesAccount(dir, species.remote?.name)),
         ...(both.length > 0 ? ['Files of your own the species also changed:', ...listed(both)] : []),
         ...(taken.length > 0 ? [`Outside your body the species' files were taken as it has them (${taken.length}).`] : []),
         ...(changes.length ? ['Workspace changes:', ...listed(changes)] : ['No net file changes.']),
