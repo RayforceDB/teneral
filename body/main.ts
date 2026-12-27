@@ -475,7 +475,8 @@ function saidLately(): string[] {
 let glancing: Promise<unknown> | null = null;
 function glanceBeside(): Promise<unknown> {
   // What fails in it (the journal could not be written) is said and ends nothing: the talk still waits, and the heart glances at it at rest.
-  glancing ??= decide(glanceDeps())
+  // Begun a moment later, so that what one sensor tells in one go is decided in one request.
+  glancing ??= Promise.resolve().then(() => decide(glanceDeps()))
     .then((decided) => { if (decided !== null) say(`[glance] overheard talk, beside the turn: ${decided}`); })
     .catch((err: unknown) => { say(`[glance] the glance beside the turn failed: ${err instanceof Error ? err.message : String(err)}`); })
     .finally(() => { glancing = null; });

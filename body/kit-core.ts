@@ -164,8 +164,14 @@ export interface KitCore {
    * the same, so that it is not told twice. Such an event that does concern the agent is gathered with the others of
    * its kind for a short while and told with them (body/gather.ts). An event with no `about` is always told, at once,
    * and what was gathered before it is told with it: it is for what is said to the agent or waits for its answer.
+   *
+   * With `glance`, a few lines that say what happened, it is glanced at first (heart/glance.ts), and begins a turn only
+   * when it calls for one: for what comes along the way and most often needs no answer, a note a machine wrote, a
+   * worker's word that it goes on. Never for a question, a person's word or an end that is waited for. With `about` as
+   * well, the address is asked first: what concerns nothing the agent holds is not even glanced at. `glances` says that
+   * this body does so: an older one takes no notice of `glance` and wakes the agent for each.
    */
-  line: () => { emit: (text: string, o?: { about?: string }) => void; delivered: () => { source: string; text: string }[] };
+  line: () => { emit: (text: string, o?: { about?: string; glance?: string }) => void; glances: true; delivered: () => { source: string; text: string }[] };
   /**
    * Where the species this agent comes of is published, as the agent's own checkout names it: the address
    * of its remote and the branch there. null when nothing says, or the species is a local branch.
@@ -447,12 +453,19 @@ export function kitCore(kit: string, deps: CoreDeps): { core: KitCore; dispose: 
           if (emit === null) throw new Error(`the kit ${kit} spoke before the body listened: a kit tells from its sensor, not while it loads`);
           const about = aboutOf(o?.about);
           if (about !== null && !deps.concerns(about)) { deps.notes.put(QUIET_KIND, { source, about, text }); return; }
+          if (typeof o?.glance === 'string' && o.glance.trim() !== '') { emit({ source, text, overheard: `A notice. ${o.glance.trim()}`.slice(0, 2000) }); return; }
           if (about !== null && deps.gathering !== undefined) { deps.notes.put(GATHERING_KIND, { source, about, text }); return; }
           // Said to the agent, and not only of its work: told now, after what was gathered before it.
           emit(withWaiting({ source, text }, about === null ? deps.gathering?.(source) ?? [] : []));
         },
+        glances: true,
         delivered: () => [
-          ...deps.delivered([source]).flatMap((e) => (e.type === 'stimulus' ? [{ source: e.source, text: e.text }] : [])),
+          ...deps.delivered([source]).flatMap((e) => {
+            if (e.type === 'stimulus') return [{ source: e.source, text: e.text }];
+            // Set down for a glance: told all the same, whatever the glance made of it.
+            const d = e.type === 'note' ? e.data as { source?: unknown; text?: unknown } | null : null;
+            return d !== null && d.source === source && typeof d.text === 'string' ? [{ source, text: d.text }] : [];
+          }),
           ...[QUIET_KIND, GATHERING_KIND].flatMap((kind) => deps.notes.all(kind)).flatMap((e) => {
             const d = e.type === 'note' ? e.data as { source?: unknown; text?: unknown } | null : null;
             return d !== null && typeof d === 'object' && d.source === source && typeof d.text === 'string' ? [{ source, text: d.text }] : [];
