@@ -3,7 +3,7 @@ import { openCommunity } from '../../body/community';
 import { mkdtempSync, mkdirSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SKILL_TOOLS, seedSkill } from '../../body/skill-tools';
+import { SKILL_TOOLS, refreshSkillTools, seedSkill } from '../../body/skill-tools';
 import type { ToolContext } from '../../body/tools';
 import { readEvents } from '../../brain/journal';
 import { selectSkill, skillState } from '../../brain/skills';
@@ -176,4 +176,21 @@ test('history intersects id and hash even for usage and outcome evidence', async
     expect(one[key]).toEqual([expect.objectContaining({ hash })]);
     expect(none[key]).toEqual([]);
   }
+});
+
+test('live kit changes refresh registry search and enabled verification together', async () => {
+  const ctx = context();
+  const registryNames = ctx.toolNames; // captured by openSkillRegistry at startup
+  const hash = await register(ctx);
+  await tool('skill').run({ action: 'verify', hash }, ctx);
+  await tool('skill').run({ action: 'enable', hash }, ctx);
+  const search = () => selectSkill(skillState(readEvents(ctx.journal), ctx.journal), 'external timeout lost response', registryNames, ctx.gen);
+  const original = [...registryNames];
+  refreshSkillTools(ctx, [...original, 'new_kit_tool']);
+  expect(registryNames).toContain('new_kit_tool');
+  expect(search().skill?.hash).toBe(hash);
+  refreshSkillTools(ctx, original.filter(name => name !== 'bash'));
+  expect(search().status).toBe('none');
+  refreshSkillTools(ctx, original);
+  expect(search().skill?.hash).toBe(hash);
 });

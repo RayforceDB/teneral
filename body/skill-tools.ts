@@ -313,3 +313,9 @@ export function skillUse(ctx: ToolContext): SkillUse[] {
     };
   });
 }
+
+export function refreshSkillTools(ctx: ToolContext, names: string[]): void {
+  // openSkillRegistry retains the original array for its search closure.
+  ctx.toolNames.splice(0, ctx.toolNames.length, ...names);
+  keepVerified(ctx);
+}
