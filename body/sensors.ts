@@ -16,6 +16,8 @@ import { QUIET_REPLY } from '../brain/quiet';
 export interface Stimulus {
   /** What was gathered and is told just before this, each as a stimulus of its own, and the ids of the notes that are told with it (body/gather.ts). */
   gathered?: { before: { source: string; text: string }[]; of: string[] };
+  /** What is noted as told by this, written in one with it: noted alone, before it, it would count as told to an agent that never heard it. */
+  noted?: Extract<EventBody, { type: 'note' }>[];
   /** Internal routing evidence, never rendered. */
   privateRoute?: import('./private-route').PrivateRoute;
   /**
@@ -41,6 +43,7 @@ export function recordStimulus(path: string, gen: string, s: Stimulus): void {
     ...before.map(({ source, text }): EventBody => ({ type: 'stimulus', source, text })),
     { type: 'stimulus', source: s.source, text: s.text, ...(s.conversation ? { conversation: s.conversation } : {}) },
     ...(of.length > 0 ? [{ type: 'note', kind: GATHERED_KIND, data: { of } } satisfies EventBody] : []),
+    ...(s.noted ?? []),
   ])[before.length]!;
   if (s.privateRoute) appendEvent(path, gen, { type: 'note', kind: PRIVATE_ROUTE_KIND, data: { stimulus: stimulus.id, key: s.privateRoute.key, message: s.privateRoute.message } });
 }
@@ -119,18 +122,19 @@ export function tickAt(startedAt: number, lastTick: number | undefined, interval
  * `mayTick` says no. It is the heart that asks, at rest (heart/coordinator.ts): no timer gives
  * ticks by itself. body/main.ts passes `clockMayTick` over the journal and the soul. `agenda` says
  * what the agent means to do, in order (brain/agenda.ts): a tick offers it, and that is where the
- * agent's initiative comes from. A check that throws means no tick.
+ * agent's initiative comes from, with the notes that say it was offered. A check that throws means no tick.
  */
-export function clockTick(now: number, at: number | undefined, mayTick: () => boolean = () => true, agenda: () => string = () => NO_AGENDA): Stimulus | null {
+export function clockTick(now: number, at: number | undefined, mayTick: () => boolean = () => true, agenda: () => string | { text: string; noted: Stimulus['noted'] } = () => NO_AGENDA): Stimulus | null {
   if (at === undefined || now < at) return null;
-  let todo = NO_AGENDA;
+  let todo: ReturnType<typeof agenda> = NO_AGENDA;
   try {
     if (!mayTick()) return null;
     todo = agenda();
   } catch {
     return null;
   }
-  return { source: 'clock', text: `${clockText(new Date(now))} ${todo}` };
+  const { text, noted } = typeof todo === 'string' ? { text: todo, noted: [] } : todo;
+  return { source: 'clock', text: `${clockText(new Date(now))} ${text}`, ...(noted?.length ? { noted } : {}) };
 }
 
 /** What a kit's sensors are called in the source they journal under (`agent:<name>`), while the kit is loaded (body/kit-core.ts): no message from the inbox arrives under such a name. */

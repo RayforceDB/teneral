@@ -327,6 +327,8 @@ Commit your changes before the first start: the stem creates its worktrees from 
 
 **What the species brings.** The species' new commits are shown by `/update` in `./one talk`. The agent takes them in its own time; `/update take` is your word to it to do so now: it merges the species into its lineage, tests it and asks to mutate, and nothing more is needed from you.
 
+In time of its own it also hears of its kind, when there is something new: that another individual's offer was made on a species that holds a change it gave, or that somebody gave the species a first change. That is read from the species' history the install already holds. It shows what an offer was made on, not what another agent runs.
+
 The first `./one up` finds no `.env` and runs the setup: you choose a model provider, give it what it needs, and two test requests are made, one that must be answered in words and one that must come back as a tool call. Only when both work is `.env` written, and the agent starts. At a terminal the setup is a few full-screen pages: you choose with the arrow keys or a number, a key is typed unseen, the two tests show their progress, and the last page says what was written and where. `./one setup --plain` asks the same questions as lines of text. It also installs the project's two development dependencies once, which the checks on a mutation need. From a script, with no terminal to ask at, `./one up` says what is missing and exits with status 1.
 
 ### Model providers
