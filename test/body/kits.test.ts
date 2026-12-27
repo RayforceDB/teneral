@@ -698,6 +698,22 @@ test('an event a kit tells about one thing begins a turn only when that thing is
   } finally { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); }
 });
 
+test('what a kit asks a glance for is handed over as a notice, once its address is the agent\'s own; a glance never quiets what is not marked', async () => {
+  const { QUIET_KIND } = await import('../../body/kit-core');
+  const { bench } = await import('./kit-bench');
+  const b = bench('toy', {}, { concerns: (address: string) => address.endsWith('/12') });
+  try {
+    const line = b.core.line();
+    expect(line.glances).toBe(true);
+    line.emit('Toy event 1\na worker goes on, and how to answer', { glance: 'a worker goes on' });
+    line.emit('Toy event 2\nof the agent\'s own', { about: 'https://github.com/owner/repo/pull/12', glance: 'its own goes on' });
+    line.emit('Toy event 3\nof somebody else\'s', { about: 'https://github.com/owner/repo/pull/7', glance: 'another goes on' });
+    line.emit('Toy event 4\na question', { glance: ' ' });
+    expect(b.got.map((s) => [s.text.split('\n')[0], s.overheard])).toEqual([['Toy event 1', 'A notice. a worker goes on'], ['Toy event 2', 'A notice. its own goes on'], ['Toy event 4', undefined]]);
+    expect(b.events().filter((e) => e.type === 'note' && e.kind === QUIET_KIND)).toHaveLength(1);
+  } finally { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); }
+});
+
 /** An agent's root, with its kits beside the generations and its own kit repository in its memory, holding `kits`. */
 function ownRoot(kits: Record<string, Record<string, string>> | null): { dir: string; own: string } {
   const root = mkdtempSync(join(tmpdir(), 'kits-own-'));

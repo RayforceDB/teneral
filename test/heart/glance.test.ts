@@ -174,3 +174,34 @@ test('a glance given up for something that arrived decides nothing: the talk wai
   expect(await l.run()).toBe('ignore');
   expect(overheard(l.events())).toHaveLength(0);
 });
+
+const NOTICE = (n: number, said: string): Stimulus & { overheard: string } => ({ source: 'agent:yard', text: `Yard #${n} message: ${said}`, overheard: `A notice. ${said}` });
+
+test('several pieces are decided in one request, each by itself: only the named one begins a turn', async () => {
+  const l = life(() => 'LOOK 2: the worker found the gate broken');
+  for (const s of [NOTICE(1, 'Ack, going on.'), NOTICE(2, 'The gate fails on main as well.'), NOTICE(3, 'Tests are running.')]) setDown(l.journal, 'g', overheard(l.events()), s);
+  expect(await l.run()).toBe('look');
+  expect(l.asked).toHaveLength(1);
+  expect(l.asked[0]![1]!.content!).toContain('[2] A notice. The gate fails on main as well.');
+  expect(l.events().filter((e) => e.type === 'stimulus').map((e) => e.type === 'stimulus' && e.text)).toEqual(['Look after the gates.', 'Yard #2 message: The gate fails on main as well.']);
+  // The turn is still owed: what was passed over is not written after it as if it had been answered.
+  expect(owes(standing(l.events()))).toBe(true);
+  expect(overheard(l.events())).toEqual([]);
+  expect(unsettled(l.events()).map((t) => t.text)).toEqual(['Yard #1 message: Ack, going on.', 'Yard #3 message: Tests are running.']);
+  // One request, one cost.
+  expect(l.events().filter((e) => e.type === 'note' && e.kind === GLANCE_KIND && (e.data as { usage?: unknown }).usage !== undefined)).toHaveLength(1);
+  // After the turn it stands in the conversation, and owes nothing.
+  appendEvent(l.journal, 'g', { type: 'assistant', text: 'Fixing the gate.', toolCalls: [] });
+  expect(await l.run()).toBeNull();
+  expect(unsettled(l.events())).toEqual([]);
+  expect(owes(standing(l.events()))).toBe(false);
+});
+
+test('numbers name pieces only when they are there; what is not plain looks at all of them', () => {
+  expect(verdictOf('LOOK 2, 5: it asks', 5)).toEqual({ verdict: 'look', why: 'it asks', at: [2, 5] });
+  expect(verdictOf('LOOK [1] and [3] - they fail', 4)).toEqual({ verdict: 'look', why: 'they fail', at: [1, 3] });
+  expect(verdictOf('LOOK 7: it asks', 3)).toEqual({ verdict: 'look', why: 'it asks' });
+  expect(verdictOf('LOOK: 3 tests fail', 5)).toEqual({ verdict: 'look', why: '3 tests fail' });
+  expect(verdictOf('IGNORE 1: only an ack', 3).verdict).toBe('look');
+  expect(verdictOf('IGNORE: all go on', 3)).toEqual({ verdict: 'ignore', why: 'all go on' });
+});
