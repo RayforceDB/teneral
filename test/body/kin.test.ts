@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { kinBrought, kinIn, kinSaid } from '../../body/kin';
+import { kinBrought, kinIn, kinNews, kinSaid } from '../../body/kin';
 import { git } from '../../immune/run';
 
 // The other individuals, read from the merges that took their offers in.
@@ -61,4 +61,51 @@ test('a title is one line of somebody else\'s words, with no bracket that could 
 
 test('a range that names nothing gives nobody', () => {
   expect(kinIn(species().dir, 'nowhere')).toEqual([]);
+});
+
+/** An offer begun on what the species held at `from`, whenever it is merged. */
+function offerFrom(dir: string, from: string, who: string, pr: number, title: string, account = 'ann-bot') {
+  git(dir, 'checkout', '-q', '-b', 'offer', from);
+  git(dir, ...ID, 'commit', '-q', '--allow-empty', '-m', 'work');
+  git(dir, 'checkout', '-q', 'main');
+  git(dir, ...ID, 'merge', '-q', '--no-ff', 'offer', '-m', `Merge pull request #${pr} from ${account}/contrib/${who}/x`, '-m', title);
+  git(dir, 'branch', '-q', '-D', 'offer');
+  return git(dir, 'rev-parse', 'main').trim();
+}
+
+test('that somebody built on what the agent gave is told once, and only of a change their offer really held', () => {
+  const { dir } = species();
+  const start = git(dir, 'rev-parse', 'main').trim();
+  const mine = offerFrom(dir, start, ME, 3, 'Mine', 'me-bot');
+  // The agent's own offers are no news of others.
+  expect(kinNews(dir, 'main', null, ME, null)).toBeNull();
+  // Merged after the agent's, but begun before it: her offer never held it.
+  offerFrom(dir, start, ANN, 4, 'Hers, begun earlier');
+  expect(kinNews(dir, 'main', null, ME, null)).toBeNull();
+  offerFrom(dir, mine, ANN, 5, 'Hers, on mine');
+  const news = kinNews(dir, 'main', null, ME, null)!;
+  expect(news.text).toContain('- @ann-bot made #5 (Hers, on mine) on a species that holds a change of yours: #3 Mine');
+  expect(news.tip).toBe(git(dir, 'rev-parse', 'main').trim());
+  expect(kinNews(dir, 'main', news.tip, ME, null)).toBeNull();
+  // Her next offer holds the same change of the agent's: nothing new.
+  offerFrom(dir, 'main', ANN, 6, 'Hers again');
+  expect(kinNews(dir, 'main', news.tip, ME, null)).toBeNull();
+  const second = offerFrom(dir, 'main', ME, 7, 'Mine too', 'me-bot');
+  offerFrom(dir, second, ANN, 8, 'Hers, on the second');
+  const more = kinNews(dir, 'main', news.tip, ME, null)!.text;
+  expect(more).toContain('made #8 (Hers, on the second) on a species that holds a change of yours it had not built on before: #7 Mine too');
+  expect(more).not.toContain('#3 Mine');
+});
+
+test('somebody new is news to an agent that was told before, whether or not it gave anything itself', () => {
+  const { dir } = species();
+  const first = offerFrom(dir, 'main', ANN, 4, 'Hers');
+  // Never told: whoever is already there is not new.
+  expect(kinNews(dir, 'main', null, ME, null)).toBeNull();
+  offerFrom(dir, 'main', BO, 9, 'His first', 'bo-bot');
+  offerFrom(dir, 'main', BO, 10, 'His second', 'bo-bot');
+  const said = kinNews(dir, 'main', first, ME, null)!.text;
+  expect(said).toContain('- Somebody new: @bo-bot gave the species its first change, #9 His first');
+  expect(said).not.toContain('@ann-bot');
+  expect(kinNews(dir, 'nowhere', first, ME, null)).toBeNull();
 });

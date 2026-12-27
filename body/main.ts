@@ -40,6 +40,7 @@ import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
 import { sleep } from '../brain/sleep';
 import { birth, composeSystem, loadSoul } from '../brain/soul';
 import { WHO_ASKED_KIND, soulWritten, whoNow } from '../brain/self';
+import { KIN_NEWS_KIND, kinNews, speciesAccount } from './kin';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { roomOf } from './room';
@@ -826,9 +827,21 @@ function tickAgenda(now: number): string {
   }
   // Who it is now, when it has lived enough since it last said (brain/self.ts). Asked in time of its own alone, where it can write.
   const who = whoNow(past.notes([EPISODE_KIND, WHO_ASKED_KIND]), soulWritten(soulDir));
-  if (who === null) return text;
-  appendEvent(journal, gen, { type: 'note', kind: WHO_ASKED_KIND, data: { lived: who.lived } });
-  return `${text}\n\n${who.text}`;
+  if (who !== null) appendEvent(journal, gen, { type: 'note', kind: WHO_ASKED_KIND, data: { lived: who.lived } });
+  const news = newsOfKind();
+  return [text, ...(news === null ? [] : [news]), ...(who === null ? [] : [who.text])].join('\n\n');
+}
+/** What happened among its kind since it was last told (body/kin.ts), from the species as `staleOffers` last heard it: nothing is asked of the network here. */
+function newsOfKind(): string | null {
+  try {
+    const species = speciesRef(workspace, process.env.TENERAL_UPSTREAM);
+    if ('problem' in species) return null;
+    const last = past.notes([KIN_NEWS_KIND]).at(-1), tip = last?.type === 'note' ? (last.data as { tip?: unknown } | null)?.tip : undefined;
+    const news = kinNews(workspace, species.ref, typeof tip === 'string' && /^[0-9a-f]{40,64}$/.test(tip) ? tip : null, id, speciesAccount(workspace, species.remote?.name));
+    if (news === null) return null;
+    appendEvent(journal, gen, { type: 'note', kind: KIN_NEWS_KIND, data: { tip: news.tip } });
+    return news.text;
+  } catch { return null; /* news is no reason to lose the time it would have come with */ }
 }
 /** The length of the journal when the store was last written out before a sleep. */
 let tidiedAt = -1;
