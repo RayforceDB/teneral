@@ -9,7 +9,7 @@ import type { ChatMessage, Provider } from '../../brain/provider';
 import { FAILED_MS, HELD_KIND, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
 import { Heart } from '../../heart/coordinator';
 
-const NEW = 'TROUBLE new\nBADLY: The night report comes out short.\nDIFFERENT: Maria can rely on the report every morning.\nKNOWN:\n- said: Maria thinks the network drops\nUNTRIED:\n- run it while something writes\nOVER: no\nPUSH: Run the report while a second process writes orders, and compare the totals.';
+const NEW = 'TROUBLE new\nBADLY: The night report comes out short.\nDIFFERENT: Maria can rely on the report every morning.\nPEOPLE:\n- Maria | has it | nothing yet\n- Lena | brought it | asked for a look\nKNOWN:\n- said: Maria thinks the network drops\nUNTRIED:\n- run it while something writes\nOVER: no\nPUSH: Run the report while a second process writes orders, and compare the totals.';
 const on = (push: string, over = 'no', n: string | number = 1): string => `TROUBLE ${n}\nKNOWN:\n- tried: ran it once\nUNTRIED:\n- one transaction\nOVER: ${over}\nPUSH: ${push}`;
 
 function life(answers: (string | Error)[]) {
@@ -69,7 +69,7 @@ test('a trouble the owner brings is held in the words it was first set down in, 
 });
 
 test('the agent closing its own steps ends nothing; an event that shows it does', async () => {
-  const l = life([NEW, on('WAIT'), on('', 'Ten runs beside a writer all came out right, and Maria was told.')]);
+  const l = life([NEW, on('WAIT'), on('', 'shown: ten runs beside a writer all came out right').replace('KNOWN:', 'PEOPLE:\n- Maria | has it | told that it is mended\nKNOWN:')]);
   brought(l);
   await l.thinks();
   l.hears('work', 'go on');
@@ -118,8 +118,8 @@ test('the same push is not given twice, and a day has only so many', async () =>
   const told: string[] = [];
   for (let i = 0; i < PUSHES_A_DAY + 2; i++) { const s = await many.thinks(); if (s !== null) told.push(s.text); many.does(); }
   expect(told).toHaveLength(PUSHES_A_DAY);
-  expect(told.at(-1)).toContain('tell whoever brought it where it stands');
-  expect(told.at(-2)).not.toContain('tell whoever brought it where it stands');
+  expect(told.at(-1)).toContain('You have been at it many times today');
+  expect(told.at(-2)).not.toContain('You have been at it many times today');
   expect(many.held()).toHaveLength(1);
 });
 
@@ -200,4 +200,76 @@ test('the heart thinks between turns, before the agent\'s own work, and sleeps u
   expect(await heart.next()).toBe('wait');
   expect(thought).toBe(1);
   expect(heart.waitFor()).toBe(50_000);
+});
+
+const MARIA_TOLD = 'PEOPLE:\n- Maria | has it | asked for the days it was short\nKNOWN:';
+
+test('the people in a trouble are held with it, and the step says who has heard nothing yet', async () => {
+  const l = life([NEW, on('Run it ten times.').replace('KNOWN:', MARIA_TOLD), on('Mend it.')]);
+  brought(l);
+  const first = await l.thinks();
+  expect(l.held()[0]!.people).toEqual([{ name: 'Maria', part: 'has it', heard: '' }, { name: 'Lena', part: 'brought it', heard: 'asked for a look' }]);
+  expect(first!.text).toContain('Maria (has it; has heard nothing from you)');
+  l.does();
+  // One is brought up to date by name, the other stays; and a thought that names nobody forgets nobody.
+  const second = await l.thinks();
+  expect(second!.text).toContain('Maria (has it; asked for the days it was short)');
+  l.does();
+  await l.thinks();
+  expect(l.held()[0]!.people.map((p) => p.name)).toEqual(['Maria', 'Lena']);
+  expect(l.asked[2]![1]!.content as string).toContain('- Maria | has it | asked for the days it was short');
+});
+
+test('it is not over while whoever has the trouble has heard nothing, unless the owner stopped it', async () => {
+  const l = life([NEW, on('', 'shown: ten runs came out right'), on('', 'shown: ten runs came out right').replace('KNOWN:', 'PEOPLE:\n- Maria | has it | told, and she sees right totals\nKNOWN:')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  const told = await l.thinks();
+  expect(l.held()).toHaveLength(1);
+  expect(told!.text).toContain('Maria');
+  expect(told!.text).toContain('ten runs came out right');
+  l.does('chat_send', { user: '7', content: 'It is mended.' });
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()).toEqual([]);
+
+  const stopped = life([NEW, on('', 'stopped: leave it, Lena said')]);
+  brought(stopped);
+  await stopped.thinks();
+  stopped.hears('owner:zulip', 'leave it');
+  expect(await stopped.thinks()).toBeNull();
+  expect(stopped.held()).toEqual([]);
+});
+
+test('who is to be told what is said with the step, once; otherwise the step is nobody\'s news', async () => {
+  const tell = (push: string) => `${on(push)}\nTELL:\n- Maria: Tuesday\u2019s total was short by two orders`;
+  const l = life([NEW, tell('Mend it.'), tell('Run it again.')]);
+  brought(l);
+  const first = await l.thinks();
+  expect(first!.text).toContain('Nobody needs a message about this step');
+  l.does();
+  expect((await l.thinks())!.text).toContain('Tell now, yourself: Maria: Tuesday\u2019s total was short by two orders');
+  l.does();
+  expect((await l.thinks())!.text).toContain('Nobody needs a message about this step');
+});
+
+test('something to tell wakes the agent also while the step itself waits', async () => {
+  const l = life([NEW, `${on('WAIT')}\nTELL:\n- Maria: use yesterday's page until noon`]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  expect((await l.thinks())!.text).toContain("Tell now, yourself: Maria: use yesterday's page until noon");
+});
+
+test('what is known is added to and not written anew; what turned out wrong is taken out', async () => {
+  const l = life([NEW, on('a'), `${on('b')}\nWRONG: 1`]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  await l.thinks();
+  expect(l.held()[0]!.known.map((k) => k.what)).toEqual(['Maria thinks the network drops', 'ran it once']);
+  l.does();
+  await l.thinks();
+  expect(l.asked[2]![1]!.content as string).toContain('1. said: Maria thinks the network drops');
+  expect(l.held()[0]!.known.map((k) => k.what)).toEqual(['ran it once']);
 });
