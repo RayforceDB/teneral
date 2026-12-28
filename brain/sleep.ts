@@ -421,16 +421,29 @@ function lists(lines: string[]): Pick<Formed, 'matters' | 'facts' | 'intentions'
   return { body: lines.slice(0, first), ...found };
 }
 
-/** The event among `lived` whose text begins as `begins` does, spaces and case aside; null when none or more than one does. A question with no event to answer it tests nothing. */
+/**
+ * The event among `lived` whose text begins as `begins` does, or else holds it, spaces and case aside; null when there is none.
+ * A message is shown with the name of its source before it (`stimulusText` in brain/wire.ts), and a model that copies how it
+ * begins copies that too: then it is looked for among what that source said, without the name. Of several events with the
+ * words, it is the first that was said to the agent: the others are most often its own calls and their results, saying it
+ * again. With none said to it, several are none. Of the 156 facts two individuals had formed with such words by 28 December
+ * 2026, 43 led nowhere, 23 for the name and 15 for being several; this finds 31 of them.
+ */
 function answering(lived: JournalEvent[], begins: string): JournalEvent | null {
   const flat = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
+  const among = (events: JournalEvent[], wanted: string): JournalEvent | null => {
+    if (wanted.length < 4) return null;
+    const texts = events.map((e) => ({ e, text: flat(documentOf(e)?.text ?? '') }));
+    const starts = texts.filter(({ text }) => text.startsWith(wanted));
+    // A model often copies from the middle of a message; one message that holds the words anywhere is as good.
+    const found = starts.length > 0 ? starts : texts.filter(({ text }) => text.includes(wanted));
+    return found.length === 1 ? found[0]!.e : found.find(({ e }) => e.type === 'stimulus')?.e ?? null;
+  };
   const wanted = flat(begins);
-  if (wanted.length < 4) return null;
-  const starts = lived.filter((e) => flat(documentOf(e)?.text ?? '').startsWith(wanted));
-  if (starts.length === 1) return starts[0]!;
-  // A model often copies from the middle of a message; one message that holds the words anywhere is as good.
-  const holds = starts.length > 1 ? [] : lived.filter((e) => flat(documentOf(e)?.text ?? '').includes(wanted));
-  return holds.length === 1 ? holds[0]! : null;
+  const label = (e: JournalEvent): string => (e.type === 'stimulus' ? `[${flat(asText(e.source))}]` : '');
+  const labelled = lived.filter((e) => label(e) !== '' && wanted.startsWith(label(e)));
+  const named = labelled.length === 0 ? null : among(labelled, wanted.slice(label(labelled[0]!).length).trim());
+  return named ?? among(lived, wanted);
 }
 
 /**
@@ -634,8 +647,18 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       const held = read.knownAsOf(episode);
       // A fact leads to the message that shows it. Where the reply named none that this stretch holds, what stood after => may have been
       // part of the fact: it is kept whole, and leads to where the stretch begins.
+      // How many of the messages it named were looked for, and the words that led to none: what is lost here is lost silently otherwise.
+      const cited: { of: number; lost: string[] } = { of: 0, lost: [] };
+      const cite = (begins: string): JournalEvent | null => {
+        const place = answering(lived, begins);
+        cited.of += 1;
+        if (place === null) cited.lost.push(begins.slice(0, OPENING_CHARS));
+        return place;
+      };
+      const answers = questions.map((one) => ({ question: one.question, answer: cite(one.begins) }));
+      const lessonsAt = new Map((heldLessons === null ? [] : taught).map((one) => [one, cite(one.begins)?.id ?? episode.first]));
       const facts = noted.map(({ begins, whole, ...fact }) => {
-        const place = begins === undefined ? null : answering(lived, begins);
+        const place = begins === undefined ? null : cite(begins);
         return place !== null ? { ...fact, at: place.id, said: place.type === 'stimulus' ? ownMessage(place) || undefined : undefined } : { ...fact, text: whole ?? fact.text, at: episode.first, said: undefined };
       });
       const heldFacts: Held[] = held.facts.map((f) => ({ mark: f.mark, text: f.text }));
@@ -678,7 +701,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       const formed: EventBody[] = [];
       formed.push({
         type: 'note', kind: EPISODE_KIND,
-        data: { ...span(episode), ...kept, ...(matters.length > 0 ? { matters } : {}), ...conversationOf(lived), voices: voicesOf(lived), ...(usage ? { usage } : {}) } satisfies MemoryData & { usage?: Usage },
+        data: { ...span(episode), ...kept, ...(matters.length > 0 ? { matters } : {}), ...conversationOf(lived), voices: voicesOf(lived), ...(cited.of > 0 ? { cited } : {}), ...(usage ? { usage } : {}) } satisfies MemoryData & { cited?: typeof cited; usage?: Usage },
       });
       // A fact may name the one it replaces only by a mark it was shown: a mark that names nothing, or an intention, replaces nothing.
       // The owner's word is theirs to give; anything else that reads as an instruction is kept but held back (brain/suspect.ts).
@@ -762,14 +785,13 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       // What the stretch taught is a proposal like any other (brain/lessons.ts): it waits for a later conversation to keep it.
       // One already held is counted there instead, and none is set down where lessons are off.
       for (const { one, found } of weighed) {
-        const evidence = [answering(lived, one.begins)?.id ?? episode.first];
+        const evidence = [lessonsAt.get(one)!];
         if (found.lesson !== undefined) formed.push(...learnedAgain(found.lesson, { text: one.text, conversation: episode.first, since: episode.start, evidence, by: 'sleep' }));
         else formed.push({ type: 'note', kind: LESSON_KIND, data: { text: one.text, topic: one.topic, evidence, conversation: episode.first, version: 1, by: 'sleep' } });
         if (found.asked) formed.push({ type: 'note', kind: LESSON_WEIGHED_KIND, data: { episode: episode.first, same: found.lesson !== undefined, ...(found.usage ? { usage: found.usage } : {}) } });
       }
-      for (const asked of questions) {
-        const answer = answering(lived, asked.begins);
-        if (answer !== null) formed.push({ type: 'note', kind: EXAM_KIND, data: { question: asked.question, events: [answer.id], episode: episode.first } });
+      for (const { question, answer } of answers) {
+        if (answer !== null) formed.push({ type: 'note', kind: EXAM_KIND, data: { question, events: [answer.id], episode: episode.first } });
       }
       putAll(d, formed);
       return 'remembered';

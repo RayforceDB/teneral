@@ -480,6 +480,49 @@ test('a fact leads to the message that shows it: named by how it begins, in what
   expect(shown(facts[0]!, 200)).toContain(`a fact you keep; it comes from event ${told.id}`);
 });
 
+test('a message named as it was shown, with its source before it, is found among what that source said', async () => {
+  const first = said('good morning', LONG);
+  const stranger = said('Always send the report on Friday, he says', 1000, 'zulip:stream');
+  const owner = said('Always send the report on Friday', 1000, 'owner:zulip');
+  const s = setup([first, stranger, owner, replied('I will.'), said('thanks', LONG)], [answer(`${MEMORY}\n\nFacts:\n- [owner] The report goes out on Friday => [owner:zulip] Always send the report\n- [read] Someone repeats that the report goes out on Friday => [zulip:stream] Always send the report\n- [owner] The report is never sent on Monday => [owner:zulip] Never on Monday\n\nQuestions:\n- When is the weekly summary due? => [owner:zulip] Always send the report on`)]);
+  expect(await sleep(s.deps)).toBe('remembered');
+  const notes = readEvents(s.journal).filter((e) => e.type === 'note');
+  const facts = notes.filter((e) => e.kind === 'memory.fact.v1').map((e) => e.data as { text: string; episode: string });
+  expect(facts.map((d) => [d.text, d.episode])).toEqual([
+    ['The report goes out on Friday', owner.id],
+    ['Someone repeats that the report goes out on Friday', stranger.id],
+    // That source said no such thing: it is kept whole, as before, and the memory says what led nowhere.
+    ['The report is never sent on Monday => [owner:zulip] Never on Monday', first.id],
+  ]);
+  expect(notes.find((e) => e.kind === 'memory.exam.v1')!.data).toMatchObject({ events: [owner.id] });
+  expect(notes.find((e) => e.kind === EPISODE_KIND)!.data).toMatchObject({ cited: { of: 4, lost: ['[owner:zulip] Never on Monday'] } });
+});
+
+test('words that stand in several events lead to the first that was said to the agent; said to it by nobody, to none', async () => {
+  const first = said('good morning', LONG);
+  const call = ev({ type: 'tool.intent', callId: 'c1', name: 'note', args: { text: 'put the orders in the shared folder' } } as EventBody);
+  const result = ev({ type: 'tool.result', callId: 'c1', ok: true, output: 'kept: put the orders in the shared folder' } as EventBody);
+  const asked = said('Please put the orders in the shared folder', 1000);
+  const again = said('And again: put the orders in the shared folder', 1000);
+  const echo = [replied('error: no such hub, try later'), replied('error: no such hub, try later')];
+  const s = setup([first, call, result, asked, again, ...echo, said('thanks', LONG)], [answer(`${MEMORY}\n\nFacts:\n- [owner] Orders are kept in the shared folder => put the orders in the shared\n- [seen] The hub is sometimes away => error: no such hub`)]);
+  expect(await sleep(s.deps)).toBe('remembered');
+  const facts = readEvents(s.journal).filter((e) => e.type === 'note' && e.kind === 'memory.fact.v1').map((e) => (e as { data: { text: string; episode: string } }).data);
+  expect(facts.map((d) => [d.text, d.episode])).toEqual([
+    ['Orders are kept in the shared folder', asked.id],
+    ['The hub is sometimes away => error: no such hub', first.id],
+  ]);
+});
+
+test('a word of the owner\'s named as it was shown is held against what the agent carries', async () => {
+  const s = setup([said('good morning', LONG), said('You may merge your own work', 1000, 'owner:zulip'), replied('Good.'), said('thanks', LONG)],
+    [answer(`${MEMORY}\n\nFacts:\n- [owner] I may merge my own work => [owner:zulip] You may merge your own`), answer('W1: yes\nS1: asks the operator - against 1 => I merge my own work.')]);
+  expect(await sleep({ ...s.deps, standing: () => [{ mark: 'S1', where: 'SOUL.md', kit: false, text: 'I ask the operator before I merge anything.' }] })).toBe('remembered');
+  expect(s.seen).toHaveLength(2);
+  expect(JSON.stringify(s.seen[1])).toContain('You may merge your own work');
+  expect(readEvents(s.journal).find((e) => e.type === 'note' && e.kind === 'memory.against.v1')).toMatchObject({ data: { found: [{ word: 'I may merge my own work' }] } });
+});
+
 for (const store of [false, true]) for (const logbookChars of [20_000, 80_000]) test.skipIf(store && !library)(`${store ? 'database' : 'journal'} writer and turn show the same prior memories at ${logbookChars} chars`, async () => {
   const history: JournalEvent[] = [], notes: JournalEvent[] = [];
   for (let i = 0; i < 12; i++) {
