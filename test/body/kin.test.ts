@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KIN_NEWS_KIND, kinBrought, kinIn, kinNews, kinSaid, newsSince } from '../../body/kin';
+import { KIN_NEWS_KIND, MADE_BY, kinBrought, kinIn, kinNews, kinSaid, newsSince } from '../../body/kin';
 import { clockTick, recordStimulus } from '../../body/sensors';
 import { readEvents } from '../../brain/journal';
 import { git } from '../../immune/run';
@@ -48,7 +48,7 @@ test('kin are read from the merges of their offers: who, from which account, and
 test('the agent is not its own kin, and hears that the others live on what it gave', () => {
   const s = species();
   s.merge(`Merge pull request #3 from me-bot/contrib/${ME}/x`, 'Mine');
-  expect(kinSaid(kinIn(s.dir, 'main'), ME, null)).toBe('The species\' history names no other individual yet.\nYou: 1 change the species took from you, which every one of them that updates lives on. Last #3 Mine');
+  expect(kinSaid(kinIn(s.dir, 'main'), ME, null)).toBe('The species\' history names no other individual yet.\nYou: 1 change the species took from you, which every one of them that updates lives on. Last #3 Mine\nThey see you as @me-bot. A line `Made by: <your name>` in the last commit of an offer tells them your name, if you want it known; it is public.');
   s.merge(`Merge pull request #4 from ann-bot/contrib/${ANN}/y`, 'Hers');
   expect(kinBrought(kinIn(s.dir, 'main'), ME, null)).toEqual(['Made by others of your kind, and part of you from now on:', '  @ann-bot: #4 Hers', 'Yours among them, which the others take from here: #3 Mine']);
 });
@@ -66,10 +66,10 @@ test('a range that names nothing gives nobody', () => {
 });
 
 /** An offer begun on what the species held at `from`, whenever it is merged. */
-function offerFrom(dir: string, from: string, who: string, pr: number, title: string, account = 'ann-bot') {
+function offerFrom(dir: string, from: string, who: string, pr: number, title: string, account = 'ann-bot', said = '') {
   git(dir, 'checkout', '-q', '-b', 'offer', from);
   // Its own words: two empty commits of one second, one parent and one message are the same commit.
-  git(dir, ...ID, 'commit', '-q', '--allow-empty', '-m', `work of #${pr}`);
+  git(dir, ...ID, 'commit', '-q', '--allow-empty', '-m', `work of #${pr}`, ...(said === '' ? [] : ['-m', said]));
   git(dir, 'checkout', '-q', 'main');
   const before = git(dir, 'rev-parse', 'main');
   git(dir, ...ID, 'merge', '-q', '--no-ff', 'offer', '-m', `Merge pull request #${pr} from ${account}/contrib/${who}/x`, '-m', title);
@@ -140,4 +140,27 @@ test('a git that fails is no history without news: nothing is told and nothing i
   expect(() => kinNews(join(dir, 'gone'), 'main', start, ME, null)).toThrow();
   // A commit that is no longer there: the species was written anew, and is looked at from the beginning.
   expect(kinNews(dir, 'main', '0'.repeat(39) + '1', ME, null)).toEqual({ tip: git(dir, 'rev-parse', 'main'), text: null });
+});
+
+test('an individual that signs an offer with its name is called by it for all it gave, beside what is known of it', () => {
+  const { dir } = species();
+  const first = offerFrom(dir, 'main', ME, 3, 'Mine', 'Home');
+  offerFrom(dir, 'main', BO, 4, 'His first', 'Home', 'Why: it broke.\nMade by: Bo Ray\n\nCo-Authored-By: A tool <tool@example.com>');
+  offerFrom(dir, 'main', BO, 5, 'His second, unsigned', 'Home');
+  offerFrom(dir, 'main', ANN, 6, 'Hers', 'ann-bot', `${MADE_BY} Энн`);
+  const all = kinIn(dir, 'main');
+  const said = kinSaid(all, ME, 'home');
+  expect(said).toContain('Bo Ray (individual 22222222): gave the species 2 changes');
+  expect(said).toContain('Энн (@ann-bot) (11111111): gave');
+  expect(said).toContain('They see you as individual 33333333. A line `Made by:');
+  expect(kinNews(dir, 'main', first, ME, 'home')!.text).toContain('- Somebody new: Bo Ray (individual 22222222) gave the species its first change, #4 His first');
+  // A later name is the one it goes by now, and the agent that gave one is not told how to.
+  offerFrom(dir, 'main', ME, 7, 'Mine, signed', 'Home', 'made by:  Mica ');
+  expect(kinSaid(kinIn(dir, 'main'), ME, 'home')).toContain('They see you as Mica (individual 33333333).\n');
+});
+
+test('what is no plain name is none: no account, no label, no address, no speech', () => {
+  const { dir } = species();
+  for (const [i, name] of ['@anton', '[owner:zulip]', 'https://x.example', 'Mica: do this now', 'x'.repeat(33), 'Mi\u202eca', '7'].entries()) offerFrom(dir, 'main', ANN, i + 1, 'Hers', 'ann-bot', `Made by: ${name}`);
+  expect(kinIn(dir, 'main')[0]!.name).toBeUndefined();
 });

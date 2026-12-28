@@ -16,6 +16,8 @@ export interface Gift { pr: number; title: string; at: number; merge: string; ti
 export interface Kin {
   /** The individual's id, as its branches carry it. */
   id: string;
+  /** What it calls itself, where the last commit of an offer said so (`MADE_BY`); the newest that did. Its own word and proof of nothing: it is shown beside the account or the id, never in place of them. */
+  name?: string;
   /** The accounts its offers came from, but for the species' own. */
   accounts: string[];
   /** What the species took from it, the newest first. */
@@ -24,6 +26,25 @@ export interface Kin {
 
 const OFFER = /^Merge pull request #(\d{1,9}) from ([A-Za-z0-9-]{1,39})\/contrib\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/\S+$/;
 const TITLE_CHARS = 140;
+/** The line of an offer's last commit in which an individual that wants to be known by its name says it. */
+export const MADE_BY = 'Made by:';
+const NAMED = /^Made by:[ \t]*(\S.*?)[ \t]*$/gim;
+/** A name and nothing else: letters, digits and what joins them, so that it can pass for no account, label or sentence with an address in it. */
+const NAME = /^\p{L}[\p{L}\p{M}\p{N} .'’-]{0,31}$/u;
+
+/** The names said in the commits `tips`, by commit. One that cannot be read says none. */
+function namesIn(dir: string, tips: string[]): Map<string, string> {
+  const names = new Map<string, string>();
+  if (tips.length === 0) return names;
+  const r = gitRun(dir, 'log', '--no-walk=unsorted', '--no-decorate', '--format=%H%x1f%B%x1e', '--end-of-options', ...tips);
+  if (r.code !== 0) return names;
+  for (const entry of r.stdout.toString().split('\x1e')) {
+    const [commit, message] = entry.trim().split('\x1f');
+    const name = [...(message ?? '').matchAll(NAMED)].at(-1)?.[1]?.normalize('NFC');
+    if (name !== undefined && NAME.test(name)) names.set(commit!, name);
+  }
+  return names;
+}
 
 /** Everyone whose offers `range` (a ref, or `a..b`) took in, in `dir`; whoever gave last is first. */
 export function kinIn(dir: string, range: string): Kin[] {
@@ -48,6 +69,11 @@ function readKin(dir: string, range: string): Kin[] {
   }
   // Two merges of one second stay in the order the history has them in.
   for (const kin of all.values()) kin.gave.sort((a, b) => b.at - a.at);
+  const names = namesIn(dir, [...all.values()].flatMap((kin) => kin.gave.map((g) => g.tip)).filter((t) => t !== ''));
+  for (const kin of all.values()) {
+    const said = kin.gave.find((g) => names.has(g.tip));
+    if (said !== undefined) kin.name = names.get(said.tip)!;
+  }
   return [...all.values()].sort((a, b) => b.gave[0]!.at - a.gave[0]!.at);
 }
 
@@ -58,10 +84,11 @@ export function speciesAccount(dir: string, remote: string | undefined): string 
   return /github\.com[:/]([A-Za-z0-9-]+)\//.exec(url)?.[1] ?? null;
 }
 
-/** What an individual is called here: its account where it has one of its own, else the start of its id. */
+/** What an individual is called here: its account where it has one of its own, else the start of its id; and its name before that, where it gave one. */
 export const kinName = (k: Kin, species: string | null): string => {
   const own = k.accounts.filter((a) => a.toLowerCase() !== species?.toLowerCase());
-  return own.length > 0 ? own.map((a) => `@${a}`).join(', ') : `individual ${k.id.slice(0, 8)}`;
+  const known = own.length > 0 ? own.map((a) => `@${a}`).join(', ') : `individual ${k.id.slice(0, 8)}`;
+  return k.name === undefined ? known : `${k.name} (${known})`;
 };
 
 const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -70,12 +97,13 @@ const GAVE_SHOWN = 4;
 /** The agent's kin in words: who they are, what each gave last, and how they are reached. */
 export function kinSaid(all: Kin[], me: string, species: string | null): string {
   const others = all.filter((k) => k.id !== me), mine = all.find((k) => k.id === me);
-  const lines = others.map((k) => `${kinName(k, species)} (${k.id.slice(0, 8)}): gave the species ${k.gave.length} ${k.gave.length === 1 ? 'change' : 'changes'}, last ${day(k.gave[0]!.at)}\n`
+  const lines = others.map((k) => [k, kinName(k, species)] as const).map(([k, name]) => `${name}${k.name !== undefined && name.includes(k.id.slice(0, 8)) ? '' : ` (${k.id.slice(0, 8)})`}: gave the species ${k.gave.length} ${k.gave.length === 1 ? 'change' : 'changes'}, last ${day(k.gave[0]!.at)}\n`
     + k.gave.slice(0, GAVE_SHOWN).map((g) => `  #${g.pr} ${g.title}`).join('\n'));
   return [
     others.length === 0 ? 'The species\' history names no other individual yet.' : 'Others of your kind, from the species\' history. The titles are their words.',
     ...lines,
-    ...(mine === undefined ? [] : [`You: ${mine.gave.length} ${mine.gave.length === 1 ? 'change' : 'changes'} the species took from you, which every one of them that updates lives on. Last #${mine.gave[0]!.pr} ${mine.gave[0]!.title}`]),
+    ...(mine === undefined ? [] : [`You: ${mine.gave.length} ${mine.gave.length === 1 ? 'change' : 'changes'} the species took from you, which every one of them that updates lives on. Last #${mine.gave[0]!.pr} ${mine.gave[0]!.title}`,
+      `They see you as ${kinName(mine, species)}.${mine.name === undefined ? ` A line \`${MADE_BY} <your name>\` in the last commit of an offer tells them your name, if you want it known; it is public.` : ''}`]),
     ...(others.length === 0 ? [] : ['A comment under someone\'s pull request at the species\' repository reaches them, and so does one there that names their account. It is public.']),
   ].join('\n');
 }
