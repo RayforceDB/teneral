@@ -1,0 +1,203 @@
+import { expect, test } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { appendEvent, readEvents } from '../../brain/journal';
+import { journalPast } from '../../brain/past';
+import { HOLDING_ON, costStart, costStep } from '../../brain/costs-table';
+import type { ChatMessage, Provider } from '../../brain/provider';
+import { FAILED_MS, HELD_KIND, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
+import { Heart } from '../../heart/coordinator';
+
+const NEW = 'TROUBLE new\nBADLY: The night report comes out short.\nDIFFERENT: Maria can rely on the report every morning.\nKNOWN:\n- said: Maria thinks the network drops\nUNTRIED:\n- run it while something writes\nOVER: no\nPUSH: Run the report while a second process writes orders, and compare the totals.';
+const on = (push: string, over = 'no', n: string | number = 1): string => `TROUBLE ${n}\nKNOWN:\n- tried: ran it once\nUNTRIED:\n- one transaction\nOVER: ${over}\nPUSH: ${push}`;
+
+function life(answers: (string | Error)[]) {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-hold-')), 'journal.jsonl');
+  const asked: ChatMessage[][] = [];
+  const provider: Provider = async (messages, tools) => {
+    expect(tools).toEqual([]);
+    asked.push(messages);
+    const said = answers.shift() ?? 'NONE';
+    if (said instanceof Error) throw said;
+    return { text: said, toolCalls: [], usage: { input: 700, output: 90 } };
+  };
+  let ahead = 0;
+  const l = {
+    journal, asked,
+    hears: (source: string, text: string) => appendEvent(journal, 'g', { type: 'stimulus', source, text }),
+    /** A turn that called a tool and then said nothing more. */
+    does: (name = 'bash', args: Record<string, unknown> = {}, output = 'ok') => {
+      const callId = `c${Math.random()}`;
+      appendEvent(journal, 'g', { type: 'assistant', text: '', toolCalls: [{ id: callId, name, args }] });
+      appendEvent(journal, 'g', { type: 'tool.intent', callId, name, args });
+      appendEvent(journal, 'g', { type: 'tool.result', callId, ok: true, output });
+      appendEvent(journal, 'g', { type: 'assistant', text: '[teneral: no reply]', toolCalls: [] });
+    },
+    // A past made anew each time: nothing is kept between two thoughts but the journal, as after a restart.
+    past: () => journalPast(journal),
+    later: (ms: number) => { ahead += ms; },
+    now: () => Date.now() + ahead,
+    /** Thinks when a thought is due, a little after the floor. */
+    thinks: () => { ahead += THINK_FLOOR_MS + 1000; return think({ journal, gen: 'g', provider, who: () => '# Rook', past: journalPast(journal), now: l.now }); },
+    held: (): Held[] => holding(journalPast(journal)),
+  };
+  return l;
+}
+const brought = (l: ReturnType<typeof life>) => { const e = l.hears('owner:zulip', 'Maria says the night report has started to lie, have a look'); l.does('bash', { command: 'cat night.py' }, 'two queries'); return e; };
+
+test('a trouble the owner brings is held in the words it was first set down in, and its next step wakes the agent', async () => {
+  const l = life([NEW, on('Put both queries into one transaction and run it again.') .replace('KNOWN:', 'BADLY: The cause was not explained.\nDIFFERENT: Maria knows the cause.\nKNOWN:')]);
+  const event = brought(l);
+  const first = await l.thinks();
+  expect(first).toMatchObject({ source: 'work' });
+  expect(first!.text).toContain('Run the report while a second process writes orders');
+  expect(first!.text).toContain('Maria can rely on the report every morning.');
+  expect(l.held()).toMatchObject([{ of: event.id, badly: 'The night report comes out short.', known: [{ how: 'said', what: 'Maria thinks the network drops' }] }]);
+
+  l.hears('work', first!.text);
+  l.does('bash', { command: './while-writing' }, 'total 90, should be 100');
+  const second = await l.thinks();
+  expect(second!.text).toContain('one transaction');
+  // The aim is not reworded into an explanation on the way.
+  expect(l.held()[0]).toMatchObject({ badly: 'The night report comes out short.', different: 'Maria can rely on the report every morning.' });
+  // Shown to the second thought: what happened since the first, and what was pushed before.
+  const shown = l.asked[1]![1]!.content as string;
+  expect(shown).toContain('total 90, should be 100');
+  expect(shown).toContain('PUSHED BEFORE:\n- ');
+  expect(shown).not.toContain('cat night.py');
+});
+
+test('the agent closing its own steps ends nothing; an event that shows it does', async () => {
+  const l = life([NEW, on('WAIT'), on('', 'Ten runs beside a writer all came out right, and Maria was told.')]);
+  brought(l);
+  await l.thinks();
+  l.hears('work', 'go on');
+  l.does('work', { task: 'I1', status: 'done', next: 'Explained the cause to the owner' });
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()).toHaveLength(1);
+  l.hears('work', 'go on');
+  l.does('bash', { command: './ten-runs' }, 'all right');
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()).toEqual([]);
+  // Nothing is held any more: what goes on is not thought about.
+  l.hears('agent:hub', 'a review ended');
+  l.does();
+  l.later(STILL_MS * 50);
+  expect(thinkAt(l.past())).toBeUndefined();
+});
+
+test('a question, an errand, talk alone and what others bring are not held', async () => {
+  const l = life(['NONE']);
+  l.hears('agent:zulip', 'your report lies!');
+  l.does();
+  expect(thinkAt(l.past())).toBeUndefined();
+  l.hears('owner:zulip', 'which model does it run on?');
+  l.does('chat_reply', { message: 'zulip:1', content: 'Kimi' });
+  expect(thinkAt(l.past())).toBeUndefined();
+  l.hears('owner:zulip', 'tell Tom the call is at three');
+  l.does('work', { task: 'tell Tom', status: 'done', next: 'told' });
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()).toEqual([]);
+  // Thought about once, and not again until the owner speaks.
+  l.does();
+  expect(thinkAt(l.past())).toBeUndefined();
+  expect(l.asked).toHaveLength(1);
+});
+
+test('the same push is not given twice, and a day has only so many', async () => {
+  const l = life([NEW, on('run the report while a second process writes orders, and compare the totals')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()[0]!.pushed).toHaveLength(1);
+
+  const many = life([NEW, ...Array.from({ length: PUSHES_A_DAY + 1 }, (_, i) => on(`try number ${i}`))]);
+  brought(many);
+  const told: string[] = [];
+  for (let i = 0; i < PUSHES_A_DAY + 2; i++) { const s = await many.thinks(); if (s !== null) told.push(s.text); many.does(); }
+  expect(told).toHaveLength(PUSHES_A_DAY);
+  expect(told.at(-1)).toContain('tell whoever brought it where it stands');
+  expect(told.at(-2)).not.toContain('tell whoever brought it where it stands');
+  expect(many.held()).toHaveLength(1);
+});
+
+test('a request that fails or cannot be read changes nothing and loses nothing of what happened', async () => {
+  const l = life([NEW, new Error('overloaded'), 'It looks fine to me.', on('Run it ten times.')]);
+  brought(l);
+  await l.thinks();
+  l.does('bash', { command: './once' }, 'the telling result');
+  expect(await l.thinks()).toBeNull();
+  // Not asked again at once.
+  expect(await l.thinks()).toBeNull();
+  expect(l.asked).toHaveLength(2);
+  l.later(FAILED_MS);
+  expect(await l.thinks()).toBeNull();
+  l.later(FAILED_MS);
+  expect((await l.thinks())!.text).toContain('Run it ten times.');
+  expect(l.asked[3]![1]!.content as string).toContain('the telling result');
+  expect(l.held()[0]!.different).toBe('Maria can rely on the report every morning.');
+});
+
+test('one that waits is thought about again after a while, ever more rarely', async () => {
+  const l = life([NEW, on('WAIT'), 'NONE', on('Ask Maria once more, for last Tuesday alone.')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  await l.thinks();
+  const at = () => thinkAt(l.past())! - Date.now();
+  expect(at()).toBeGreaterThan(STILL_MS - 60_000);
+  l.later(STILL_MS);
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()[0]!.still).toBe(1);
+  expect(at()).toBeGreaterThan(2 * STILL_MS - 60_000);
+  l.later(2 * STILL_MS);
+  expect((await l.thinks())!.text).toContain('last Tuesday alone');
+  expect(l.held()[0]!.still).toBe(0);
+});
+
+test('a second trouble is held beside the first, and only one of them wakes the agent at a time', async () => {
+  const l = life([NEW, `${on('Run it ten times.')}\n\n${NEW.replace('night report', 'backup')}`]);
+  brought(l);
+  await l.thinks();
+  l.hears('owner:zulip', 'and the backup fails too');
+  l.does();
+  expect((await l.thinks())!.text).toContain('Run it ten times.');
+  expect(l.held().map((h) => h.badly)).toEqual(['The night report comes out short.', 'The backup comes out short.']);
+  expect(l.held()[1]!.pushed).toEqual([]);
+});
+
+test('an answer is read whole or not at all', () => {
+  expect(thoughtsOf('NONE', 1)).toEqual([]);
+  expect(thoughtsOf(`\`\`\`\n${NEW}\n\`\`\``, 0)).toMatchObject([{ at: 'new', untried: ['run it while something writes'], over: '' }]);
+  expect(thoughtsOf(on('x', 'no', 2), 1)).toBeNull();
+  expect(thoughtsOf(on(''), 1)).toBeNull();
+  expect(thoughtsOf('TROUBLE new\nOVER: no\nPUSH: x', 0)).toBeNull();
+  expect(thoughtsOf(`Here it is:\n${on('x')}`, 1)).toBeNull();
+  expect(thoughtsOf('', 1)).toBeNull();
+});
+
+test('what a thought costs is counted under a name of its own', async () => {
+  const l = life([NEW]);
+  brought(l);
+  await l.thinks();
+  const note = readEvents(l.journal).findLast((e) => e.type === 'note' && e.kind === HELD_KIND)!;
+  expect(costStep(costStart(), note)).toMatchObject({ name: HOLDING_ON, input: 700, output: 90, requests: 1 });
+});
+
+test('the heart thinks between turns, before the agent\'s own work, and sleeps until the next thought', async () => {
+  let due: number | undefined = 0, thought = 0, owed = false;
+  const heart = new Heart({
+    asks: { owed: () => owed, owner: () => new Date().toISOString(), known: () => ({ facts: [], intentions: [], closed: [] }) as never, pulse: () => ({ source: 'clock', text: '' }) },
+    born: () => true, emit: () => {}, settle: async () => {}, remember: async () => false, onError: () => {},
+    held: () => due, hold: async () => { thought += 1; due = 50_000; },
+  });
+  owed = true;
+  expect(await heart.next()).toBe('turn');
+  owed = false;
+  expect(await heart.next()).toBe('hold');
+  expect(await heart.next()).toBe('wait');
+  expect(thought).toBe(1);
+  expect(heart.waitFor()).toBe(50_000);
+});

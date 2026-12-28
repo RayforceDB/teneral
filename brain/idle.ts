@@ -47,6 +47,8 @@ export const REPORT_MARK = /\bR\d{8}\b/;
 export const SUBAGENT_KIND = 'body.subagent.v1';
 /** What a glance decided, of which overheard notes, and what it cost (heart/glance.ts). */
 export const GLANCE_KIND = 'chat.glance.v1';
+/** How a trouble somebody brought stands, as the part that does not let go of it thought, and what the thought cost (heart/hold.ts). */
+export const HELD_KIND = 'heart.held.v1';
 
 /**
  * What counting the cost of the agent's own time holds between two events: whether the turn being

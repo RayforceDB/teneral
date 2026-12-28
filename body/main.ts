@@ -9,6 +9,7 @@ import { install as speciesInstall, retireStale, retiredText } from '../species/
 import { repoRoot } from '../immune/gates';
 import { git } from '../immune/run';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentsSince, subagentTool, tiersFrom } from './subagents';
+import { think, thinkAt } from '../heart/hold';
 import { GLANCE_SAID, OVERHEARD_KIND, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
 import { aheadText, dueWorkOf, heldByInterrupt, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
@@ -152,6 +153,8 @@ const letter = readFileSync(join(import.meta.dir, '..', 'BIRTH.md'), 'utf8');
 const soulDir = env('TENERAL_SOUL');
 // Talk that addressed nobody is glanced at before it costs a turn, unless the owner turned that off; on another model when one is named.
 const GLANCE = process.env.TENERAL_GLANCE !== '0';
+/** Whether a trouble brought to the agent is held until it is over (heart/hold.ts). Not where a test counts the requests a turn causes. */
+const HOLD = process.env.TENERAL_HOLD !== '0' && process.env.TENERAL_REFLECT_AFTER_TURN !== '0';
 const glanceProvider = process.env.TENERAL_GLANCE_MODEL?.trim() ? connect({ ...process.env, TENERAL_MODEL: process.env.TENERAL_GLANCE_MODEL.trim() }) : provider;
 const soulHead = (): string => { for (const name of ['SOUL.md', 'identity.md']) { try { return readFileSync(join(soulDir, name), 'utf8'); } catch { /* the next one */ } } return ''; };
 const inboxDir = env('TENERAL_INBOX');
@@ -891,6 +894,17 @@ const heart = new Heart({
       if (decided !== null) say(`[glance] overheard talk: ${decided}`);
     } finally { wake = null; resting = false; }
   },
+  hold: async () => {
+    const woken = new AbortController();
+    wake = () => woken.abort();
+    resting = true;
+    try {
+      const next = await think({ journal, gen, provider, who: soulHead, past, signal: woken.signal });
+      if (next !== null) { say('[hold] a trouble is not over: the next step is given'); emit(next); }
+    } finally { wake = null; resting = false; }
+  },
+  // An interruption by the owner holds this as it holds the agent's own work.
+  held: () => { if (!HOLD || quitting || heldByInterrupt(sinceSaid())) return undefined; const at = thinkAt(past); return at === undefined ? undefined : at - Date.now(); },
   settle: async () => {
     const woken = new AbortController();
     wake = () => woken.abort();
