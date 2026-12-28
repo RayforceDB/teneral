@@ -40,6 +40,7 @@ import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
 import { sleep } from '../brain/sleep';
 import { birth, composeSystem, loadSoul } from '../brain/soul';
 import { WHO_ASKED_KIND, soulWritten, whoNow } from '../brain/self';
+import { KIN_NEWS_KIND, newsSince, speciesAccount } from './kin';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { roomOf } from './room';
@@ -817,8 +818,8 @@ function mayTick(now: number): boolean {
 const INTRO_TICKS = 3;
 let introTicks = 0;
 /** What a tick offers; what waits and is offered for a look is not offered again before a wait that doubles. */
-function tickAgenda(now: number): string {
-  if (loadSoul(soulDir).trim() === '') { introTicks += 1; return 'Your introduction is unfinished and your owner is away. Write SOUL.md and OWNER.md from what you know, leaving unknown details open, and choose a first useful step. You can revise them together later.'; }
+function tickAgenda(now: number): Exclude<ReturnType<NonNullable<Parameters<typeof clockTick>[3]>>, string> {
+  if (loadSoul(soulDir).trim() === '') { introTicks += 1; return { noted: [], text: 'Your introduction is unfinished and your owner is away. Write SOUL.md and OWNER.md from what you know, leaving unknown details open, and choose a first useful step. You can revise them together later.' }; }
   const text = agendaNow(now);
   const shown = shownToLook(followUps(past.known(), now));
   for (const item of [...shown.untimed, ...shown.waiting]) {
@@ -826,9 +827,18 @@ function tickAgenda(now: number): string {
   }
   // Who it is now, when it has lived enough since it last said (brain/self.ts). Asked in time of its own alone, where it can write.
   const who = whoNow(past.notes([EPISODE_KIND, WHO_ASKED_KIND]), soulWritten(soulDir));
-  if (who === null) return text;
-  appendEvent(journal, gen, { type: 'note', kind: WHO_ASKED_KIND, data: { lived: who.lived } });
-  return `${text}\n\n${who.text}`;
+  const news = newsOfKind();
+  return {
+    text: [text, ...(news?.text ? [news.text] : []), ...(who === null ? [] : [who.text])].join('\n\n'),
+    noted: [...(news === null ? [] : [news.note]), ...(who === null ? [] : [{ type: 'note' as const, kind: WHO_ASKED_KIND, data: { lived: who.lived } }])],
+  };
+}
+/** What happened among its kind since it was last told (body/kin.ts), from the species as `staleOffers` last heard it: nothing is asked of the network here. */
+function newsOfKind(): ReturnType<typeof newsSince> {
+  try {
+    const species = speciesRef(workspace, process.env.TENERAL_UPSTREAM);
+    return 'problem' in species ? null : newsSince(past.notes([KIN_NEWS_KIND]), workspace, species.ref, id, speciesAccount(workspace, species.remote?.name));
+  } catch { return null; /* asked again at the next tick, from where it was: news is no reason to lose the time it would have come with */ }
 }
 /** The length of the journal when the store was last written out before a sleep. */
 let tidiedAt = -1;

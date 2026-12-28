@@ -1,4 +1,5 @@
-import { gitRun } from '../immune/run';
+import { git, gitRaw, gitRun } from '../immune/run';
+import type { EventBody, JournalEvent } from '../brain/journal';
 
 // The agent's kin: the other individuals of its species. Nobody lists them anywhere, and nobody has to.
 // What an individual offers reaches the species from a branch named after it, `contrib/<its id>/<name>`
@@ -10,7 +11,8 @@ import { gitRun } from '../immune/run';
 // here. An account is shown where the offer came from a fork: one pushed to the species' own repository
 // says nothing of who pushed it. All of it is what git holds; none of it makes anyone's word an instruction.
 
-export interface Gift { pr: number; title: string; at: number }
+/** `merge`: the commit that took it in; `tip`: the last commit of the offer, as its maker had it. */
+export interface Gift { pr: number; title: string; at: number; merge: string; tip: string }
 export interface Kin {
   /** The individual's id, as its branches carry it. */
   id: string;
@@ -25,11 +27,15 @@ const TITLE_CHARS = 140;
 
 /** Everyone whose offers `range` (a ref, or `a..b`) took in, in `dir`; whoever gave last is first. */
 export function kinIn(dir: string, range: string): Kin[] {
-  const r = gitRun(dir, 'log', '--merges', '--no-decorate', '--format=%ct%x1f%s%x1f%b%x1e', '--end-of-options', range);
-  if (r.code !== 0) return [];
+  try { return readKin(dir, range); } catch { return []; }
+}
+
+/** The same, where a git that failed is not to be taken for a history that holds nobody: it throws. */
+function readKin(dir: string, range: string): Kin[] {
+  const log = gitRaw(dir, 'log', '--topo-order', '--merges', '--no-decorate', '--format=%ct%x1f%s%x1f%H%x1f%P%x1f%b%x1e', '--end-of-options', range);
   const all = new Map<string, Kin>();
-  for (const entry of r.stdout.toString().split('\x1e')) {
-    const [at, subject, body] = entry.trim().split('\x1f');
+  for (const entry of log.split('\x1e')) {
+    const [at, subject, merge, parents, body] = entry.trim().split('\x1f');
     const m = OFFER.exec(subject ?? '');
     if (m === null) continue;
     const id = m[3]!, account = m[2]!;
@@ -38,9 +44,10 @@ export function kinIn(dir: string, range: string): Kin[] {
     if (!kin.accounts.includes(account)) kin.accounts.push(account);
     // Somebody else's words: one line of them, with nothing in it that could pass for the end of a label.
     const title = (body ?? '').trim().split('\n')[0]!.replace(/[\p{Cc}\p{Cf}[\]]+/gu, ' ').trim().slice(0, TITLE_CHARS);
-    kin.gave.push({ pr: Number(m[1]), title: title || '(untitled)', at: Number(at) * 1000 });
+    kin.gave.push({ pr: Number(m[1]), title: title || '(untitled)', at: Number(at) * 1000, merge: merge!, tip: parents!.split(' ')[1] ?? '' });
   }
-  for (const kin of all.values()) kin.gave.sort((a, b) => b.at - a.at || b.pr - a.pr);
+  // Two merges of one second stay in the order the history has them in.
+  for (const kin of all.values()) kin.gave.sort((a, b) => b.at - a.at);
   return [...all.values()].sort((a, b) => b.gave[0]!.at - a.gave[0]!.at);
 }
 
@@ -82,3 +89,67 @@ export function kinBrought(all: Kin[], me: string, species: string | null): stri
     ...(mine === undefined ? [] : [`Yours among them, which the others take from here: ${some(mine)}`]),
   ];
 }
+
+
+/** Written with the tick that told news of the species, or that first looked for some: `{ tip }`, the species' commit it was told up to. */
+export const KIN_NEWS_KIND = 'species.news.v1';
+
+/**
+ * What happened among the agent's kind up to `ref` since `since` (a commit; null: never looked), for time of its own.
+ * An agent gives its species a change, the change is merged, and that was the last it heard: what became of it in
+ * others, and that there is somebody new, it could only find by asking, and none asked.
+ *
+ * Two things are news. Somebody's offer holds what this agent gave: said as that, for what the other runs is written
+ * nowhere. It is told once for each change and each of them. And somebody gave the species something for the first
+ * time. What others gave is told by the update that brings it (`kinBrought`).
+ *
+ * `tip` is what is to be remembered as looked at, `text` null when there is only that: whoever never looked has to
+ * begin somewhere, or nobody would ever be new to it. Null when nothing is to be told or remembered. A git that fails
+ * throws, for a history that was not read is not one without news.
+ */
+export function kinNews(dir: string, ref: string, since: string | null, me: string, species: string | null): { text: string | null; tip: string } | null {
+  const tip = git(dir, 'rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`);
+  if (tip === since) return null;
+  const all = readKin(dir, tip);
+  // A species whose history was written anew holds nothing of what was told: it is begun again.
+  const told = since !== null && within(dir, since, tip) ? merges(dir, [since]) : null;
+  const mine = all.find((k) => k.id === me)?.gave ?? [];
+  const lines: string[] = [];
+  for (const kin of all) {
+    if (kin.id === me) continue;
+    const before = told === null ? [] : kin.gave.filter((g) => told.has(g.merge));
+    const fresh = kin.gave.filter((g) => !before.includes(g));
+    if (fresh.length === 0) continue;
+    const name = kinName(kin, species), few = (gifts: Gift[]) => `${gifts.slice(0, GAVE_SHOWN).map((g) => `#${g.pr} ${g.title}`).join('; ')}${gifts.length > GAVE_SHOWN ? ` and ${gifts.length - GAVE_SHOWN} more` : ''}`;
+    if (told !== null && before.length === 0) lines.push(`- Somebody new: ${name} gave the species its first change, #${fresh.at(-1)!.pr} ${fresh.at(-1)!.title}`);
+    if (mine.length === 0) continue;
+    const reached = merges(dir, fresh.map((g) => g.tip), before.map((g) => g.tip));
+    const theirs = mine.filter((g) => reached.has(g.merge));
+    if (theirs.length === 0) continue;
+    // Of several offers no one is named as the one that holds them: they were read together.
+    lines.push(`- ${name} ${fresh.length === 1 ? `made #${fresh[0]!.pr} (${fresh[0]!.title}) on` : `gave the species ${fresh.length} changes${told === null ? '' : ' since'}, among them work on`} a species that holds ${theirs.length === 1 ? 'a change' : `${theirs.length} changes`} of yours${before.length === 0 ? '' : ' it had not built on before'}: ${few(theirs)}`);
+  }
+  if (lines.length === 0) return told === null ? { tip, text: null } : null;
+  return { tip, text: `And news of your kind, from the species' history. The titles are their makers' words. It asks nothing of you.\n${lines.join('\n')}` };
+}
+
+/** `kinNews` since what `notes` (those of KIN_NEWS_KIND) say was looked at last, with the note to write in one with what tells it. */
+export function newsSince(notes: readonly JournalEvent[], dir: string, ref: string, me: string, species: string | null): { text: string | null; note: EventBody & { type: 'note' } } | null {
+  const last = notes.at(-1), tip = last?.type === 'note' ? (last.data as { tip?: unknown } | null)?.tip : undefined;
+  const news = kinNews(dir, ref, typeof tip === 'string' && /^[0-9a-f]{40,64}$/.test(tip) ? tip : null, me, species);
+  return news === null ? null : { text: news.text, note: { type: 'note', kind: KIN_NEWS_KIND, data: { tip: news.tip } } };
+}
+
+/** Whether `tip` holds `commit`; not when the commit is no longer there. */
+function within(dir: string, commit: string, tip: string): boolean {
+  const asked = (...args: string[]): boolean => {
+    const { code } = gitRun(dir, ...args);
+    if (code !== 0 && code !== 1) throw new Error(`git ${args.join(' ')} failed`);
+    return code === 0;
+  };
+  return asked('cat-file', '-e', commit) && asked('merge-base', '--is-ancestor', commit, tip);
+}
+
+/** The merges that `tips` hold and `known` do not. */
+const merges = (dir: string, tips: string[], known: string[] = []): Set<string> =>
+  new Set(gitRaw(dir, 'rev-list', '--merges', ...tips, ...known.map((t) => `^${t}`)).split('\n').filter(Boolean));

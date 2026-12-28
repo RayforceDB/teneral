@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { kinBrought, kinIn, kinSaid } from '../../body/kin';
+import { KIN_NEWS_KIND, kinBrought, kinIn, kinNews, kinSaid, newsSince } from '../../body/kin';
+import { clockTick, recordStimulus } from '../../body/sensors';
+import { readEvents } from '../../brain/journal';
 import { git } from '../../immune/run';
 
 // The other individuals, read from the merges that took their offers in.
@@ -61,4 +63,81 @@ test('a title is one line of somebody else\'s words, with no bracket that could 
 
 test('a range that names nothing gives nobody', () => {
   expect(kinIn(species().dir, 'nowhere')).toEqual([]);
+});
+
+/** An offer begun on what the species held at `from`, whenever it is merged. */
+function offerFrom(dir: string, from: string, who: string, pr: number, title: string, account = 'ann-bot') {
+  git(dir, 'checkout', '-q', '-b', 'offer', from);
+  // Its own words: two empty commits of one second, one parent and one message are the same commit.
+  git(dir, ...ID, 'commit', '-q', '--allow-empty', '-m', `work of #${pr}`);
+  git(dir, 'checkout', '-q', 'main');
+  const before = git(dir, 'rev-parse', 'main');
+  git(dir, ...ID, 'merge', '-q', '--no-ff', 'offer', '-m', `Merge pull request #${pr} from ${account}/contrib/${who}/x`, '-m', title);
+  git(dir, 'branch', '-q', '-D', 'offer');
+  const merged = git(dir, 'rev-parse', 'main');
+  expect(git(dir, 'rev-list', '--parents', '-1', merged).split(' ').slice(1)).toEqual([before, expect.any(String)]);
+  return merged;
+}
+
+test('that somebody built on what the agent gave is told once, and only of a change their offer really held', () => {
+  const { dir } = species();
+  const start = git(dir, 'rev-parse', 'main');
+  const mine = offerFrom(dir, start, ME, 3, 'Mine', 'me-bot');
+  // The agent's own offers are no news of others: only where it began to look is remembered.
+  expect(kinNews(dir, 'main', null, ME, null)).toEqual({ tip: mine, text: null });
+  // Merged after the agent's, but begun before it: her offer never held it.
+  const early = offerFrom(dir, start, ANN, 4, 'Hers, begun earlier');
+  expect(kinNews(dir, 'main', null, ME, null)).toEqual({ tip: early, text: null });
+  offerFrom(dir, mine, ANN, 5, 'Hers, on mine');
+  const news = kinNews(dir, 'main', early, ME, null)!;
+  expect(news.text).toContain('- @ann-bot made #5 (Hers, on mine) on a species that holds a change of yours it had not built on before: #3 Mine');
+  expect(news.tip).toBe(git(dir, 'rev-parse', 'main'));
+  expect(kinNews(dir, 'main', news.tip, ME, null)).toBeNull();
+  // Her next offer holds the same change of the agent's: nothing new.
+  offerFrom(dir, 'main', ANN, 6, 'Hers again');
+  expect(kinNews(dir, 'main', news.tip, ME, null)).toBeNull();
+  const second = offerFrom(dir, 'main', ME, 7, 'Mine too', 'me-bot');
+  offerFrom(dir, second, ANN, 8, 'Hers, on the second');
+  // Begun before the agent's second change and merged last: of several, none is said to be the one that holds it.
+  offerFrom(dir, start, ANN, 9, 'Hers, from an old branch');
+  const more = kinNews(dir, 'main', news.tip, ME, null)!.text;
+  expect(more).toContain('- @ann-bot gave the species 3 changes since, among them work on a species that holds a change of yours it had not built on before: #7 Mine too');
+  expect(more).not.toContain('#3 Mine');
+  expect(more).not.toContain('#9');
+});
+
+test('over the ticks of one life: somebody who comes after the first look is new, once, and what a tick told is noted in one write with it', () => {
+  const { dir } = species(), path = join(mkdtempSync(join(tmpdir(), 'teneral-kin-life-')), 'journal.jsonl');
+  offerFrom(dir, 'main', ANN, 4, 'Hers');
+  const look = () => newsSince(readEvents(path).filter((e) => e.type === 'note' && e.kind === KIN_NEWS_KIND), dir, 'main', ME, null);
+  const tick = () => {
+    const s = clockTick(1, 0, () => true, () => { const news = look(); return { text: news?.text ?? 'nothing', noted: news === null ? [] : [news.note] }; })!;
+    // Nothing is written before the tick is: killed here, the news is still to be told.
+    expect(look()).toEqual(look());
+    recordStimulus(path, 'g', s);
+    return s.text;
+  };
+  writeFileSync(path, '');
+  // The first look: whoever is already there is not new.
+  expect(tick()).toEndWith(' nothing');
+  // Two merged in one second, the higher number first: the history says which was first.
+  offerFrom(dir, 'main', BO, 10, 'His first', 'bo-bot');
+  offerFrom(dir, 'main', BO, 9, 'His second', 'bo-bot');
+  const waiting = look();
+  expect(waiting?.text).not.toBeNull();
+  const said = tick();
+  expect(said).toContain('- Somebody new: @bo-bot gave the species its first change, #10 His first');
+  expect(said).not.toContain('@ann-bot');
+  expect(tick()).toEndWith(' nothing');
+  expect(readEvents(path).map((e) => e.type)).toEqual(['stimulus', 'note', 'stimulus', 'note', 'stimulus']);
+});
+
+test('a git that fails is no history without news: nothing is told and nothing is noted as looked at', () => {
+  const { dir } = species();
+  const start = git(dir, 'rev-parse', 'main');
+  offerFrom(dir, start, ANN, 4, 'Hers');
+  expect(() => kinNews(dir, 'nowhere', start, ME, null)).toThrow();
+  expect(() => kinNews(join(dir, 'gone'), 'main', start, ME, null)).toThrow();
+  // A commit that is no longer there: the species was written anew, and is looked at from the beginning.
+  expect(kinNews(dir, 'main', '0'.repeat(39) + '1', ME, null)).toEqual({ tip: git(dir, 'rev-parse', 'main'), text: null });
 });
