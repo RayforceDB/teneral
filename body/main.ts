@@ -153,8 +153,8 @@ const letter = readFileSync(join(import.meta.dir, '..', 'BIRTH.md'), 'utf8');
 const soulDir = env('TENERAL_SOUL');
 // Talk that addressed nobody is glanced at before it costs a turn, unless the owner turned that off; on another model when one is named.
 const GLANCE = process.env.TENERAL_GLANCE !== '0';
-/** Whether a trouble brought to the agent is held until it is over (heart/hold.ts). Not where a test counts the requests a turn causes. */
-const HOLD = process.env.TENERAL_HOLD !== '0' && process.env.TENERAL_REFLECT_AFTER_TURN !== '0';
+/** Whether a trouble brought to the agent is held until it is over (heart/hold.ts). */
+const HOLD = process.env.TENERAL_HOLD !== '0';
 const glanceProvider = process.env.TENERAL_GLANCE_MODEL?.trim() ? connect({ ...process.env, TENERAL_MODEL: process.env.TENERAL_GLANCE_MODEL.trim() }) : provider;
 const soulHead = (): string => { for (const name of ['SOUL.md', 'identity.md']) { try { return readFileSync(join(soulDir, name), 'utf8'); } catch { /* the next one */ } } return ''; };
 const inboxDir = env('TENERAL_INBOX');
