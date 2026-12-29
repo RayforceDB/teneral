@@ -63,8 +63,8 @@ export const ownStart = (): OwnState => ({ own: false, started: [], marks: [] })
 const OWN_MARKS = 256;
 /** Billed attempts that neither complete a reflection nor acknowledge a review. */
 export const LOOK_ATTEMPT_KIND = 'agenda.look.attempt.v1';
-/** The notes of what the agent asks of its model with nobody asking it to: a memory formed, memories made into one, lessons made into one, a lesson held against those there are, the judge of what is the same, the owner's word held against the rules carried, a look ahead. */
-const UNASKED_NOTES: readonly string[] = ['memory.episode.v1', 'memory.merge.v1', 'memory.lesson.looked.v1', 'memory.lesson.weighed.v1', 'memory.identity.v1', 'memory.against.v1', 'memory.reflection.v1', 'agenda.self.v1', LOOK_ATTEMPT_KIND];
+/** The notes of what the agent asks of its model with nobody asking it to: a memory formed, memories made into one, lessons made into one, a lesson held against those there are, the judge of what is the same, the owner's word held against the rules carried, a look ahead, a thought about a trouble that is held. */
+const UNASKED_NOTES: readonly string[] = ['memory.episode.v1', 'memory.merge.v1', 'memory.lesson.looked.v1', 'memory.lesson.weighed.v1', 'memory.identity.v1', 'memory.against.v1', 'memory.reflection.v1', 'agenda.self.v1', LOOK_ATTEMPT_KIND, HELD_KIND];
 /** The note of what a turn left behind (brain/agenda.ts). It belongs to the turn it settles: the agent's own time when that turn was. */
 const SETTLE_NOTE = 'memory.settle.v1';
 /** The mark of an intention as the agent is shown it: `markOf` in brain/known.ts, said again here so that this file needs nothing else. */
@@ -83,8 +83,8 @@ export const usageOf = (usage: unknown): number => {
  * - a reply in a turn the clock began, or one begun by a reminder of a commitment the agent itself
  *   proposed (`ownWake` in brain/agenda.ts reads the same from what is known);
  * - a subagent started in such a turn, counted when it ends;
- * - a memory formed, memories made into one, the question of what is the same, and a look ahead:
- *   these are asked at rest, whoever spoke last;
+ * - a memory formed, memories made into one, the question of what is the same, a look ahead, and a
+ *   thought about a trouble that is held: these are asked between turns, whoever spoke last;
  * - what such a turn of its own left behind, when it is settled. The settling of a turn somebody
  *   else began is part of answering them, and is not counted.
  */
