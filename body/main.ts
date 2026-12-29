@@ -9,7 +9,7 @@ import { install as speciesInstall, retireStale, retiredText } from '../species/
 import { repoRoot } from '../immune/gates';
 import { git } from '../immune/run';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentsSince, subagentTool, tiersFrom } from './subagents';
-import { think, thinkAt } from '../heart/hold';
+import { dueIn, think } from '../heart/hold';
 import { GLANCE_SAID, OVERHEARD_KIND, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
 import { aheadText, dueWorkOf, heldByInterrupt, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
@@ -904,7 +904,7 @@ const heart = new Heart({
     } finally { wake = null; resting = false; }
   },
   // An interruption by the owner holds this as it holds the agent's own work.
-  held: () => { if (!HOLD || quitting || heldByInterrupt(sinceSaid())) return undefined; const at = thinkAt(past); return at === undefined ? undefined : at - Date.now(); },
+  held: () => { if (!HOLD || quitting || heldByInterrupt(sinceSaid())) return undefined; return dueIn(past, Date.now(), ownTokensDay); },
   settle: async () => {
     const woken = new AbortController();
     wake = () => woken.abort();
