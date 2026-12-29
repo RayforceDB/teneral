@@ -87,10 +87,10 @@ test('the agent closing its own steps ends nothing; an event that shows it does'
   expect(thinkAt(l.past())).toBeUndefined();
 });
 
-test('a question, an errand and talk alone are not held, nor what wakes the agent by itself', async () => {
+test('a question and an errand are not held, nor what the agent only read, nor what wakes the agent by itself', async () => {
   const l = life(['NONE']);
   l.hears('owner:zulip', 'which model does it run on?');
-  l.does('chat_reply', { message: 'zulip:1', content: 'Kimi' });
+  l.does('chat_history', { channel: 'shop' }, 'nothing new');
   expect(thinkAt(l.past())).toBeUndefined();
   l.hears('owner:zulip', 'tell Tom the call is at three');
   l.does('work', { task: 'tell Tom', status: 'done', next: 'told' });
@@ -103,10 +103,10 @@ test('a question, an errand and talk alone are not held, nor what wakes the agen
   expect(l.asked).toHaveLength(1);
 });
 
-test('a trouble somebody else brings is held once the agent took it up, and not before', async () => {
+test('a trouble somebody else brings is held once the agent took it up, and not while it only read of it', async () => {
   const l = life([NEW.replace('- Lena | brought it', '- Tom | brought it')]);
   const event = l.hears('agent:zulip', 'Tom: our night report has started to lie');
-  l.does('chat_reply', { message: 'zulip:1', content: 'That is a pity.' });
+  l.does('chat_history', { channel: 'shop' }, 'nothing new');
   expect(thinkAt(l.past())).toBeUndefined();
   l.hears('agent:zulip', 'Tom: any idea why?');
   l.does('bash', { command: 'cat night.py' }, 'two queries');
@@ -233,7 +233,7 @@ test('the people in a trouble are held with it, and the step says who has heard 
   const l = life([NEW, on('Run it ten times.').replace('KNOWN:', MARIA_TOLD), on('Mend it.')]);
   brought(l);
   const first = await l.thinks();
-  expect(l.held()[0]!.people).toEqual([{ name: 'Maria', who: '', part: 'has it', heard: '' }, { name: 'Lena', who: '', part: 'brought it', heard: 'asked for a look' }]);
+  expect(l.held()[0]!.people).toEqual([{ name: 'Maria', who: '', part: 'has it', heard: '', left: '' }, { name: 'Lena', who: '', part: 'brought it', heard: 'asked for a look', left: '' }]);
   expect(first!.text).toContain('Maria (has it; has heard nothing from you)');
   l.does();
   // One is brought up to date by name, the other stays; and a thought that names nobody forgets nobody.
@@ -364,4 +364,85 @@ test('two people of one name are held apart by their accounts', async () => {
   l.does();
   await l.thinks();
   expect(l.held()[0]!.people.map((p) => `${p.who} ${p.heard}`)).toEqual(['zulip:7 ', 'zulip:12 asked for the log', ' asked for a look']);
+});
+
+test('talking with whoever has a trouble is taking it up; what the agent says in time of its own is not', async () => {
+  const l = life([NEW.replace('- Lena | brought it', '- Oleg | brought it')]);
+  l.hears('agent:zulip', 'Oleg: people have stopped coming to our rehearsals, any idea?');
+  l.does('chat_reply', { message: 'zulip:1', content: 'Since when?' });
+  expect(await l.thinks()).toMatchObject({ source: 'work' });
+  expect(l.held()).toHaveLength(1);
+
+  const own = life([]);
+  own.hears('clock', 'time of your own');
+  own.does('chat_send', { user: '7', content: 'Good morning' });
+  expect(thinkAt(own.past())).toBeUndefined();
+});
+
+test('talk alone is looked through at once and not turn by turn, the owner\u2019s too', async () => {
+  const l = life(['NONE', 'NONE']);
+  l.hears('owner:zulip', 'which model does it run on?');
+  l.does('chat_reply', { message: 'zulip:1', content: 'Kimi' });
+  await l.thinks();
+  l.hears('owner:zulip', 'and since when?');
+  l.does('chat_reply', { message: 'zulip:2', content: 'Tuesday' });
+  await l.thinks();
+  expect(l.asked).toHaveLength(1);
+  l.later(LOOK_THROUGH_MS);
+  await l.thinks();
+  expect(l.asked).toHaveLength(2);
+});
+
+const ask = (push: string, waits: string, to = 'Maria'): string => `TROUBLE 1\nPEOPLE:\n- Maria | has it | asked for the days | ${waits}\nOVER: no\nTO: ${to}\nPUSH: ${push}`;
+
+test('who was asked is left alone until they answer, and asked again only after a day', async () => {
+  const l = life([NEW, ask('Ask Maria what it costs her.', 'answer due'), ask('Run it beside a writer.', 'answer due', 'nobody'), ask('Ask Maria once more for the days.', 'answer due'), ask('Ask Maria about Tuesday.', '-')]);
+  brought(l);
+  await l.thinks();
+  l.does('chat_send', { user: '20', content: 'Which days?' });
+  expect(await l.thinks()).toBeNull();
+  // What hangs on nobody goes on meanwhile.
+  l.does();
+  expect((await l.thinks())!.text).toContain('Run it beside a writer.');
+  l.later(24 * 3_600_000);
+  l.does();
+  expect((await l.thinks())!.text).toContain('Ask Maria once more for the days.');
+  // An answer frees them at once.
+  l.hears('agent:zulip', 'Maria: it was Tuesday');
+  l.does();
+  expect((await l.thinks())!.text).toContain('Ask Maria about Tuesday.');
+});
+
+test('who is to be asked on a day that was set is not asked before it', async () => {
+  const day = new Date(Date.now() + 10 * 24 * 3_600_000).toISOString().slice(0, 10);
+  const l = life([NEW, ask('Ask Maria how it went.', `not before ${day}`), ask('Ask Maria how it went.', `not before ${day}`), ask('Ask Maria how it went.', '-')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  expect(await l.thinks()).toBeNull();
+  l.later(5 * 24 * 3_600_000);
+  l.does();
+  expect(await l.thinks()).toBeNull();
+  expect(l.asked[2]![1]!.content as string).toContain(`not before ${day}`);
+  l.later(6 * 24 * 3_600_000);
+  l.does();
+  expect((await l.thinks())!.text).toContain('Ask Maria how it went.');
+});
+
+test('a thought is told what time it is', async () => {
+  const l = life([NEW]);
+  brought(l);
+  await l.thinks();
+  expect(l.asked[0]![1]!.content as string).toContain(`--- now ---\n${new Date(l.now()).toISOString().slice(0, 13).replace('T', ' ')}`);
+});
+
+test('who is left alone is known also by a shorter name, beside another, and by their account among namesakes', async () => {
+  const people = 'PEOPLE:\n- Maria (zulip) | has it | asked for the days | answer due\n- Anton (zulip:7) | knows | asked too | answer due\n- Anton (zulip:12) | can mend | nothing yet | -\nKNOWN:';
+  const to = (name: string, n: number) => on(`Ask, number ${n}.`).replace('KNOWN:', people).replace('PUSH:', `TO: ${name}\nPUSH:`);
+  const l = life([NEW, to('Maria', 1), to('Anton (zulip:12) and Maria', 2), to('Anton (zulip:7)', 3), to('Anton (zulip:12)', 4)]);
+  brought(l);
+  await l.thinks();
+  const told: (string | undefined)[] = [];
+  for (let i = 0; i < 4; i++) { l.does(); told.push((await l.thinks())?.text.match(/number \d/)?.[0]); }
+  expect(told).toEqual([undefined, undefined, undefined, 'number 4']);
 });
