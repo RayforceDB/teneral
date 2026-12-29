@@ -233,7 +233,7 @@ test('the people in a trouble are held with it, and the step says who has heard 
   const l = life([NEW, on('Run it ten times.').replace('KNOWN:', MARIA_TOLD), on('Mend it.')]);
   brought(l);
   const first = await l.thinks();
-  expect(l.held()[0]!.people).toEqual([{ name: 'Maria', part: 'has it', heard: '' }, { name: 'Lena', part: 'brought it', heard: 'asked for a look' }]);
+  expect(l.held()[0]!.people).toEqual([{ name: 'Maria', who: '', part: 'has it', heard: '' }, { name: 'Lena', who: '', part: 'brought it', heard: 'asked for a look' }]);
   expect(first!.text).toContain('Maria (has it; has heard nothing from you)');
   l.does();
   // One is brought up to date by name, the other stays; and a thought that names nobody forgets nobody.
@@ -335,4 +335,33 @@ test('an answer the agent only read is thought about while a trouble is held', a
   await l.thinks();
   l.hears('agent:zulip', 'Maria: it was short on Tuesday');
   expect((await l.thinks())!.text).toContain('Look at Tuesday.');
+});
+
+test('what went badly before for the same person or thing is told with the first step, and shown to every thought', async () => {
+  const mine = NEW.replace('- Maria |', '- Maria (zulip:20) |').replace('KNOWN:', 'ABOUT:\n- project: Shop\nKNOWN:');
+  const l = life([mine, on('', 'shown: ten nights came out right').replace('KNOWN:', 'PEOPLE:\n- Maria (zulip:20) | has it | told, and she sees right totals\nKNOWN:'),
+    mine.replace('night report', 'backup').replace('- Maria (', '- Maria K. (').replace('Shop', 'Backups'), on('Look at the disk.')]);
+  brought(l);
+  expect((await l.thinks())!.text).not.toContain('Before this');
+  l.does();
+  await l.thinks();
+  expect(l.held()).toEqual([]);
+  l.hears('owner:zulip', 'now the backup of Maria fails');
+  l.does();
+  const told = await l.thinks();
+  expect(l.held()[0]!.people[0]).toMatchObject({ name: 'Maria K.', who: 'zulip:20' });
+  expect(l.held()[0]!.about).toEqual([{ kind: 'project', name: 'Backups' }]);
+  expect(told!.text).toContain('Before this, with the same people or in the same place: The night report comes out short. It ended: ten nights came out right.');
+  l.does();
+  await l.thinks();
+  expect(l.asked.at(-1)![1]!.content as string).toContain('- The night report comes out short. It ended: ten nights came out right');
+});
+
+test('two people of one name are held apart by their accounts', async () => {
+  const l = life([NEW.replace('- Maria | has it | nothing yet', '- Anton (zulip:7) | has it | nothing yet\n- Anton (zulip:12) | can mend | nothing yet'), on('Go on.').replace('KNOWN:', 'PEOPLE:\n- Anton (zulip:12) | can mend | asked for the log\nKNOWN:')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  await l.thinks();
+  expect(l.held()[0]!.people.map((p) => `${p.who} ${p.heard}`)).toEqual(['zulip:7 ', 'zulip:12 asked for the log', ' asked for a look']);
 });

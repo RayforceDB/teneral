@@ -708,7 +708,7 @@ const about: Tool = {
     name: 'about',
     description:
       'Whom and what your life has been about: the people, projects and repositories you named when you formed your memories. ' +
-      'With no name: all of them, the most named first. With `name`: the stretches about it, each with the event `open` shows it by, who and what else was named in them, ' +
+      'With no name: all of them, the most named first. With `name`: the stretches about it, each with the event `open` shows it by, who and what else was named in them, the troubles it was in and how they ended, ' +
       'and the other memories that have the name in their words. A person is not a name: several of one name are shown apart, each by their accounts (the service, a colon and their id there, as a speaker is shown to you), and the accounts of one person together.',
     parameters: {
       type: 'object',
@@ -741,6 +741,7 @@ const about: Tool = {
     for (const one of found.found) {
       out.push(`${label(one)}: ${one.stretches.length} ${one.stretches.length === 1 ? 'stretch is' : 'stretches are'} about ${one.kind === 'person' ? 'them' : 'it'}.`
         + (one.kind === 'person' && one.who === '' ? ' Named by a name alone, so this may be several people, and none of it is tied to anyone you know by an id.' : ''), ...byTime(one.stretches));
+      if (one.troubles.length > 0) out.push(`Troubles ${one.kind === 'person' ? 'they were in' : 'about it'}:`, ...one.troubles.map((t) => `${when(t.at)}  ${t.over === '' ? 'held' : 'over'}: ${t.badly}${t.part === '' ? '' : ` [${t.part}]`}${t.over === '' ? '' : ` It ended: ${t.over}`}  (event ${t.of})`));
       if (one.beside.length > 0) out.push(`Named in the same stretches: ${one.beside.map(label).join(', ')}`);
       out.push('');
     }

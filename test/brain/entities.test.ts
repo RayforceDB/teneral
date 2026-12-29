@@ -111,3 +111,48 @@ test('a memory names whom and what its stretch was about in a list of its own, a
   const formed = parseMemory('Title: The parser\nOutcome: done\n\nIvan and I fixed the parser. It took the whole afternoon and the tests pass now.\n\nAbout:\n- [person] Ivan Petrov (zulip:7)\n- [person] Ivan Petrov\n- [REPO] RayforceDB/rayforce\n- [planet] Mars\n- [project] x', 600);
   expect('problem' in formed ? formed.problem : formed.about).toEqual([{ kind: 'person', name: 'Ivan Petrov', who: 'zulip:7' }, { kind: 'person', name: 'Ivan Petrov' }, { kind: 'repo', name: 'RayforceDB/rayforce' }]);
 });
+
+/** Troubles as heart/hold.ts writes them: the last note of each is how it stands. */
+const held = (of: string, badly: string, people: [string, string, string][], about: [string, string][] = [], over = ''): JournalEvent =>
+  ev({ type: 'note', kind: 'heart.held.v1', data: { held: { of, badly, different: 'It goes well.', people: people.map(([name, who, part]) => ({ name, who, part, heard: '' })), about: about.map(([kind, name]) => ({ kind, name })), over } } });
+
+for (const [how, open] of [['read through', (journal: string) => journalPast(journal)], ['asked of the database', served]] as const) {
+  test.skipIf(how === 'asked of the database' && library === null)(`a trouble is a node tied to the people in it and to what it is about, ${how}`, { timeout: 20_000 }, () => {
+    const { journal, a } = life();
+    const empty = open(journal);
+    expect(empty.troublesLike('t1')).toEqual([]);
+    expect(empty.about('Teneral').found[0]!.troubles).toEqual([]);
+    const more = [
+      held('t1', 'The report is short.', [['Maria', 'zulip:20', 'has it'], ['Lena', 'zulip:1', 'brought it']]),
+      // Said again with more: the last says how it stands.
+      held('t1', 'The report is short.', [['Maria', 'zulip:20', 'has it'], ['Lena', 'zulip:1', 'brought it'], ['Anton', 'zulip:7', 'can mend']], [['repo', 'RayforceDB/rayforce']], 'Ten nights came out right.'),
+      held('t2', 'The backup fails.', [['Ann', 'zulip:21', 'has it'], ['Lena', 'zulip:1', 'brought it']]),
+      held('t3', 'The totals jump.', [['Maria K.', 'zulip:20', 'has it, brought it'], ['Lena', 'zulip:1', 'brought it']]),
+      held('t4', 'The build is slow.', [['Bo', '', 'has it']], [['repo', 'rayforcedb/Rayforce']]),
+      // Another of the same name, on no account: nobody says it is the same Maria.
+      held('t5', 'The door sticks.', [['Maria', '', 'has it']]),
+    ];
+    appendFileSync(journal, more.map((one) => `${JSON.stringify(one)}\n`).join(''));
+    const past = open(journal);
+    const like = (of: string) => past.troublesLike(of).map((t) => t.of);
+    // By the person who has it and by the repository; not because one owner brings them all, nor by a name alone. The newest first.
+    expect(like('t1')).toEqual(['t4', 't3']);
+    expect(like('t3')).toEqual(['t1']);
+    expect(like('t2')).toEqual([]);
+    expect(like('t5')).toEqual([]);
+    expect(past.troublesLike('t3')[0]).toMatchObject({ badly: 'The report is short.', over: 'Ten nights came out right.' });
+    // Asked about a person: theirs, with their part, also when no memory named them.
+    const maria = past.about('zulip:20').found;
+    expect(maria).toHaveLength(1);
+    expect(maria[0]!.stretches).toEqual([]);
+    expect(maria[0]!.troubles.map((t) => `${t.of} ${t.part}`)).toEqual(['t3 has it, brought it', 't1 has it']);
+    expect(past.about('zulip:7').found[0]!.troubles.map((t) => t.part)).toEqual(['can mend']);
+    expect(past.about('zulip:7').found[0]!.stretches).toContain(a[0]!.id);
+    // What the stretches say is as it was: nobody is listed who is in no stretch, and nobody is beside another by a trouble.
+    expect(past.entities().some((one) => one.who === 'zulip:20')).toBe(false);
+    expect(past.about('zulip:7').found[0]!.beside.some((one) => one.who === 'zulip:20')).toBe(false);
+    // A person joined to another account is one node here too.
+    appendFileSync(journal, `${JSON.stringify(ev({ type: 'note', kind: CONTACT_NOTE, data: { key: 'zulip:21', same: 'zulip:20' } }))}\n`);
+    expect(open(journal).troublesLike('t2').map((t) => t.of)).toEqual(['t3', 't1']);
+  });
+}
