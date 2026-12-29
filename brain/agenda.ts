@@ -436,7 +436,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   };
   const held = asked.known();
   const budget = d.budgetChars - JSON.stringify(d.specs).length;
-  const at = Date.parse(events.at(-1)?.ts ?? '') || Date.now();
+  const at = Date.parse(events.at(-1)?.ts ?? '') || when;
   let src: Source = { at, spend, events: () => [], tallied: (_q, by) => (by === null ? [{ key: '', n: 0 }] : []), worked: workedOf([]), tools: [], lessons: [], called: () => [], notes: () => [] };
   let list = MEASURES.filter(m => m.id === 'spend');
   try {
