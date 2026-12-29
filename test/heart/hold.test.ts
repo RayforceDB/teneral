@@ -6,7 +6,7 @@ import { appendEvent, readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
 import { HOLDING_ON, costStart, costStep } from '../../brain/costs-table';
 import type { ChatMessage, Provider } from '../../brain/provider';
-import { FAILED_MS, HELD_KIND, LOOK_THROUGH_MS, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
+import { AWAY_MS, CAPPED_MS, FAILED_MS, HELD_KIND, LOOK_THROUGH_MS, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, UNHEARD_MAX, dueIn, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
 import { Heart } from '../../heart/coordinator';
 
 const NEW = 'TROUBLE new\nBADLY: The night report comes out short.\nDIFFERENT: Maria can rely on the report every morning.\nPEOPLE:\n- Maria | has it | nothing yet\n- Lena | brought it | asked for a look\nKNOWN:\n- said: Maria thinks the network drops\nUNTRIED:\n- run it while something writes\nOVER: no\nPUSH: Run the report while a second process writes orders, and compare the totals.';
@@ -445,4 +445,360 @@ test('who is left alone is known also by a shorter name, beside another, and by 
   const told: (string | undefined)[] = [];
   for (let i = 0; i < 4; i++) { l.does(); told.push((await l.thinks())?.text.match(/number \d/)?.[0]); }
   expect(told).toEqual([undefined, undefined, undefined, 'number 4']);
+});
+
+const DAY = 24 * 3_600_000;
+
+test('words in another script are told apart: steps, what is known, and whom a step is to', async () => {
+  const l = life([
+    NEW.replace(/PUSH: .*/, 'PUSH: Спроси, когда это началось.').replace('- said: Maria thinks the network drops', '- said: Мария думает на сеть').replace('- Maria | has it | nothing yet', '- Мария | has it | asked when it began | answer due'),
+    on('Запусти отчёт под нагрузкой.').replace('tried: ran it once', 'tried: под нагрузкой сумма неверна'), on('запусти отчёт, под нагрузкой'), on('Спроси ещё раз.').replace('PUSH:', 'TO: Мария\nPUSH:'),
+  ]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  expect((await l.thinks())!.text).toContain('Запусти отчёт под нагрузкой');
+  expect(l.held()[0]!.known.map((k) => k.what)).toEqual(['Мария думает на сеть', 'под нагрузкой сумма неверна']);
+  l.does();
+  expect(await l.thinks()).toBeNull(); // the same step in other marks
+  l.does();
+  expect(await l.thinks()).toBeNull(); // her answer is due
+  expect(thoughtsOf(NEW.replace('PUSH:', 'TO: Анна\nPUSH:'), 0)![0]!.to).toBe('Анна');
+  for (const to of ['nobody', 'None.', '-', '']) expect(thoughtsOf(NEW.replace('PUSH:', `TO: ${to}\nPUSH:`), 0)![0]!.to).toBe('');
+});
+
+test('only a plain word that it is shown or stopped ends a trouble', () => {
+  for (const over of ['no', 'not yet', 'not shown', 'no - Maria has not confirmed', 'No event shows it', 'shown: no', 'shown: not yet', 'stopped:']) expect(thoughtsOf(on('go on', over), 1)![0]!.over).toBe('');
+  expect(thoughtsOf(on('', 'shown: no failure in ten nights'), 1)![0]!.over).toBe('no failure in ten nights');
+  expect(thoughtsOf(on('', 'Stopped - "leave it"'), 1)![0]).toMatchObject({ over: '"leave it"', stopped: true });
+});
+
+const HEARD = 'PEOPLE:\n- Maria | has it | told, and she sees right totals\nKNOWN:';
+
+test('who is to hear that it is over is told, also when another trouble has the next step', async () => {
+  const end = `${on('', 'shown: ten nights came out right').replace('KNOWN:', HEARD)}\nTELL:\n- Lena: the report is right again`;
+  const l = life([NEW, end]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  const told = await l.thinks();
+  expect(told!.text).toStartWith('A trouble you held is over: The night report comes out short.');
+  expect(told!.text).toContain('Lena: the report is right again');
+  expect(told!.text).not.toContain('Next:');
+  expect(l.held()).toEqual([]);
+  l.does('chat_send');
+  expect(await l.thinks()).toBeNull();
+
+  const two = life([NEW, NEW.replace('night report', 'backup'), `${on('Look at the disk.', 'no', 2)}\n\n${end}`]);
+  brought(two);
+  await two.thinks();
+  brought(two);
+  await two.thinks();
+  two.does();
+  const both = (await two.thinks())!.text;
+  expect(both).toContain('Lena: the report is right again');
+  expect(both).toContain('Next: Look at the disk.');
+  expect(two.held().map((h) => h.badly)).toEqual(['The backup comes out short.']);
+});
+
+test('a step says whose trouble it is, and sends the agent to others in private only for its owner\'s', async () => {
+  const step = async (source: string) => { const l = life([NEW, 'NONE']); l.hears(source, 'Maria says the night report has started to lie'); l.does(); const text = (await l.thinks())!.text; l.does(); await l.thinks(); return { text, shown: l.asked[1]![1]!.content as string }; };
+  const mine = await step('owner:zulip');
+  expect(mine.text).toContain('Your owner brought it.');
+  expect(mine.text).toContain('Whom it concerns you go to yourself');
+  expect(mine.shown).toContain("BROUGHT BY: the agent's owner");
+  for (const source of ['agent:zulip', 'clock']) {
+    const other = await step(source);
+    expect(other.text).toContain('before you write in private to anybody else about it, ask your owner');
+    expect(other.text).not.toContain('Whom it concerns you go to yourself');
+    expect(other.shown).toContain('BROUGHT BY: not the owner');
+  }
+});
+
+test('a thought is the agent\'s own time: it is counted there, and none is had when the day\'s tokens are spent', async () => {
+  const l = life([NEW]);
+  brought(l);
+  expect(dueIn(l.past(), l.now(), 790)).toBeLessThanOrEqual(0);
+  await l.thinks();
+  expect(l.past().ownSpent(0)).toBe(790);
+  l.does();
+  l.later(THINK_FLOOR_MS);
+  expect(dueIn(l.past(), l.now(), null)).toBeLessThanOrEqual(0);
+  expect(dueIn(l.past(), l.now(), 791)).toBeLessThanOrEqual(0);
+  expect(dueIn(l.past(), l.now(), 790)).toBe(CAPPED_MS);
+});
+
+test('troubles take turns, and a step that stood back is given though the next thought says nothing of it', async () => {
+  const both = (i: number) => `${on(`First ${i}.`)}\n\n${on(`Second ${i}.`, 'no', 2)}`;
+  const l = life([NEW, NEW.replace('night report', 'backup'), both(1), both(2), both(3), both(4), 'NONE', 'NONE']);
+  brought(l);
+  await l.thinks();
+  brought(l);
+  await l.thinks();
+  const given: string[] = [];
+  for (let i = 0; i < 6; i++) { l.does(); given.push(/Next: (\w+ \d)/.exec((await l.thinks())?.text ?? '')?.[1] ?? '-'); }
+  expect(given).toEqual(['First 1', 'Second 2', 'First 3', 'Second 4', 'First 4', '-']);
+  expect(l.held()).toHaveLength(2);
+});
+
+test('one whose owner cannot be reached is asked about once a day, and is over without them in the end', async () => {
+  const l = life([NEW, ...Array.from({ length: 40 }, (_, i) => on('', `shown: night ${i} came out right`))]);
+  brought(l);
+  await l.thinks();
+  let woken = 0, last = '';
+  for (let day = 0; day < UNHEARD_MAX; day++) {
+    for (let i = 0; i < 4; i++) { l.does(); const s = await l.thinks(); if (s !== null) { woken += 1; last = s.text; } }
+    expect(woken).toBe(day + 1);
+    expect(last).toContain('Tell Maria how it ended');
+    expect(l.held()).toHaveLength(1);
+    l.later(DAY);
+  }
+  l.does();
+  const end = await l.thinks();
+  expect(end!.text).toContain('Maria could not be told');
+  expect(end!.text).toContain('Lena: that it is over');
+  expect(l.held()).toEqual([]);
+});
+
+test('answers that cannot be read are asked for ever more rarely; a request that failed is not', async () => {
+  const l = life([...Array.from({ length: 7 }, () => 'It looks fine to me.'), new Error('overloaded'), NEW]);
+  brought(l);
+  const waits: number[] = [];
+  for (let i = 0; i < 8; i++) { await l.thinks(); waits.push(Math.round((thinkAt(l.past())! - Date.now()) / 60_000)); l.later(STILL_MS); }
+  expect(waits).toEqual([10, 20, 40, 80, 160, 180, 180, 10]);
+  expect(await l.thinks()).not.toBeNull();
+});
+
+const iso = (ms: number): string => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+const shownTo = (l: ReturnType<typeof life>, n: number): string => l.asked[n]![1]!.content as string;
+
+test('what the agent told people and what its owner said is shown however much happened since, and that something is left out is said', async () => {
+  const l = life([NEW, on('WAIT')]);
+  brought(l);
+  await l.thinks();
+  l.hears('work', 'go on');
+  l.does('chat_reply', { message: 'zulip:7', content: 'Maria, did the report hold you up?' }, 'Reply sent as zulip:8.');
+  l.does('bash', { command: 'the oldest look' }, 'x');
+  l.hears('owner:zulip', 'it was Lena who said so, I saw nothing');
+  for (let i = 0; i < 80; i++) l.does('bash', { command: `look ${i}` }, 'y'.repeat(690));
+  await l.thinks();
+  const shown = shownTo(l, 1);
+  expect(shown).toContain('did the report hold you up?');
+  expect(shown).toContain('Reply sent as zulip:8.');
+  expect(shown).toContain('it was Lena who said so');
+  expect(shown).toContain('look 79');
+  expect(shown).not.toContain('the oldest look');
+  expect(shown).toContain('(what happened here is left out)');
+  expect(shown.indexOf('did the report')).toBeLessThan(shown.indexOf('it was Lena'));
+  expect(shown.indexOf('it was Lena')).toBeLessThan(shown.indexOf('look 79'));
+  expect(shown.slice(shown.indexOf('--- what has happened since ---')).length).toBeLessThan(24_200);
+});
+
+test('much talk leaves room for what else happened last', async () => {
+  const l = life([NEW, on('WAIT')]);
+  brought(l);
+  await l.thinks();
+  for (let i = 0; i < 60; i++) l.does('chat_send', { content: `word ${i} ${'z'.repeat(800)}` }, 'sent');
+  for (let i = 0; i < 40; i++) l.does('bash', { command: `look ${i}` }, 'y'.repeat(690));
+  await l.thinks();
+  const shown = shownTo(l, 1);
+  expect(shown).toContain('word 59 ');
+  expect(shown).not.toContain('word 5 ');
+  expect(shown).toContain('look 39');
+  expect(shown).toContain('look 30');
+});
+
+test('a trouble is said anew only after a message of whoever brought it', async () => {
+  const anew = (n: number): string => on('WAIT').replace('KNOWN:', `CORRECTED: #${n}\nBADLY: Lena finds the report short.\nDIFFERENT: Lena can rely on it.\nKNOWN:`);
+  const l = life([NEW, anew(1), anew(1), anew(9), anew(1)]);
+  brought(l);
+  await l.thinks();
+  const badly = () => l.held()[0]!.badly;
+  // Another's word, a step of its own work and a message that is not there correct nothing the owner brought.
+  l.hears('agent:zulip', 'Tom: nothing is wrong with it'); l.does();
+  await l.thinks();
+  expect(badly()).toBe('The night report comes out short.');
+  l.hears('work', 'go on'); l.does();
+  await l.thinks();
+  expect(badly()).toBe('The night report comes out short.');
+  l.hears('owner:zulip', 'hm'); l.does();
+  await l.thinks();
+  expect(badly()).toBe('The night report comes out short.');
+  l.hears('owner:zulip', 'I never saw it myself, it is Lena who finds it short'); l.does();
+  await l.thinks();
+  expect(l.held()[0]).toMatchObject({ badly: 'Lena finds the report short.', different: 'Lena can rely on it.' });
+});
+
+test('a board\u2019s bot corrects its own report, and neither another bot nor a person of the same number does', async () => {
+  const change = on('WAIT').replace('KNOWN:', 'CORRECTED: #1\nBADLY: Totals disagree.\nKNOWN:');
+  const l = life([NEW, change, change, change]);
+  const msg = (sender: string) => `Rayboard mention 12\nA Rayboard message from someone who is not your owner, a person or a bot alike:\n${JSON.stringify({ sender })}`;
+  l.hears('agent:rayboard', msg('a_cccccccc')); l.does(); await l.thinks();
+  for (const other of ['a_dddddddd', 'u_cccccccc']) {
+    l.hears('agent:rayboard', msg(other)); l.does(); await l.thinks();
+    expect(l.held()[0]!.badly).toBe('The night report comes out short.');
+  }
+  l.hears('agent:rayboard', msg('a_cccccccc')); l.does(); await l.thinks();
+  expect(l.held()[0]!.badly).toBe('Totals disagree.');
+});
+
+test('of two steps that come due together the second is kept until it is given, once, also through a plain WAIT', async () => {
+  const both = (a: string, b = a): string => `${on(a, 'no', 1)}\n\n${on(b, 'no', 2)}`;
+  const l = life([`${NEW.replace('TROUBLE new', 'TROUBLE new\nFROM: #1')}\n\n${NEW.replace('The night report comes out short.', 'The till is slow.').replace('TROUBLE new', 'TROUBLE new\nFROM: #2')}`,
+    both('WAIT unreachable: Read task A.', 'WAIT unreachable: Read task B.'), both('WAIT'), both('WAIT'), both('WAIT')]);
+  brought(l);
+  l.hears('owner:zulip', 'and the till is slow'); l.does();
+  await l.thinks();
+  expect(l.held()).toHaveLength(2);
+  const go = async () => { l.hears('work', 'go on'); l.does(); return (await l.thinks())?.text ?? ''; };
+  await go();
+  expect(l.held().map((h) => h.wait?.tries)).toEqual([1, 1]);
+  l.later(AWAY_MS);
+  const given = [await go(), await go()];
+  expect(given.map((g) => /Next: Read task (.)/.exec(g)?.[1]).sort()).toEqual(['A', 'B']);
+  expect(l.held().map((h) => h.wait)).toEqual([undefined, undefined]);
+  expect(await go()).toBe('');
+});
+
+test('a step that comes due when the day has had its fill is kept for the next, and a newer one takes its place', async () => {
+  const l = life([NEW, ...Array.from({ length: PUSHES_A_DAY - 1 }, (_, i) => on(`Step ${'abcdefghijklmnop'[i]}.`))]);
+  brought(l);
+  for (let i = 0; i < PUSHES_A_DAY; i++) { await l.thinks(); l.hears('work', 'go on'); l.does(); }
+  const go = (said: string) => { l.later(THINK_FLOOR_MS + 1000); return think({ journal: l.journal, gen: 'g', provider: async () => ({ text: said, toolCalls: [] }), who: () => '', past: l.past(), now: l.now }); };
+  await go(on(`WAIT until ${iso(l.now() + 5 * 60_000)}: Look again.`));
+  l.later(10 * 60_000);
+  l.hears('work', 'go on'); l.does();
+  expect(await go(on('WAIT'))).toBeNull();
+  expect(l.held()[0]!.wait?.what).toBe('Look again.');
+  expect(thinkAt(l.past())! - l.now()).toBeGreaterThan(STILL_MS / 2);
+  l.later(24 * 3_600_000);
+  l.hears('work', 'go on'); l.does();
+  expect((await go(on('WAIT')))!.text).toContain('Next: Look again.');
+  l.hears('work', 'go on'); l.does();
+  await go(on(`WAIT until ${iso(l.now() + 5 * 60_000)}: Look a third time.`));
+  l.later(10 * 60_000);
+  l.hears('work', 'go on'); l.does();
+  expect((await go(on('Mend it.')))!.text).toContain('Next: Mend it.');
+  expect(l.held()[0]!.wait).toBeUndefined();
+});
+
+test('the owner\u2019s word corrects also what somebody else brought', async () => {
+  const l = life([NEW, on('WAIT').replace('KNOWN:', 'CORRECTED: #1\nBADLY: Totals disagree.\nKNOWN:')]);
+  l.hears('agent:zulip', 'Tom: our night report has started to lie'); l.does();
+  await l.thinks();
+  expect(l.held()[0]!.owner).toBe(false);
+  l.hears('owner:zulip', 'it is the totals that disagree, the report is whole'); l.does();
+  await l.thinks();
+  expect(l.held()[0]!.badly).toBe('Totals disagree.');
+});
+
+test('a step for later wakes nobody before its time, and is given then though nothing happened', async () => {
+  const l = life([NEW]);
+  brought(l);
+  await l.thinks();
+  const at = l.now() + 40 * 60_000;
+  const answers = [on(`WAIT until ${iso(at)}: Read the verdict on the change.`), on('WAIT'), 'NONE'];
+  const go = async (said: string) => { l.later(THINK_FLOOR_MS + 1000); return think({ journal: l.journal, gen: 'g', provider: async (messages) => { l.asked.push(messages); return { text: said, toolCalls: [], usage: { input: 1, output: 1 } }; }, who: () => '', past: l.past(), now: l.now }); };
+  l.hears('work', 'go on'); l.does();
+  expect(await go(answers[0]!)).toBeNull();
+  expect(l.held()[0]!.wait).toMatchObject({ what: 'Read the verdict on the change.' });
+  // Something else happens meanwhile: the step waits on.
+  l.hears('work', 'other work'); l.does();
+  expect(await go(answers[1]!)).toBeNull();
+  expect(shownTo(l, 2)).toContain(`WAITS until ${iso(at)}: Read the verdict`);
+  expect(l.held()[0]!.wait).toBeDefined();
+  expect(thinkAt(l.past())).toBe(Date.parse(l.held()[0]!.wait!.at));
+  l.later(40 * 60_000);
+  expect((await go(answers[2]!))!.text).toContain('Next: Read the verdict on the change.');
+  expect(l.held()[0]!.wait).toBeUndefined();
+  // Given once: nothing is due at once after it.
+  expect(thinkAt(l.past())! - l.now()).toBeGreaterThan(STILL_MS / 2);
+});
+
+test('what cannot be reached is tried again after ever longer, and a word about it between puts nothing off', async () => {
+  const l = life([NEW]);
+  brought(l);
+  await l.thinks();
+  const away = on('WAIT unreachable: Read the task on the hub.');
+  const go = (said: string) => think({ journal: l.journal, gen: 'g', provider: async () => ({ text: said, toolCalls: [], usage: { input: 1, output: 1 } }), who: () => '', past: l.past(), now: l.now });
+  const gaps: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    l.hears('work', 'go on'); l.does('kinetic_task', {}, 'error: the hub could not be reached');
+    l.later(THINK_FLOOR_MS + 1000);
+    expect(await go(away)).toBeNull();
+    const at = l.held()[0]!.wait!.at;
+    gaps.push(Date.parse(at) - l.now());
+    l.hears('work', 'other work'); l.does();
+    l.later(THINK_FLOOR_MS + 1000);
+    expect(await go(away)).toBeNull();
+    expect(l.held()[0]!.wait!.at).toBe(at);
+    l.later(Date.parse(at) - l.now() + 1000);
+    // Its time has come: said again to be out of reach, it is tried all the same.
+    expect((await go(i % 2 === 0 ? 'NONE' : away))!.text).toContain('Next: Read the task on the hub.');
+  }
+  expect(gaps.map((g) => Math.round(g / AWAY_MS))).toEqual([1, 2, 4, 8, 16, STILL_MS / AWAY_MS]);
+  // Once there is another step it was reached, and the count begins anew.
+  l.hears('work', 'go on'); l.does();
+  l.later(THINK_FLOOR_MS + 1000);
+  expect(await go(on('Compare the two totals.'))).not.toBeNull();
+  l.hears('work', 'go on'); l.does();
+  l.later(THINK_FLOOR_MS + 1000);
+  await go(away);
+  expect(Math.round((Date.parse(l.held()[0]!.wait!.at) - l.now()) / AWAY_MS)).toBe(1);
+});
+
+test('a trouble that had its day\u2019s fill does not think in circles over a step whose time has come', async () => {
+  const l = life([NEW, ...Array.from({ length: PUSHES_A_DAY - 1 }, (_, i) => on(`Step ${'abcdefghijklmnop'[i]}.`))]);
+  brought(l);
+  for (let i = 0; i < PUSHES_A_DAY; i++) { await l.thinks(); l.hears('work', 'go on'); l.does(); }
+  l.later(THINK_FLOOR_MS + 1000);
+  const said = on(`WAIT until ${iso(l.now() + 10 * 60_000)}: Look again.`);
+  expect(await think({ journal: l.journal, gen: 'g', provider: async () => ({ text: said, toolCalls: [] }), who: () => '', past: l.past(), now: l.now })).toBeNull();
+  expect(thinkAt(l.past())! - l.now()).toBeGreaterThan(STILL_MS / 2);
+});
+
+test('somebody called by the first name alone is the one held already, unless both are named or it could be two', async () => {
+  const named = (...names: string[]): string => on('WAIT').replace('KNOWN:', `PEOPLE:\n${names.map((n) => `- ${n} | has it | asked | answer due`).join('\n')}\nKNOWN:`);
+  const names = async (...answers: string[]) => {
+    const l = life([NEW, ...answers]);
+    brought(l);
+    await l.thinks();
+    for (const _ of answers) { l.hears('work', 'go on'); l.does(); await l.thinks(); }
+    return l.held()[0]!.people.map((p) => p.name + (p.who === '' ? '' : ` ${p.who}`));
+  };
+  expect(await names(named('Maria Rossi (mrossi)'))).toEqual(['Maria Rossi (mrossi)', 'Lena']);
+  expect(await names(named('Maria Rossi (zulip:20)'), named('Maria'))).toEqual(['Maria Rossi zulip:20', 'Lena']);
+  expect(await names(named('Maria', 'Maria Rossi'))).toEqual(['Maria', 'Lena', 'Maria Rossi']);
+  expect(await names(named('Maria Rossi', 'Maria Bianchi'))).toEqual(['Maria', 'Lena', 'Maria Rossi', 'Maria Bianchi']);
+  expect(await names(named('Marianne Rossi'))).toEqual(['Maria', 'Lena', 'Marianne Rossi']);
+});
+
+test('a plain WAIT on the due trouble gives the retry once and keeps its backoff', async () => {
+  const away = on('WAIT unreachable: Read the task on the hub.');
+  const l = life([NEW, away, on('WAIT'), away]);
+  brought(l);
+  await l.thinks();
+  l.hears('work', 'go'); l.does();
+  await l.thinks();
+  l.later(AWAY_MS);
+  l.hears('work', 'related update'); l.does();
+  expect((await l.thinks())?.text).toContain('Next: Read the task on the hub.');
+  expect(l.held()[0]!.wait).toBeUndefined();
+  l.hears('work', 'retry'); l.does();
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()[0]!.wait?.tries).toBe(2);
+});
+
+test('a channel does not identify a reporter; the same account can correct its report', async () => {
+  const change = on('WAIT').replace('KNOWN:', 'CORRECTED: #1\nBADLY: Totals disagree.\nKNOWN:');
+  const l = life([NEW, change, change, change, change]);
+  const msg = (id: number) => `Zulip mention 12\nA Zulip message from someone who is not your owner, a person or a bot alike:\n${JSON.stringify({ sender_id: id, sender: 'Lena' })}`;
+  const batch = `Zulip stream 12\nZulip messages from others than your owner, people or bots alike: take part where you can.\nstream 12\n{"sender_id":2,"sender":"Lena"}`;
+  l.hears('agent:zulip', msg(2)); l.does(); await l.thinks();
+  for (const [source, text] of [['agent:github', 'Sam: printer stopped'], ['agent:zulip', msg(3)], ['agent:zulip', batch]] as const) {
+    l.hears(source, text); l.does(); await l.thinks();
+    expect(l.held()[0]!.badly).toBe('The night report comes out short.');
+  }
+  l.hears('agent:zulip', msg(2)); l.does(); await l.thinks();
+  expect(l.held()[0]!.badly).toBe('Totals disagree.');
 });
