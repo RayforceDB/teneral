@@ -300,6 +300,8 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   const learned = route ? refusedImages(d.ctx.past.notes([IMAGE_REFUSAL_KIND]), route) : new Set<string>();
   // Rounds in a row made of nothing but calls that do nothing (noOpCall). The second ends the turn.
   let idleRounds = 0;
+  // A stimulus arrived after the wake, and the round of its own that it is owed was not given yet.
+  let pendingArrival = false;
   // The request of the round before, and how many rounds in a row began with that same request.
   // Every round adds to the journal, so the same request again means the agent is not being shown
   // what it just did; it would do it again for as long as it is asked. The third ends the turn.
@@ -314,6 +316,8 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // cannot use asks the same again: Morsel sent one profile change, refused for the same reason, 28 times running (8 Dec 2026),
   // and asked its journal for the same count seven times (11 Dec). Run again unchanged, a failed call fails the same way.
   let lastCall: { name: string; args: unknown; ok: boolean; output: string; invalid: InvalidToolArguments | undefined } | undefined;
+  // Everything journaled so far (including the wake) has been shown; only what arrives after this is new.
+  shown = journal.read().length;
   for (let round = 0; round < (d.maxRounds ?? 50); round++) {
     if (d.signal?.aborted) return interrupted();
     // A sensor may have journaled a stimulus while a tool ran; read only that new suffix.
@@ -373,6 +377,8 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
         }
       }
     }
+    // A stimulus may have come while the reminder or the offer was looked for: read against what was shown before, then move that mark.
+    pendingArrival = pendingArrival || arrivedSince(events, shown);
     shown = events.length;
     const system = d.system();
     // Refusals for length in this round.
@@ -508,12 +514,27 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       return 'done';
     }
 
+    // Count rounds of nothing but no-op calls regardless of accompanying text: padding `progress` or
+    // QUIET_REPLY with `bash true` would otherwise reset the count each round and burn the request budget.
+    // Empty text is used only for the one-round shortcut below, not the count.
     idleRounds = reply.toolCalls.every(noOpCall) ? idleRounds + 1 : 0;
-    if (idleRounds >= 2) {
+    // The one-round quiet exit settles an unattended wake that padded with no-op calls and has nothing to
+    // say in words. It must not cut off an interactive request: something that arrived after the wake was
+    // not in what the model saw, so it gets the feedback round (and a round of its own) rather than a close.
+    const shortcut = quietTick && idleRounds >= 1 && reply.text.trim() === '';
+    if (idleRounds >= 2 || shortcut) {
+      // The arrival exception is a one-shot feedback opportunity: grant it, then restore the limit so a
+      // single arrival cannot disable the no-op cap for the rest of the turn.
+      if (pendingArrival) {
+        pendingArrival = false;
+        for (const call of reply.toolCalls) appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: NO_OP_RESULT });
+        continue;
+      }
       for (const call of reply.toolCalls) appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: NO_OP_RESULT });
       // As at the round limit: over something the model never saw, no finished reply is written, so that stays owed.
+      // An arrival during the provider call was not in what the model saw: it is owed a feedback round, not a close.
       journal.refresh();
-      if (arrivedSince(journal.read(), shown)) return 'done';
+      if (arrivedSince(journal.read(), shown)) { pendingArrival = true; continue; }
       appendEvent(d.journal, d.gen, { type: 'assistant', text: quietTick ? QUIET_REPLY : NO_OP_REPLY, toolCalls: [], loopCloseFor: requestMarker });
       return 'done';
     }
