@@ -146,7 +146,7 @@ function reporter(e: JournalEvent | undefined): string | undefined {
   if (!service || e.source !== 'agent:' + service || !notice?.startsWith('A ' + title + ' message from someone who is not your owner,')) return undefined;
   try {
     const data = JSON.parse(row!);
-    if (service === 'rayboard') return typeof data.sender === 'string' && /^u_[a-z0-9]{8}$/.test(data.sender) ? service + ':' + data.sender : undefined;
+    if (service === 'rayboard') return typeof data.sender === 'string' && /^[ua]_[a-z0-9]{8}$/.test(data.sender) ? service + ':' + data.sender : undefined;
     if (Number.isSafeInteger(data.sender_id) && data.sender_id > 0) return service + ':' + data.sender_id;
   } catch { /* Missing or incomplete message row. */ }
   return undefined;
@@ -514,6 +514,8 @@ export async function think(d: HoldDeps): Promise<Stimulus | null> {
     const again = unheard.length > 0 ? !rested : !soon && pushed.some((p) => same(p.what, wanted));
     const fit = over !== '' || again || to.some((p) => p.left !== '' && Date.parse(p.left) > now) ? '' : wanted;
     const push = free ? fit : '';
+    // One that is due and could not be given now, for another's sake or the day's, stays due until it is.
+    const waiting: Held['wait'] = dueStep !== undefined && fit !== '' && push === '' ? { at: old?.wait?.at ?? new Date(now).toISOString(), what: dueStep, ...(old?.wait?.tries === undefined ? {} : { tries: old.wait.tries }) } : wait;
     if (push !== '') people = people.map((p) => (to.includes(p) && p.left !== '' ? { ...p, left: new Date(now + ANSWER_MS).toISOString() } : p));
     // What is to be said at the end is said whatever else there is to do: a trouble that is over is not thought about again.
     const tell: string[] = !free && over === '' ? [] : t.tell.filter((x) => !told.some((o) => same(o, x)));
@@ -526,10 +528,10 @@ export async function think(d: HoldDeps): Promise<Stimulus | null> {
       pushed: given === '' ? pushed : [...pushed, { at: new Date(now).toISOString(), what: given }],
       still: quiet && given === '' ? (old?.still ?? 0) + 1 : 0,
       // Beyond a day's fill nothing is kept back: tomorrow's step is thought of tomorrow.
-      ...(wake !== null && unheard.length === 0 && today < PUSHES_A_DAY && fit !== '' ? { later: fit } : {}),
-      ...(wait === undefined ? {} : { wait }),
+      ...(wake !== null && unheard.length === 0 && today < PUSHES_A_DAY && fit !== '' && dueStep === undefined ? { later: fit } : {}),
+      ...(waiting === undefined ? {} : { wait: waiting }),
       // How often it could not be reached is forgotten once there is another step to take.
-      ...(wait?.tries === undefined && t.push === '' && tried > 0 ? { away: tried } : {}),
+      ...(waiting?.tries === undefined && t.push === '' && tried > 0 ? { away: tried } : {}),
       ...(unheard.length > 0 && over === '' ? { unheard: push === '' ? tries : [...tries, new Date(now).toISOString()] } : {}),
     };
     next.push({ h, n });

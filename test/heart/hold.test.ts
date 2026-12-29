@@ -629,6 +629,59 @@ test('a trouble is said anew only after a message of whoever brought it', async 
   expect(l.held()[0]).toMatchObject({ badly: 'Lena finds the report short.', different: 'Lena can rely on it.' });
 });
 
+test('a board\u2019s bot corrects its own report, and neither another bot nor a person of the same number does', async () => {
+  const change = on('WAIT').replace('KNOWN:', 'CORRECTED: #1\nBADLY: Totals disagree.\nKNOWN:');
+  const l = life([NEW, change, change, change]);
+  const msg = (sender: string) => `Rayboard mention 12\nA Rayboard message from someone who is not your owner, a person or a bot alike:\n${JSON.stringify({ sender })}`;
+  l.hears('agent:rayboard', msg('a_cccccccc')); l.does(); await l.thinks();
+  for (const other of ['a_dddddddd', 'u_cccccccc']) {
+    l.hears('agent:rayboard', msg(other)); l.does(); await l.thinks();
+    expect(l.held()[0]!.badly).toBe('The night report comes out short.');
+  }
+  l.hears('agent:rayboard', msg('a_cccccccc')); l.does(); await l.thinks();
+  expect(l.held()[0]!.badly).toBe('Totals disagree.');
+});
+
+test('of two steps that come due together the second is kept until it is given, once, also through a plain WAIT', async () => {
+  const both = (a: string, b = a): string => `${on(a, 'no', 1)}\n\n${on(b, 'no', 2)}`;
+  const l = life([`${NEW.replace('TROUBLE new', 'TROUBLE new\nFROM: #1')}\n\n${NEW.replace('The night report comes out short.', 'The till is slow.').replace('TROUBLE new', 'TROUBLE new\nFROM: #2')}`,
+    both('WAIT unreachable: Read task A.', 'WAIT unreachable: Read task B.'), both('WAIT'), both('WAIT'), both('WAIT')]);
+  brought(l);
+  l.hears('owner:zulip', 'and the till is slow'); l.does();
+  await l.thinks();
+  expect(l.held()).toHaveLength(2);
+  const go = async () => { l.hears('work', 'go on'); l.does(); return (await l.thinks())?.text ?? ''; };
+  await go();
+  expect(l.held().map((h) => h.wait?.tries)).toEqual([1, 1]);
+  l.later(AWAY_MS);
+  const given = [await go(), await go()];
+  expect(given.map((g) => /Next: Read task (.)/.exec(g)?.[1]).sort()).toEqual(['A', 'B']);
+  expect(l.held().map((h) => h.wait)).toEqual([undefined, undefined]);
+  expect(await go()).toBe('');
+});
+
+test('a step that comes due when the day has had its fill is kept for the next, and a newer one takes its place', async () => {
+  const l = life([NEW, ...Array.from({ length: PUSHES_A_DAY - 1 }, (_, i) => on(`Step ${'abcdefghijklmnop'[i]}.`))]);
+  brought(l);
+  for (let i = 0; i < PUSHES_A_DAY; i++) { await l.thinks(); l.hears('work', 'go on'); l.does(); }
+  const go = (said: string) => { l.later(THINK_FLOOR_MS + 1000); return think({ journal: l.journal, gen: 'g', provider: async () => ({ text: said, toolCalls: [] }), who: () => '', past: l.past(), now: l.now }); };
+  await go(on(`WAIT until ${iso(l.now() + 5 * 60_000)}: Look again.`));
+  l.later(10 * 60_000);
+  l.hears('work', 'go on'); l.does();
+  expect(await go(on('WAIT'))).toBeNull();
+  expect(l.held()[0]!.wait?.what).toBe('Look again.');
+  expect(thinkAt(l.past())! - l.now()).toBeGreaterThan(STILL_MS / 2);
+  l.later(24 * 3_600_000);
+  l.hears('work', 'go on'); l.does();
+  expect((await go(on('WAIT')))!.text).toContain('Next: Look again.');
+  l.hears('work', 'go on'); l.does();
+  await go(on(`WAIT until ${iso(l.now() + 5 * 60_000)}: Look a third time.`));
+  l.later(10 * 60_000);
+  l.hears('work', 'go on'); l.does();
+  expect((await go(on('Mend it.')))!.text).toContain('Next: Mend it.');
+  expect(l.held()[0]!.wait).toBeUndefined();
+});
+
 test('the owner\u2019s word corrects also what somebody else brought', async () => {
   const l = life([NEW, on('WAIT').replace('KNOWN:', 'CORRECTED: #1\nBADLY: Totals disagree.\nKNOWN:')]);
   l.hears('agent:zulip', 'Tom: our night report has started to lie'); l.does();
