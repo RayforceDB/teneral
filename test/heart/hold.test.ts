@@ -6,7 +6,7 @@ import { appendEvent, readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
 import { HOLDING_ON, costStart, costStep } from '../../brain/costs-table';
 import type { ChatMessage, Provider } from '../../brain/provider';
-import { FAILED_MS, HELD_KIND, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
+import { FAILED_MS, HELD_KIND, LOOK_THROUGH_MS, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
 import { Heart } from '../../heart/coordinator';
 
 const NEW = 'TROUBLE new\nBADLY: The night report comes out short.\nDIFFERENT: Maria can rely on the report every morning.\nPEOPLE:\n- Maria | has it | nothing yet\n- Lena | brought it | asked for a look\nKNOWN:\n- said: Maria thinks the network drops\nUNTRIED:\n- run it while something writes\nOVER: no\nPUSH: Run the report while a second process writes orders, and compare the totals.';
@@ -81,17 +81,14 @@ test('the agent closing its own steps ends nothing; an event that shows it does'
   expect(await l.thinks()).toBeNull();
   expect(l.held()).toEqual([]);
   // Nothing is held any more: what goes on is not thought about.
-  l.hears('agent:hub', 'a review ended');
+  l.hears('stem', 'the generation is live');
   l.does();
   l.later(STILL_MS * 50);
   expect(thinkAt(l.past())).toBeUndefined();
 });
 
-test('a question, an errand, talk alone and what others bring are not held', async () => {
+test('a question, an errand and talk alone are not held, nor what wakes the agent by itself', async () => {
   const l = life(['NONE']);
-  l.hears('agent:zulip', 'your report lies!');
-  l.does();
-  expect(thinkAt(l.past())).toBeUndefined();
   l.hears('owner:zulip', 'which model does it run on?');
   l.does('chat_reply', { message: 'zulip:1', content: 'Kimi' });
   expect(thinkAt(l.past())).toBeUndefined();
@@ -99,10 +96,38 @@ test('a question, an errand, talk alone and what others bring are not held', asy
   l.does('work', { task: 'tell Tom', status: 'done', next: 'told' });
   expect(await l.thinks()).toBeNull();
   expect(l.held()).toEqual([]);
-  // Thought about once, and not again until the owner speaks.
+  // Thought about once, and not again until somebody brings something or the agent takes something up.
+  l.hears('stem', 'the generation is live');
   l.does();
   expect(thinkAt(l.past())).toBeUndefined();
   expect(l.asked).toHaveLength(1);
+});
+
+test('a trouble somebody else brings is held once the agent took it up, and not before', async () => {
+  const l = life([NEW.replace('- Lena | brought it', '- Tom | brought it')]);
+  const event = l.hears('agent:zulip', 'Tom: our night report has started to lie');
+  l.does('chat_reply', { message: 'zulip:1', content: 'That is a pity.' });
+  expect(thinkAt(l.past())).toBeUndefined();
+  l.hears('agent:zulip', 'Tom: any idea why?');
+  l.does('bash', { command: 'cat night.py' }, 'two queries');
+  expect(await l.thinks()).toMatchObject({ source: 'work' });
+  expect(l.held()).toHaveLength(1);
+  // Held from the words that were being answered when it was taken up.
+  expect(l.held()[0]!.of).not.toBe(event.id);
+  // Shown with whose words they are, so that nobody else's are taken for the owner's.
+  expect(l.asked[0]![1]!.content as string).toContain('[agent:zulip] Tom: any idea why?');
+});
+
+test('a trouble the agent noticed itself in time of its own is held once it took it up', async () => {
+  const l = life([NEW]);
+  const tick = l.hears('clock', 'time of your own');
+  l.does('chat_history', { channel: 'shop' }, 'Maria: short again today');
+  expect(thinkAt(l.past())).toBeUndefined();
+  l.hears('clock', 'time of your own');
+  l.does('bash', { command: 'cat night.py' }, 'two queries');
+  expect(await l.thinks()).toMatchObject({ source: 'work' });
+  expect(l.held()).toHaveLength(1);
+  expect(l.held()[0]!.of).not.toBe(tick.id);
 });
 
 test('the same push is not given twice, and a day has only so many', async () => {
@@ -272,4 +297,42 @@ test('what is known is added to and not written anew; what turned out wrong is t
   await l.thinks();
   expect(l.asked[2]![1]!.content as string).toContain('1. said: Maria thinks the network drops');
   expect(l.held()[0]!.known.map((k) => k.what)).toEqual(['ran it once']);
+});
+
+test('what others bring leaves room for the owner, and is looked through at once and not turn by turn', async () => {
+  const one = (what: string, from: number) => NEW.replace('BADLY:', `FROM: #${from}\nBADLY:`).replace('night report', what);
+  const l = life([`${one('backup', 1)}\n\n${one('printer', 2)}\n\n${one('mailer', 3)}`, one('door', 1), 'NONE']);
+  const first = l.hears('agent:zulip', 'Tom: the backup fails');
+  l.does();
+  l.hears('agent:zulip', 'Ann: the printer eats pages');
+  l.does();
+  l.hears('agent:zulip', 'Bo: the mailer is late');
+  l.does();
+  await l.thinks();
+  expect(l.held().map((h) => h.badly)).toEqual(['The backup comes out short.', 'The printer comes out short.']);
+  expect(l.held()[0]).toMatchObject({ of: first.id, owner: false });
+  l.hears('owner:zulip', 'the door does not open');
+  l.does();
+  await l.thinks();
+  expect(l.held().map((h) => h.owner)).toEqual([false, false, true]);
+
+  const calm = life(['NONE', 'NONE']);
+  calm.hears('agent:zulip', 'Tom: a question');
+  calm.does();
+  await calm.thinks();
+  calm.hears('agent:zulip', 'Tom: another');
+  calm.does();
+  await calm.thinks();
+  expect(calm.asked).toHaveLength(1);
+  calm.later(LOOK_THROUGH_MS);
+  await calm.thinks();
+  expect(calm.asked).toHaveLength(2);
+});
+
+test('an answer the agent only read is thought about while a trouble is held', async () => {
+  const l = life([NEW, on('Look at Tuesday.')]);
+  brought(l);
+  await l.thinks();
+  l.hears('agent:zulip', 'Maria: it was short on Tuesday');
+  expect((await l.thinks())!.text).toContain('Look at Tuesday.');
 });
