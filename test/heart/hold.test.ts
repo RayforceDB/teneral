@@ -6,7 +6,7 @@ import { appendEvent, readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
 import { HOLDING_ON, costStart, costStep } from '../../brain/costs-table';
 import type { ChatMessage, Provider } from '../../brain/provider';
-import { AWAY_MS, CAPPED_MS, FAILED_MS, HELD_KIND, LOOK_THROUGH_MS, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, UNHEARD_MAX, dueIn, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
+import { AWAY_MS, CAPPED_MS, FAILED_MS, HELD_KIND, LOOK_THROUGH_MS, PROMISES_MAX, PROMISE_FLOOR_MS, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, UNHEARD_MAX, dueIn, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
 import { Heart } from '../../heart/coordinator';
 
 const NEW = 'TROUBLE new\nBADLY: The night report comes out short.\nDIFFERENT: Maria can rely on the report every morning.\nPEOPLE:\n- Maria | has it | nothing yet\n- Lena | brought it | asked for a look\nKNOWN:\n- said: Maria thinks the network drops\nUNTRIED:\n- run it while something writes\nOVER: no\nPUSH: Run the report while a second process writes orders, and compare the totals.';
@@ -801,4 +801,108 @@ test('a channel does not identify a reporter; the same account can correct its r
   }
   l.hears('agent:zulip', msg(2)); l.does(); await l.thinks();
   expect(l.held()[0]!.badly).toBe('Totals disagree.');
+});
+
+// --- the agent's word ---
+const SAID = 'I will try it on myself: first with the reply alone, then with the history beside it.';
+const WORD = `PROMISE new\nFROM: #1\nWORDS: ${SAID}\nDIFFERENT: Rook answered the same question twice, and Lena knows whether it saw the difference.\nPEOPLE:\n- Lena | was promised | that it will be tried | -\nKNOWN:\nUNTRIED:\n- answer from the reply alone\nOVER: no\nTO: nobody\nPUSH: Answer the question from the reply alone, before you open the history.`;
+const promised = (l: ReturnType<typeof life>, said = SAID) => { l.hears('owner:zulip', 'I would expect you to look for such things yourself'); l.does('chat_reply', { message: 'zulip:1', content: `Good idea.\n\n${said} Curious what comes out.` }); l.does('work', { task: 'count what the search finds', status: 'queued' }); };
+
+test('what the agent told somebody it would do is held in its own words, and closing a smaller task does not end it', async () => {
+  const l = life([WORD, on('Now open the history and answer again.').replace('TROUBLE', 'PROMISE').replace('KNOWN:', 'WORDS: count what the search finds\nDIFFERENT: The search was counted.\nKNOWN:')]);
+  promised(l);
+  const first = await l.thinks();
+  expect(first).toMatchObject({ source: 'work' });
+  expect(first!.text).toContain(`You said: "${SAID}"`);
+  expect(first!.text).toContain('Answer the question from the reply alone');
+  expect(first!.text).not.toContain('trouble');
+  const [h] = l.held();
+  expect(h).toMatchObject({ promise: true, owner: true, badly: SAID });
+  // It stands on the message in which it was said, so that a trouble brought in the same message has a place of its own.
+  expect(readEvents(l.journal).find((e) => e.id === h!.of)).toMatchObject({ type: 'tool.intent', name: 'chat_reply' });
+
+  l.hears('work', first!.text);
+  l.does('work', { task: 'count what the search finds', status: 'done', next: 'counted' });
+  l.later(PROMISE_FLOOR_MS);
+  expect((await l.thinks())!.text).toContain('Now open the history');
+  expect(l.held()).toMatchObject([{ badly: SAID, different: h!.different }]);
+  expect(l.asked[1]![1]!.content as string).toContain(`PROMISE 1\nGIVEN: in answer to the agent's owner\nWORDS: ${SAID}`);
+});
+
+test('words that nobody said are no promise, and what was asked and taken on is held in the words of whoever asked', async () => {
+  const l = life([WORD.replace(SAID, 'I will rewrite the whole search.'), WORD.replace(SAID, 'find out which of our tables nobody reads')]);
+  promised(l);
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()).toEqual([]);
+  const event = l.hears('owner:zulip', 'Please find out which of our tables nobody reads.');
+  l.does('work', { task: 'tables', status: 'queued' });
+  // Numbered among what this thought is shown: the first is the only one.
+  expect((await l.thinks())!.text).toContain('You took on: "find out which of our tables nobody reads"');
+  expect(l.held()).toMatchObject([{ of: event.id, promise: true }]);
+});
+
+test('a promise is found in its own script, and with a part of it left out', async () => {
+  const words = 'Мне хочется попробовать её на себе: дать мне только ответ, а потом добавить историю.';
+  const l = life([WORD.replace(SAID, '«Мне хочется попробовать её на себе … потом добавить историю»')]);
+  promised(l, words);
+  await l.thinks();
+  expect(l.held()).toHaveLength(1);
+});
+
+test('a promise that is kept is told once to whoever has it, and one the agent took back ends without more', async () => {
+  const l = life([WORD, 'PROMISE 1\nOVER: shown: both answers are in the journal and differ\nPUSH: WAIT\nTELL:\n- Lena: it saw the difference only with the history']);
+  promised(l);
+  await l.thinks();
+  l.hears('work', 'go on');
+  l.does('bash', { command: './answer-twice' }, 'they differ');
+  l.later(PROMISE_FLOOR_MS);
+  const end = await l.thinks();
+  expect(end!.text).toContain(`You have done what you said: "${SAID}"`);
+  expect(end!.text).toContain('Lena: it saw the difference only with the history');
+  expect(l.held()).toEqual([]);
+
+  const m = life([WORD, 'PROMISE 1\nOVER: stopped: the agent told Lena that it will not try it, for want of a fair case\nPUSH: WAIT']);
+  promised(m);
+  await m.thinks();
+  m.hears('work', 'go on');
+  m.does('chat_reply', { content: 'I will not try it after all: there is no fair case.' });
+  m.later(PROMISE_FLOOR_MS);
+  expect(await m.thinks()).toBeNull();
+  expect(m.held()).toEqual([]);
+});
+
+test('promises take no place from troubles, and while there are only promises it is thought less often', async () => {
+  const l = life([`${WORD}\n\n${NEW.replace('BADLY', 'FROM: #1\nBADLY')}`, 'NONE']);
+  promised(l);
+  await l.thinks();
+  expect(l.held().map((h) => h.promise === true).sort()).toEqual([false, true]);
+  l.hears('work', 'go on');
+  l.does();
+  expect(thinkAt(l.past())! - Date.parse(l.past().latest('note', HELD_KIND)!.ts)).toBe(THINK_FLOOR_MS);
+
+  const m = life([WORD]);
+  promised(m);
+  await m.thinks();
+  m.hears('work', 'go on');
+  m.does();
+  expect(thinkAt(m.past())! - Date.parse(m.past().latest('note', HELD_KIND)!.ts)).toBe(PROMISE_FLOOR_MS);
+});
+
+test('no more promises are held than there is room for, and troubles still find theirs', async () => {
+  const words = Array.from({ length: PROMISES_MAX + 1 }, (_, i) => `I will look at table number ${i} tomorrow.`);
+  const l = life([...words.map((w) => WORD.replace(SAID, w)), NEW]);
+  for (const w of words) { promised(l, w); l.later(PROMISE_FLOOR_MS); await l.thinks(); }
+  expect(l.held().map((h) => h.badly)).toEqual(words.slice(0, PROMISES_MAX));
+  brought(l);
+  l.later(PROMISE_FLOOR_MS);
+  await l.thinks();
+  expect(l.held().filter((h) => h.promise !== true)).toHaveLength(1);
+});
+
+test('a promise is no trouble in what is known of somebody', async () => {
+  const l = life([WORD.replace('- Lena | was promised', '- Lena (zulip:7) | was promised')]);
+  promised(l);
+  await l.thinks();
+  expect(l.past().troublesLike(l.held()[0]!.of)).toEqual([]);
+  expect(l.past().about('Lena').found.flatMap((f) => f.troubles)).toEqual([]);
 });

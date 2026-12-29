@@ -113,11 +113,11 @@ export function mentionOf(e: JournalEvent, seq: number): Mention | null {
 }
 
 
-/** The trouble a note tells of and what it is tied to, or null. */
+/** The trouble a note tells of and what it is tied to, or null. A promise that is held (heart/hold.ts) is none. */
 export function heldOf(e: JournalEvent, seq: number): Held | null {
   if (e.type !== 'note' || e.kind !== HELD_KIND || typeof e.data !== 'object' || e.data === null) return null;
   const h = (e.data as { held?: unknown }).held as Record<string, unknown> | null | undefined;
-  if (typeof h !== 'object' || h === null || typeof h.of !== 'string' || typeof h.badly !== 'string') return null;
+  if (typeof h !== 'object' || h === null || h.promise === true || typeof h.of !== 'string' || typeof h.badly !== 'string') return null;
   const of = h.of;
   const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((one) => typeof one === 'object' && one !== null) as Record<string, unknown>[] : []);
   const ties = [...list(h.people).map((p) => ({ ...p, kind: 'person' }) as Record<string, unknown>), ...list(h.about)].flatMap((one): Tie[] => {
