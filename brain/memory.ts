@@ -545,7 +545,9 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
       }
       // Results are placed here, right after their call, whatever was journaled in between.
       out.push({ role: 'assistant', content, tool_calls: wire }, ...answered);
-      origin.push(at, ...answered.map(() => i));
+      // All of it belongs where the call was made, the words of a reply before it too: were they placed apart, a memory
+      // ending between them would take the call and leave its results, which no provider accepts.
+      origin.push(i, ...answered.map(() => i));
     } else if (e.type === 'turn.interrupted') {
       out.push({ role: 'user', content: STOPPED });
       origin.push(i);

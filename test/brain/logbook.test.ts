@@ -250,3 +250,19 @@ test('a long output of a tool counts, once it is old, for what is still shown of
   expect(shownChars(result('x'.repeat(50_000)))).toBe(RESULT_HEAD + RESULT_END + 180);
   expect(shownChars(said('hello'))).toBe(5);
 });
+
+test('a call stays with its result where a memory ends between a reply and the calling reply shown as one with it', () => {
+  // Nothing arrived between the two replies, so they are shown as one message; the first of them ends what is remembered.
+  // The result alone, its call told as a memory, is a request a provider refuses, and refuses again for as long as that memory is the last.
+  const a = [said('look at the lamp'), replied('half of it is done')];
+  const call = ev({ type: 'assistant', text: '', toolCalls: [{ id: 'c1', name: 'bash', args: { command: 'ls' } }] });
+  const result = ev({ type: 'tool.result', callId: 'c1', ok: true, output: 'files' });
+  const events = [...a, call, result, replied('done'), memoryOf(a[0]!, a[1]!, 'The lamp', 'I did half of it.'), said('and now?')];
+  for (const view of [{ tailChars: 0 }, { tailChars: 0, ask: 'What do you remember of it?' }]) {
+    const messages = buildMessages(events, 'S', 100_000, undefined, view);
+    expect(messages.some((m) => m.content?.includes('I did half of it.'))).toBe(true);
+    const at = messages.findIndex((m) => m.role === 'tool');
+    expect(messages[at]).toMatchObject({ tool_call_id: 'c1', content: 'files' });
+    expect(messages[at - 1]!.tool_calls?.map((c) => c.id)).toEqual(['c1']);
+  }
+});
