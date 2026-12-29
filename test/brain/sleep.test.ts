@@ -498,7 +498,7 @@ test('a message named as it was shown, with its source before it, is found among
   expect(notes.find((e) => e.kind === EPISODE_KIND)!.data).toMatchObject({ cited: { of: 4, lost: ['[owner:zulip] Never on Monday'] } });
 });
 
-test('words that stand in several events lead to the first that was said to the agent; said to it by nobody, to none', async () => {
+test('words that stand in several events lead to the first that was said to the agent; replied twice and said to it by nobody, to none', async () => {
   const first = said('good morning', LONG);
   const call = ev({ type: 'tool.intent', callId: 'c1', name: 'note', args: { text: 'put the orders in the shared folder' } } as EventBody);
   const result = ev({ type: 'tool.result', callId: 'c1', ok: true, output: 'kept: put the orders in the shared folder' } as EventBody);
@@ -512,6 +512,27 @@ test('words that stand in several events lead to the first that was said to the 
     ['Orders are kept in the shared folder', asked.id],
     ['The hub is sometimes away => error: no such hub', first.id],
   ]);
+});
+
+test('what the agent itself said by a tool leads to that call, not to its result nor to where it is quoted; results alone lead nowhere', async () => {
+  const called = (callId: string, name: string, args: unknown): JournalEvent => ev({ type: 'tool.intent', callId, name, args } as EventBody);
+  const gave = (callId: string, output: string): JournalEvent => ev({ type: 'tool.result', callId, ok: true, output } as EventBody);
+  const first = said('good morning', LONG);
+  const posted = called('c1', 'post', { room: 'review', text: 'I recommend no more automatic rounds. The patch is right.' });
+  const held = called('c2', 'hold', { why: 'Review 12 confirmed the suppression of length' });
+  const s = setup([
+    first, posted, gave('c1', 'posted: I recommend no more automatic rounds. The patch is right.'),
+    held, gave('c2', 'held'), called('c3', 'give', { goal: 'Go on: Review 12 confirmed the suppression of length' }), gave('c3', 'by lead: Review 12 confirmed the suppression of length'),
+    called('c5', 'shell', { command: 'make' }), gave('c5', 'exit 0'), called('c6', 'shell', { command: 'make test' }), gave('c6', 'exit 0'), replied('Done.'), said('thanks', LONG),
+  ], [answer(`${MEMORY}\n\nFacts:\n- [seen] The length was suppressed => Review 12 confirmed the suppression\n- [seen] The build passes => exit 0\n\nQuestions:\n- What was advised about further rounds? => I recommend no more automatic rounds`)]);
+  expect(await sleep(s.deps)).toBe('remembered');
+  const notes = readEvents(s.journal).filter((e) => e.type === 'note');
+  expect(notes.filter((e) => e.kind === 'memory.fact.v1').map((e) => (e.data as { text: string; episode: string })).map((d) => [d.text, d.episode])).toEqual([
+    ['The length was suppressed', held.id],
+    ['The build passes => exit 0', first.id],
+  ]);
+  expect(notes.find((e) => e.kind === 'memory.exam.v1')!.data).toMatchObject({ events: [posted.id] });
+  expect(notes.find((e) => e.kind === EPISODE_KIND)!.data).toMatchObject({ cited: { of: 3, lost: ['exit 0'] } });
 });
 
 test('a word of the owner\'s named as it was shown is held against what the agent carries', async () => {

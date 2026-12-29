@@ -426,8 +426,10 @@ function lists(lines: string[]): Pick<Formed, 'matters' | 'facts' | 'intentions'
  * A message is shown with the name of its source before it (`stimulusText` in brain/wire.ts), and a model that copies how it
  * begins copies that too: then it is looked for among what that source said, without the name. Of several events with the
  * words, it is the first that was said to the agent: the others are most often its own calls and their results, saying it
- * again. With none said to it, several are none. Of the 156 facts two individuals had formed with such words by 28 December
- * 2026, 43 led nowhere, 23 for the name and 15 for being several; this finds 31 of them.
+ * again. With none said to it, it is the agent's own call when the words stand there first: what it posts by a tool comes back
+ * in the result, and is quoted later. Several results alone are none: `exit 0` shows nothing. Of the 156 facts two individuals
+ * had formed with such words by 28 December 2026, 43 led nowhere, 23 for the name and 15 for being several; the first two rules
+ * find 31 of them. Of the 12 of 29 messages one of them named in vain in the night after, 9 were its own calls.
  */
 function answering(lived: JournalEvent[], begins: string): JournalEvent | null {
   const flat = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -437,7 +439,9 @@ function answering(lived: JournalEvent[], begins: string): JournalEvent | null {
     const starts = texts.filter(({ text }) => text.startsWith(wanted));
     // A model often copies from the middle of a message; one message that holds the words anywhere is as good.
     const found = starts.length > 0 ? starts : texts.filter(({ text }) => text.includes(wanted));
-    return found.length === 1 ? found[0]!.e : found.find(({ e }) => e.type === 'stimulus')?.e ?? null;
+    const heard = found.find(({ e }) => e.type === 'stimulus');
+    if (heard !== undefined) return heard.e;
+    return found.length === 1 || found[0]?.e.type === 'tool.intent' ? found[0]!.e : null;
   };
   const wanted = flat(begins);
   const label = (e: JournalEvent): string => (e.type === 'stimulus' ? `[${flat(asText(e.source))}]` : '');
