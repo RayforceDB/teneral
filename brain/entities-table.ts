@@ -1,4 +1,5 @@
 import type { JournalEvent } from './journal';
+import { HELD_KIND } from './idle';
 import { FACT_KIND, WHO, named } from './known';
 import { nums, strs, syms, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
@@ -10,6 +11,9 @@ import { boundAs, type Projection } from './store';
 //   mentions   seq kind key name who episode   one row for each naming: by a memory as it was formed, or by a fact about a person
 //   nodes      n kind key name lname who       the ones named and the stretches, numbered from 0 for the graph
 //   edges      src dst                     from one named to a stretch, each pair once
+//   troubles   of seq said badly different ended  one row for each trouble that is or was held (heart/hold.ts), as it stands
+//   ties       of kind key name who part   whom and what each trouble is tied to, and a person's part in it
+//   near       src dst                     the same as edges from the one named to the trouble, without those who only brought it
 //   same       account root                an account the owner said is someone's other one, and the account that one is kept under
 //   stamp      n                           how many times the tables were made: what a reader watches to build its graph anew
 //
@@ -21,13 +25,17 @@ import { boundAs, type Projection } from './store';
 // person named by a name alone is a node of its own, apart from every person who is known by an
 // id and from nobody else of that name, and is said to be so: it may be several people.
 //
+// A trouble the agent held until it was over is a node too, tied to the people in it and to the project or repository it is
+// about. So what went badly before for the same person or in the same place is two steps away in the graph (`troublesLike`).
+// Who only brought a trouble ties it to nothing: an owner brings many, and they have that alone in common.
+//
 // The namings are the agent's own (brain/sleep.ts asks for them with a memory; a fact names whom it
 // is about). Nothing is read out of what was said by guessing: finding a name in the text of the
 // memories is a question put to the database when one is asked about (`aboutFrom`), not a tie.
 
 export const ENTITIES = 'entities';
 /** Changed with the step below or with the columns. */
-export const ENTITIES_VERSION = 2; // people by contact, not by name or by account
+export const ENTITIES_VERSION = 3; // troubles are nodes
 /** Someone or something a stretch was about: `{ kind, name, episode }`, the stretch named by its first event. */
 export const ENTITY_KIND = 'memory.entity.v1';
 export const ENTITY_KINDS = ['person', 'project', 'repo'] as const;
@@ -61,6 +69,10 @@ export interface Mention {
 }
 /** One node: what it is called, and for a person who it is, or '' when it is known by a name alone. */
 export interface Named { kind: EntityKind; name: string; who: string; /** Of a person: their other accounts, by the owner's word. */ also: string[] }
+/** A trouble as it stands: `of` is the event it was brought in, `over` what showed that it ended, '' while it is held. */
+export interface Trouble { of: string; at: string; badly: string; different: string; over: string }
+interface Tie { of: string; kind: EntityKind; key: string; name: string; who: string; part: string }
+interface Held { trouble: Trouble & { seq: number }; ties: Tie[] }
 /** One that is named, and in how many stretches. */
 export interface Entity extends Named { stretches: number }
 /** What is tied to one that was asked about. */
@@ -71,6 +83,8 @@ export interface About {
     stretches: string[];
     /** The others named in those same stretches. */
     beside: Named[];
+    /** The troubles this one is in, the newest first, with a person's part in each. */
+    troubles: (Trouble & { part: string })[];
   })[];
   /** The stretches whose memory has the name in its words though it did not name it, each by its first event. */
   told: string[];
@@ -99,6 +113,24 @@ export function mentionOf(e: JournalEvent, seq: number): Mention | null {
 }
 
 
+/** The trouble a note tells of and what it is tied to, or null. */
+export function heldOf(e: JournalEvent, seq: number): Held | null {
+  if (e.type !== 'note' || e.kind !== HELD_KIND || typeof e.data !== 'object' || e.data === null) return null;
+  const h = (e.data as { held?: unknown }).held as Record<string, unknown> | null | undefined;
+  if (typeof h !== 'object' || h === null || typeof h.of !== 'string' || typeof h.badly !== 'string') return null;
+  const of = h.of;
+  const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((one) => typeof one === 'object' && one !== null) as Record<string, unknown>[] : []);
+  const ties = [...list(h.people).map((p) => ({ ...p, kind: 'person' }) as Record<string, unknown>), ...list(h.about)].flatMap((one): Tie[] => {
+    const kind = one.kind as EntityKind;
+    const name = typeof one.name === 'string' ? one.name.replace(/\s+/g, ' ').trim().slice(0, NAME_CHARS) : '';
+    const who = kind === 'person' && typeof one.who === 'string' && WHO.test(one.who) ? one.who : '';
+    return name === '' || !ENTITY_KINDS.includes(kind) ? [] : [{ of, kind, key: who !== '' ? who : keyOf(name), name, who, part: typeof one.part === 'string' ? one.part : '' }];
+  });
+  return { trouble: { of, seq, at: e.ts, badly: h.badly, different: typeof h.different === 'string' ? h.different : '', over: typeof h.over === 'string' ? h.over : '' }, ties };
+}
+/** Whether a tie says that two troubles have something in common: not of one who only brought it, nor of a name alone. */
+const near = (t: Tie): boolean => t.kind !== 'person' || (t.who !== '' && !/^brought\b[^,]*$/i.test(t.part));
+
 /** What makes two namings one node: the kind, whether it is known by an account, and the key; an account its owner joined to another is that other. */
 export const nodeOf = (m: Pick<Mention, 'kind' | 'key' | 'who'>, alias?: Map<string, string>): string => `${m.kind}\n${m.who === '' ? 'name' : 'id'}\n${m.who === '' ? m.key : alias?.get(m.who) ?? m.who}`;
 
@@ -117,6 +149,7 @@ export function distinct(mentions: Mention[], alias?: Map<string, string>): Ment
 export function entitiesProjection(): Projection {
   let mentions: Mention[] = [];
   let alias = new Map<string, string>();
+  let troubles = new Map<string, Held>();
   let made = 0;
   let tables: Record<string, Record<string, Column>> | null = null;
   return {
@@ -125,11 +158,14 @@ export function entitiesProjection(): Projection {
     reset() {
       mentions = [];
       alias = new Map();
+      troubles = new Map();
       made = 0;
       tables = null;
     },
     step(e: JournalEvent, seq: number): boolean {
       if (joined(alias, e)) { tables = null; return true; }
+      const held = heldOf(e, seq);
+      if (held !== null) { troubles.set(held.trouble.of, held); tables = null; return true; }
       const mention = mentionOf(e, seq);
       if (mention === null) return false;
       mentions.push(mention);
@@ -149,6 +185,17 @@ export function entitiesProjection(): Projection {
         return found.n;
       };
       const [src, dst] = [all.map((m) => node(nodeOf(m, alias), m.kind, m.who === '' ? m.key : root(m.who), m.name, root(m.who))), all.map((m) => node(`stretch\n${m.episode}`, 'stretch', m.episode, '', ''))];
+      // After the namings: what a stretch calls someone stands, and a trouble only adds whom no stretch named.
+      const [from, to]: [number[], number[]] = [[], []];
+      for (const { trouble, ties } of troubles.values()) {
+        const n = node(`trouble\n${trouble.of}`, 'trouble', trouble.of, '', '');
+        for (const t of ties) {
+          const id = nodeOf(t, alias);
+          const one = numbered.get(id)?.n ?? node(id, t.kind, t.who === '' ? t.key : root(t.who), t.name, root(t.who));
+          if (near(t)) { from.push(one); to.push(n); }
+        }
+      }
+      const every = [...troubles.values()], ties = every.flatMap((h) => h.ties);
       const nodes = [...numbered.values()];
       made += 1;
       tables = {
@@ -157,6 +204,9 @@ export function entitiesProjection(): Projection {
           also: strs(nodes.map((one) => (one.who === '' ? '' : [...alias].filter(([, to]) => to === one.who).map(([account]) => account).join(' ')))),
         },
         edges: { src: nums(src), dst: nums(dst) },
+        troubles: { of: strs(every.map((h) => h.trouble.of)), seq: nums(every.map((h) => h.trouble.seq)), said: strs(every.map((h) => h.trouble.at)), badly: strs(every.map((h) => h.trouble.badly)), different: strs(every.map((h) => h.trouble.different)), ended: strs(every.map((h) => h.trouble.over)) },
+        ties: { of: strs(ties.map((t) => t.of)), kind: syms(ties.map((t) => t.kind)), key: strs(ties.map((t) => t.key)), name: strs(ties.map((t) => t.name)), who: strs(ties.map((t) => t.who)), part: strs(ties.map((t) => t.part)), node: strs(ties.map((t) => nodeOf(t, alias))) },
+        near: { src: nums(from), dst: nums(to) },
         same: { account: strs([...alias.keys()]), root: strs([...alias.values()]) },
         stamp: { n: nums([made]) },
       };
@@ -169,6 +219,8 @@ export function entitiesProjection(): Projection {
       mentions = Array.from(seq, (at, i) => ({ seq: Number(at), kind: kind[i] as EntityKind, key: key[i]!, name: name[i]!, who: who[i] ?? '', episode: episode[i]! })).sort((a, b) => a.seq - b.seq);
       const accounts = read.same?.columns.account as string[] | undefined ?? [];
       alias = new Map(accounts.map((account, i) => [account, (read.same?.columns.root as string[])[i]!]));
+      const held = troublesIn(read.troubles), tied = tiesIn(read.ties);
+      troubles = new Map(held.map((trouble) => [trouble.of, { trouble, ties: tied.filter((t) => t.of === trouble.of) }]));
       made = Number((read.stamp?.columns.n as BigInt64Array | undefined)?.[0] ?? 0);
       tables = null;
     },
@@ -176,6 +228,14 @@ export function entitiesProjection(): Projection {
 }
 
 const text = (t: Table, column: string): string[] => t.columns[column] as string[] | undefined ?? [];
+/** The rows of the troubles, the oldest first. No column is called `at`: within a query it would stand in front of the function. */
+function troublesIn(t: Table | undefined): (Trouble & { seq: number })[] {
+  if (t === undefined) return [];
+  return [...(t.columns.seq as BigInt64Array | undefined ?? [])].map((seq, i) => ({ of: text(t, 'of')[i]!, seq: Number(seq), at: text(t, 'said')[i]!, badly: text(t, 'badly')[i]!, different: text(t, 'different')[i]!, over: text(t, 'ended')[i]! })).sort((a, b) => a.seq - b.seq);
+}
+const tiesIn = (t: Table | undefined): Tie[] => (t === undefined ? [] : text(t, 'of').map((of, i) => ({ of, kind: text(t, 'kind')[i] as EntityKind, key: text(t, 'key')[i]!, name: text(t, 'name')[i]!, who: text(t, 'who')[i] ?? '', part: text(t, 'part')[i] ?? '' })));
+/** The newest first, without the number they are ordered by. */
+const newest = <T extends { seq: number }>(list: T[]): Omit<T, 'seq'>[] => [...list].sort((a, b) => b.seq - a.seq).map(({ seq: _, ...one }) => one);
 
 /** The graph in the database, built anew when the tables were made again. One for each connection. */
 export function entityGraph(ray: Ray): { ready(): void } {
@@ -184,8 +244,8 @@ export function entityGraph(ray: Ray): { ready(): void } {
     ready() {
       const now = Number(((ray.table(`(select {from: ${boundAs(ENTITIES, 'stamp')}})`).columns.n as BigInt64Array | undefined) ?? [])[0] ?? 0);
       if (now === stamp) return;
-      if (stamp !== -1) ray.run('(do (.graph.free mem_entity_graph) null)');
-      ray.run(`(do (set mem_entity_graph (.graph.build ${boundAs(ENTITIES, 'edges')} 'src 'dst)) null)`);
+      if (stamp !== -1) ray.run('(do (.graph.free mem_entity_graph) (.graph.free mem_trouble_graph) null)');
+      ray.run(`(do (set mem_entity_graph (.graph.build ${boundAs(ENTITIES, 'edges')} 'src 'dst)) (set mem_trouble_graph (.graph.build ${boundAs(ENTITIES, 'near')} 'src 'dst)) null)`);
       stamp = now;
     },
   };
@@ -196,11 +256,11 @@ const namedOf = (t: Table): Named[] => text(t, 'name').map((name, i) => ({ kind:
 /** Everyone and everything named, with the number of stretches each is named in, the most named first: counted by the database. */
 export function entitiesFrom(ray: Ray): Entity[] {
   const counted = ray.table(`(select {from: ${boundAs(ENTITIES, 'edges')} by: src stretches: (count dst)})`);
-  const t = ray.table(`(select {from: ${boundAs(ENTITIES, 'nodes')} where: (!= kind 'stretch)})`);
+  const t = ray.table(`(select {from: ${boundAs(ENTITIES, 'nodes')} where: (and (!= kind 'stretch) (!= kind 'trouble))})`);
   // The count is the database's; the two answers are put side by side here, by the node's number.
   const of = new Map([...(counted.columns.src as BigInt64Array | undefined ?? [])].map((src, i) => [Number(src), Number((counted.columns.stretches as ArrayLike<bigint | number>)[i])]));
   const ns = [...(t.columns.n as BigInt64Array | undefined ?? [])].map(Number);
-  return namedOf(t).map((one, i) => ({ ...one, stretches: of.get(ns[i]!) ?? 0 })).sort((a, b) => b.stretches - a.stretches);
+  return namedOf(t).map((one, i) => ({ ...one, stretches: of.get(ns[i]!) ?? 0 })).filter((one) => one.stretches > 0).sort((a, b) => b.stretches - a.stretches);
 }
 
 /**
@@ -218,18 +278,44 @@ export function aboutFrom(ray: Ray, graph: { ready(): void }, asked: string, mem
   // Asked by an account that is someone's other one: it is the account they are kept under that is looked for.
   const kept = text(ray.table(`(select {from: ${boundAs(ENTITIES, 'same')} where: (== account (first (at mem_entity_asked 'qk)))})`), 'root')[0];
   if (kept !== undefined) ray.bind('mem_entity_asked', { qk: strs([kept]), ql: strs([keyOf(asked)]), qn: strs([asked.trim()]) });
-  const fit = ray.table(`(select {from: ${nodes} where: (and (!= kind 'stretch) (or (== who (first (at mem_entity_asked 'qk))) (== lname (first (at mem_entity_asked 'ql)))))})`);
+  const fit = ray.table(`(select {from: ${nodes} where: (and (!= kind 'stretch) (!= kind 'trouble) (or (== who (first (at mem_entity_asked 'qk))) (== lname (first (at mem_entity_asked 'ql)))))})`);
   const ns = [...(fit.columns.n as BigInt64Array | undefined ?? [])].map(Number);
   const every = new Set<string>();
   const found = namedOf(fit).map((one, i) => {
     const n = ns[i]!;
+    const troubles = tiedTo(ray, nodeOf({ kind: one.kind, key: keyOf(one.name), who: one.who }));
+    // Someone only a trouble named has no place in the graph of the stretches.
+    if (Number((ray.table(`(select {from: ${boundAs(ENTITIES, 'edges')} where: (== src ${n})})`).columns.src as BigInt64Array | undefined)?.length ?? 0) === 0) return { ...one, stretches: [], beside: [], troubles };
     const stretches = text(ray.table(`(select {from: ${nodes} where: (in n (at (.graph.expand mem_entity_graph ${n} 0) '_dst))})`), 'key');
     for (const id of stretches) every.add(id);
     const near = ray.table(`(select {from: ${nodes} where: (and (!= kind 'stretch) (!= n ${n}) (in n (at (.graph.var-expand mem_entity_graph ${n} 2 2 2) '_end)))})`);
-    return { ...one, stretches, beside: namedOf(near) };
+    return { ...one, stretches, beside: namedOf(near), troubles };
   });
   const told = asked.trim() === '' || WHO.test(asked.trim()) ? [] : text(ray.table(`(select {from: ${memories} where: (>= (str-find data (first (at mem_entity_asked 'qn))) 0)})`), 'from');
   return { found, told: told.filter((id) => !every.has(id)) };
+}
+
+/** The troubles one node is in, with its part in each, the newest first. */
+function tiedTo(ray: Ray, node: string): (Trouble & { part: string })[] {
+  ray.bind('mem_entity_node', { q: strs([node]) });
+  const ties = tiesIn(ray.table(`(select {from: ${boundAs(ENTITIES, 'ties')} where: (== node (first (at mem_entity_node 'q)))})`));
+  if (ties.length === 0) return [];
+  const part = new Map(ties.map((t) => [t.of, t.part]));
+  ray.bind('mem_entity_of', { q: strs([...part.keys()]) });
+  return newest(troublesIn(ray.table(`(select {from: ${boundAs(ENTITIES, 'troubles')} where: (in of (at mem_entity_of 'q))})`))).map((t) => ({ ...t, part: part.get(t.of)! }));
+}
+
+/** The troubles that have a person or a thing in common with the one brought in `of`, the newest first: two steps in the graph, there and back. */
+export function troublesLikeFrom(ray: Ray, graph: { ready(): void }, of: string): Trouble[] {
+  graph.ready();
+  const nodes = boundAs(ENTITIES, 'nodes');
+  ray.bind('mem_entity_of', { q: strs([of]) });
+  const n = (ray.table(`(select {from: ${nodes} where: (and (== kind 'trouble) (== key (first (at mem_entity_of 'q))))})`).columns.n as BigInt64Array | undefined ?? [])[0];
+  if (n === undefined || (ray.table(`(select {from: ${boundAs(ENTITIES, 'near')} where: (== dst ${n})})`).columns.dst as BigInt64Array | undefined ?? []).length === 0) return [];
+  const like = text(ray.table(`(select {from: ${nodes} where: (and (== kind 'trouble) (!= n ${n}) (in n (at (.graph.var-expand mem_trouble_graph ${n} 2 2 2) '_end)))})`), 'key');
+  if (like.length === 0) return [];
+  ray.bind('mem_entity_of', { q: strs(like) });
+  return newest(troublesIn(ray.table(`(select {from: ${boundAs(ENTITIES, 'troubles')} where: (in of (at mem_entity_of 'q))})`)));
 }
 
 /** The nodes of namings held here, as a journal read through gives them: each with its stretches. */
@@ -249,15 +335,18 @@ function nodesOf(mentions: Mention[], alias: Map<string, string>): Map<string, N
 }
 
 /** The namings and the joinings of accounts in `events`. */
-export function read(events: JournalEvent[]): { mentions: Mention[]; alias: Map<string, string> } {
+export function read(events: JournalEvent[]): { mentions: Mention[]; alias: Map<string, string>; troubles: Map<string, Held> } {
+  const troubles = new Map<string, Held>();
   const alias = new Map<string, string>();
   const mentions: Mention[] = [];
   events.forEach((e, seq) => {
     if (joined(alias, e)) return;
+    const held = heldOf(e, seq);
+    if (held !== null) { troubles.set(held.trouble.of, held); return; }
     const m = mentionOf(e, seq);
     if (m !== null) mentions.push(m);
   });
-  return { mentions, alias };
+  return { mentions, alias, troubles };
 }
 
 /** The same from namings held here. */
@@ -265,14 +354,27 @@ export function entitiesOf({ mentions, alias }: ReturnType<typeof read>): Entity
   return [...nodesOf(mentions, alias).values()].map(({ stretches, ...one }) => ({ ...one, stretches: stretches.length })).sort((a, b) => b.stretches - a.stretches);
 }
 
-export function aboutOf({ mentions, alias }: ReturnType<typeof read>, asked: string, memories: { from: string; text: string }[]): About {
-  const all = [...nodesOf(mentions, alias).entries()];
+/** The same as `troublesLikeFrom`, from what is held here. */
+export function troublesLikeOf({ alias, troubles }: ReturnType<typeof read>, of: string): Trouble[] {
+  const nodes = (h: Held): string[] => h.ties.filter(near).map((t) => nodeOf(t, alias));
+  const own = new Set(nodes(troubles.get(of) ?? { ties: [] } as unknown as Held));
+  return newest([...troubles.values()].filter((h) => h.trouble.of !== of && nodes(h).some((id) => own.has(id))).map((h) => h.trouble));
+}
+
+export function aboutOf({ mentions, alias, troubles }: ReturnType<typeof read>, asked: string, memories: { from: string; text: string }[]): About {
+  const by = nodesOf(mentions, alias);
+  for (const { ties } of troubles.values()) for (const t of ties) {
+    const id = nodeOf(t, alias), who = t.who === '' ? '' : alias.get(t.who) ?? t.who;
+    if (!by.has(id)) by.set(id, { kind: t.kind, name: t.name, who, also: who === '' ? [] : [...alias].filter(([, to]) => to === who).map(([account]) => account), stretches: [] });
+  }
+  const all = [...by.entries()];
   const account = alias.get(asked.trim()) ?? asked.trim();
   const fit = all.filter(([, one]) => (one.who !== '' && one.who === account) || keyOf(one.name) === keyOf(asked));
   const every = new Set(fit.flatMap(([, one]) => one.stretches));
   const found = fit.map(([id, one]) => ({
     ...one,
     beside: all.filter(([other, o]) => other !== id && o.stretches.some((st) => one.stretches.includes(st))).map(([, { stretches: _, ...o }]) => o),
+    troubles: newest([...troubles.values()].flatMap((h) => { const t = h.ties.findLast((tie) => nodeOf(tie, alias) === id); return t === undefined ? [] : [{ ...h.trouble, part: t.part }]; })),
   }));
   const told = asked.trim() === '' || WHO.test(asked.trim()) ? [] : memories.filter((m) => m.text.includes(asked.trim()) && !every.has(m.from)).map((m) => m.from);
   return { found, told };

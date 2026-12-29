@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 /** A life that has already said its first words and is at rest, unless `seed` says otherwise. */
-function life(answer: Answer, seedOrLook?: ((journal: string, owner: string) => void) | boolean, lookAfterEveryTurn = false) {
+function life(answer: Answer, seedOrLook?: ((journal: string, owner: string) => void) | boolean, lookAfterEveryTurn = false, hold = false) {
   const seed = typeof seedOrLook === 'function' ? seedOrLook : undefined;
   if (typeof seedOrLook === 'boolean') lookAfterEveryTurn = seedOrLook;
   // Do not add an `undefined` argument before the flag: Bun's TS transform can drop the last one.
@@ -84,6 +84,8 @@ function life(answer: Answer, seedOrLook?: ((journal: string, owner: string) => 
       TENERAL_GEN: commit, TENERAL_JOURNAL: journal, TENERAL_WORKSPACE: workspace, TENERAL_SOUL: join(dir, 'soul'), TENERAL_PEERS: join(dir, 'soul', 'peers.json'),
       TENERAL_INBOX: join(dir, 'inbox'), TENERAL_OWNER: owner, TENERAL_ID: 'test', TENERAL_HEARTBEAT_MINUTES: '0',
       ...(lookAfterEveryTurn ? { TENERAL_REFLECT_AFTER_TURN: '1' } : { TENERAL_REFLECT_AFTER_TURN: '0' }),
+      // A test of something else counts the requests it caused itself: only the tests of the held trouble let it think.
+      ...(hold ? {} : { TENERAL_HOLD: '0' }),
       TENERAL_BASE_URL: `http://127.0.0.1:${server.port}/v1`, TENERAL_API_KEY: 'none', TENERAL_MODEL: 'none',
       // This test is about interruption, not trimming. Keep enough room after the real composed
       // prompt and tool specifications to show the interrupted exchange on the next request.
@@ -230,6 +232,44 @@ test('a turn that stops half-way is settled at once, and the step it names wakes
   expect(l.asked).toHaveLength(4);
   expect(l.events().filter(e => e.type === 'note' && e.kind === 'memory.settle.v1')).toHaveLength(1);
 }, 20_000);
+
+const TROUBLE = 'TROUBLE new\nBADLY: The report comes out short.\nDIFFERENT: The report can be relied on.\nKNOWN:\n- concluded: two queries\nUNTRIED:\n- run it beside a writer\nOVER: no\nPUSH: Run it while something writes.';
+const ofHold = (asked: Asked): boolean => String(asked.messages[0]?.content).startsWith('You are the part of an agent that does not let go');
+
+test('a trouble the owner brought wakes the agent with its next step after the agent thought it was done', async () => {
+  let turns = 0;
+  const l = life((_n, asked) => {
+    if (ofHold(asked)) return says(turns < 3 ? TROUBLE : 'NONE');
+    turns += 1;
+    if (turns === 1) return says('', [{ id: 'b1', command: 'echo looked' }]);
+    if (turns === 2) return says('It is the two queries. Done.');
+    if (turns === 3) return says('I ran it beside a writer.');
+    return never();
+  }, false, false, true);
+  await l.until('ready', () => l.types().includes('generation.ready'));
+  tell(l.owner, 'the report has started to lie, have a look');
+  await l.until('the step is taken', () => l.events().some(e => e.type === 'assistant' && e.text === 'I ran it beside a writer.'), 18_000);
+  const woken = l.events().filter(e => e.type === 'stimulus' && e.source === 'work');
+  expect(woken).toHaveLength(1);
+  expect((woken[0] as { text: string }).text).toContain('Next: Run it while something writes.');
+}, 30_000);
+
+test('a thought about a held trouble is given up for the owner, who is answered at once', async () => {
+  let turns = 0;
+  const l = life((_n, asked) => {
+    if (ofHold(asked)) return never();
+    turns += 1;
+    if (turns === 1) return says('', [{ id: 'b1', command: 'echo looked' }]);
+    return says(turns === 2 ? 'It is the two queries.' : 'It is settled then.');
+  }, false, false, true);
+  await l.until('ready', () => l.types().includes('generation.ready'));
+  tell(l.owner, 'the report has started to lie, have a look');
+  await l.until('the thought is asked for', () => l.asked.some(ofHold), 18_000);
+  tell(l.owner, 'leave it, it is settled');
+  await l.until('the owner is answered', () => l.events().some(e => e.type === 'assistant' && e.text === 'It is settled then.'));
+  await l.until('the first thought is dropped', () => l.asked.find(ofHold)!.aborted);
+  expect(l.events().some(e => e.type === 'stimulus' && e.source === 'work')).toBe(false);
+}, 30_000);
 
 test('a turn in which the agent recorded what it waits for is not asked again, and nothing goes to look at what waits', async () => {
   const l = life((n) => {

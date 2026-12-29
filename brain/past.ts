@@ -18,7 +18,7 @@ import { workedOf, type Worked } from './measures';
 import { countOf, countStates, firstOf, firstStates, lastOf, lastStates, newestState, statesOf, statesProjection, type StateRow } from './states-table';
 import { quietFrom, quietOf, wakeStart, wakeStep, wakesProjection } from './wakes-table';
 import { useLift, usedFrom, usedOf, usesProjection } from './uses-table';
-import { aboutFrom, aboutOf, entitiesFrom, entitiesOf, entitiesProjection, entityGraph, read as namings, type About, type Entity } from './entities-table';
+import { aboutFrom, aboutOf, entitiesFrom, entitiesOf, entitiesProjection, entityGraph, read as namings, troublesLikeFrom, troublesLikeOf, type About, type Trouble, type Entity } from './entities-table';
 import { knownFrom, knownProjection } from './known-table';
 import { lessonPlaces, lessonStart, lessonStep, lessons, lessonsOf, type Lesson } from './lessons';
 import { lessonsFrom, lessonsProjection } from './lessons-table';
@@ -99,6 +99,8 @@ export interface Past {
   entities(): Entity[];
   /** What is tied to one of them, by name: the stretches that named it, who was named beside it, and the memories that have the name in their words. */
   about(name: string): About;
+  /** The troubles that have a person or a thing in common with the one brought in the event `of`, the newest first (heart/hold.ts). */
+  troublesLike(of: string): Trouble[];
   /** The tokens the agent's own time took from `since` on, in milliseconds (`ownSpentSince` in brain/spend-table.ts). */
   ownSpent(since: number): number;
   /** What the requests cost as of `now`: by span of time, and over the last day by what woke the agent (brain/costs-table.ts). `generation` is the one being lived, null when none is. */
@@ -427,6 +429,7 @@ export function journalPast(journal: string): Past {
     firstStates(name, keys) { return firstOf(statesOf(lines.all().map((line) => line.event), name), keys); },
     stateCounts(name) { return countOf(statesOf(lines.all().map((line) => line.event), name)); },
     entities() { return entitiesOf(mentioned()); },
+    troublesLike(of) { return troublesLikeOf(mentioned(), of); },
     about(name) { return aboutOf(mentioned(), name, [...this.remembered().memories].map(([from, m]) => ({ from, text: `${m.title}\n${m.text}` }))); },
     quiet(source, mark, run) {
       const state = wakeStart();
@@ -698,6 +701,11 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
       store.sync();
       store.settle();
       return entitiesFrom(ray);
+    },
+    troublesLike(of) {
+      store.sync();
+      store.settle();
+      return troublesLikeFrom(ray, entities, of);
     },
     about(name) {
       store.sync();
@@ -1082,6 +1090,7 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
       quiet: (source, mark, run) => through((past) => past.quiet(source, mark, run)),
       entities: () => through((past) => past.entities()),
       about: (name) => through((past) => past.about(name)),
+      troublesLike: (of) => through((past) => past.troublesLike(of)),
       states: (name, where) => through((past) => past.states(name, where)),
       stateOf: (name, keys) => through((past) => past.stateOf(name, keys)),
       firstStates: (name, keys) => through((past) => past.firstStates(name, keys)),

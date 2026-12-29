@@ -25,7 +25,7 @@ import { type Stimulus } from '../body/sensors';
 // the owner has said nothing for a while. Until then nothing of the agent's own stands between
 // the owner and an answer, and nothing of it is paid for in the middle of a conversation.
 
-export type Beat = 'turn' | 'reflect' | 'remember' | 'pulse' | 'wake' | 'glance' | 'wait';
+export type Beat = 'turn' | 'reflect' | 'hold' | 'remember' | 'pulse' | 'wake' | 'glance' | 'wait';
 export interface HeartState { look: boolean; pulse: boolean }
 export const heartCommand = (line: string): boolean => line.trim() === '/heart';
 
@@ -118,6 +118,12 @@ export interface HeartDeps {
    */
   overheard?: () => boolean;
   glance?: () => Promise<unknown>;
+  /**
+   * The part that does not let go of a trouble brought to the agent (heart/hold.ts): milliseconds until its next thought
+   * is due, 0 or less when it is, undefined when none is to come; and the thought, which may give the agent its next step.
+   */
+  held?: () => number | undefined;
+  hold?: () => Promise<unknown>;
   /** Milliseconds until something it waits for may have come; undefined when it waits for nothing with a time. */
   nextLook?: () => number | undefined;
   /**
@@ -164,7 +170,10 @@ export class Heart {
     try { tick = this.d.nextTick?.(); } catch { tick = undefined; }
     let own: number | undefined;
     try { own = this.d.nextRest?.(); } catch { own = undefined; }
+    let held: number | undefined;
+    try { held = this.d.held?.(); } catch { held = undefined; }
     const times = [
+      ...(held === undefined ? [] : [Math.max(this.d.lookFloorMs ?? LOOK_FLOOR_MS, held)]),
       ...(rest > 0 ? [rest + 1000] : []),
       // Due already and not yet done: something holds it (a limit of the day, a provider that failed) that time changes. Asked again in a while, not at once.
       ...(own === undefined ? [] : [own > 0 ? own + 1000 : rest > 0 ? rest + 1000 : TICK_AGAIN_MS]),
@@ -231,6 +240,12 @@ export class Heart {
     if (this.d.glance !== undefined && this.d.overheard?.() === true) {
       try { await this.during(() => this.d.glance!()); } catch (error) { this.d.onError(error); return 'wait'; }
       return 'glance';
+    }
+    // A trouble it holds is thought about while what happened is fresh, in conversation or at rest: the step it gives is the next beat.
+    const held = this.d.hold === undefined ? undefined : this.d.held?.();
+    if (held !== undefined && held <= 0) {
+      try { await this.during(() => this.d.hold!()); } catch (error) { this.d.onError(error); return 'wait'; }
+      return 'hold';
     }
     // What it waits for has come: it is told now, in conversation or at rest, and the turn that follows is the next beat.
     try {

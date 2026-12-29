@@ -1,0 +1,448 @@
+import { expect, test } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { appendEvent, readEvents } from '../../brain/journal';
+import { journalPast } from '../../brain/past';
+import { HOLDING_ON, costStart, costStep } from '../../brain/costs-table';
+import type { ChatMessage, Provider } from '../../brain/provider';
+import { FAILED_MS, HELD_KIND, LOOK_THROUGH_MS, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
+import { Heart } from '../../heart/coordinator';
+
+const NEW = 'TROUBLE new\nBADLY: The night report comes out short.\nDIFFERENT: Maria can rely on the report every morning.\nPEOPLE:\n- Maria | has it | nothing yet\n- Lena | brought it | asked for a look\nKNOWN:\n- said: Maria thinks the network drops\nUNTRIED:\n- run it while something writes\nOVER: no\nPUSH: Run the report while a second process writes orders, and compare the totals.';
+const on = (push: string, over = 'no', n: string | number = 1): string => `TROUBLE ${n}\nKNOWN:\n- tried: ran it once\nUNTRIED:\n- one transaction\nOVER: ${over}\nPUSH: ${push}`;
+
+function life(answers: (string | Error)[]) {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-hold-')), 'journal.jsonl');
+  const asked: ChatMessage[][] = [];
+  const provider: Provider = async (messages, tools) => {
+    expect(tools).toEqual([]);
+    asked.push(messages);
+    const said = answers.shift() ?? 'NONE';
+    if (said instanceof Error) throw said;
+    return { text: said, toolCalls: [], usage: { input: 700, output: 90 } };
+  };
+  let ahead = 0;
+  const l = {
+    journal, asked,
+    hears: (source: string, text: string) => appendEvent(journal, 'g', { type: 'stimulus', source, text }),
+    /** A turn that called a tool and then said nothing more. */
+    does: (name = 'bash', args: Record<string, unknown> = {}, output = 'ok') => {
+      const callId = `c${Math.random()}`;
+      appendEvent(journal, 'g', { type: 'assistant', text: '', toolCalls: [{ id: callId, name, args }] });
+      appendEvent(journal, 'g', { type: 'tool.intent', callId, name, args });
+      appendEvent(journal, 'g', { type: 'tool.result', callId, ok: true, output });
+      appendEvent(journal, 'g', { type: 'assistant', text: '[teneral: no reply]', toolCalls: [] });
+    },
+    // A past made anew each time: nothing is kept between two thoughts but the journal, as after a restart.
+    past: () => journalPast(journal),
+    later: (ms: number) => { ahead += ms; },
+    now: () => Date.now() + ahead,
+    /** Thinks when a thought is due, a little after the floor. */
+    thinks: () => { ahead += THINK_FLOOR_MS + 1000; return think({ journal, gen: 'g', provider, who: () => '# Rook', past: journalPast(journal), now: l.now }); },
+    held: (): Held[] => holding(journalPast(journal)),
+  };
+  return l;
+}
+const brought = (l: ReturnType<typeof life>) => { const e = l.hears('owner:zulip', 'Maria says the night report has started to lie, have a look'); l.does('bash', { command: 'cat night.py' }, 'two queries'); return e; };
+
+test('a trouble the owner brings is held in the words it was first set down in, and its next step wakes the agent', async () => {
+  const l = life([NEW, on('Put both queries into one transaction and run it again.') .replace('KNOWN:', 'BADLY: The cause was not explained.\nDIFFERENT: Maria knows the cause.\nKNOWN:')]);
+  const event = brought(l);
+  const first = await l.thinks();
+  expect(first).toMatchObject({ source: 'work' });
+  expect(first!.text).toContain('Run the report while a second process writes orders');
+  expect(first!.text).toContain('Maria can rely on the report every morning.');
+  expect(l.held()).toMatchObject([{ of: event.id, badly: 'The night report comes out short.', known: [{ how: 'said', what: 'Maria thinks the network drops' }] }]);
+
+  l.hears('work', first!.text);
+  l.does('bash', { command: './while-writing' }, 'total 90, should be 100');
+  const second = await l.thinks();
+  expect(second!.text).toContain('one transaction');
+  // The aim is not reworded into an explanation on the way.
+  expect(l.held()[0]).toMatchObject({ badly: 'The night report comes out short.', different: 'Maria can rely on the report every morning.' });
+  // Shown to the second thought: what happened since the first, and what was pushed before.
+  const shown = l.asked[1]![1]!.content as string;
+  expect(shown).toContain('total 90, should be 100');
+  expect(shown).toContain('PUSHED BEFORE:\n- ');
+  expect(shown).not.toContain('cat night.py');
+});
+
+test('the agent closing its own steps ends nothing; an event that shows it does', async () => {
+  const l = life([NEW, on('WAIT'), on('', 'shown: ten runs beside a writer all came out right').replace('KNOWN:', 'PEOPLE:\n- Maria | has it | told that it is mended\nKNOWN:')]);
+  brought(l);
+  await l.thinks();
+  l.hears('work', 'go on');
+  l.does('work', { task: 'I1', status: 'done', next: 'Explained the cause to the owner' });
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()).toHaveLength(1);
+  l.hears('work', 'go on');
+  l.does('bash', { command: './ten-runs' }, 'all right');
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()).toEqual([]);
+  // Nothing is held any more: what goes on is not thought about.
+  l.hears('stem', 'the generation is live');
+  l.does();
+  l.later(STILL_MS * 50);
+  expect(thinkAt(l.past())).toBeUndefined();
+});
+
+test('a question and an errand are not held, nor what the agent only read, nor what wakes the agent by itself', async () => {
+  const l = life(['NONE']);
+  l.hears('owner:zulip', 'which model does it run on?');
+  l.does('chat_history', { channel: 'shop' }, 'nothing new');
+  expect(thinkAt(l.past())).toBeUndefined();
+  l.hears('owner:zulip', 'tell Tom the call is at three');
+  l.does('work', { task: 'tell Tom', status: 'done', next: 'told' });
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()).toEqual([]);
+  // Thought about once, and not again until somebody brings something or the agent takes something up.
+  l.hears('stem', 'the generation is live');
+  l.does();
+  expect(thinkAt(l.past())).toBeUndefined();
+  expect(l.asked).toHaveLength(1);
+});
+
+test('a trouble somebody else brings is held once the agent took it up, and not while it only read of it', async () => {
+  const l = life([NEW.replace('- Lena | brought it', '- Tom | brought it')]);
+  const event = l.hears('agent:zulip', 'Tom: our night report has started to lie');
+  l.does('chat_history', { channel: 'shop' }, 'nothing new');
+  expect(thinkAt(l.past())).toBeUndefined();
+  l.hears('agent:zulip', 'Tom: any idea why?');
+  l.does('bash', { command: 'cat night.py' }, 'two queries');
+  expect(await l.thinks()).toMatchObject({ source: 'work' });
+  expect(l.held()).toHaveLength(1);
+  // Held from the words that were being answered when it was taken up.
+  expect(l.held()[0]!.of).not.toBe(event.id);
+  // Shown with whose words they are, so that nobody else's are taken for the owner's.
+  expect(l.asked[0]![1]!.content as string).toContain('[agent:zulip] Tom: any idea why?');
+});
+
+test('a trouble the agent noticed itself in time of its own is held once it took it up', async () => {
+  const l = life([NEW]);
+  const tick = l.hears('clock', 'time of your own');
+  l.does('chat_history', { channel: 'shop' }, 'Maria: short again today');
+  expect(thinkAt(l.past())).toBeUndefined();
+  l.hears('clock', 'time of your own');
+  l.does('bash', { command: 'cat night.py' }, 'two queries');
+  expect(await l.thinks()).toMatchObject({ source: 'work' });
+  expect(l.held()).toHaveLength(1);
+  expect(l.held()[0]!.of).not.toBe(tick.id);
+});
+
+test('the same push is not given twice, and a day has only so many', async () => {
+  const l = life([NEW, on('run the report while a second process writes orders, and compare the totals')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()[0]!.pushed).toHaveLength(1);
+
+  const many = life([NEW, ...Array.from({ length: PUSHES_A_DAY + 1 }, (_, i) => on(`try number ${i}`))]);
+  brought(many);
+  const told: string[] = [];
+  for (let i = 0; i < PUSHES_A_DAY + 2; i++) { const s = await many.thinks(); if (s !== null) told.push(s.text); many.does(); }
+  expect(told).toHaveLength(PUSHES_A_DAY);
+  expect(told.at(-1)).toContain('You have been at it many times today');
+  expect(told.at(-2)).not.toContain('You have been at it many times today');
+  expect(many.held()).toHaveLength(1);
+});
+
+test('a request that fails or cannot be read changes nothing and loses nothing of what happened', async () => {
+  const l = life([NEW, new Error('overloaded'), 'It looks fine to me.', on('Run it ten times.')]);
+  brought(l);
+  await l.thinks();
+  l.does('bash', { command: './once' }, 'the telling result');
+  expect(await l.thinks()).toBeNull();
+  // Not asked again at once.
+  expect(await l.thinks()).toBeNull();
+  expect(l.asked).toHaveLength(2);
+  l.later(FAILED_MS);
+  expect(await l.thinks()).toBeNull();
+  l.later(FAILED_MS);
+  expect((await l.thinks())!.text).toContain('Run it ten times.');
+  expect(l.asked[3]![1]!.content as string).toContain('the telling result');
+  expect(l.held()[0]!.different).toBe('Maria can rely on the report every morning.');
+});
+
+test('one that waits is thought about again after a while, ever more rarely', async () => {
+  const l = life([NEW, on('WAIT'), 'NONE', on('Ask Maria once more, for last Tuesday alone.')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  await l.thinks();
+  const at = () => thinkAt(l.past())! - Date.now();
+  expect(at()).toBeGreaterThan(STILL_MS - 60_000);
+  l.later(STILL_MS);
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()[0]!.still).toBe(1);
+  expect(at()).toBeGreaterThan(2 * STILL_MS - 60_000);
+  l.later(2 * STILL_MS);
+  expect((await l.thinks())!.text).toContain('last Tuesday alone');
+  expect(l.held()[0]!.still).toBe(0);
+});
+
+test('a second trouble is held beside the first, and only one of them wakes the agent at a time', async () => {
+  const l = life([NEW, `${on('Run it ten times.')}\n\n${NEW.replace('night report', 'backup')}`]);
+  brought(l);
+  await l.thinks();
+  l.hears('owner:zulip', 'and the backup fails too');
+  l.does();
+  expect((await l.thinks())!.text).toContain('Run it ten times.');
+  expect(l.held().map((h) => h.badly)).toEqual(['The night report comes out short.', 'The backup comes out short.']);
+  expect(l.held()[1]!.pushed).toEqual([]);
+});
+
+test('an answer is read whole or not at all', () => {
+  expect(thoughtsOf('NONE', 1)).toEqual([]);
+  expect(thoughtsOf(`\`\`\`\n${NEW}\n\`\`\``, 0)).toMatchObject([{ at: 'new', untried: ['run it while something writes'], over: '' }]);
+  expect(thoughtsOf(on('x', 'no', 2), 1)).toBeNull();
+  expect(thoughtsOf(on(''), 1)).toBeNull();
+  expect(thoughtsOf('TROUBLE new\nOVER: no\nPUSH: x', 0)).toBeNull();
+  expect(thoughtsOf(`Here it is:\n${on('x')}`, 1)).toBeNull();
+  expect(thoughtsOf('', 1)).toBeNull();
+});
+
+test('what a thought costs is counted under a name of its own', async () => {
+  const l = life([NEW]);
+  brought(l);
+  await l.thinks();
+  const note = readEvents(l.journal).findLast((e) => e.type === 'note' && e.kind === HELD_KIND)!;
+  expect(costStep(costStart(), note)).toMatchObject({ name: HOLDING_ON, input: 700, output: 90, requests: 1 });
+});
+
+test('the heart thinks between turns, before the agent\'s own work, and sleeps until the next thought', async () => {
+  let due: number | undefined = 0, thought = 0, owed = false;
+  const heart = new Heart({
+    asks: { owed: () => owed, owner: () => new Date().toISOString(), known: () => ({ facts: [], intentions: [], closed: [] }) as never, pulse: () => ({ source: 'clock', text: '' }) },
+    born: () => true, emit: () => {}, settle: async () => {}, remember: async () => false, onError: () => {},
+    held: () => due, hold: async () => { thought += 1; due = 50_000; },
+  });
+  owed = true;
+  expect(await heart.next()).toBe('turn');
+  owed = false;
+  expect(await heart.next()).toBe('hold');
+  expect(await heart.next()).toBe('wait');
+  expect(thought).toBe(1);
+  expect(heart.waitFor()).toBe(50_000);
+});
+
+const MARIA_TOLD = 'PEOPLE:\n- Maria | has it | asked for the days it was short\nKNOWN:';
+
+test('the people in a trouble are held with it, and the step says who has heard nothing yet', async () => {
+  const l = life([NEW, on('Run it ten times.').replace('KNOWN:', MARIA_TOLD), on('Mend it.')]);
+  brought(l);
+  const first = await l.thinks();
+  expect(l.held()[0]!.people).toEqual([{ name: 'Maria', who: '', part: 'has it', heard: '', left: '' }, { name: 'Lena', who: '', part: 'brought it', heard: 'asked for a look', left: '' }]);
+  expect(first!.text).toContain('Maria (has it; has heard nothing from you)');
+  l.does();
+  // One is brought up to date by name, the other stays; and a thought that names nobody forgets nobody.
+  const second = await l.thinks();
+  expect(second!.text).toContain('Maria (has it; asked for the days it was short)');
+  l.does();
+  await l.thinks();
+  expect(l.held()[0]!.people.map((p) => p.name)).toEqual(['Maria', 'Lena']);
+  expect(l.asked[2]![1]!.content as string).toContain('- Maria | has it | asked for the days it was short');
+});
+
+test('it is not over while whoever has the trouble has heard nothing, unless the owner stopped it', async () => {
+  const l = life([NEW, on('', 'shown: ten runs came out right'), on('', 'shown: ten runs came out right').replace('KNOWN:', 'PEOPLE:\n- Maria | has it | told, and she sees right totals\nKNOWN:')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  const told = await l.thinks();
+  expect(l.held()).toHaveLength(1);
+  expect(told!.text).toContain('Maria');
+  expect(told!.text).toContain('ten runs came out right');
+  l.does('chat_send', { user: '7', content: 'It is mended.' });
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()).toEqual([]);
+
+  const stopped = life([NEW, on('', 'stopped: leave it, Lena said')]);
+  brought(stopped);
+  await stopped.thinks();
+  stopped.hears('owner:zulip', 'leave it');
+  expect(await stopped.thinks()).toBeNull();
+  expect(stopped.held()).toEqual([]);
+});
+
+test('who is to be told what is said with the step, once; otherwise the step is nobody\'s news', async () => {
+  const tell = (push: string) => `${on(push)}\nTELL:\n- Maria: Tuesday\u2019s total was short by two orders`;
+  const l = life([NEW, tell('Mend it.'), tell('Run it again.')]);
+  brought(l);
+  const first = await l.thinks();
+  expect(first!.text).toContain('Nobody needs a message about this step');
+  l.does();
+  expect((await l.thinks())!.text).toContain('Tell now, yourself: Maria: Tuesday\u2019s total was short by two orders');
+  l.does();
+  expect((await l.thinks())!.text).toContain('Nobody needs a message about this step');
+});
+
+test('something to tell wakes the agent also while the step itself waits', async () => {
+  const l = life([NEW, `${on('WAIT')}\nTELL:\n- Maria: use yesterday's page until noon`]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  expect((await l.thinks())!.text).toContain("Tell now, yourself: Maria: use yesterday's page until noon");
+});
+
+test('what is known is added to and not written anew; what turned out wrong is taken out', async () => {
+  const l = life([NEW, on('a'), `${on('b')}\nWRONG: 1`]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  await l.thinks();
+  expect(l.held()[0]!.known.map((k) => k.what)).toEqual(['Maria thinks the network drops', 'ran it once']);
+  l.does();
+  await l.thinks();
+  expect(l.asked[2]![1]!.content as string).toContain('1. said: Maria thinks the network drops');
+  expect(l.held()[0]!.known.map((k) => k.what)).toEqual(['ran it once']);
+});
+
+test('what others bring leaves room for the owner, and is looked through at once and not turn by turn', async () => {
+  const one = (what: string, from: number) => NEW.replace('BADLY:', `FROM: #${from}\nBADLY:`).replace('night report', what);
+  const l = life([`${one('backup', 1)}\n\n${one('printer', 2)}\n\n${one('mailer', 3)}`, one('door', 1), 'NONE']);
+  const first = l.hears('agent:zulip', 'Tom: the backup fails');
+  l.does();
+  l.hears('agent:zulip', 'Ann: the printer eats pages');
+  l.does();
+  l.hears('agent:zulip', 'Bo: the mailer is late');
+  l.does();
+  await l.thinks();
+  expect(l.held().map((h) => h.badly)).toEqual(['The backup comes out short.', 'The printer comes out short.']);
+  expect(l.held()[0]).toMatchObject({ of: first.id, owner: false });
+  l.hears('owner:zulip', 'the door does not open');
+  l.does();
+  await l.thinks();
+  expect(l.held().map((h) => h.owner)).toEqual([false, false, true]);
+
+  const calm = life(['NONE', 'NONE']);
+  calm.hears('agent:zulip', 'Tom: a question');
+  calm.does();
+  await calm.thinks();
+  calm.hears('agent:zulip', 'Tom: another');
+  calm.does();
+  await calm.thinks();
+  expect(calm.asked).toHaveLength(1);
+  calm.later(LOOK_THROUGH_MS);
+  await calm.thinks();
+  expect(calm.asked).toHaveLength(2);
+});
+
+test('an answer the agent only read is thought about while a trouble is held', async () => {
+  const l = life([NEW, on('Look at Tuesday.')]);
+  brought(l);
+  await l.thinks();
+  l.hears('agent:zulip', 'Maria: it was short on Tuesday');
+  expect((await l.thinks())!.text).toContain('Look at Tuesday.');
+});
+
+test('what went badly before for the same person or thing is told with the first step, and shown to every thought', async () => {
+  const mine = NEW.replace('- Maria |', '- Maria (zulip:20) |').replace('KNOWN:', 'ABOUT:\n- project: Shop\nKNOWN:');
+  const l = life([mine, on('', 'shown: ten nights came out right').replace('KNOWN:', 'PEOPLE:\n- Maria (zulip:20) | has it | told, and she sees right totals\nKNOWN:'),
+    mine.replace('night report', 'backup').replace('- Maria (', '- Maria K. (').replace('Shop', 'Backups'), on('Look at the disk.')]);
+  brought(l);
+  expect((await l.thinks())!.text).not.toContain('Before this');
+  l.does();
+  await l.thinks();
+  expect(l.held()).toEqual([]);
+  l.hears('owner:zulip', 'now the backup of Maria fails');
+  l.does();
+  const told = await l.thinks();
+  expect(l.held()[0]!.people[0]).toMatchObject({ name: 'Maria K.', who: 'zulip:20' });
+  expect(l.held()[0]!.about).toEqual([{ kind: 'project', name: 'Backups' }]);
+  expect(told!.text).toContain('Before this, with the same people or in the same place: The night report comes out short. It ended: ten nights came out right.');
+  l.does();
+  await l.thinks();
+  expect(l.asked.at(-1)![1]!.content as string).toContain('- The night report comes out short. It ended: ten nights came out right');
+});
+
+test('two people of one name are held apart by their accounts', async () => {
+  const l = life([NEW.replace('- Maria | has it | nothing yet', '- Anton (zulip:7) | has it | nothing yet\n- Anton (zulip:12) | can mend | nothing yet'), on('Go on.').replace('KNOWN:', 'PEOPLE:\n- Anton (zulip:12) | can mend | asked for the log\nKNOWN:')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  await l.thinks();
+  expect(l.held()[0]!.people.map((p) => `${p.who} ${p.heard}`)).toEqual(['zulip:7 ', 'zulip:12 asked for the log', ' asked for a look']);
+});
+
+test('talking with whoever has a trouble is taking it up; what the agent says in time of its own is not', async () => {
+  const l = life([NEW.replace('- Lena | brought it', '- Oleg | brought it')]);
+  l.hears('agent:zulip', 'Oleg: people have stopped coming to our rehearsals, any idea?');
+  l.does('chat_reply', { message: 'zulip:1', content: 'Since when?' });
+  expect(await l.thinks()).toMatchObject({ source: 'work' });
+  expect(l.held()).toHaveLength(1);
+
+  const own = life([]);
+  own.hears('clock', 'time of your own');
+  own.does('chat_send', { user: '7', content: 'Good morning' });
+  expect(thinkAt(own.past())).toBeUndefined();
+});
+
+test('talk alone is looked through at once and not turn by turn, the owner\u2019s too', async () => {
+  const l = life(['NONE', 'NONE']);
+  l.hears('owner:zulip', 'which model does it run on?');
+  l.does('chat_reply', { message: 'zulip:1', content: 'Kimi' });
+  await l.thinks();
+  l.hears('owner:zulip', 'and since when?');
+  l.does('chat_reply', { message: 'zulip:2', content: 'Tuesday' });
+  await l.thinks();
+  expect(l.asked).toHaveLength(1);
+  l.later(LOOK_THROUGH_MS);
+  await l.thinks();
+  expect(l.asked).toHaveLength(2);
+});
+
+const ask = (push: string, waits: string, to = 'Maria'): string => `TROUBLE 1\nPEOPLE:\n- Maria | has it | asked for the days | ${waits}\nOVER: no\nTO: ${to}\nPUSH: ${push}`;
+
+test('who was asked is left alone until they answer, and asked again only after a day', async () => {
+  const l = life([NEW, ask('Ask Maria what it costs her.', 'answer due'), ask('Run it beside a writer.', 'answer due', 'nobody'), ask('Ask Maria once more for the days.', 'answer due'), ask('Ask Maria about Tuesday.', '-')]);
+  brought(l);
+  await l.thinks();
+  l.does('chat_send', { user: '20', content: 'Which days?' });
+  expect(await l.thinks()).toBeNull();
+  // What hangs on nobody goes on meanwhile.
+  l.does();
+  expect((await l.thinks())!.text).toContain('Run it beside a writer.');
+  l.later(24 * 3_600_000);
+  l.does();
+  expect((await l.thinks())!.text).toContain('Ask Maria once more for the days.');
+  // An answer frees them at once.
+  l.hears('agent:zulip', 'Maria: it was Tuesday');
+  l.does();
+  expect((await l.thinks())!.text).toContain('Ask Maria about Tuesday.');
+});
+
+test('who is to be asked on a day that was set is not asked before it', async () => {
+  const day = new Date(Date.now() + 10 * 24 * 3_600_000).toISOString().slice(0, 10);
+  const l = life([NEW, ask('Ask Maria how it went.', `not before ${day}`), ask('Ask Maria how it went.', `not before ${day}`), ask('Ask Maria how it went.', '-')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  expect(await l.thinks()).toBeNull();
+  l.later(5 * 24 * 3_600_000);
+  l.does();
+  expect(await l.thinks()).toBeNull();
+  expect(l.asked[2]![1]!.content as string).toContain(`not before ${day}`);
+  l.later(6 * 24 * 3_600_000);
+  l.does();
+  expect((await l.thinks())!.text).toContain('Ask Maria how it went.');
+});
+
+test('a thought is told what time it is', async () => {
+  const l = life([NEW]);
+  brought(l);
+  await l.thinks();
+  expect(l.asked[0]![1]!.content as string).toContain(`--- now ---\n${new Date(l.now()).toISOString().slice(0, 13).replace('T', ' ')}`);
+});
+
+test('who is left alone is known also by a shorter name, beside another, and by their account among namesakes', async () => {
+  const people = 'PEOPLE:\n- Maria (zulip) | has it | asked for the days | answer due\n- Anton (zulip:7) | knows | asked too | answer due\n- Anton (zulip:12) | can mend | nothing yet | -\nKNOWN:';
+  const to = (name: string, n: number) => on(`Ask, number ${n}.`).replace('KNOWN:', people).replace('PUSH:', `TO: ${name}\nPUSH:`);
+  const l = life([NEW, to('Maria', 1), to('Anton (zulip:12) and Maria', 2), to('Anton (zulip:7)', 3), to('Anton (zulip:12)', 4)]);
+  brought(l);
+  await l.thinks();
+  const told: (string | undefined)[] = [];
+  for (let i = 0; i < 4; i++) { l.does(); told.push((await l.thinks())?.text.match(/number \d/)?.[0]); }
+  expect(told).toEqual([undefined, undefined, undefined, 'number 4']);
+});

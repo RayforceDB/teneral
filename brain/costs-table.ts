@@ -1,4 +1,4 @@
-import { GLANCE_KIND, LOOK_ATTEMPT_KIND, SUBAGENT_KIND, tokenCount } from './idle';
+import { GLANCE_KIND, HELD_KIND, LOOK_ATTEMPT_KIND, SUBAGENT_KIND, tokenCount } from './idle';
 import type { JournalEvent } from './journal';
 import { nums, type Column, type Ray, type Table } from './ray';
 import { boundAs, type Projection } from './store';
@@ -35,6 +35,8 @@ const LOOKED_AT_ITSELF = 'agenda.self.v1';
 export const SUBAGENTS = 'subagents';
 /** And the glances at talk that addressed nobody, each a small request made before, or in place of, a turn (heart/glance.ts). */
 export const GLANCING = 'glancing';
+/** And the thoughts between turns about a trouble that is held until it is over (heart/hold.ts). */
+export const HOLDING_ON = 'holding on';
 /** What a kit asked the model for by itself (`core.model`, body/kit-core.ts): the note of each such request carries what it cost. */
 export const KIT_ASKED_KIND = 'kit.asked.v1';
 export const KITS_ASKING = 'kits';
@@ -64,8 +66,9 @@ export function costStep(state: CostState, e: JournalEvent): Cost | null {
   // The note of a subagent's end carries all that its requests cost, which no turn of the agent's shows.
   const subagent = noted && f.kind === SUBAGENT_KIND && (f.data as Record<string, unknown>).state === 'ended';
   const glanced = noted && f.kind === GLANCE_KIND;
+  const holds = noted && f.kind === HELD_KIND;
   const kit = noted && f.kind === KIT_ASKED_KIND;
-  const told = memory || subagent || glanced || kit ? (f.data as Record<string, unknown>).usage : e.type === 'assistant' ? f.usage : null;
+  const told = memory || subagent || glanced || holds || kit ? (f.data as Record<string, unknown>).usage : e.type === 'assistant' ? f.usage : null;
   const measured = typeof told === 'object' && told !== null;
   if (!measured && e.type !== 'stimulus' && e.type !== 'assistant') return null;
   const u = measured ? told as Record<string, unknown> : {};
@@ -73,7 +76,7 @@ export function costStep(state: CostState, e: JournalEvent): Cost | null {
   const at = Date.parse(typeof f.ts === 'string' ? f.ts : '');
   return {
     ms: Number.isFinite(at) ? at : 0, gen: typeof f.gen === 'string' ? f.gen : '',
-    name: kit ? KITS_ASKING : glanced ? GLANCING : subagent ? SUBAGENTS : memory ? (looking ? LOOKING_AHEAD : REMEMBERING) : state.source,
+    name: kit ? KITS_ASKING : glanced ? GLANCING : holds ? HOLDING_ON : subagent ? SUBAGENTS : memory ? (looking ? LOOKING_AHEAD : REMEMBERING) : state.source,
     stimuli: Number(e.type === 'stimulus'), missingUsage: Number(!measured && e.type === 'assistant'),
     input, cached: Math.min(tokenCount(u.cached), input), output: tokenCount(u.output), requests: !measured ? 0 : subagent ? Math.max(1, tokenCount(u.requests)) : 1,
   };
