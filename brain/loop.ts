@@ -300,7 +300,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   const learned = route ? refusedImages(d.ctx.past.notes([IMAGE_REFUSAL_KIND]), route) : new Set<string>();
   // Rounds in a row made of nothing but calls that do nothing (noOpCall). The second ends the turn.
   let idleRounds = 0;
-  // A stimulus that arrived after the wake and is not yet answered: the model has not seen it.
+  // A stimulus arrived after the wake, and the round of its own that it is owed was not given yet.
   let pendingArrival = false;
   // The request of the round before, and how many rounds in a row began with that same request.
   // Every round adds to the journal, so the same request again means the agent is not being shown
@@ -323,7 +323,6 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     // A sensor may have journaled a stimulus while a tool ran; read only that new suffix.
     journal.refresh();
     let events = journal.read();
-    pendingArrival = pendingArrival || arrivedSince(events, shown);
     // When schemas alone exhaust the budget, reserve half for messages and
     // keep the tools that fit in registration order. Never truncate a schema.
     let tools = d.tools.slice();
@@ -378,10 +377,9 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
         }
       }
     }
-    shown = events.length;
-    // The reminder and offer callbacks above may have journaled a stimulus while running; sample it now,
-    // before the request, so an arrival during lookup is not settled silently.
+    // A stimulus may have come while the reminder or the offer was looked for: read against what was shown before, then move that mark.
     pendingArrival = pendingArrival || arrivedSince(events, shown);
+    shown = events.length;
     const system = d.system();
     // Refusals for length in this round.
     let shrunk = 0;

@@ -1389,26 +1389,26 @@ test('a single arrival does not disable the no-op limit: repeated padding after 
   expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', toolCalls: [] });
 });
 
-test('an arrival during reminder lookup is not settled silently; the feedback round reaches the model', async () => {
-  // Bug 2: the reminder/offer callbacks journal a note and refresh events after pendingArrival was sampled,
-  // so a stimulus they record was missed and the turn could settle on a following no-op round.
-  let round = 0;
+for (const lookup of ['remind', 'offer'] as const)
+test(`an arrival while the ${lookup} callback looks is not settled silently: padding gets the feedback round`, async () => {
+  let looked = 0;
   const s = setup([
     { text: '', toolCalls: [bash('pad1')] },
-    { text: 'saw the reminder-time question', toolCalls: [] },
+    { text: 'answered what came during the lookup', toolCalls: [] },
   ]);
-  const provider: Provider = async () => {
-    round += 1;
-    if (round === 1) {
-      appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'question journaled during reminder lookup' });
-      return { text: '', toolCalls: [bash('pad1')] };
-    }
-    return { text: 'saw the reminder-time question', toolCalls: [] };
-  };
-  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'clock', text: 'tick' });
-  expect(await runTurn({ ...s.deps, provider })).toBe('done');
-  expect(round).toBe(2);
-  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'saw the reminder-time question', toolCalls: [] });
+  const arrive = () => { looked++; appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'a question that came during the lookup' }); };
+  // An owner's line in a chat: it may end quietly, and it is looked by.
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'owner:zulip', text: 'what did we decide about the parted average over symbols last month?' });
+  const callback = lookup === 'remind'
+    ? { remind: () => { arrive(); return { ids: ['m1'], text: '[memory] it was the group map' }; } }
+    : { offer: () => { arrive(); return { hash: 'h1', id: 's1', text: '[skill] averages' }; } };
+  expect(await runTurn({ ...s.deps, ...callback })).toBe('done');
+  expect(looked).toBe(1);
+  // The arrival was already in the first request, so the check after the provider call alone does not keep the turn open.
+  expect(JSON.stringify(s.seen[0])).toContain('a question that came during the lookup');
+  expect(s.seen.length).toBe(2);
+  expect(JSON.stringify(s.seen[1])).toContain('A turn ends with a reply that has no tool call');
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'answered what came during the lookup', toolCalls: [] });
 });
 
 test('an arrival during the provider call gets a feedback round, not a silent close', async () => {
