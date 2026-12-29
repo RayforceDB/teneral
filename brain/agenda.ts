@@ -490,8 +490,8 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
     console.error(`[memory] what stands was not read for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
   }
   try {
-    const since = new Date(at - OWNER_LATELY_MS).toISOString();
-    toward = towardQuestion(goals, formation?.skipped ? '' : ownerLately(asked.chosen({ type: 'stimulus', since }, true, MEASURED_MOST), at), d.places?.(formation?.skipped !== true) ?? '', standsQuestion(stands));
+    const since = new Date(when - OWNER_LATELY_MS).toISOString();
+    toward = towardQuestion(goals, formation?.skipped ? '' : ownerLately(asked.chosen({ type: 'stimulus', since }, true, MEASURED_MOST), when), d.places?.(formation?.skipped !== true) ?? '', standsQuestion(stands));
   } catch (err) {
     console.error(`[memory] what the owner said and where people talk was not read for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
   }
