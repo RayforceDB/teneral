@@ -629,6 +629,16 @@ test('a trouble is said anew only after a message of whoever brought it', async 
   expect(l.held()[0]).toMatchObject({ badly: 'Lena finds the report short.', different: 'Lena can rely on it.' });
 });
 
+test('the owner\u2019s word corrects also what somebody else brought', async () => {
+  const l = life([NEW, on('WAIT').replace('KNOWN:', 'CORRECTED: #1\nBADLY: Totals disagree.\nKNOWN:')]);
+  l.hears('agent:zulip', 'Tom: our night report has started to lie'); l.does();
+  await l.thinks();
+  expect(l.held()[0]!.owner).toBe(false);
+  l.hears('owner:zulip', 'it is the totals that disagree, the report is whole'); l.does();
+  await l.thinks();
+  expect(l.held()[0]!.badly).toBe('Totals disagree.');
+});
+
 test('a step for later wakes nobody before its time, and is given then though nothing happened', async () => {
   const l = life([NEW]);
   brought(l);
@@ -708,4 +718,34 @@ test('somebody called by the first name alone is the one held already, unless bo
   expect(await names(named('Maria', 'Maria Rossi'))).toEqual(['Maria', 'Lena', 'Maria Rossi']);
   expect(await names(named('Maria Rossi', 'Maria Bianchi'))).toEqual(['Maria', 'Lena', 'Maria Rossi', 'Maria Bianchi']);
   expect(await names(named('Marianne Rossi'))).toEqual(['Maria', 'Lena', 'Marianne Rossi']);
+});
+
+test('a plain WAIT on the due trouble gives the retry once and keeps its backoff', async () => {
+  const away = on('WAIT unreachable: Read the task on the hub.');
+  const l = life([NEW, away, on('WAIT'), away]);
+  brought(l);
+  await l.thinks();
+  l.hears('work', 'go'); l.does();
+  await l.thinks();
+  l.later(AWAY_MS);
+  l.hears('work', 'related update'); l.does();
+  expect((await l.thinks())?.text).toContain('Next: Read the task on the hub.');
+  expect(l.held()[0]!.wait).toBeUndefined();
+  l.hears('work', 'retry'); l.does();
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()[0]!.wait?.tries).toBe(2);
+});
+
+test('a channel does not identify a reporter; the same account can correct its report', async () => {
+  const change = on('WAIT').replace('KNOWN:', 'CORRECTED: #1\nBADLY: Totals disagree.\nKNOWN:');
+  const l = life([NEW, change, change, change, change]);
+  const msg = (id: number) => `Zulip mention 12\nA Zulip message from someone who is not your owner, a person or a bot alike:\n${JSON.stringify({ sender_id: id, sender: 'Lena' })}`;
+  const batch = `Zulip stream 12\nZulip messages from others than your owner, people or bots alike: take part where you can.\nstream 12\n{"sender_id":2,"sender":"Lena"}`;
+  l.hears('agent:zulip', msg(2)); l.does(); await l.thinks();
+  for (const [source, text] of [['agent:github', 'Sam: printer stopped'], ['agent:zulip', msg(3)], ['agent:zulip', batch]] as const) {
+    l.hears(source, text); l.does(); await l.thinks();
+    expect(l.held()[0]!.badly).toBe('The night report comes out short.');
+  }
+  l.hears('agent:zulip', msg(2)); l.does(); await l.thinks();
+  expect(l.held()[0]!.badly).toBe('Totals disagree.');
 });
