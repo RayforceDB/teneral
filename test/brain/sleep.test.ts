@@ -535,6 +535,26 @@ test('what the agent itself said by a tool leads to that call, not to its result
   expect(notes.find((e) => e.kind === EPISODE_KIND)!.data).toMatchObject({ cited: { of: 3, lost: ['exit 0'] } });
 });
 
+test('verbatim echoes respect heard words, call identity and earlier results', async () => {
+  const text = 'keep this recommendation';
+  const call = ev({ type: 'tool.intent', callId: 'post', name: 'post', args: { text } } as EventBody);
+  const echo = (callId: string) => ev({ type: 'tool.result', callId, ok: true, output: text } as EventBody);
+  const result = echo('post');
+  const other = echo('read');
+  const heard = said('Please ' + text, 1000);
+  for (const [events, expected] of [
+    [[call, result], call], [[call, result, other], call], [[call, other], other],
+    [[heard, call, result], heard], [[call, result, heard], heard], [[other, call, result], null],
+  ] as const) {
+    const s = setup([said('good morning', LONG), ...events, replied('Done.'), said('thanks', LONG)],
+      [answer(`${MEMORY}\n\nQuestions:\n- What was requested? => ${text}`)]);
+    expect(await sleep(s.deps)).toBe('remembered');
+    const exam = readEvents(s.journal).find(e => e.type === 'note' && e.kind === 'memory.exam.v1');
+    if (expected) expect(exam).toMatchObject({ data: { events: [expected.id] } });
+    else expect(exam).toBeUndefined();
+  }
+});
+
 test('a word of the owner\'s named as it was shown is held against what the agent carries', async () => {
   const s = setup([said('good morning', LONG), said('You may merge your own work', 1000, 'owner:zulip'), replied('Good.'), said('thanks', LONG)],
     [answer(`${MEMORY}\n\nFacts:\n- [owner] I may merge my own work => [owner:zulip] You may merge your own`), answer('W1: yes\nS1: asks the operator - against 1 => I merge my own work.')]);

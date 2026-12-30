@@ -436,9 +436,18 @@ function answering(lived: JournalEvent[], begins: string): JournalEvent | null {
   const among = (events: JournalEvent[], wanted: string): JournalEvent | null => {
     if (wanted.length < 4) return null;
     const texts = events.map((e) => ({ e, text: flat(documentOf(e)?.text ?? '') }));
-    const starts = texts.filter(({ text }) => text.startsWith(wanted));
-    // A model often copies from the middle of a message; one message that holds the words anywhere is as good.
-    const found = starts.length > 0 ? starts : texts.filter(({ text }) => text.includes(wanted));
+    const matches = texts.filter(({ text }) => text.includes(wanted));
+    const starts = matches.filter(({ text }) => text.startsWith(wanted));
+    // Arguments are JSON: only the echo may start with the cited words. Match it to its own call,
+    // not to a search or another call that happened to mention the same words.
+    if (starts.length && starts.every(({ e }) => e.type === 'tool.result')) {
+      const heard = matches.find(({ e }) => e.type === 'stimulus');
+      if (heard) return heard.e;
+      const first = matches[0]!.e;
+      const echo = starts[0]!.e;
+      if (first.type === 'tool.intent' && echo.type === 'tool.result' && first.callId === echo.callId) return first;
+    }
+    const found = starts.length > 0 ? starts : matches;
     const heard = found.find(({ e }) => e.type === 'stimulus');
     if (heard !== undefined) return heard.e;
     return found.length === 1 || found[0]?.e.type === 'tool.intent' ? found[0]!.e : null;
