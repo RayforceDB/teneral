@@ -1,3 +1,4 @@
+import { BACK_KIND } from '../../brain/owned';
 import { expect, test } from 'bun:test';
 import { openCommunity } from '../../body/community';
 import { appendFileSync, mkdtempSync } from 'node:fs';
@@ -306,5 +307,26 @@ test('what was said before the turn began is looked by too, though something els
     await runTurn({ ...s.deps, offer: (question) => { offers.push(question); return null; } });
     expect(asked.slice(1)).toEqual(['and one more thing: where do we keep the certificates of the relay?']);
     expect(offers.slice(1)).toEqual(asked.slice(1));
+  }
+});
+
+test('what the owner took back is looked by neither for the past nor for the skills, wherever the stretch taken back began', async () => {
+  const back = (to: string) => ({ type: 'note' as const, kind: BACK_KIND, data: { to } });
+  const kept = 'and where do we keep the certificates of the relay?';
+  // Begun at the question itself, and at a line before it that an earlier turn had answered.
+  for (const early of [false, true]) {
+    const asked: string[] = [], offers: string[] = [];
+    const s = setup(reminding(asked), early ? 'hello' : QUESTION);
+    const run = () => runTurn({ ...s.deps, offer: (question) => { offers.push(question); return null; } });
+    if (early) { await run(); appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: QUESTION }); }
+    appendEvent(s.journal, 'g1', back(readEvents(s.journal)[0]!.id));
+    appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: kept });
+    appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'ok' });
+    const before = s.seen.length;
+    await run();
+    expect(asked).toEqual([kept]);
+    expect(offers).toEqual([kept]);
+    expect(JSON.stringify(s.seen.slice(before))).not.toContain(QUESTION);
+    expect(JSON.stringify(s.seen[before])).toContain(kept);
   }
 });

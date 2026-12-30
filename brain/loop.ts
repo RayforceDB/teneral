@@ -341,6 +341,12 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   const looked = new Set<string>(), offered = new Set<string>();
   // The view of a turn begins at the latest thing said; what was said before that and not shown is held beside it.
   const earlier = d.remind === undefined && d.offer === undefined ? [] : beforeTurn(d.journal, d.ctx.past);
+  /** Both together, without what the owner took back: that is asked of the past, for the stretch taken back may begin before either. */
+  const stand = (events: JournalEvent[]): JournalEvent[] => {
+    const all = [...earlier, ...events], said = all.flatMap((e) => (e.type === 'stimulus' ? [e.id] : []));
+    const places = d.ctx.past.places(said);
+    return places.size === said.length ? all : all.filter((e) => e.type !== 'stimulus' || places.has(e.id));
+  };
   for (let round = 0; round < (d.maxRounds ?? 50); round++) {
     if (d.signal?.aborted) return interrupted();
     // A sensor may have journaled a stimulus while a tool ran; read only that new suffix.
@@ -367,7 +373,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     // What was said and no request has shown yet is looked by before the one that shows it: at the start of a turn, and as well
     // when it came in the middle of one, about another thing maybe. What is said during the looking is looked by too, a few times at most.
     for (let pass = 0; pass < LOOKS_MOST && !d.signal?.aborted; pass++) {
-      const asked = d.remind === undefined ? null : unasked([...earlier, ...events], REMINDED_KIND);
+      const asked = d.remind === undefined ? null : unasked(stand(events), REMINDED_KIND);
       const fresh = asked !== null && asked.ids.some((id) => !looked.has(id));
       if (fresh) {
         let reminder: Reminder | null = null;
@@ -380,7 +386,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
         }
         if (reminder !== null) appendEvent(d.journal, d.gen, { type: 'note', kind: REMINDED_KIND, data: { ...reminder, of: asked.ids } });
       }
-      const wanted = d.offer === undefined ? null : unasked([...earlier, ...events], OFFERED_KIND);
+      const wanted = d.offer === undefined ? null : unasked(stand(events), OFFERED_KIND);
       const freshly = wanted !== null && wanted.ids.some((id) => !offered.has(id));
       if (freshly) {
         let offer: Offer | null = null;
