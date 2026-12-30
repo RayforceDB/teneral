@@ -617,7 +617,10 @@ const sensors: Sensor[] = [
 const requests = steady();
 
 /** One turn. Returns what was thrown, or null when it ran to its end. */
+/** Whether the model answered in the turn that ended last: an interrupted one failed at nothing, and shows nothing of the provider either. */
+let modelAnswered = false;
 async function turn(): Promise<{ error: unknown } | null> {
+  modelAnswered = false;
   // Any wake except the owner's terminal/birth may settle quietly. Keep streamed markers out of the terminal.
   const quietTick = mayStayQuiet(sourceOf(past.latest('stimulus')));
   const genericTyping = typingFor(workspace);
@@ -662,6 +665,7 @@ async function turn(): Promise<{ error: unknown } | null> {
     if (outcome === 'mutation') handoff = ctx.mutationCommit;
     // Not a failure: nothing is counted and nothing is tried again. The loop below finds no turn owed and waits.
     if (outcome === 'interrupted') say('[interrupted]');
+    else modelAnswered = true;
     return null;
   } catch (error) {
     return { error };
@@ -1050,7 +1054,7 @@ for (;;) {
       retryAt = null;
       failures = 0;
       streak.count = 0;
-      void tellOwner.well();
+      if (modelAnswered) void tellOwner.well();
       continue;
     }
     const { error } = failed;
