@@ -26,6 +26,7 @@ import { runTurn, mayStayQuiet } from '../brain/loop';
 import { ProviderError, connect, type Provider } from '../brain/provider';
 import { PATIENCE, describeDelay, failureKind, refusalNote, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
 import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, watchJournal, type Sensor, type Stimulus } from './sensors';
+import { sshHeal } from './ssh-heal';
 import { RESULT_KIND, due, sitPortion, sittingOf, type Sitting } from '../brain/exam';
 import { passagesOf } from '../brain/standing';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
@@ -606,6 +607,11 @@ const sensors: Sensor[] = [
   // The owner's lines from `./one talk`, which may come and go while this process lives.
   owner(ownerDir, interrupt, ownerWord, ownerPairing),
   inbox(inboxDir, ctx.id, ctx.peers),
+
+  // Optional SSH self-heal: when a persistent key directory is named, keep the ephemeral ~/.ssh
+  // linked to it across a home wipe (container recreate). Off unless TENERAL_SSH_AUTH_DIR is set, so
+  // the species is not forced to run it. Emits no stimulus.
+  ...((process.env.TENERAL_SSH_AUTH_DIR ?? '') !== '' ? [sshHeal({ sshAuthDir: process.env.TENERAL_SSH_AUTH_DIR! })] : []),
 ];
 
 /** The requests of the agent's own conversation, held from one to the next (brain/steady.ts). */
