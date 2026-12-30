@@ -291,3 +291,20 @@ test('beside the memories shown whole, the next ones that answer are named by a 
   // One a later memory made outdated is named by no line either.
   expect(chooseReminder([hit(all[0]!, 10, ['a', 'b']), hit(all[1]!, 5.5, ['a', 'b'])], '', new Set([all[0]!.id]), { ...UNTOUCHED, since: () => ({ direct: [{ id: 'x', why: '' }], latest: [] }) })).toBeNull();
 });
+
+test('what was said before the turn began is looked by too, though something else was said after it: for the past and for the skills', async () => {
+  for (const [later, wanted] of [['ok', QUESTION], [OTHER, `${QUESTION}\n${OTHER}`]] as const) {
+    const asked: string[] = [], offers: string[] = [];
+    const s = setup(reminding(asked), QUESTION);
+    appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: later });
+    await runTurn({ ...s.deps, offer: (question) => { offers.push(question); return null; } });
+    expect(JSON.stringify(s.seen[0])).toContain(QUESTION);
+    expect(asked).toEqual([wanted]);
+    expect(offers).toEqual([wanted]);
+    // The next turn does not look by what the last one was shown.
+    appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'and one more thing: where do we keep the certificates of the relay?' });
+    await runTurn({ ...s.deps, offer: (question) => { offers.push(question); return null; } });
+    expect(asked.slice(1)).toEqual(['and one more thing: where do we keep the certificates of the relay?']);
+    expect(offers.slice(1)).toEqual(asked.slice(1));
+  }
+});

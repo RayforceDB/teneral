@@ -366,27 +366,36 @@ export const leadsOf = (data: unknown): { to: string; line: boolean }[] => {
 
 /** The same from events held here. A reminder from before what it led to was noted is not counted: nothing says what came of it. */
 export function broughtOf(events: JournalEvent[], since: number): Brought | null {
-  const leads: { ms: number; to: string; line: boolean; opened: boolean }[] = [];
-  const reminders: { ms: number; searched: boolean }[] = [];
+  const leads: { line: boolean; opened: boolean }[] = [];
+  /** The leads not opened yet, by the event they lead to. */
+  const waiting = new Map<string, { line: boolean; opened: boolean }[]>();
+  const reminders: { searched: boolean }[] = [];
   let open: { searched: boolean }[] = [];
   for (const e of events) {
     if (e.type === 'stimulus') open = [];
     else if (e.type === 'note' && e.kind === BROUGHT_NOTE) {
-      const to = leadsOf(e.data), ms = Date.parse(e.ts);
+      if (!(Date.parse(e.ts) >= since)) continue;
+      const to = leadsOf(e.data);
       if (to.length === 0) continue;
-      const one = { ms, searched: false };
+      const one = { searched: false };
       reminders.push(one); open.push(one);
-      for (const lead of to) leads.push({ ms, ...lead, opened: false });
+      for (const { to: event, line } of to) {
+        const lead = { line, opened: false };
+        leads.push(lead);
+        const same = waiting.get(event);
+        if (same === undefined) waiting.set(event, [lead]); else same.push(lead);
+      }
     } else if (e.type === 'tool.intent' && e.name === 'recall') for (const one of open) one.searched = true;
     else if (e.type === 'tool.intent' && e.name === 'open') {
       const event = (e.args as { event?: unknown } | null)?.event;
-      for (const lead of leads) if (lead.to === event) lead.opened = true;
+      if (typeof event !== 'string') continue;
+      for (const lead of waiting.get(event) ?? []) lead.opened = true;
+      waiting.delete(event);
     }
   }
-  const mine = reminders.filter((r) => r.ms >= since), led = leads.filter((l) => l.ms >= since);
-  if (mine.length === 0) return null;
-  const n = (line: boolean, opened?: boolean): number => led.filter((l) => l.line === line && (opened === undefined || l.opened)).length;
-  return { times: mine.length, searched: mine.filter((r) => r.searched).length, whole: n(false), wholeOpened: n(false, true), lines: n(true), linesOpened: n(true, true) };
+  if (reminders.length === 0) return null;
+  const n = (line: boolean, opened?: boolean): number => leads.filter((l) => l.line === line && (opened === undefined || l.opened)).length;
+  return { times: reminders.length, searched: reminders.filter((r) => r.searched).length, whole: n(false), wholeOpened: n(false, true), lines: n(true), linesOpened: n(true, true) };
 }
 
 const brought: Measure<Brought> = {

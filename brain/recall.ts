@@ -170,10 +170,10 @@ export interface Index {
   matches(terms: string[]): Match[];
   documents(): number;
   /**
-   * The matches of the documents that may be among the best `most`, and of `also`, with how many documents hold each term:
+   * The matches of the documents that may be among the best `most` (those that all but tie with the last of them too, the sums there and here differing in their last digit), and of `also`, with how many documents hold each term:
    * the ranking is made where the terms are kept, and only what may be an answer is fetched. A question of Morsel's matched
    * 176 thousand rows, which were all fetched to give ten finds (30 December 2026). `rarity` says what a term held by so many
-   * documents weighs. The agent's own searches are not among the best, being no answer to anything. Absent, everything is fetched and ranked here.
+   * documents weighs. The agent's own searches are not among the matches, being no answer to anything, though they count as holders. Absent, everything is fetched and ranked here.
    */
   ranked?(terms: string[], q: { kinds?: Kind[]; most: number; also?: Also }, rarity: (holders: number) => number): { matches: Match[]; holders: Map<string, number> };
   /** The journal offsets of current memory derivatives. Undefined means no filter. */
@@ -201,9 +201,6 @@ export interface RecallOptions {
   also?: Also;
 }
 
-/** How many more than are asked for the database ranks: its sums may differ from the ones made here in their last digit, and with them the order of two that all but tie. */
-const RANKED_BESIDE = 20;
-
 /**
  * The documents that answer `question` best, the best first. A term counts the more the fewer
  * documents hold it, so the words that tell one day from another decide, not the ones that are
@@ -217,7 +214,7 @@ export function recall(index: Index, question: string, options: RecallOptions = 
   const forKeys = options.kinds?.includes('key') === true;
   const total = Math.max(1, index.documents());
   const weigh = (n: number): number => Math.log(1 + (total - n + 0.5) / (n + 0.5));
-  const ranked = Number.isFinite(limit) && limit < Number.MAX_SAFE_INTEGER ? index.ranked?.(terms, { ...(options.kinds === undefined ? {} : { kinds: options.kinds }), most: limit + RANKED_BESIDE, ...(options.also === undefined ? {} : { also: options.also }) }, weigh) : undefined;
+  const ranked = Number.isFinite(limit) && limit < Number.MAX_SAFE_INTEGER ? index.ranked?.(terms, { ...(options.kinds === undefined ? {} : { kinds: options.kinds }), most: limit, ...(options.also === undefined ? {} : { also: options.also }) }, weigh) : undefined;
   const current = ranked === undefined ? index.current?.() : undefined;
   const found = (ranked?.matches ?? index.matches(terms)).filter((match) => (match.kind === 'key') === forKeys && (match.kind !== 'memory' || current === undefined || current.has(match.doc)));
   const holders = new Map<string, Set<number>>();

@@ -44,6 +44,8 @@ export interface Past {
   find(question: string, options?: { kinds?: Kind[]; limit?: number; /** Journal offset of the current stimulus to skip. */ skip?: number | null; /** Only what shares words with the question: nothing found by meaning alone (brain/vectors.ts). */ words?: boolean; /** `false`: as if the agent had written no questions (brain/exam.ts). */ keys?: boolean }): Found[];
   /** Where the line of the latest thing said to the agent begins: what it is answering now, which is no find of its own past. Null when nothing was said yet. */
   asked(): number | null;
+  /** Where the line of the event with this id begins; null when the journal has no such event. */
+  placeOf(id: string): number | null;
   /** The event with this id and the ones around it, in order; null when the journal has no such event. */
   around(id: string, before: number, after: number): { events: JournalEvent[]; at: number } | null;
   /** The newest event of this type, and of this source when one is given (a stimulus's source, a note's kind, a called tool's name); null when there is none. */
@@ -493,6 +495,7 @@ export function journalPast(journal: string): Past {
     // As the database answers both: the latest thing said is the latest, whatever became of it, and the event asked
     // for is shown whatever became of it, with only what still stands around it.
     asked: () => lines.all().findLast((line) => line.event.type === 'stimulus')?.off ?? null,
+    placeOf: (id) => lines.all().find((line) => line.event.id === id)?.off ?? null,
     around(id, before, after) {
       const every = lines.all();
       const at = every.findIndex((line) => line.event.id === id);
@@ -836,6 +839,10 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
       store.sync();
       return offsets("(select {from: events where: (== type 'stimulus) desc: off take: 1 off: off})")[0] ?? null;
     },
+    placeOf(id) {
+      store.sync();
+      return offsetsOf([id]).get(id) ?? null;
+    },
     around(id, before, after) {
       store.sync();
       // The id is something a model typed: it goes over as a column, and never into the statement.
@@ -1131,6 +1138,7 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
       stimuli: (sources) => through((past) => past.stimuli(sources)),
       picked: (sources, kinds) => through((past) => past.picked(sources, kinds)),
       asked: () => through((past) => past.asked()),
+      placeOf: (id) => through((past) => past.placeOf(id)),
       around: (id, before, after) => through((past) => past.around(id, before, after)),
       sync: () => { again(); through((past) => past.sync()); },
       persist: () => through((past) => past.persist()),

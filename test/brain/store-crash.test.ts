@@ -361,3 +361,27 @@ real('ranked by the database, the finds are those of the journal read through: p
   appendFileSync(path, line({ v: 1, id: 'no such event', ts: '2026-11-03T00:00:00.000Z', gen: 'g', type: 'stimulus', source: 'terminal', text: 'parted average symbols at last' } as JournalEvent));
   check();
 });
+
+real('the agent\'s own searches inside a recalled stretch take no place from what answers outside it, and those that all but tie are weighed here', () => {
+  let n = 0;
+  const events: JournalEvent[] = [];
+  const put = (body: Record<string, unknown>): JournalEvent => { const e = { v: 1, id: `k${n}`, ts: new Date(Date.UTC(2026, 10, 1) + n++ * 1000).toISOString(), gen: 'g', ...body } as JournalEvent; events.push(e); return e; };
+  const both = (question: string, limit: number): unknown[] => {
+    const path = journalOf(events), store = openStore(ray(), path, undefined, projections());
+    return [storePast(path, ray(), store, false), journalPast(path)].map((past) => past.find(question, { words: true, limit }).map((hit) => [hit.event.id, hit.score]));
+  };
+  const from = put({ type: 'stimulus', source: 'terminal', text: 'symbols' });
+  for (let i = 0; i < 120; i++) put({ type: 'tool.intent', callId: `c${i}`, name: 'recall', args: { query: 'symbols' } });
+  const to = put({ type: 'assistant', text: 'closed', toolCalls: [] });
+  put({ type: 'note', kind: 'memory.episode.v1', data: { from: from.id, to: to.id, start: from.ts, end: to.ts, title: 'symbols', text: 'About symbols.', outcome: 'done' } });
+  const outside = put({ type: 'assistant', text: 'symbols', toolCalls: [] });
+  const [store, journal] = both('symbols', 5);
+  expect(store).toEqual(journal);
+  expect(JSON.stringify(store)).toContain(`"${outside.id}"`);
+  // The same words so many times over or the other way round: the sums differ in their last digit at most, and by the order they are made in.
+  events.length = 0; n = 0;
+  const words = ['ax', 'by', 'cz', 'do', 'ee', 'ff'];
+  for (let i = 0; i < 500; i++) put({ type: 'stimulus', source: 'terminal', text: words.flatMap((w, k) => Array(i < 250 ? k + 1 : 6 - k).fill(w)).join(' ') });
+  const [byStore, byJournal] = both(words.join(' '), 1);
+  expect(byStore).toEqual(byJournal);
+});

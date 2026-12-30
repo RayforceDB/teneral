@@ -61,7 +61,9 @@ const BATCH = 'mem_batch';
 const SAVED = '{compress: true}';
 const ASKED = 'mem_asked';
 /** Made for one question, with columns no other table has, for the reason given at `matches`: the matches of its terms, the agent's own searches, and the documents that answer best. */
-const HITS = 'mem_hits', LOOKED_UP = 'mem_looks', BEST = 'mem_best';
+const HITS = 'mem_hits', LOOKED_UP = 'mem_looks', SCORED = 'mem_scored', BEST = 'mem_best';
+/** By what share two sums of the same few fractions may differ for the order they were made in, with much to spare. */
+const NEARLY = 1e-9;
 /** The names a selection's sources, pieces of text and times are handed over under. */
 const CHOSEN_SOURCES = 'mem_chosen_sources';
 const CHOSEN_PIECES = 'mem_chosen_pieces';
@@ -729,11 +731,16 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
           term: { type: 'sym', data: wanted.map((one) => one.term) }, kind: { type: 'sym', data: wanted.map((one) => one.kind) },
           worth: { type: 'f64', data: Float64Array.from(wanted, (one) => rarity(holders.get(one.term)!) * (KIND_WEIGHT[one.kind] ?? KIND_WEIGHT.reply)) },
         });
-        ray.run(`(do (set ${BEST} (select {from: (select {from: (inner-join (select {from: ${HITS} where: (not (in doc (at ${LOOKED_UP} 'look)))}) ${ASKED}_worth [term kind]) by: doc score: (sum (* w worth))}) desc: [score doc] take: ${Math.max(1, Math.floor(q.most))} best: doc})) null)`);
+        ray.run(`(do (set ${SCORED} (select {from: (inner-join (select {from: ${HITS} where: (not (in doc (at ${LOOKED_UP} 'look)))}) ${ASKED}_worth [term kind]) by: doc score: (sum (* w worth))})) null)`);
+        // The score of the last that is wanted, and everything that comes as near to it as the last digits of a sum may be off: which of those is better is decided where the sums are made in the question's own order.
+        const last = ray.table(`(select {from: (select {from: ${SCORED} desc: score take: ${Math.max(1, Math.floor(q.most))} score: score}) least: (min score)})`).columns.least as Float64Array | undefined;
+        const least = (last?.[0] ?? 0) * (1 - NEARLY);
+        ray.bind(`${ASKED}_least`, { least: { type: 'f64', data: Float64Array.of(Number.isFinite(least) ? least : 0) } });
+        ray.run(`(do (set ${BEST} (select {from: ${SCORED} where: (>= score (at (at ${ASKED}_least 'least) 0)) best: doc})) null)`);
         ray.bind(`${ASKED}_also`, { named: { type: 'i64', data: BigInt64Array.from(q.also?.docs ?? [], BigInt) } });
         ray.bind(`${ASKED}_kinds`, { wanted: { type: 'sym', data: [...new Set(wanted.map((one) => one.kind))] } });
         const inSpans = (q.also?.spans ?? []).reduce((where, s) => `(or ${where} (and (>= doc ${Math.floor(s.from)}) (<= doc ${Math.floor(s.to)})))`, `(or (in doc (at ${BEST} 'best)) (in doc (at ${ASKED}_also 'named)))`);
-        return { matches: matchesOf(ray.table(`(select {from: ${HITS} where: (and (in kind (at ${ASKED}_kinds 'wanted)) ${inSpans}) term: term doc: doc kind: kind w: w})`)), holders };
+        return { matches: matchesOf(ray.table(`(select {from: ${HITS} where: (and (and (in kind (at ${ASKED}_kinds 'wanted)) (not (in doc (at ${LOOKED_UP} 'look)))) ${inSpans}) term: term doc: doc kind: kind w: w})`)), holders };
       },
     },
     ahead(offs) {
