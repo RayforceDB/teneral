@@ -19,6 +19,7 @@ import { contacts, CONTACT_KIND } from './participants';
 // gives the same answers and grows slower with every day. Only statements written in this file
 // are ever evaluated; whatever arrived from outside goes over as data in a column.
 
+export const REPLY_KIND = 'chat.reply-confirmed.v1';
 export const HEARD_KIND = 'chat.heard.v1';
 /** How a message addressed the agent, as the chat layer judged it (body/chat.ts). */
 export type How = 'own' | 'dm' | 'mention' | 'quote' | 'name' | 'follow' | 'none';
@@ -110,11 +111,12 @@ const str = (cells: unknown, i: number): string => String((cells as ArrayLike<un
 const TABLE = 'com_heard', ASKED = 'com_asked', CIRCLES = 'com_circles';
 
 /** The kinds of notes the community is made from. Asked for, not set down once: this file and the one the contacts are in read each other. */
-export const communityReads = (): readonly string[] => [HEARD_KIND, CONTACT_KIND];
+export const communityReads = (): readonly string[] => [HEARD_KIND, CONTACT_KIND, REPLY_KIND];
 
 export function openCommunity(ray: Ray | null, events: JournalEvent[] = [], clock: () => number = Date.now): Community {
   const rows: Row[] = [];
   const seen = new Set<string>();
+  const direct = new Map<string, Row>();
   /** The rows of each place still waiting for an answer, and its last speaker. */
   const open = new Map<string, { waiting: Row[]; last: Row | null }>();
   let taken = 0, bound = -1, circled = '', boundAt = 0;
@@ -123,6 +125,23 @@ export function openCommunity(ray: Ray | null, events: JournalEvent[] = [], cloc
   let circleOf = new Map<string, string>();
 
   function take(e: JournalEvent): void {
+    // A reply receipt is evidence of an answer, not another message or a participant.
+    if (e.type === 'note' && e.kind === REPLY_KIND) {
+      const d = e.data as Partial<Heard> | null;
+      if (typeof d?.service !== 'string' || !Number.isSafeInteger(d.id)) return;
+      const target = direct.get(d.service + ':' + d.id);
+      if (!target || target.answered) return;
+      const waiting = open.get(target.place)?.waiting;
+      if (!waiting) return;
+      const ts = Date.parse(e.ts);
+      for (let i = waiting.lastIndexOf(target); i >= 0; i--) {
+        const row = waiting[i]!;
+        if (ts - row.ts > ANSWER_MS || (row.who === target.who && row.answered)) break;
+        if (row.who === target.who && ts >= row.ts) row.answered = true;
+      }
+      bound = -1;
+      return;
+    }
     if (e.type !== 'note' || e.kind !== HEARD_KIND || typeof e.data !== 'object' || e.data === null) return;
     const d = e.data as Partial<Heard>;
     if (typeof d.service !== 'string' || !Number.isSafeInteger(d.id) || typeof d.sender !== 'string' || typeof d.place !== 'string') return;
@@ -139,6 +158,7 @@ export function openCommunity(ray: Ray | null, events: JournalEvent[] = [], cloc
       prev: at.last !== null && at.last.who !== `${d.service}:${d.sender}` && ts - at.last.ts <= FOLLOW_MS ? at.last.who : '',
       how: d.how !== undefined && d.how in WEIGHT ? d.how : 'none',
     };
+    if (row.how === 'dm') direct.set(key, row);
     if (row.own) {
       // The agent spoke here: what it had heard in this place a little while before is answered.
       for (const waiting of at.waiting) if (ts - waiting.ts <= ANSWER_MS) waiting.answered = true;

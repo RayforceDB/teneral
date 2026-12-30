@@ -8,7 +8,7 @@ import { readsState } from '../brain/states-table';
 import type { Past } from '../brain/past';
 import { appendEvent, type JournalEvent } from '../brain/journal';
 import { CONTACT_KIND, PARTICIPANT_KIND, allKnownOf, contacts, ownerSays, participants, wonder, type Participant } from './participants';
-import { HEARD_KIND, tieWord, type Community } from './community';
+import { communityReads, REPLY_KIND, tieWord, type Community } from './community';
 import { memberOf, spokeIn, type Mode } from './chat';
 import { SETTLED_KIND } from '../heart/glance';
 import { QUIET_REPLY } from '../brain/quiet';
@@ -302,6 +302,11 @@ export const chatReply: Tool = {
     replied(service.name);
     // Not every service shows the agent its own messages: what it said, and where, is told to its attention here (body/chat.ts).
     if (/^[0-9]{1,15}$/.test(id)) spokeIn(service.name, Number(id), content);
+    if (/^[0-9]{1,16}$/.test(id) && Number.isSafeInteger(Number(id))) {
+      try {
+        appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: REPLY_KIND, data: { service: service.name, id: Number(id) } });
+      } catch { /* Do not turn a delivered reply into a retry over bookkeeping. */ }
+    }
     return `Reply ${sent}.${hushed}`;
   },
 };
@@ -554,7 +559,7 @@ export const chatSend: Tool = {
       }
     }
     // Whom it has met, the contacts and what was heard are notes, asked of the past.
-    const events = ctx.past.notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND, DIRECT_KIND]);
+    const events = ctx.past.notes([PARTICIPANT_KIND, ...communityReads(), DIRECT_KIND]);
     let to: Destination;
     let recordCorrespondent = false;
     if (user !== undefined) {
@@ -759,7 +764,7 @@ export const contact: Tool = {
   async run(args, ctx) {
     const a = args as Record<string, unknown>;
     // Whom it has met, the contacts and what was heard are notes, asked of the past.
-    const events = ctx.past.notes([PARTICIPANT_KIND, CONTACT_KIND, HEARD_KIND, DIRECT_KIND]);
+    const events = ctx.past.notes([PARTICIPANT_KIND, ...communityReads(), DIRECT_KIND]);
     const who = text(args, 'who');
     if (who === undefined) {
       const met = [...contactPeople(events).values()];
@@ -1150,7 +1155,7 @@ export const communityTool: Tool = {
       if ('problem' in species) throw new Error(species.problem);
       return kinSaid(kinIn(ctx.workspace, species.ref), ctx.id, speciesAccount(ctx.workspace, species.remote?.name));
     }
-    const c = communityOf(ctx, ctx.past.notes([CONTACT_KIND, HEARD_KIND]));
+    const c = communityOf(ctx, ctx.past.notes([...communityReads()]));
     if (c.messages() === 0) return 'Nothing has been heard in a chat yet.';
     const head = `From ${c.messages()} messages heard, asked of the ${c.by === 'database' ? 'database' : 'journal\'s notes'}.`;
     switch (a.question) {
