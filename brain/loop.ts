@@ -214,6 +214,9 @@ export const HANDED_OVER = 'error: not run. Your mutation is already requested, 
 /** Calls that may stand beside a message that ends the turn: they record or acknowledge, and their result needs no reading. */
 const BESIDE_AN_ENDING = new Set(['chat_reply', 'chat_send', 'chat_react', 'work', 'done', 'intend', 'know', 'contact']);
 
+/** How many events of one millisecond are looked through for their order. */
+const SAME_MOMENT = 50;
+
 /**
  * Whether this reply's calls end the turn: a message sent with `then: end`, delivered, or work recorded with it, and nothing
  * beside it but what records it, all of it done. Of 29.9 thousand requests of Morsel's 2.7 thousand were made after a record
@@ -309,7 +312,10 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   const learned = route ? refusedImages(d.ctx.past.notes([IMAGE_REFUSAL_KIND]), route) : new Set<string>();
   // The owner's line in the terminal that came just before another wake is this turn's to answer too, though its view begins at the later one.
   const [line, answer] = [d.ctx.past.latest('stimulus', 'terminal'), d.ctx.past.latest('assistant')];
-  const unanswered = line !== null && (answer === null || line.ts >= answer.ts);
+  // Within one millisecond the times say nothing, and the journal's own order does.
+  const after = (one: JournalEvent, other: JournalEvent): boolean => (one.ts !== other.ts ? one.ts > other.ts
+    : d.ctx.past.around(other.id, 0, SAME_MOMENT)?.events.some((e) => e.id === one.id) === true);
+  const unanswered = line !== null && (answer === null || after(line, answer));
   // Rounds in a row made of nothing but calls that do nothing (noOpCall). The second ends the turn.
   let idleRounds = 0;
   // A stimulus arrived after the wake, and the round of its own that it is owed was not given yet.

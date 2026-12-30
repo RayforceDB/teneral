@@ -1,7 +1,7 @@
 import { checkWaits } from "./check-waits";
 import { expect, test } from 'bun:test';
 import { openCommunity } from '../../body/community';
-import { mkdtempSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runTurn, noOpCall, NO_OP_RESULT } from '../../brain/loop';
@@ -1161,11 +1161,15 @@ test('work recorded with then: end ends a turn that owes nobody words; closed wo
   const wake = (source: string): { type: 'stimulus'; source: string; text: string } => ({ type: 'stimulus', source, text: 'Resume a waiting commitment.' });
   const record = (args: Record<string, unknown>, id = 'w') => ({ id, name: 'work', args });
   const failing: Tool = { ...recordWork, async run(args) { if ((args as { task?: string }).task === 'bad') throw new Error('refused'); return 'recorded'; } };
-  const requests = async (source: string, calls: Reply['toolCalls'], answered = true): Promise<number> => {
+  const requests = async (source: string, calls: Reply['toolCalls'], answered = true, oneMoment = false): Promise<number> => {
     const s = setup([{ text: '', toolCalls: calls }, { text: QUIET_REPLY, toolCalls: [] }], [chatTool('chat_reply'), failing, echo]);
     // What `setup` has the owner say in the terminal was answered in a turn before, or was not.
-    if (answered) { appendEvent(s.journal, 'g1', { type: 'assistant', text: 'Going.', toolCalls: [] }); await Bun.sleep(2); }
+    if (answered) { appendEvent(s.journal, 'g1', { type: 'assistant', text: 'Going.', toolCalls: [] }); }
+    else { const [go] = readEvents(s.journal); writeFileSync(s.journal, ''); appendEvent(s.journal, 'g1', { type: 'assistant', text: 'Before.', toolCalls: [] }); appendFileSync(s.journal, `${JSON.stringify(go)}\n`); }
     appendEvent(s.journal, 'g1', wake(source));
+    // On a fast machine all of it is of one millisecond; on a slow one none is. The answer is the same.
+    let n = 0;
+    writeFileSync(s.journal, readFileSync(s.journal, 'utf8').replace(/"ts":"[^"]+"/g, () => `"ts":"2026-12-30T10:00:00.${oneMoment ? '000' : `00${n++}`}Z"`));
     expect(await runTurn(s.deps)).toBe('done');
     expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', toolCalls: [] });
     return s.seen.length;
@@ -1180,7 +1184,10 @@ test('work recorded with then: end ends a turn that owes nobody words; closed wo
   expect(await requests('work', [record({ status: 'waiting', then: 'end', task: 'bad' })])).toBe(2);
   expect(await requests('work', [waiting, { id: 'e', name: 'echo', args: {} }])).toBe(2);
   expect(await requests('terminal', [waiting])).toBe(2);
-  expect(await requests('work', [waiting], false)).toBe(2);
+  for (const oneMoment of [false, true]) {
+    expect(await requests('work', [waiting], true, oneMoment)).toBe(1);
+    expect(await requests('work', [waiting], false, oneMoment)).toBe(2);
+  }
 });
 
 test('what arrived while the message went out is not left unseen: the turn goes on', async () => {
