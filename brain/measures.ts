@@ -2,9 +2,11 @@ import { tmpdir } from 'node:os';
 import type { JournalEvent } from './journal';
 import { DAY_MS } from './journal';
 import type { Lesson } from './lessons';
+import { EPISODE_KIND } from './remembered';
+import type { Repeat } from './repeats-table';
 import type { Chosen, TalliedBy } from './store';
 import { isConditionalUpdate, stepWait, waiting } from './wait-receipts';
-import { WORKING_KIND, WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, neverCalled, wokeOf, wokeText, workersOf, type Woke, type Workers } from './working';
+import { SELF_KIND, WORKING_KIND, WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, neverCalled, wokeOf, wokeText, workersOf, type Woke, type Workers } from './working';
 
 // The measures of how the agent works, in one list. Each says three things: how it is counted from
 // the journal, what the agent is told of it with the decision that is asked, and what its owner is
@@ -32,6 +34,8 @@ export interface Source {
   tallied(q: Chosen, by: TalliedBy | null): { key: string; n: number }[];
   /** How the agent worked since a time: what the measures that pair events are counted from. */
   worked: Worked;
+  /** What the agent wrote again and again in its own notes, up to a moment (brain/repeats-table.ts). */
+  repeats?: (at: number) => Repeat[];
   /** The tools the agent has. */
   tools: string[];
   lessons: Lesson[];
@@ -75,6 +79,8 @@ export interface Measure<T = unknown> {
   owner(value: T): string;
   /** How high it stands, for telling whether it has grown much worse; left out where only being told at all says something. */
   level?(value: T): number;
+  /** It says itself when it is due, by what it speaks of: whenever it speaks, it is news. */
+  paced?: true;
 }
 
 const spendText = (v: Spend) => `own work in the last 24h: ${v.tokens} tokens; daily cap: ${v.cap ?? 'unset'}`;
@@ -797,7 +803,75 @@ const room: Measure<Room> = {
   level: (v) => v.total / Math.max(1, v.free),
 };
 
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, brought, pastTheTools, voice, mechanics, room, spend] as unknown as readonly Measure<never>[];
+// --- what it writes again and again, and whether anything was looked at ---
+
+/** What it wrote again and again and was not yet asked about, and how many such things there were in all when they were last counted. Nothing under `due` when it was asked within the day. */
+export interface Repeated { all: number; due: Repeat[] }
+/** Asked at most so often: a look at itself comes many times a day. */
+const REPEATED_MS = 20 * 3_600_000;
+const sayingOf = (r: Pick<Repeat, 'first' | 'was'>): string => `${r.first} ${r.was}`;
+const dayOf = (ms: number): string => iso(ms).slice(0, 16).replace('T', ' ');
+
+/**
+ * A look at itself was taken of counts: tools, waits, failures, how it speaks. Nothing in it ever held what it had
+ * written against the world, and the notes that are made again out of notes carried a mistake for as long as nobody
+ * else saw it (brain/repeats-table.ts). Which of these things matters no count can say, so they are put before the
+ * agent, few enough to be read, with when each was first written. One it was asked about comes again when it has
+ * stood twice as long as then.
+ */
+const repeated: Measure<Repeated> = {
+  id: 'repeated', what: 'things it writes again and again in its notes', paced: true,
+  count: (src) => {
+    // Asked is what stood in the count before a look at itself that was carried through.
+    const asked = new Map<string, number>();
+    let last = 0, counted: Repeated | undefined;
+    for (const e of src.notes([WORKING_KIND, SELF_KIND])) {
+      if (e.type !== 'note') continue;
+      if (e.kind === WORKING_KIND) { counted = (e.data as { repeated?: Repeated } | null)?.repeated; continue; }
+      if ((e.data as { seen?: Told } | null)?.seen?.repeated === undefined || !Array.isArray(counted?.due) || counted.due.length === 0) continue;
+      last = Date.parse(e.ts);
+      for (const r of counted.due) asked.set(sayingOf(r), last - r.since);
+    }
+    // Not counted again in between: what the last count found is said of the whole.
+    if (src.at - last < REPEATED_MS) return { all: counted?.all ?? 0, due: [] };
+    const all = src.repeats?.(src.at) ?? [];
+    if (all.length === 0) return null;
+    return { all: all.length, due: all.filter((r) => src.at - r.since >= 2 * (asked.get(sayingOf(r)) ?? 0)) };
+  },
+  agent: (v) => (v.due.length === 0 ? '' : `in your notes of the last week you wrote these things again and again, over most of a day at least and still in the last day. Each is given as you wrote it last, with when and in which note it was written first, and in how many notes and commitments it stands:\n`
+    + v.due.map((r) => `- "${r.text}": since ${dayOf(r.since)} UTC (\`${r.first}\`), ${r.notes} notes${r.works === 0 ? '' : `, ${r.works} commitments, ${r.open} of them open`}`).join('\n')
+    + '\nA thing written again was not looked at again: a note is made with the earlier ones in front of you, and a mistake in the first is in all of them. So go through these for the ones that say how something outside your notes stands, and that hold back or steer what you do: a setting, a permission, something out of reach, somebody\'s answer. '
+    + 'Leave out rules you mean to keep, steps of a routine, and results of checks that you make anew each time. For each one left, three at most and those that hold back most first, say under Agenda that you will look at the thing itself, where it is set or can be tried, and not at a note of it; '
+    + 'that where it proves wrong you will open the first note, to see how the mistake came about and what else you may be wrong in the same way; and that you will then take up what waited for it'),
+  owner: (v) => `${v.all} things written again and again in its notes in a week${v.due.length === 0 ? '' : `, ${v.due.length} put before it to hold against the world`}`,
+};
+
+// --- how long since it looked at itself ---
+
+export interface Unlooked { memories: number; days: number }
+/** Asked for what was lived alone at most once in so many days, and when so many memories were formed. */
+const UNLOOKED_DAYS = 1, UNLOOKED_MEMORIES = 6;
+/**
+ * The look at itself is taken when a measure is news, so once each had been told there was none: Kocia had none from 26 to
+ * 30 Dec 2026, through 51 memories and 28 looks ahead, though of 65 things its looks had set down 60 were done. That it
+ * has not looked is itself counted here, and is what brings it to look.
+ */
+const unlooked: Measure<Unlooked> = {
+  id: 'unlooked', what: 'what it lived since it last looked at itself', paced: true,
+  count: (src) => {
+    const notes = src.notes([SELF_KIND, EPISODE_KIND]);
+    const at = notes.findLastIndex((e) => e.type === 'note' && e.kind === SELF_KIND);
+    // One that never looked at itself is counted from its first memory.
+    const from = notes[Math.max(at, 0)];
+    if (from === undefined) return null;
+    const memories = notes.slice(at + 1).filter((e) => e.type === 'note' && (e.data as { outcome?: unknown } | null)?.outcome !== 'quiet').length;
+    return { memories, days: Math.floor(Math.max(0, src.at - Date.parse(from.ts)) / DAY_MS * 10) / 10 };
+  },
+  agent: (v) => (v.days < UNLOOKED_DAYS || v.memories < UNLOOKED_MEMORIES ? '' : `you formed ${v.memories} memories since you last looked at yourself, and most of what stands in your way no count shows: go through what you did in them, and decide what you would change`),
+  owner: (v) => `${v.memories} memories in ${v.days} days since it last looked at itself`,
+};
+
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, brought, pastTheTools, voice, mechanics, repeated, unlooked, room, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;
@@ -811,7 +885,7 @@ const MUCH_WORSE = 2;
  * measure that is merely still bad is not news: one always was, and every look turned to the agent itself.
  */
 export const freshOf = (told: Told, seen: Told | null): string[] =>
-  Object.keys(told).filter((id) => seen?.[id] === undefined || told[id]! >= MUCH_WORSE * seen[id]! && told[id]! > 0);
+  Object.keys(told).filter((id) => seen?.[id] === undefined || (MEASURES as unknown as readonly Measure[]).some((m) => m.id === id && m.paced) || told[id]! >= MUCH_WORSE * seen[id]! && told[id]! > 0);
 
 /**
  * Every measure counted and put in words for the agent. A measure that cannot be counted is left

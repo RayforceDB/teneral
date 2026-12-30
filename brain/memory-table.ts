@@ -40,7 +40,7 @@ import { boundAs, type Projection } from './store';
 
 export const MEMORY = 'memory';
 /** Changed with the cutting, with what a memory is, or with the columns below. */
-export const MEMORY_VERSION = 4;
+export const MEMORY_VERSION = 5;
 
 const NOTES: readonly string[] = [EPISODE_KIND, QUARANTINE_KIND, MERGE_KIND, WITHDRAW_KIND];
 

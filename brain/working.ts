@@ -58,6 +58,8 @@ export function neverCalled(calls: { name: string; n: number }[], tools: string[
 
 /** The kind of the note a count leaves when the agent is shown it: what each measure counted, by the measure's id (brain/measures.ts). */
 export const WORKING_KIND = 'working.counted.v1';
+/** The kind of the note a look at itself leaves, with what stood there then (brain/agenda.ts). */
+export const SELF_KIND = 'agenda.self.v1';
 
 /** The last count in a few characters, for a status line, from what the measures `tools` and `lessons` left in it: empty when nothing was counted yet or there is nothing to remark. */
 export function workingBadge(events: JournalEvent[]): string {

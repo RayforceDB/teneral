@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 /** A life that has already said its first words and is at rest, unless `seed` says otherwise. */
-function life(answer: Answer, seedOrLook?: ((journal: string, owner: string) => void) | boolean, lookAfterEveryTurn = false, hold = false) {
+function life(answer: Answer, seedOrLook?: ((journal: string, owner: string) => void) | boolean, lookAfterEveryTurn = false, hold = false, more: Record<string, string> = {}) {
   const seed = typeof seedOrLook === 'function' ? seedOrLook : undefined;
   if (typeof seedOrLook === 'boolean') lookAfterEveryTurn = seedOrLook;
   // Do not add an `undefined` argument before the flag: Bun's TS transform can drop the last one.
@@ -90,6 +90,7 @@ function life(answer: Answer, seedOrLook?: ((journal: string, owner: string) => 
       // This test is about interruption, not trimming. Keep enough room after the real composed
       // prompt and tool specifications to show the interrupted exchange on the next request.
       TENERAL_CONTEXT_CHARS: '140000',
+      ...more,
     },
     // Keep the foreground terminal channel available: these tests also type /quit into it.
     stdin: process.env.MICA_TEST_BACKGROUND === '1' ? 'ignore' : 'pipe', stdout: 'ignore', stderr: 'pipe',
@@ -599,3 +600,19 @@ test('what is said while a third refusal is on its way is tried itself, not answ
   await one.until('an answer', () => one.events().some((e) => e.type === 'assistant' && e.text === 'Heard the last one.'));
   expect(one.events().some((e) => e.type === 'assistant' && e.text.startsWith('[not from the model]'))).toBe(false);
 });
+
+test('a tick answered with nothing is not given again while nothing changes: the look ahead comes instead, and a word of the owner brings the next tick', async () => {
+  const aheadAsked = (a: Asked): boolean => String(a.messages.at(-1)?.content ?? '').includes('Under Agenda put what leads to a goal first');
+  const l = life((_n, a) => reply({ content: aheadAsked(a) ? 'Nothing' : QUIET_REPLY }), undefined, false, false, { TENERAL_HEARTBEAT_MINUTES: '0.01', TENERAL_REST_MINUTES: '0' });
+  const ticks = (): number => l.events().filter((e) => e.type === 'stimulus' && e.source === 'clock').length;
+  await l.until('the first tick', () => ticks() === 1, 15_000);
+  await l.until('the look ahead in place of the ticks held back', () => l.asked.some(aheadAsked), 15_000);
+  // A new agent has news of itself, so it is asked of itself as well, right after.
+  await l.until('the look at itself', () => l.asked.some((a) => String(a.messages.at(-1)?.content ?? '').includes('This is about you yourself')), 15_000);
+  // The silence goes on: more is held back and written down, and no tick is given.
+  const held = (): number => l.events().filter((e) => e.type === 'note' && e.kind === 'clock.held.v1').length;
+  await l.until('more held back', () => held() >= 4, 15_000);
+  expect(ticks()).toBe(1);
+  tell(l.owner, 'I am back');
+  await l.until('the next tick', () => ticks() === 2, 15_000);
+}, 60_000);
