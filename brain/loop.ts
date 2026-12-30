@@ -14,7 +14,7 @@ import { stemNote, type Sight, type View } from './memory';
 import { IMAGE_REFUSAL_KIND, imageChars, refusedImages, type ImageRoute } from '../body/images';
 import type { Provider, Reply } from './provider';
 import type { Usage } from './journal';
-import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, ROUND_LIMIT_REPLY, SAME_REQUEST_REPLY, quietEnd, quietReply } from './quiet';
+import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, ROUND_LIMIT_REPLY, SAME_REQUEST_REPLY, quietEnd, quietReply, stoppedAtLimit } from './quiet';
 import { sizeOf, type Layout } from './logbook';
 import { saysNoImages, saysTooLong } from './retry';
 import { SHOWN_KIND } from './shown';
@@ -227,12 +227,17 @@ function owedInTerminal(past: Past): boolean {
   const line = past.latest('stimulus', 'terminal');
   if (line === null) return false;
   const since = past.around(line.id, 0, TURN_SEEN)?.events ?? [], ids = new Set<unknown>();
-  let shown = false;
+  let shown = false, goesOn = false;
   for (const e of since) {
     ids.add(e.id);
     if (e.type === 'turn.interrupted') return false;
-    if (e.type === 'note' && e.kind === SHOWN_KIND) shown ||= ids.has((e.data as { through?: unknown } | null)?.through);
-    if (shown && e.type === 'assistant' && e.toolCalls.length === 0) return false;
+    if (e.type === 'note' && e.kind === SHOWN_KIND) {
+      const d = e.data as { through?: unknown; continued?: unknown } | null;
+      shown ||= ids.has(d?.through);
+      goesOn = d?.continued === true;
+    }
+    // Stopped by the output limit, and not itself the rest of such a reply: the rest is owed, once (`replyIsCurrent`).
+    if (shown && e.type === 'assistant' && e.toolCalls.length === 0 && (goesOn || !stoppedAtLimit(e.text))) return false;
   }
   return true;
 }

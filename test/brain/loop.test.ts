@@ -1,3 +1,4 @@
+import { stoppedAtLimit } from '../../brain/quiet';
 import { checkWaits } from "./check-waits";
 import { expect, test } from 'bun:test';
 import { openCommunity } from '../../body/community';
@@ -1193,6 +1194,22 @@ test('work recorded with then: end ends a turn that owes nobody words; closed wo
   expect(await requests('work', [waiting], step)).toBe(2);
   expect(await requests('work', [waiting], [...step, ...ended])).toBe(1);
   expect(await requests('work', [waiting], [...step, { type: 'turn.interrupted' }])).toBe(1);
+  // Cut off by the output limit it is half an answer, and the rest is owed; the rest, cut off or not, ends it.
+  const half: EventBody = { type: 'assistant', text: 'The first half [this reply was cut off by the provider: length]', toolCalls: [] }, rest = { ...shown, data: { through: 'x', continued: true } } as EventBody;
+  expect(stoppedAtLimit((half as { text: string }).text)).toBe(true);
+  expect(await requests('work', [waiting], [shown, half])).toBe(2);
+  expect(await requests('work', [waiting], [shown, half, rest])).toBe(2);
+  expect(await requests('work', [waiting], [shown, half, rest, reply])).toBe(1);
+  expect(await requests('work', [waiting], [shown, half, rest, half])).toBe(1);
+});
+
+test('an answer to the terminal cut off by the output limit is gone on with, though its rest begins with work recorded to end the turn', async () => {
+  const half = 'The first half [this reply was cut off by the provider: length]';
+  const s = setup([{ text: half, toolCalls: [], cutOff: true }, { text: '', toolCalls: [{ id: 'w', name: 'work', args: { status: 'waiting', then: 'end' } }] }, { text: 'and the second half.', toolCalls: [] }], [recordWork]);
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'work', text: 'Resume a waiting commitment.' });
+  expect(await runTurn(s.deps)).toBe('done');
+  expect(s.seen).toHaveLength(3);
+  expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'and the second half.' });
 });
 
 test('what arrived while the message went out is not left unseen: the turn goes on', async () => {
