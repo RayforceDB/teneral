@@ -743,7 +743,7 @@ const room: Measure<Room> = {
 
 // --- what it writes again and again, and whether anything was looked at ---
 
-/** What it wrote again and again and was not yet asked about, and how many such things there are in all. Nothing under `due` when it was asked within the day. */
+/** What it wrote again and again and was not yet asked about, and how many such things there were in all when they were last counted. Nothing under `due` when it was asked within the day. */
 export interface Repeated { all: number; due: Repeat[] }
 /** Asked at most so often: a look at itself comes many times a day. */
 const REPEATED_MS = 20 * 3_600_000;
@@ -760,8 +760,6 @@ const dayOf = (ms: number): string => iso(ms).slice(0, 16).replace('T', ' ');
 const repeated: Measure<Repeated> = {
   id: 'repeated', what: 'things it writes again and again in its notes', paced: true,
   count: (src) => {
-    const all = src.repeats?.(src.at) ?? [];
-    if (all.length === 0) return null;
     // Asked is what stood in the count before a look at itself that was carried through.
     const asked = new Map<string, number>();
     let last = 0, counted: Repeated | undefined;
@@ -772,7 +770,10 @@ const repeated: Measure<Repeated> = {
       last = Date.parse(e.ts);
       for (const r of counted.due) asked.set(sayingOf(r), last - r.since);
     }
-    if (src.at - last < REPEATED_MS) return { all: all.length, due: [] };
+    // Not counted again in between: what the last count found is said of the whole.
+    if (src.at - last < REPEATED_MS) return { all: counted?.all ?? 0, due: [] };
+    const all = src.repeats?.(src.at) ?? [];
+    if (all.length === 0) return null;
     return { all: all.length, due: all.filter((r) => src.at - r.since >= 2 * (asked.get(sayingOf(r)) ?? 0)) };
   },
   agent: (v) => (v.due.length === 0 ? '' : `in your notes of the last week you wrote these things again and again, over most of a day at least and still in the last day. Each is given as you wrote it last, with when and in which note it was written first, and in how many notes and commitments it stands:\n`

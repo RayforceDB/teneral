@@ -377,14 +377,18 @@ test('a disk that fills up is told at a look at itself, once until it is much wo
 test('what the agent writes again and again is put before it to hold against the world, once a day', async () => {
   const wrote = (ts: string, id: string, next: string) => ev({ type: 'note', kind: 'memory.work.v1', data: { intention: id, work: { status: 'waiting', next, attempts: 0, resumeAt: 0 } } }, ts);
   const day = (n: number) => new Date(NOW - n * 6 * 3_600_000).toISOString();
+  const meant = ['p', 'q'].flatMap((l) => [5, 4, 3, 2, 1].map((n) => ({ ...ev({ type: 'note', kind: INTENTION_KIND, data: { text: `Carry out ${l}${n}`, origin: 'own' } }, day(6)), id: `${l}${n}` })));
   const life = [5, 4, 3, 2, 1].flatMap((n) => [wrote(day(n), `p${n}`, 'The harbour gate is shut'), wrote(day(n), `q${n}`, ['Read the tide tables', 'Paint a small boat', 'Mend both nets', 'Ask about bread', 'Count the lamps'][n - 1]!)]);
-  const first = await look([...life, ev(zulip('hello'))], 'Nothing');
+  const first = await look([...meant, ...life, ev(zulip('hello'))], 'Nothing');
   const inward = first.all.at(-1)!;
-  expect(first.all[0]).not.toContain('harbour gate');
+  expect(first.all[0]).not.toContain('harbour gate is shut": since');
   expect(inward).toContain('- "The harbour gate is shut": since');
   expect(inward).toContain('5 notes, 5 commitments, 5 of them open');
   expect(inward).toContain('look at the thing itself');
-  expect(inward).not.toContain('tide tables');
+  expect(inward).not.toContain('Read the tide tables": since');
+  const memories = [5, 4, 3, 2, 1].map((n) => ev({ type: 'note', kind: 'memory.episode.v1', data: { from: 'a', to: 'b', start: day(n), end: day(n), title: 'The gate', outcome: 'open', text: 'The harbour gate is shut.' } }, day(n)));
+  const withdrawn = await look([...memories, ev({ type: 'note', kind: 'memory.withdraw.v1', data: { ids: memories.map((e) => e.id) } }), ev(zulip('hello'))], 'Nothing');
+  expect(withdrawn.all.join('\\n')).not.toContain('harbour gate is shut');
   const second = await look(first.after, 'Nothing');
   expect(second.all.join('\n')).not.toContain('harbour gate is shut": since');
 });
