@@ -63,6 +63,8 @@ export interface Worked {
   requests(since: number): Requests | null;
   waits(since: number): Waits | null;
   asked(since: number): Asked;
+  /** What became of the memories brought back to it unasked. */
+  brought(since: number): Brought | null;
 }
 
 export interface Measure<T = unknown> {
@@ -357,6 +359,64 @@ const asked: Measure<Asked> = {
   owner: (v) => `${v.others} to others (${v.answered} answered), ${v.owner} to you, in ${ASKED_DAYS} days`,
 };
 
+// --- what is brought back to it unasked, and whether it is of use ---
+
+/** Reminders, and those after which it searched its past all the same before anything else was said; the memories shown whole and named by a line, and of each how many it opened after. */
+export interface Brought { times: number; searched: number; whole: number; wholeOpened: number; lines: number; linesOpened: number }
+const BROUGHT_DAYS = 7;
+/** The note of what was brought back (brain/reminded.ts), and the tools that go on from it. */
+export const BROUGHT_NOTE = 'memory.reminded.v1';
+export const leadsOf = (data: unknown): { to: string; line: boolean }[] => {
+  const leads = (data as { leads?: unknown } | null)?.leads;
+  return !Array.isArray(leads) ? [] : leads.flatMap((one: { to?: unknown; how?: unknown } | null) => (typeof one?.to === 'string' ? [{ to: one.to, line: one.how === 'line' }] : []));
+};
+
+/** The same from events held here. A reminder from before what it led to was noted is not counted: nothing says what came of it. */
+export function broughtOf(events: JournalEvent[], since: number): Brought | null {
+  const leads: { line: boolean; opened: boolean }[] = [];
+  /** The leads not opened yet, by the event they lead to. */
+  const waiting = new Map<string, { line: boolean; opened: boolean }[]>();
+  const reminders: { searched: boolean }[] = [];
+  let open: { searched: boolean }[] = [];
+  for (const e of events) {
+    if (e.type === 'stimulus') open = [];
+    else if (e.type === 'note' && e.kind === BROUGHT_NOTE) {
+      if (!(Date.parse(e.ts) >= since)) continue;
+      const to = leadsOf(e.data);
+      if (to.length === 0) continue;
+      const one = { searched: false };
+      reminders.push(one); open.push(one);
+      for (const { to: event, line } of to) {
+        const lead = { line, opened: false };
+        leads.push(lead);
+        const same = waiting.get(event);
+        if (same === undefined) waiting.set(event, [lead]); else same.push(lead);
+      }
+    } else if (e.type === 'tool.intent' && e.name === 'recall') for (const one of open) one.searched = true;
+    else if (e.type === 'tool.intent' && e.name === 'open') {
+      const event = (e.args as { event?: unknown } | null)?.event;
+      if (typeof event !== 'string') continue;
+      for (const lead of waiting.get(event) ?? []) lead.opened = true;
+      waiting.delete(event);
+    }
+  }
+  if (reminders.length === 0) return null;
+  const n = (line: boolean, opened?: boolean): number => leads.filter((l) => l.line === line && (opened === undefined || l.opened)).length;
+  return { times: reminders.length, searched: reminders.filter((r) => r.searched).length, whole: n(false), wholeOpened: n(false, true), lines: n(true), linesOpened: n(true, true) };
+}
+
+const brought: Measure<Brought> = {
+  id: 'brought', what: 'memories brought back unasked, and what came of them',
+  count: (src) => src.worked.brought(src.at - BROUGHT_DAYS * DAY_MS),
+  agent: (v) => {
+    const parts: string[] = [];
+    if (v.lines >= 40 && v.linesOpened * 20 < v.lines) parts.push(`of ${v.lines} memories named to you by a line you opened ${v.linesOpened}`);
+    if (v.times >= 10 && v.searched * 2 > v.times) parts.push(`after ${v.searched} of ${v.times} reminders you searched your past all the same`);
+    return parts.length === 0 ? '' : `in the last ${BROUGHT_DAYS} days ${parts.join(', and ')}. A memory can be of use without being opened, so look at a few of them first: did they bear on what was said? Then decide whether what is brought back, and how much of it, is to change (\`brain/reminded.ts\`)`;
+  },
+  owner: (v) => `${v.times} reminders in ${BROUGHT_DAYS} days: ${v.whole} memories shown whole (${v.wholeOpened} opened), ${v.lines} by a line (${v.linesOpened} opened); it searched all the same after ${v.searched}`,
+};
+
 // --- its journal read as a file, past the tools that ask its past ---
 
 /** Intent is evidence of a command, not of successful I/O. Recognize only simple read forms. */
@@ -398,6 +458,7 @@ export function workedOf(events: JournalEvent[]): Worked {
     requests: (since) => requestsOf(events, since),
     waits: (since) => waitsOf(events, since),
     asked: (since) => askedOf(events, since),
+    brought: (since) => broughtOf(events, since),
   };
 }
 
@@ -835,7 +896,7 @@ const unlooked: Measure<Unlooked> = {
   owner: (v) => `${v.memories} memories in ${v.days} days since it last looked at itself`,
 };
 
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, voice, mechanics, repeated, unlooked, refusals, room, spend] as unknown as readonly Measure<never>[];
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, brought, pastTheTools, voice, mechanics, repeated, unlooked, refusals, room, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;

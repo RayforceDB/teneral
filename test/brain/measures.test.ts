@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { chosenOf, talliedOf } from '../../brain/past';
-import { MEASURES, freshOf, voiceOf, workedOf, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source } from '../../brain/measures';
+import { MEASURES, freshOf, voiceOf, workedOf, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source, broughtOf } from '../../brain/measures';
 import type { JournalEvent } from '../../brain/journal';
 
 const at = Date.parse('2026-12-03T12:00:00Z');
@@ -20,6 +20,8 @@ test('every measure supplies its evidence and displays it without requiring a pr
     ...Array.from({ length: 4 }, () => [ev({ type: 'mutation.requested', commit: 'a' }), ev({ type: 'mutation.rejected', commit: 'a', gate: 'tests-body', output: 'x' })]).flat(),
     ...Array.from({ length: 60 }, () => ev({ type: 'note', kind: 'budget.sent.v1', data: { input: 80_000, cached: 30_000, windowTokens: 272_000 } })),
     ...Array.from({ length: 4 }, (_, i) => ev({ type: 'tool.intent', callId: `j${i}`, name: 'bash', args: { command: 'jq -c . "$TENERAL_JOURNAL" | tail -3' } })),
+    // Brought back unasked, and never opened.
+    ...Array.from({ length: 10 }, (_, i) => ev({ type: 'note', kind: 'memory.reminded.v1', data: { ids: [], leads: Array.from({ length: 5 }, (_, k) => ({ to: `s${i}-${k}`, how: 'line' })), text: 'x' } })),
     // Said to people: one in their words, one with its insides in it.
     ev({ type: 'tool.intent', callId: 'v1', name: 'chat_reply', args: { message: 'zulip:1', content: 'Готово, теперь отвечаю сама.' } }),
     ev({ type: 'tool.intent', callId: 'v2', name: 'chat_reply', args: { message: 'zulip:2', content: 'Принято: я на поколении 94e4965, species 425aee6 (#242).' } }),
@@ -391,4 +393,18 @@ test('a measure is new when it was not told before or stands twice as high as wh
   expect(freshOf({ failures: 5, voice: 0.3 }, { failures: 4, voice: 0.3 })).toEqual([]);
   expect(freshOf({ failures: 8, voice: 0.3 }, { failures: 4, voice: 0.3 })).toEqual(['failures']);
   expect(freshOf({ failures: 4 }, { voice: 0.3 })).toEqual(['failures']);
+});
+
+test('reminders of long ago cost nothing to look past, and an opened memory counts for every reminder that led to it', () => {
+  const at = (ms: number): string => new Date(Date.UTC(2026, 10, 1) + ms).toISOString();
+  const lead = (i: number, ms: number, to: string[]): JournalEvent => ({ v: 1, id: `r${i}`, ts: at(ms), gen: 'g', type: 'note', kind: 'memory.reminded.v1', data: { ids: [], leads: to.map((one, k) => ({ to: one, how: k === 0 ? 'text' : 'line' })), text: '' } }) as JournalEvent;
+  const opens = (i: number, ms: number, event: string): JournalEvent => ({ v: 1, id: `o${i}`, ts: at(ms), gen: 'g', type: 'tool.intent', callId: `o${i}`, name: 'open', args: { event } }) as JournalEvent;
+  const old: JournalEvent[] = [];
+  for (let i = 0; i < 20_000; i++) old.push(lead(i, i, Array.from({ length: 8 }, (_, k) => `m${i}-${k}`)), opens(i, i, `m${i}-0`));
+  const since = Date.parse(at(1_000_000)), start = performance.now();
+  expect(broughtOf(old, since)).toBeNull();
+  // Seconds before, a few milliseconds now: far from both, whatever the machine.
+  expect(performance.now() - start).toBeLessThan(1000);
+  const now = [lead(-1, 2_000_000, ['a', 'b']), lead(-2, 2_000_001, ['b']), opens(-1, 2_000_002, 'b'), opens(-2, 2_000_003, 'm1-0'), lead(-3, 2_000_004, ['b'])];
+  expect(broughtOf([...old, ...now], since)).toEqual({ times: 3, searched: 0, whole: 3, wholeOpened: 1, lines: 1, linesOpened: 1 });
 });

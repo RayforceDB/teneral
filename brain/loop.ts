@@ -2,7 +2,7 @@ import { fromOwner } from './owned';
 import { isDeepStrictEqual } from 'node:util';
 import { requestBudget } from './budget';
 import { InvalidToolArguments, ToolRefusal } from './tool-refusal';
-import { QUESTION_MAX, QUESTION_MIN, REMINDED_KIND, saidIn, type Reminder, OFFERED_KIND, type Offer } from './reminded';
+import { REMINDED_KIND, unasked, type Reminder, OFFERED_KIND, type Offer } from './reminded';
 import { REFUSED_KIND, SENT_KIND, type BudgetDecision } from '../body/adaptive-budget';
 import { appendEvent, journalSize, readEvents, readEventsFrom, type JournalEvent } from './journal';
 import { frameFrom, requestFrom } from './frame';
@@ -48,7 +48,7 @@ interface TurnInputs {
   /** Characters of the conversation shown as it happened; what is older is shown as memories. Default: brain/logbook.ts. */
   tailChars?: number;
   /**
-   * Asked once, at the start of a turn: what of the agent's older memories the thing just said
+   * Asked once for each thing said, before the first request that shows it: what of the agent's older memories it
    * brings back (brain/reminded.ts). `inFront` is the request as it would be sent without it.
    * Null when nothing does. Omitted in tests of everything else.
    */
@@ -111,6 +111,22 @@ export function mayStayQuiet(source: string | undefined): boolean {
 
 /** How far back a refresh looks for an event it already holds: what one read can overlap the next by is a line or two. */
 const KEPT_IDS = 64;
+
+/**
+ * What was journaled since the last request and before the latest thing said, which is where a turn's own view begins:
+ * two things said before a turn are both shown by its first request, and both are to be looked by. Where no request
+ * left its mark, a reply is taken for one; where there is neither, nothing was ever shown.
+ */
+function beforeTurn(journal: string, past: Past): JournalEvent[] {
+  const from = past.asked();
+  if (from === null) return [];
+  const through = (past.latest('note', SHOWN_KIND) as { data?: { through?: unknown } } | null)?.data?.through;
+  const last = typeof through === 'string' ? through : past.latest('assistant')?.id;
+  const place = last === undefined ? 0 : past.placeOf(last);
+  if (place === null || place >= from) return [];
+  const events = readEventsFrom(journal, place), own = events.findLastIndex((e) => e.type === 'stimulus');
+  return events.slice(0, Math.max(0, own));
+}
 
 /**
  * One turn's view of the journal: from the latest thing said to the agent on, which is all a turn
@@ -307,6 +323,9 @@ function asked(past: Past, events: JournalEvent[], key: string, most: number): N
   return { key, most, at, day: (last?.ts ?? '').slice(0, 10), since: (from) => past.standingFrom(from, at), known: () => past.known(), outdated: () => outdatedStretches(past.notes(LINK_NOTES), past.remembered()) };
 }
 
+/** How often in a row, before one request, the past is asked about what was said while it was being asked. */
+const LOOKS_MOST = 3;
+
 /** A request refused as too long with no more than this beside its system prompt cannot be helped by leaving something out. */
 const LEAST_BESIDE = 500;
 
@@ -359,6 +378,16 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   let lastCall: { name: string; args: unknown; ok: boolean; output: string; invalid: InvalidToolArguments | undefined } | undefined;
   // Everything journaled so far (including the wake) has been shown; only what arrives after this is new.
   shown = journal.read().length;
+  // What the past, and the skills, were asked about in this turn: a search that found nothing leaves no note.
+  const looked = new Set<string>(), offered = new Set<string>();
+  // The view of a turn begins at the latest thing said; what was said before that and not shown is held beside it.
+  const earlier = d.remind === undefined && d.offer === undefined ? [] : beforeTurn(d.journal, d.ctx.past);
+  /** Both together, without what the owner took back: that is asked of the past, for the stretch taken back may begin before either. */
+  const stand = (events: JournalEvent[]): JournalEvent[] => {
+    const all = [...earlier, ...events], said = all.flatMap((e) => (e.type === 'stimulus' ? [e.id] : []));
+    const places = d.ctx.past.places(said);
+    return places.size === said.length ? all : all.filter((e) => e.type !== 'stimulus' || places.has(e.id));
+  };
   for (let round = 0; round < (d.maxRounds ?? 50); round++) {
     if (d.signal?.aborted) return interrupted();
     // A sensor may have journaled a stimulus while a tool ran; read only that new suffix.
@@ -382,41 +411,34 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       specs = tools.map(t => t.spec);
       specsSize = specs.length ? JSON.stringify(specs).length : 0;
     }
-    if (round === 0 && d.remind !== undefined) {
-      // Before the first request of the turn, and only for something said that is a question to look by.
-      const asked = events.findLast((e) => e.type === 'stimulus');
-      const question = asked?.type === 'stimulus' ? saidIn(asked).slice(0, QUESTION_MAX) : '';
-      const answered = asked === undefined || events.slice(events.indexOf(asked) + 1).some((e) => e.type === 'assistant' || (e.type === 'note' && e.kind === REMINDED_KIND));
-      if (question.length >= QUESTION_MIN && !answered) {
+    // What was said and no request has shown yet is looked by before the one that shows it: at the start of a turn, and as well
+    // when it came in the middle of one, about another thing maybe. What is said during the looking is looked by too, a few times at most.
+    for (let pass = 0; pass < LOOKS_MOST && !d.signal?.aborted; pass++) {
+      const asked = d.remind === undefined ? null : unasked(stand(events), REMINDED_KIND);
+      const fresh = asked !== null && asked.ids.some((id) => !looked.has(id));
+      if (fresh) {
         let reminder: Reminder | null = null;
         try {
           const inFront = request(events, d.system(), budget - specsSize, undefined, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
-          reminder = await d.remind(question, inFront.map((m) => m.content ?? '').join('\n'), events);
+          reminder = await d.remind!(asked.question, inFront.map((m) => m.content ?? '').join('\n'), events);
         } catch (err) {
           // Remembering is a help, not a condition: the turn goes on without it.
           console.error(`[memory] nothing was brought back for this turn: ${err instanceof Error ? err.message : String(err)}`);
         }
-        if (reminder !== null) {
-          appendEvent(d.journal, d.gen, { type: 'note', kind: REMINDED_KIND, data: reminder });
-          journal.refresh();
-          events = journal.read();
-        }
+        if (reminder !== null) appendEvent(d.journal, d.gen, { type: 'note', kind: REMINDED_KIND, data: { ...reminder, of: asked.ids } });
       }
-    }
-    if (round === 0 && d.offer !== undefined) {
-      // As with a reminder: before the first request of the turn, for something said, and once.
-      const asked = events.findLast((e) => e.type === 'stimulus');
-      const question = asked?.type === 'stimulus' ? saidIn(asked).slice(0, QUESTION_MAX) : '';
-      const answered = asked === undefined || events.slice(events.indexOf(asked) + 1).some((e) => e.type === 'assistant' || (e.type === 'note' && e.kind === OFFERED_KIND));
-      if (question.length >= QUESTION_MIN && !answered) {
+      const wanted = d.offer === undefined ? null : unasked(stand(events), OFFERED_KIND);
+      const freshly = wanted !== null && wanted.ids.some((id) => !offered.has(id));
+      if (freshly) {
         let offer: Offer | null = null;
-        try { offer = d.offer(question); } catch (err) { console.error(`[skills] no skill was offered for this turn: ${err instanceof Error ? err.message : String(err)}`); }
-        if (offer !== null) {
-          appendEvent(d.journal, d.gen, { type: 'note', kind: OFFERED_KIND, data: offer });
-          journal.refresh();
-          events = journal.read();
-        }
+        try { offer = d.offer!(wanted.question); } catch (err) { console.error(`[skills] no skill was offered for this turn: ${err instanceof Error ? err.message : String(err)}`); }
+        if (offer !== null) appendEvent(d.journal, d.gen, { type: 'note', kind: OFFERED_KIND, data: { ...offer, of: wanted.ids } });
       }
+      if (!fresh && !freshly) break;
+      asked?.ids.forEach((id) => looked.add(id));
+      wanted?.ids.forEach((id) => offered.add(id));
+      journal.refresh();
+      events = journal.read();
     }
     // A stimulus may have come while the reminder or the offer was looked for: read against what was shown before, then move that mark.
     pendingArrival = pendingArrival || arrivedSince(events, shown);
