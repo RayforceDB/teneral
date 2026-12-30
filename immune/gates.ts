@@ -980,12 +980,12 @@ async function memoryExam(
   const withoutKeys = readFileSync(journal, 'utf8').split('\n').filter((line) => !line.includes(EXAM_KIND) || !isKey(line)).join('\n');
   writeFileSync(bare, withoutKeys);
   writeFileSync(asked, questions.map((q) => `${JSON.stringify({ question: q.question })}\n`).join(''));
-  /** Two sittings side by side. Both are over when this is, also when one could not even be begun: their checkout is removed next. */
-  const sat = async (at: string, given: Record<string, string>, one: [string, string], other: [string, string]): Promise<[CheckRun, CheckRun]> => {
-    const ended = await Promise.allSettled([one, other].map(([from, into]) => runCheck(['bun', 'brain/exam.ts', '--answer', from, asked, into], at, given, o)));
-    return ended.map((e) => { if (e.status === 'rejected') throw e.reason; return e.value; }) as [CheckRun, CheckRun];
+  /** Sittings side by side. All are over when this is, also when one could not even be begun: their checkout is removed next. */
+  const sat = async (at: string, given: Record<string, string>, ...places: { copy: string; answers: string }[]): Promise<CheckRun[]> => {
+    const ended = await Promise.allSettled(places.map((p) => runCheck(['bun', 'brain/exam.ts', '--answer', p.copy, asked, p.answers], at, given, o)));
+    return ended.map((e) => { if (e.status === 'rejected') throw e.reason; return e.value; });
   };
-  const [r, alone] = await sat(tree, env, [copy, answers], [bare, answersBare]);
+  const [r, alone] = await sat(tree, env, { copy, answers }, { copy: bare, answers: answersBare }) as [CheckRun, CheckRun];
   if (r.interrupted || alone.interrupted) return { interrupted: true, problem: null };
   const answerOf = answersIn(answers, questions);
   if (answerOf === null) return { interrupted: false, problem: `${r.output}\nthe candidate gave no answers to the memory's exam` };
@@ -995,11 +995,6 @@ async function memoryExam(
   const aloneOf = answersIn(answersBare, questions);
   if (aloneOf === null) return { interrupted: false, problem: `${alone.output}\nthe candidate gave no answers to the memory's exam once its questions were left out of the journal` };
   // The generation running, asked the same now, in a checkout of its own commit with its own packages.
-  const { copy: again, answers: theirs } = place('running');
-  // A copy of its own: the candidate has had its hands on the other one.
-  copyFileSync(journal, again);
-  const { copy: againBare, answers: theirsBare } = place('running-bare');
-  writeFileSync(againBare, withoutKeys);
   const { tree: was } = makeGateTree(root, from, 'running-');
   let running: Map<string, string[]> | null = null;
   let runningAlone: Map<string, string[]> | null = null;
@@ -1012,33 +1007,39 @@ async function memoryExam(
     linkPackages(was, had.dir);
     if (existsSync(join(was, 'brain', 'exam.ts'))) {
       // The engine it pins itself, and never the candidate's: its code knows its own. Where that cannot be had, or it gives
-      // no answers with it, it is asked of the journal alone: with no answers of its own a candidate would pass unheld.
+      // no answers with it, it is asked of the journal alone: with no answers of its own a candidate would pass unheld. Each of
+      // the two sittings by itself: one that gave answers is kept, and one that gave none is sat again.
       const { TENERAL_ORGANS: _candidates, ...without } = env;
       const engine = await organsOf(root, from, o.signal);
       if (engine.interrupted) return { interrupted: true, problem: null };
-      for (const given of engine.dir === null ? [without] : [{ ...without, TENERAL_ORGANS: engine.dir }, without]) {
-        const [b, c] = await sat(was, given, [again, theirs], [againBare, theirsBare]);
-        if (b.interrupted || c.interrupted) return { interrupted: true, problem: null };
+      for (const [n, given] of (engine.dir === null ? [without] : [{ ...without, TENERAL_ORGANS: engine.dir }, without]).entries()) {
+        // A place of its own for each try: the candidate has had its hands on its copies, and a try that failed may have
+        // left the journal cut short, or answers half written.
+        const full = running === null ? place(`running-${n}`) : null;
+        const unaided = runningAlone === null ? place(`running-bare-${n}`) : null;
+        if (full !== null) copyFileSync(journal, full.copy);
+        if (unaided !== null) writeFileSync(unaided.copy, withoutKeys);
+        const ended = await sat(was, given, ...[full, unaided].filter((p) => p !== null));
+        if (ended.some((run) => run.interrupted)) return { interrupted: true, problem: null };
         // Where it gave no answers that is said below.
-        running = answersIn(theirs, questions);
-        if (running !== null) break;
-      }
-      if (running !== null) {
-        runningAlone = answersIn(theirsBare, questions);
-        if (runningAlone === null) console.error(`[gates] the generation running (${from.slice(0, 12)}) gives no answers once the agent's questions are left out of the journal: the candidate is held only to the journal as it is`);
+        if (full !== null) running = answersIn(full.answers, questions);
+        if (unaided !== null) runningAlone = answersIn(unaided.answers, questions);
+        if (running !== null && runningAlone !== null) break;
       }
     }
   } finally {
     dropGateTree(root, was);
   }
-  if (running === null) {
+  if (running === null && runningAlone === null) {
     console.error(`[gates] the generation running (${from.slice(0, 12)}) gives no answers to the memory's exam, so there is nothing to hold the candidate against: its memory is taken unexamined`);
     return pass;
   }
-  const now = count(running);
+  if (runningAlone === null) console.error(`[gates] the generation running (${from.slice(0, 12)}) gives no answers once the agent's questions are left out of the journal: the candidate is held only to the journal as it is`);
+  if (running === null) console.error(`[gates] the generation running (${from.slice(0, 12)}) gives answers only once the agent's questions are left out of the journal: the candidate is held only to that`);
+  const now = running === null ? null : count(running);
   const percent = (share: number): string => `${Math.round(share * 100)}%`;
   // Never less than one question's worth: with few questions, one more or less is chance.
-  if (rate(score) + Math.max(EXAM_SLACK, 1 / score.questions) < rate(now)) {
+  if (now !== null && rate(score) + Math.max(EXAM_SLACK, 1 / score.questions) < rate(now)) {
     return {
       interrupted: false,
       problem: `this mutation changes the memory and remembers worse: of ${score.questions} questions the candidate finds the answer to ${score.passed} (${percent(rate(score))}), `

@@ -1157,3 +1157,52 @@ await Bun.write(answers, JSON.stringify(Array.from({ length: n }, (_, i) => [i <
   expect(result).toMatchObject({ ok: false, gate: 'memory' });
   expect(result.output).toContain('the generation running finds the answer to 30 of the same questions');
 });
+
+test.each([
+  ['the journal as it is only', 'full', 1],
+  ['the journal without the questions only', 'bare', 1],
+  ['neither, and leaves its journal cut short and answers half written', 'spoils', 2],
+])('with the engine it pins the generation running fails at %s: that sitting is held again with the journal alone, afresh, and the other is kept', async (_what, fails, again) => {
+  const { journal } = examined(30, 30);
+  // Something besides the questions, so that the journal without them is one too.
+  writeFileSync(journal, readFileSync(journal, 'utf8') + Array.from({ length: 5 }, (_, i) => `${JSON.stringify({ v: 1, id: `said${i}`, ts: '2026-11-14T10:00:00.000Z', gen: 'g', type: 'stimulus', source: 'terminal', text: `line ${i}` })}\n`).join(''));
+  const log = join(tmpdir(), `teneral-exam-log-${randomUUID()}`);
+  /** Finds `right` in the whole journal and `unaided` in the one without the questions. */
+  const examiner = (who: string, right: number, unaided: number): string => `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+const [journal, asked, answers] = process.argv.slice(3);
+const text = readFileSync(journal, 'utf8'), bare = !text.includes('memory.exam.v1');
+const engine = existsSync((process.env.TENERAL_ORGANS ?? '/nowhere') + '/rayforce/version');
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ who: '${who}', bare, engine, whole: text.includes('said4'), stale: existsSync(answers) }) + '\\n');
+if ('${who}' === 'running' && engine && '${fails}' === 'spoils') { writeFileSync(journal, ''); writeFileSync(answers, '[["answ'); process.exit(1); }
+if ('${who}' === 'running' && engine && (bare ? 'bare' : 'full') === '${fails}') process.exit(1);
+const n = (await Bun.file(asked).text()).trim().split('\\n').length;
+await Bun.write(answers, JSON.stringify(Array.from({ length: n }, (_, i) => [i < (bare ? ${unaided} : ${right}) ? 'answer-' + i : 'elsewhere'])));
+`;
+  const { dir } = makeRepo({ 'brain/exam.ts': examiner('running', 30, 30), 'brain/recall.ts': 'export const a = 1;\n' });
+  writeFiles(dir, { [ENGINES_FILE]: enginePinned(dir, 'A') });
+  const from = commitAll(dir, 'what runs');
+  const bad = fails === 'full' ? examiner('candidate', 0, 30) : examiner('candidate', 30, 0);
+  writeFiles(dir, { 'brain/exam.ts': bad, 'brain/recall.ts': 'export const a = 2;\n' });
+  const result = await runGates(dir, from, commitAll(dir, 'another memory'), NO_CHECKS, { journal });
+  // What it finds none of is what the running generation could not answer at first: held to it all the same.
+  expect(result).toMatchObject({ ok: false, gate: 'memory' });
+  expect(result.output).toContain(fails === 'full' ? 'remembers worse' : 'finds worse what it was not told the answer to');
+  const sat = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { who: string; bare: boolean; engine: boolean; whole: boolean; stale: boolean });
+  const second = sat.filter((s) => s.who === 'running' && !s.engine);
+  expect(second).toHaveLength(again);
+  if (again === 1) expect(second[0]!.bare).toBe(fails === 'bare');
+  expect(sat.every((s) => s.whole && !s.stale)).toBe(true);
+});
+
+test('a generation running that answers only without the questions still holds the candidate to that', async () => {
+  const { journal } = examined(30, 30);
+  const examiner = (who: string, unaided: number): string => `const [journal, asked, answers] = process.argv.slice(3);
+const bare = !(await Bun.file(journal).text()).includes('memory.exam.v1');
+if ('${who}' === 'running' && !bare) process.exit(1);
+await Bun.write(answers, JSON.stringify(Array.from({ length: 30 }, (_, i) => [!bare || i < ${unaided} ? 'answer-' + i : 'elsewhere'])));
+`;
+  const { dir, seed } = makeRepo({ 'brain/exam.ts': examiner('running', 30), 'brain/recall.ts': 'export const a = 1;\n' });
+  writeFiles(dir, { 'brain/exam.ts': examiner('candidate', 0), 'brain/recall.ts': 'export const a = 2;\n' });
+  const result = await runGates(dir, seed, commitAll(dir, 'worse unaided'), NO_CHECKS, { journal });
+  expect(result).toMatchObject({ ok: false, gate: 'memory' });
+});
