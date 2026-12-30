@@ -164,6 +164,8 @@ export interface Projection {
    * came before.
    */
   standing?: boolean;
+  /** Its tables are large, change often and are asked for a few times a day: they are sent to the database only when asked for by name, not with every other question. */
+  seldom?: true;
   /**
    * Takes one event in; true when its tables may have changed. `seq` is the event's number.
    * `'again'` says it cannot go on from where it is and must be made again from the first event.
@@ -193,8 +195,8 @@ export interface Store {
   sync(): number;
   /** Writes the days that have changed to disk. What is not written is only made again after a restart. */
   persist(): void;
-  /** Brings the tables made from the events up to date in the database. Asked for by whatever reads them, just before it does: laying out an event does not pay for it. */
-  settle(): void;
+  /** Brings the tables made from the events up to date in the database. Asked for by whatever reads them, just before it does: laying out an event does not pay for it. What is seldom asked (`Projection.seldom`) is brought up to date only when it is named. */
+  settle(asked?: string): void;
   /** How many events are laid out, and the byte of the journal up to which they reach. */
   count(): number;
   mark(): number;
@@ -457,7 +459,8 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
     if (takenBack(e, seq)) for (const projection of projections) if (projection.standing === true) again.add(projection);
     for (const projection of projections) stepOne(projection, e, seq);
   };
-  const bindChanged = (): void => {
+  /** Sends the tables that changed. Those seldom asked stay behind until they are named, or `all` are to be written. */
+  const bindChanged = (asked?: string, all = false): void => {
     // At most twice: one made again may ask for it once more only by a fault of its own, which is not looped on.
     for (let round = 0; round < 2 && again.size > 0; round++) {
       const todo = [...again];
@@ -470,8 +473,11 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
       }
     }
     again.clear();
-    for (const projection of unbound) bindTables(projection);
-    unbound.clear();
+    for (const projection of unbound) {
+      if (projection.seldom && !all && projection.name !== asked) continue;
+      bindTables(projection);
+      unbound.delete(projection);
+    }
   };
   /** The events numbered `from` and after, a portion at a time, each with its number. */
   const replay = (from: number, each: (e: JournalEvent, seq: number) => void): void => {
@@ -544,7 +550,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
 
   /** Writes out what is made from the events, after the events it was made from: a table that reaches further than the events on disk is made again at the next start. */
   function writeDerived(): void {
-    bindChanged();
+    bindChanged(undefined, true);
     for (const projection of unwritten) {
       // The mark says up to which event the tables were made, and the tables and the mark cannot be written in one
       // step. So the mark goes first: tables without a mark are made again from the first event, while tables that
@@ -645,7 +651,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
 
   return {
     sync,
-    settle: bindChanged,
+    settle: (asked) => bindChanged(asked),
     persist,
     count: () => rows,
     mark: () => reached,

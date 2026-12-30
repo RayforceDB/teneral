@@ -1,6 +1,6 @@
 import { DECISION, quotaView } from './quota-view';
 import { requestBudget } from './budget';
-import { WORKING_KIND } from './working';
+import { SELF_KIND, WORKING_KIND } from './working';
 import { MEASURES, measure, workedOf, type Source, freshOf, type Told } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
 import { type EventBody, type JournalEvent, type Usage, appendEvents, DAY_MS } from './journal';
@@ -68,7 +68,7 @@ export const REFLECT_EVERY = 6;
  * look ahead carries on (REFLECTION_KIND) without what has passed, so that what comes again is new again.
  * A journal from before holds `outward` too, for a look of its own once a week, and no `seen`.
  */
-export const SELF_KIND = 'agenda.self.v1';
+export { SELF_KIND };
 
 /** The most lines of one list that a look may set down: a longer list is not a list of what matters. */
 const LIST_MAX = 12;
@@ -444,7 +444,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       spend,
       at, tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held,
       // Each measure asks for its own events over its own stretch of time, and the database chooses and counts them.
-      events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(),
+      events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(), repeats: (until) => asked.repeats(until),
       called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
       looked: Date.parse(asked.notes([REFLECTION_KIND]).at(-1)?.ts ?? '') || undefined, files: d.files, room: d.room,
     };
