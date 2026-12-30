@@ -1,8 +1,8 @@
 import { waitKey } from './wait-key';
 import type { JournalEvent } from './journal';
 import {
-  ASK_DONE, ASK_NOTE, SENT_NOTE, againOf, failureOf, median, p90,
-  type Again, type Asked, type Changes, type Failures, type Requests, type Waits, type Worked,
+  ASK_DONE, ASK_NOTE, BROUGHT_NOTE, SENT_NOTE, againOf, failureOf, leadsOf, median, p90,
+  type Again, type Asked, type Brought, type Changes, type Failures, type Requests, type Waits, type Worked,
 } from './measures';
 import { isConditionalUpdate, stepWait, waiting, type Waiting } from './wait-receipts';
 import { QUIET_REPLY } from './quiet';
@@ -24,6 +24,8 @@ import { tokenCount } from './idle';
 //   waits     seq ms delay conditional              a line of the owner's: ms to the first word back, -1 for none, -2 while it waits, -3 while visibility is unknown
 //   refused   seq ms gate                           a mutation a gate refused
 //   asks      seq ms other answered                 a question the agent set down: for someone else, and answered
+//   reminders seq ms searched                       memories brought back unasked, and whether `recall` was called before anything else was said
+//   leads     seq ms target line opened             an event one of them led to, by a line or whole, and whether it was opened after
 //   state     data                                  what is still open: the turn, the calls not yet answered, the lines not yet answered
 //
 // Made of the conversation as it stands. Rows older than the measures look back are let go: the
@@ -31,7 +33,7 @@ import { tokenCount } from './idle';
 
 export const WORKED = 'worked';
 /** Changed with what is made of an event or with the columns below. */
-export const WORKED_VERSION = 7;
+export const WORKED_VERSION = 8;
 /** How far back the rows are kept: a day more than the longest stretch a measure looks back over. */
 const KEPT_MS = 8 * 86_400_000;
 /** The calls whose results have not come that are remembered at once: a result with no call remembered is "a tool"'s. */
@@ -58,6 +60,8 @@ export function workedProjection(): Projection {
   let waits: { seq: number; ms: number; delay: number; conditional: number }[] = [];
   let refused: { seq: number; ms: number; gate: string }[] = [];
   let asks: { id: string; seq: number; ms: number; other: number; answered: number }[] = [];
+  let reminders: { seq: number; ms: number; searched: number }[] = [];
+  let leads: { seq: number; ms: number; target: string; line: number; opened: number }[] = [];
   let made: Record<string, Record<string, Column>> | null = null;
 
   /** Lets go of the rows too old for any measure, keeping the places `open` names true. */
@@ -68,6 +72,8 @@ export function workedProjection(): Projection {
     if (sent.length > 0 && sent[0]!.ms < from) sent = sent.filter((r) => r.ms >= from);
     if (refused.length > 0 && refused[0]!.ms < from) refused = refused.filter((r) => r.ms >= from);
     if (asks.length > 0 && asks[0]!.ms < from) asks = asks.filter((r) => r.ms >= from);
+    if (reminders.length > 0 && reminders[0]!.ms < from) reminders = reminders.filter((r) => r.ms >= from);
+    if (leads.length > 0 && leads[0]!.ms < from) leads = leads.filter((r) => r.ms >= from);
     if (waits.length > 0 && waits[0]!.ms < from) {
       const pending = new Set(state.open.lines.map(l => l.key));
       waits = waits.filter(r => r.ms >= from || pending.has(r.seq));
@@ -78,7 +84,7 @@ export function workedProjection(): Projection {
     name: WORKED,
     version: WORKED_VERSION,
     standing: true,
-    reset() { state = start(); turns = []; failed = []; sent = []; waits = []; refused = []; asks = []; made = null; },
+    reset() { state = start(); turns = []; failed = []; sent = []; waits = []; refused = []; asks = []; reminders = []; leads = []; made = null; },
     step(e: JournalEvent, seq: number): boolean {
       const ms = Date.parse(e.ts);
       if (!Number.isFinite(ms)) return false;
@@ -110,6 +116,9 @@ export function workedProjection(): Projection {
         case 'tool.intent':
           state.named.push([waitKey(e.callId), e.name]);
           if (state.named.length > NAMED_MOST) state.named.splice(0, state.named.length - NAMED_MOST);
+          // Those brought back since the last thing said: whatever was said before them is an earlier row.
+          if (e.name === 'recall') for (const r of reminders) if (r.seq > (state.turn?.seq ?? -1)) r.searched = 1;
+          if (e.name === 'open') { const event = (e.args as { event?: unknown } | null)?.event; for (const l of leads) if (l.target === event) l.opened = 1; }
           changed = true;
           break;
         case 'tool.result': {
@@ -125,7 +134,13 @@ export function workedProjection(): Projection {
         case 'note': {
           const d = e.data as Record<string, unknown> | null;
           if (typeof d !== 'object' || d === null) break;
-          if (e.kind === SENT_NOTE) {
+          if (e.kind === BROUGHT_NOTE) {
+            const to = leadsOf(d);
+            if (to.length === 0) break;
+            reminders.push({ seq, ms, searched: 0 });
+            for (const l of to) leads.push({ seq, ms, target: l.to, line: l.line ? 1 : 0, opened: 0 });
+            changed = true;
+          } else if (e.kind === SENT_NOTE) {
             const input = tokenCount(d.input);
             if (input <= 0) break;
             sent.push({ seq, ms, input, cached: Math.min(tokenCount(d.cached), input), window: tokenCount(d.windowTokens) });
@@ -160,6 +175,8 @@ export function workedProjection(): Projection {
         waits: { seq: nums(waits.map((r) => r.seq)), ms: nums(waits.map((r) => r.ms)), delay: nums(waits.map((r) => r.delay)), conditional: nums(waits.map((r) => r.conditional)) },
         refused: { seq: nums(refused.map((r) => r.seq)), ms: nums(refused.map((r) => r.ms)), gate: syms(refused.map((r) => r.gate)) },
         asks: { id: strs(asks.map((r) => r.id)), seq: nums(asks.map((r) => r.seq)), ms: nums(asks.map((r) => r.ms)), other: nums(asks.map((r) => r.other)), answered: nums(asks.map((r) => r.answered)) },
+        reminders: { seq: nums(reminders.map((r) => r.seq)), ms: nums(reminders.map((r) => r.ms)), searched: nums(reminders.map((r) => r.searched)) },
+        leads: { seq: nums(leads.map((r) => r.seq)), ms: nums(leads.map((r) => r.ms)), target: strs(leads.map((r) => r.target)), line: nums(leads.map((r) => r.line)), opened: nums(leads.map((r) => r.opened)) },
         state: { data: strs([JSON.stringify({ named: state.named, open: state.open, turn: state.turn === null ? -1 : turns.indexOf(state.turn) })]) },
       };
       return made;
@@ -169,13 +186,15 @@ export function workedProjection(): Projection {
       const n = (t: Table | undefined, column: string, i: number): number => Number((t?.columns[column] as BigInt64Array | undefined)?.[i] ?? 0);
       const s = (t: Table | undefined, column: string, i: number): string => (t?.columns[column] as string[] | undefined)?.[i] ?? '';
       const rows = <T>(t: Table | undefined, of: (i: number) => T): T[] => Array.from({ length: t?.rows ?? 0 }, (_, i) => of(i));
-      const { turns: tt, failed: tf, sent: ts, waits: tw, refused: tr, asks: ta } = tables;
+      const { turns: tt, failed: tf, sent: ts, waits: tw, refused: tr, asks: ta, reminders: tm, leads: tl } = tables;
       turns = rows(tt, (i) => ({ seq: n(tt, 'seq', i), ms: n(tt, 'ms', i), woke: s(tt, 'woke', i), owner: n(tt, 'owner', i), other: n(tt, 'other', i), input: n(tt, 'input', i), did: n(tt, 'did', i) === 1, said: n(tt, 'said', i) === 1 }));
       failed = rows(tf, (i) => ({ seq: n(tf, 'seq', i), ms: n(tf, 'ms', i), tool: s(tf, 'tool', i), said: s(tf, 'said', i) }));
       sent = rows(ts, (i) => ({ seq: n(ts, 'seq', i), ms: n(ts, 'ms', i), input: n(ts, 'input', i), cached: n(ts, 'cached', i), window: n(ts, 'window', i) }));
       waits = rows(tw, (i) => ({ seq: n(tw, 'seq', i), ms: n(tw, 'ms', i), delay: n(tw, 'delay', i), conditional: n(tw, 'conditional', i) }));
       refused = rows(tr, (i) => ({ seq: n(tr, 'seq', i), ms: n(tr, 'ms', i), gate: s(tr, 'gate', i) }));
       asks = rows(ta, (i) => ({ id: s(ta, 'id', i), seq: n(ta, 'seq', i), ms: n(ta, 'ms', i), other: n(ta, 'other', i), answered: n(ta, 'answered', i) }));
+      reminders = rows(tm, (i) => ({ seq: n(tm, 'seq', i), ms: n(tm, 'ms', i), searched: n(tm, 'searched', i) }));
+      leads = rows(tl, (i) => ({ seq: n(tl, 'seq', i), ms: n(tl, 'ms', i), target: s(tl, 'target', i), line: n(tl, 'line', i), opened: n(tl, 'opened', i) }));
       state = start();
       const held = (tables.state?.columns.data as string[] | undefined)?.[0];
       if (held !== undefined) {
@@ -236,6 +255,14 @@ export function workedFrom(ray: Ray, tallied: (type: string, since: number) => n
       const s = from(since);
       const n = (where: string): number => one(ray, `(select {from: ${T('asks')} where: (and (>= ms ${s}) ${where}) n: (count seq)})`, 'n');
       return { others: n('(== other 1)'), answered: n('(and (== other 1) (> answered 0))'), owner: n('(== other 0)'), met: one(ray, `(select {from: ${T('turns')} where: (and (>= ms ${s}) (== other 1)) n: (count seq)})`, 'n') };
+    },
+    brought(since): Brought | null {
+      const all = ray.table(`(select {from: ${T('reminders')} where: (>= ms ${from(since)}) n: (count seq) searched: (sum searched)})`);
+      const times = col(all, 'n')[0] ?? 0;
+      if (times === 0) return null;
+      const t = ray.table(`(select {from: ${T('leads')} where: (>= ms ${from(since)}) by: line n: (count seq) opened: (sum opened)})`);
+      const line = col(t, 'line'), n = (of: number, name: string): number => { const i = line.indexOf(of); return i < 0 ? 0 : col(t, name)[i]!; };
+      return { times, searched: col(all, 'searched')[0] ?? 0, whole: n(0, 'n'), wholeOpened: n(0, 'opened'), lines: n(1, 'n'), linesOpened: n(1, 'opened') };
     },
   };
 }

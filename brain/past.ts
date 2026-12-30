@@ -630,6 +630,7 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
         failures: (since) => { fresh(); return made.failures(since); },
         changes: (since) => { fresh(); return made.changes(since); },
         requests: (since) => { fresh(); return made.requests(since); },
+        brought: (since) => { fresh(); return made.brought(since); },
         waits: (since) => { fresh(); return made.waits(since); },
         asked: (since) => { fresh(); return made.asked(since); },
       };
@@ -1073,6 +1074,7 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
         failures: (since) => through((past) => past.worked().failures(since)),
         changes: (since) => through((past) => past.worked().changes(since)),
         requests: (since) => through((past) => past.worked().requests(since)),
+        brought: (since) => through((past) => past.worked().brought(since)),
         waits: (since) => through((past) => past.worked().waits(since)),
         asked: (since) => through((past) => past.worked().asked(since)),
       }),

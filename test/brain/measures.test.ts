@@ -20,6 +20,8 @@ test('every measure supplies its evidence and displays it without requiring a pr
     ...Array.from({ length: 4 }, () => [ev({ type: 'mutation.requested', commit: 'a' }), ev({ type: 'mutation.rejected', commit: 'a', gate: 'tests-body', output: 'x' })]).flat(),
     ...Array.from({ length: 60 }, () => ev({ type: 'note', kind: 'budget.sent.v1', data: { input: 80_000, cached: 30_000, windowTokens: 272_000 } })),
     ...Array.from({ length: 4 }, (_, i) => ev({ type: 'tool.intent', callId: `j${i}`, name: 'bash', args: { command: 'jq -c . "$TENERAL_JOURNAL" | tail -3' } })),
+    // Brought back unasked, and never opened.
+    ...Array.from({ length: 10 }, (_, i) => ev({ type: 'note', kind: 'memory.reminded.v1', data: { ids: [], leads: Array.from({ length: 5 }, (_, k) => ({ to: `s${i}-${k}`, how: 'line' })), text: 'x' } })),
     // Said to people: one in their words, one with its insides in it.
     ev({ type: 'tool.intent', callId: 'v1', name: 'chat_reply', args: { message: 'zulip:1', content: 'Готово, теперь отвечаю сама.' } }),
     ev({ type: 'tool.intent', callId: 'v2', name: 'chat_reply', args: { message: 'zulip:2', content: 'Принято: я на поколении 94e4965, species 425aee6 (#242).' } }),
