@@ -316,6 +316,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   // cannot use asks the same again: Morsel sent one profile change, refused for the same reason, 28 times running (8 Dec 2026),
   // and asked its journal for the same count seven times (11 Dec). Run again unchanged, a failed call fails the same way.
   let lastCall: { name: string; args: unknown; ok: boolean; output: string; invalid: InvalidToolArguments | undefined } | undefined;
+  let plainSendDelivered = false;
   // Everything journaled so far (including the wake) has been shown; only what arrives after this is new.
   shown = journal.read().length;
   for (let round = 0; round < (d.maxRounds ?? 50); round++) {
@@ -378,6 +379,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
     }
     // A stimulus may have come while the reminder or the offer was looked for: read against what was shown before, then move that mark.
+    if (plainSendDelivered && arrivedSince(events, shown)) plainSendDelivered = false;
     pendingArrival = pendingArrival || arrivedSince(events, shown);
     shown = events.length;
     const system = d.system();
@@ -543,6 +545,8 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     // The calls of this reply that ran and succeeded.
     const succeeded = new Set<string>();
     for (const call of reply.toolCalls) {
+      const mayCloseSend = plainSendDelivered;
+      plainSendDelivered = false;
       if (stopped) {
         appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: false, output: 'Not started after a repeated refusal.' });
         continue;
@@ -577,6 +581,14 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       // Snapshot before the tool runs; JSON object member order does not change a call.
       const args = structuredClone(call.args);
       const prior = lastCall?.name === call.name ? lastCall : undefined;
+      // Adding only the close instruction to a delivered plain send is not a second delivery.
+      // Record the result without a new intent: no service call started.
+      if (mayCloseSend && prior?.ok && call.name === 'chat_send' &&
+          isDeepStrictEqual(args, { ...prior.args as object, then: 'end' })) {
+        appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok: true, output: 'Already delivered by the preceding chat_send; not sent again.' });
+        succeeded.add(call.id);
+        continue;
+      }
       if (prior?.invalid && sameInvalidArgs(prior.args, args, prior.invalid)) {
         if (call.name === 'work') appendEvent(d.journal, d.gen, { type: 'note', kind: 'work.invalid-retry.v1', data: { callId: call.id } });
         stopped = 'Not retried: ' + prior.invalid.message;
@@ -635,6 +647,8 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       // Well-formed, too: half of a character pair in the journal would go into every later request.
       appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok, output: output.toWellFormed() });
       if (ok) succeeded.add(call.id);
+      plainSendDelivered = ok && call.name === 'chat_send' && !!args && typeof args === 'object' &&
+        Object.keys(args).every(k => ['service', 'user', 'channel', 'thread', 'content'].includes(k));
     }
     // A message the agent said ends its turn (`then: end`, body/chat-tools.ts) ends it here once it is delivered: asked
     // again, the model would only say it has nothing to add, a whole request for that. What else it called beside the

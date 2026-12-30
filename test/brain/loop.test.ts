@@ -1433,3 +1433,57 @@ test('an arrival during the provider call gets a feedback round, not a silent cl
   expect(round).toBe(2);
   expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'answered the during-call arrival', toolCalls: [] });
 });
+
+test('adding then:end to the chat_send just delivered ends the turn without sending twice', async () => {
+  const { chatSend, register } = await import('../../body/chat-tools');
+  const deliveries: string[] = [];
+  register({ name: 'receiptprobe', limit: 500, knows: () => true,
+    reply: async () => { throw new Error('unexpected reply'); },
+    send: async (_ctx, _to, content) => String(deliveries.push(content)),
+  });
+  const msg = { service: 'receiptprobe', user: 'u7', content: 'Ready.' };
+  const s = setup([
+    { text: '', toolCalls: [{ name: 'chat_send', id: 'a', args: msg }] },
+    { text: '', toolCalls: [{ name: 'chat_send', id: 'b', args: { then: 'end', ...msg } }] },
+  ], [chatSend]);
+  expect(await runTurn(s.deps)).toBe('done');
+  expect(deliveries).toEqual(['Ready.']);
+  const events = readEvents(s.journal);
+  expect(events.filter(e => e.type === "tool.intent")).toHaveLength(1);
+  const state = { look: false, pulse: false };
+  const { afterTurn } = await import("../../heart/coordinator");
+  afterTurn(state, events);
+  expect(state.look).toBe(false);
+  expect(s.seen).toHaveLength(2);
+});
+
+test('closing send keeps distinct messages, retries without receipt, and ordinary repeats', async () => {
+  const { chatSend, register, MaybeSent } = await import('../../body/chat-tools');
+  for (const mode of ['failed', 'ambiguous', 'text', 'recipient', 'repeat', 'marked', 'file', 'arrival', 'next turn']) {
+    let attempts = 0;
+    register({ name: 'closeprobe', limit: 500, knows: () => true, carries: { file: { caption: 500 } },
+      reply: async () => { throw new Error('unexpected reply'); },
+      send: async (ctx) => {
+        if (++attempts === 1) {
+          if (mode === 'failed') throw new Error('failed');
+          if (mode === 'ambiguous') throw new MaybeSent('unknown');
+          if (mode === 'arrival') appendEvent(ctx.journal, ctx.gen, { type: 'stimulus', source: 'terminal', text: 'repeat that' });
+        }
+        return String(attempts);
+      },
+    });
+    const msg = { service: 'closeprobe', user: 'u7', content: 'Ready.',
+      ...(mode === 'marked' ? { marks: '' } : mode === 'file' ? { file: 'sample.txt' } : {}) };
+    const first = { text: '', toolCalls: [{ name: 'chat_send', id: 'a', args: msg }] };
+    const next = { text: '', toolCalls: [{ name: 'chat_send', id: 'b', args: { ...msg,
+      ...(mode === 'repeat' ? {} : { then: 'end' }), ...(mode === 'text' ? { content: 'Done.' } : mode === 'recipient' ? { user: 'u8' } : {}) } }] };
+    const finish = { text: 'done', toolCalls: [] };
+    const s = setup(mode === 'next turn' ? [first, finish, next, finish] : [first, next, finish], [chatSend]);
+    await runTurn(s.deps);
+    if (mode === 'next turn') {
+      appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'repeat that' });
+      await runTurn(s.deps);
+    }
+    expect({ mode, attempts }).toEqual({ mode, attempts: 2 });
+  }
+});
