@@ -1,3 +1,4 @@
+import { trackResult, cutResult } from './tool-spans';
 import { requestBudget } from './budget';
 import { RESULT_END, RESULT_HEAD, RESULT_WHOLE, eventChars } from './episodes';
 import type { JournalEvent } from './journal';
@@ -367,6 +368,7 @@ function shortenResults(messages: ChatMessage[], ids: Map<ChatMessage, string>, 
     if (text.charCodeAt(head - 1) >= 0xd800 && text.charCodeAt(head - 1) <= 0xdbff) head -= 1;
     if (text.charCodeAt(tail) >= 0xdc00 && text.charCodeAt(tail) <= 0xdfff) tail += 1;
     const id = ids.get(m);
+    cutResult(m, head, tail);
     m.content = `${text.slice(0, head)}\n[${tail - head} characters of this output are not shown here: it is from an earlier step. `
       + `${id === undefined ? '' : `\`open\` with id ${id} shows it as it was; `}run the call again if you need what it gives now.]\n${text.slice(tail)}`;
   }
@@ -572,6 +574,10 @@ export function assemble(frame: Frame, system: string, budgetChars: number, sigh
   if (sight) fillSlots(slots, sight, frame.before.slots);
   // A lone surrogate, cut out of a pair by some older generation, is not text a provider has to accept.
   for (const m of out) m.content = m.content?.toWellFormed() ?? null;
+  for (const [message, index] of resultAt) {
+    const source = events[index];
+    if (source?.type === "tool.result" && typeof source.output === "string" && source.output === message.content) trackResult(message, source.id);
+  }
   // Before anything is measured for the cut: an older output counts for what is shown of it.
   // What lies before each event, in what events count for by themselves: `sums[i]` up to and including `events[i]`.
   const sums: number[] = [];

@@ -1433,3 +1433,17 @@ test('an arrival during the provider call gets a feedback round, not a silent cl
   expect(round).toBe(2);
   expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', text: 'answered the during-call arrival', toolCalls: [] });
 });
+
+test('shown receipts identify retained results in tool order without leaking them onto the wire', async () => {
+  const s = setup([1, 2].map(n => ({ text: '', toolCalls: [{ id: `c${n}`, name: 'echo', args: { n } }] } as Reply)).concat([{ text: 'ok', toolCalls: [] }]), [echo]);
+  await runTurn(s.deps);
+  const events = readEvents(s.journal);
+  const markers = events.filter(e => e.type === 'note' && e.kind === 'brain.shown.v1');
+  const ids = events.filter(e => e.type === 'tool.result').map(e => e.id);
+  expect(ids.length).toBe(2);
+  expect(markers[0]).toMatchObject({ data: { toolSpans: { append: [] } } });
+  expect(markers[1]).toMatchObject({ data: { toolSpans: { append: [[ids[0]]] } } });
+  expect(markers[2]).toMatchObject({ data: { toolSpans: { prior: markers[1]!.id, keep: 1, append: [[ids[1]]] } } });
+  expect(JSON.stringify(markers)).not.toContain('echo:');
+  expect(JSON.stringify(s.seen)).not.toContain(ids[0]!);
+});

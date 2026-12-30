@@ -1,3 +1,4 @@
+import { spanRecorder } from './tool-spans';
 import { fromOwner } from './owned';
 import { isDeepStrictEqual } from 'node:util';
 import { requestBudget } from './budget';
@@ -285,6 +286,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   let shown = 0;
   // A local close is a second assistant event for an already journaled request.
   let requestMarker: string | undefined;
+  const spans = spanRecorder();
   // Set when the provider refused a request because of its images; holds for the rest of the turn.
   let blind = false;
   // A length-limited answer gets one continuation per turn. A second cut-off stays visibly marked.
@@ -415,6 +417,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       }
       // Even a refused attempt leaves proof of the prefix and the Past answers used.
       requestMarker = appendEvent(d.journal, d.gen, { type: 'note', kind: SHOWN_KIND, data: {
+        toolSpans: spans(messages, requestMarker),
         through: events.at(-1)?.id ?? null, attempt, pastReads, ...(attempt > 0 ? { retryOf: requestMarker } : {}), ...(continued ? { continued: true } : {}),
       } }).id;
       try {
