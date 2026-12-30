@@ -86,7 +86,7 @@ test('thousands of pieces each unlike the rest are taken in quickly', () => {
 
 test('the measure says what was written, which tools of its own it has and calls, and speaks again when it has doubled', () => {
   const m = (MEASURES as unknown as Measure<HandWork>[]).find((x) => x.id === 'byhand')!;
-  const src = (again: number): Source => ({ at: T0, events: () => [], tallied: () => [], worked: workedOf([]), tools: [], lessons: [], called: () => [{ name: 'queue_pull', n: 3 }], notes: () => [],
+  const src = (again: number): Source => ({ at: T0, events: () => [], tallied: () => [{ key: 'queue_pull', n: 3 }], worked: workedOf([]), tools: [], lessons: [], called: () => [], notes: () => [],
     hands: () => ({ pieces: 400, again, kinds: again === 0 ? 0 : 2, top: again === 0 ? [] : [{ code: 'gh api graphql', times: again - 4, turns: 9, days: 5 }] }), ownTools: () => ['queue_look', 'queue_pull'] });
   const all = measure(src(30));
   expect(all.each.byhand).toContain('you wrote 400 pieces of shell and script by hand, and 30 of them were of 2 kinds you had written before');
@@ -101,11 +101,19 @@ test('the measure says what was written, which tools of its own it has and calls
   expect(m.count({ ...src(1), hands: undefined })).toBeNull();
 });
 
-test('the tools of its own are counted over the same week as the work', () => {
-  const calls = [{ at: T0 - 2 * DAY, name: 'sample' }, { at: T0 - 15 * DAY, name: 'sample' }, { at: T0 - 15 * DAY, name: 'older' }];
-  const called = (since: number) => [...new Set(calls.map((c) => c.name))].map((name) => ({ name, n: calls.filter((c) => c.name === name && c.at >= since).length })).filter((c) => c.n > 0);
-  const src = { at: T0, events: () => [], tallied: () => [], worked: workedOf([]), tools: [], lessons: [], notes: () => [], called, hands: () => ({ pieces: 9, again: 4, kinds: 1, top: [{ code: 'x', times: 4, turns: 4, days: 2 }] }), ownTools: () => ['older', 'sample'] } as unknown as Source;
-  expect((measure(src).counted.byhand as HandWork).own).toEqual([{ tool: 'sample', times: 1 }, { tool: 'older', times: 0 }]);
+for (const stored of [false, true]) test.skipIf(stored && !library)(`the tools of its own are counted over the very same week as the work, to the millisecond: ${stored ? 'database' : 'journal'}`, () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'hands-')), 'journal.jsonl');
+  const now = Date.parse('2026-12-20T08:00:00.000Z'), first = now - 7 * DAY;
+  const times = [now - 15 * DAY, first - 1, first, now - DAY, now, now + 1];
+  writeFileSync(journal, times.flatMap((ms, i) => [
+    { type: 'tool.intent', callId: `s${i}`, name: 'sample', args: {} }, { type: 'tool.intent', callId: `b${i}`, name: 'bash', args: { command: queue(i) } },
+  ].map((e, k) => `${JSON.stringify({ v: 1, id: `e${i}${k}`, ts: new Date(ms).toISOString(), gen: 'g', ...e })}\n`)).join(''));
+  const past = stored ? storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false) : journalPast(journal);
+  const m = (MEASURES as unknown as Measure<HandWork>[]).find((x) => x.id === 'byhand')!;
+  const v = m.count({ at: now, tallied: (q, by) => past.tallied(q, by), hands: (at) => past.hands(at), ownTools: () => ['older', 'sample'] } as Partial<Source> as Source)!;
+  // One call and one piece of code at each moment: as many of the one as of the other.
+  expect(v.own).toEqual([{ tool: 'sample', times: 3 }, { tool: 'older', times: 0 }]);
+  expect(v.pieces).toBe(3);
 });
 
 test('what was counted of code written again before it had a measure of its own is still shown', () => {

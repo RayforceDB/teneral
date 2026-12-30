@@ -670,7 +670,9 @@ const byHand: Measure<HandWork> = {
   count: (src) => {
     const v = src.hands?.(src.at);
     if (v === undefined || v === null) return null;
-    const called = new Map(src.called(src.at - HANDS_DAYS * DAY_MS).map((c) => [c.name, c.n]));
+    // The very same moments as the work (brain/hands-table.ts): the first and the last millisecond are both within.
+    const upTo = Math.trunc(src.at), iso = (ms: number): string => new Date(ms).toISOString();
+    const called = new Map(src.tallied({ type: 'tool.intent', since: iso(Math.trunc(src.at - HANDS_DAYS * DAY_MS)), until: iso(upTo + 1) }, 'source').map((c) => [c.key, c.n]));
     return { ...v, own: (src.ownTools?.() ?? []).map((tool) => ({ tool, times: called.get(tool) ?? 0 })).sort((a, b) => b.times - a.times || (a.tool < b.tool ? -1 : 1)) };
   },
   agent: (v) => (v.kinds === 0 ? '' : `in the last week you wrote ${v.pieces} pieces of shell and script by hand, and ${v.again} of them were of ${v.kinds} ${v.kinds === 1 ? 'kind' : 'kinds'} you had written before${v.kinds > v.top.length ? `, the most written of which are` : ''}:\n`
