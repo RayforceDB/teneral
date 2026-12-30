@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { measure, ownerLines, workedOf, type Source } from '../../brain/measures';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -123,9 +124,13 @@ test('on the day the look turns to the agent itself it is told what its species 
   expect(none).toBe('');
   const both = standingText({ name: 'origin/main', behind: 3 });
   expect(both).toBe('origin/main holds 3 commits you have not taken. Take the species now, with `update`, or say what holds it up and put that on your agenda.');
-  const all = inwardQuestion(held, { fresh: ['x'], species: both, kits: 'zulip (…).' });
-  expect(all).toContain(`Where you stand with your species: ${both}`);
-  expect(all).toContain('Kits of yours that are behind: zulip (…).');
+  // Through the registry, as everything the agent is told of itself.
+  const src = { at: 0, events: () => [], tallied: () => [], worked: workedOf([]), tools: [], lessons: [], called: () => [], notes: () => [], standings: { species: both, kits: 'zulip (…).', lain: '' } } as unknown as Source;
+  const all = measure(src);
+  expect(all.each.species).toBe(`Where you stand with your species: ${both}`);
+  expect(all.each.kits).toBe('Kits of yours that are behind: zulip (…).');
+  expect(all.each).not.toHaveProperty('lain');
+  expect(ownerLines(all.counted).find((l) => l.id === 'species')?.text).toBe(both);
   // Nothing is said of what there is nothing to say of, and none of it at a look ahead.
   for (const q of [inwardQuestion(held, { fresh: ['x'] }), reflectQuestion(held)]) for (const part of ['Where you stand with your species', 'Kits of yours']) expect(q).not.toContain(part);
 });
@@ -154,5 +159,4 @@ test('a look at itself names the changes of its own that have lain a day or more
   expect(cut[0]).toBe('Changes of your own that origin/main does not have, each untouched for a day or more (8 of 11, the longest first):');
   expect(cut).toHaveLength(10);
   expect(cut[1]).toBe('body/f10.ts, 12 days, last changed by "change 10"');
-  expect(inwardQuestion(known([]), { fresh: ['x'], lain: said })).toContain(said);
 });

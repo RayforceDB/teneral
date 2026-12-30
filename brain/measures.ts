@@ -1,9 +1,10 @@
-import { tmpdir } from 'node:os';
 import type { JournalEvent } from './journal';
 import { DAY_MS } from './journal';
 import type { Lesson } from './lessons';
 import { EPISODE_KIND } from './remembered';
+import { HANDS_DAYS, type ByHand } from './hands-table';
 import type { Repeat } from './repeats-table';
+import { TEMP_ROOTS } from './runs';
 import type { Chosen, TalliedBy } from './store';
 import { isConditionalUpdate, stepWait, waiting } from './wait-receipts';
 import { WITHHELD_KIND } from './withheld';
@@ -19,10 +20,18 @@ import { SELF_KIND, WORKING_KIND, WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, alone
 // never to the one who could act on it: the agent writes its own body, and a number only its owner
 // sees mends nothing. And a count shown without a decision asked was passed over for weeks. So a
 // measure is not whole until it has all three, and the test of this file holds every one to that.
+//
+// This list is the one way by which the agent hears of itself. A thing about how it works that is worth
+// telling it is a measure here, and not a hint in a prompt, a condition in the look ahead or a line in a
+// tick: only here has it a count, a history, a place its owner sees, and a time to speak again. The question
+// it is asked of itself (`inwardQuestion` in brain/agenda.ts) is made of nothing but this list.
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 export interface Spend { tokens: number; cap: number | null }
+
+/** What the body says of how the agent stands: its own measures it is held to, what came of its ideas, the species, its kits, the changes it did not offer. Each is '' or left out when there is nothing to say. */
+export interface Standings { account?: string; initiative?: string; species?: string; kits?: string; lain?: string }
 
 /** What a measure is counted from: the journal's last stretch, read once, and what the past answers without reading it. */
 export interface Source {
@@ -37,6 +46,12 @@ export interface Source {
   worked: Worked;
   /** What the agent wrote again and again in its own notes, up to a moment (brain/repeats-table.ts). */
   repeats?: (at: number) => Repeat[];
+  /** What the agent wrote by hand again and again in the week up to a moment (brain/hands-table.ts). */
+  hands?: (at: number) => ByHand | null;
+  /** The tools of the kits the agent made itself, by name. */
+  ownTools?: () => string[];
+  /** Where it stands with what is outside it, in the body's words. */
+  standings?: Standings;
   /** The tools the agent has. */
   tools: string[];
   lessons: Lesson[];
@@ -82,6 +97,8 @@ export interface Measure<T = unknown> {
   level?(value: T): number;
   /** It says itself when it is due, by what it speaks of: whenever it speaks, it is news. */
   paced?: true;
+  /** Said whenever it is asked of itself, and never a reason to ask: a count to know, with nothing wrong in it. */
+  aside?: true;
 }
 
 const spendText = (v: Spend) => `own work in the last 24h: ${v.tokens} tokens; daily cap: ${v.cap ?? 'unset'}`;
@@ -530,20 +547,6 @@ const voice: Measure<Voice> = {
 
 /** Of each kind of finding, at most this many are told. */
 const MECHANICS_TOLD = 3;
-/** Code alike is told from this many turns in which it was written. */
-const ALIKE_TURNS = 3;
-/** Two pieces of code are alike when this share of their runs of three words is common to both. */
-const ALIKE_SHARE = 0.5;
-/** Code shorter than this many words is a command, not a program: `git status` typed every day is not written again. */
-const ALIKE_WORDS = 20;
-/** At most this many pieces of code since the last look are compared. */
-const ALIKE_MOST = 3000;
-/** Of a long piece of code only this many of its runs of three words are compared: the same ones for the same code, those whose hashes are least. */
-const ALIKE_RUNS = 200;
-/** At most this many groups are kept at once: past it, the oldest written in one turn only is let go for the new one. */
-const ALIKE_GROUPS = 1000;
-/** A run of three words found in this many groups says nothing of which is alike, and no more groups are found by it. */
-const ALIKE_COMMON = 64;
 /** A use of a skill is told as mechanics when it took at least this many calls through tools. */
 const MECHANICS_CALLS = 5;
 /** How many of a skill's last uses are read. */
@@ -552,14 +555,11 @@ const SKILL_USES = 3;
 const SKILL_MARKS = 30;
 /** Calls that speak, keep the agent's own account or ask its past: none of them is the mechanics of a piece of work. */
 const NOT_MECHANICS = new Set(['work', 'done', 'intend', 'know', 'lesson', 'recall', 'events']);
-const CODE_TOOLS = ['bash', 'script'];
 const SKILL_KIND = 'skill.v1';
-const TEMP_ROOTS = [...new Set(['/tmp', '/var/tmp', tmpdir().replace(/\/+$/, '')])].filter((p) => p !== '');
 
-export interface Alike { code: string; turns: number }
 export interface Mechanic { skill: string; calls: number }
 export interface Equipment { program: string; place: string; turns: number }
-export interface Mechanics { offset?: number; alike: Alike[]; again: number; loose: string[]; loosen: number; skills: Mechanic[]; skilled: number; equipment: Equipment[]; brought: number }
+export interface Mechanics { offset?: number; /** Only in notes from before `byhand`. */ again?: number; loose: string[]; loosen: number; skills: Mechanic[]; skilled: number; equipment: Equipment[]; brought: number }
 
 // Kit internals are packaged already, but may still depend on temporary equipment.
 const insideKit = (e: JournalEvent) => e.type === 'tool.intent' && e.within?.startsWith('kit:');
@@ -583,66 +583,6 @@ function callsInTurns(src: Pick<Source, 'events'>, since: number, names: string[
     out.push({ e, turn });
   }
   return out;
-}
-
-/** A cheap hash of a run of words (FNV-1a), by which the same runs of a long piece are always the ones kept. */
-const runHash = (run: string): number => {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < run.length; i++) h = Math.imul(h ^ run.charCodeAt(i), 0x01000193);
-  return h >>> 0;
-};
-
-/**
- * The runs of three words of a piece of code, with what differs from one writing to the next taken
- * out: numbers, hashes, long strings and temporary paths. Of a long piece, the `ALIKE_RUNS` runs
- * whose hashes are least stand for it, so that two writings of the same code keep the same runs.
- */
-function shinglesOf(code: string): Set<string> {
-  const plain = code
-    .replace(/(["'`])[^\s"'`]{40,}\1/g, '""')
-    .replace(new RegExp(`(?:${TEMP_ROOTS.map((r) => r.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|')})/[^\\s"'\`;|&)]*`, 'g'), '<tmp>')
-    .replace(/\b[0-9a-f]{7,}\b/gi, '#').replace(/\d+/g, '#');
-  const words = plain.match(/[A-Za-z_<][\w.<>-]*|[^\s\w]/g) ?? [];
-  const runs = new Set<string>();
-  if (words.length < ALIKE_WORDS) return runs;
-  for (let i = 0; i + 2 < words.length; i++) runs.add(`${words[i]} ${words[i + 1]} ${words[i + 2]}`);
-  if (runs.size <= ALIKE_RUNS) return runs;
-  return new Set([...runs].map((run) => ({ run, h: runHash(run) })).sort((a, b) => a.h - b.h).slice(0, ALIKE_RUNS).map((x) => x.run));
-}
-
-/**
- * Code alike, written in several turns since a time: grouped by likeness to the first of each
- * group, the group written in most turns first. A piece is held only to the groups it shares a run
- * of words with, found by the runs, so that thousands of pieces each unlike the rest are read in a
- * moment and not compared with each other.
- */
-export function alikeOf(src: Pick<Source, 'events'>, since: number): Alike[] {
-  const groups: { runs: Set<string>; code: string; turns: Set<string>; gone: boolean }[] = [];
-  const byRun = new Map<string, number[]>();
-  let kept = 0, oldest = 0;
-  for (const { e, turn } of callsInTurns(src, since, CODE_TOOLS).filter(({ e }) => !insideKit(e)).slice(-ALIKE_MOST)) {
-    const code = codeOf(e);
-    const runs = shinglesOf(code);
-    if (runs.size === 0) continue;
-    const common = new Map<number, number>();
-    for (const run of runs) for (const g of byRun.get(run) ?? []) if (!groups[g]!.gone) common.set(g, (common.get(g) ?? 0) + 1);
-    let found = -1;
-    for (const [g, c] of common) if (c / (groups[g]!.runs.size + runs.size - c) >= ALIKE_SHARE && (found < 0 || g < found)) found = g;
-    if (found >= 0) { groups[found]!.turns.add(turn); continue; }
-    if (kept >= ALIKE_GROUPS) {
-      while (oldest < groups.length && (groups[oldest]!.gone || groups[oldest]!.turns.size > 1)) oldest += 1;
-      if (oldest >= groups.length) continue;
-      groups[oldest]!.gone = true;
-      kept -= 1;
-    }
-    const g = groups.push({ runs, code: code.replace(/\s+/g, ' ').trim().slice(0, 80), turns: new Set([turn]), gone: false }) - 1;
-    kept += 1;
-    for (const run of runs) {
-      const list = byRun.get(run) ?? [];
-      if (list.length < ALIKE_COMMON) { list.push(g); byRun.set(run, list); }
-    }
-  }
-  return groups.filter((g) => !g.gone && g.turns.size >= ALIKE_TURNS).map((g) => ({ code: g.code, turns: g.turns.size })).sort((a, b) => b.turns - a.turns);
 }
 
 /** The files of code that no skill names: a skill's package and its notes are searched for the path, with the `memory/` it begins with or without. */
@@ -753,18 +693,17 @@ const mechanics: Measure<Mechanics> = {
   id: 'mechanics', what: 'what it does by hand that a kit of its own would hold',
   count: (src) => {
     const since = src.looked ?? src.at - DAY_MS;
-    const alike = alikeOf(src, since), loose = looseOf(src.files?.() ?? [], src.notes([SKILL_KIND])), skills = skillMechanicsOf(src), equipment = equipmentOf(src, since);
-    if (alike.length + loose.length + skills.length + equipment.length === 0) return null;
+    const loose = looseOf(src.files?.() ?? [], src.notes([SKILL_KIND])), skills = skillMechanicsOf(src), equipment = equipmentOf(src, since);
+    if (loose.length + skills.length + equipment.length === 0) return null;
     const offset = page(src, 'mechanics', loose.length, MECHANICS_TOLD);
     return {
       ...(loose.length > MECHANICS_TOLD ? { offset } : {}),
-      alike: alike.slice(0, MECHANICS_TOLD), again: alike.length, loose: loose.slice(offset, offset + MECHANICS_TOLD), loosen: loose.length,
+      loose: loose.slice(offset, offset + MECHANICS_TOLD), loosen: loose.length,
       skills: skills.slice(0, MECHANICS_TOLD), skilled: skills.length, equipment: equipment.slice(0, MECHANICS_TOLD), brought: equipment.length,
     };
   },
   agent: (v) => {
     const said = [
-      ...v.alike.map((a) => `code alike was written in ${a.turns} turns since your last look, as \`${a.code}\`: a tool of a kit of your own would hold it, or say why not`),
       ...(v.loose.length === 0 ? [] : [v.loosen === 1 ? `\`${v.loose[0]}\` is a program no skill and no kit holds` : `${v.loose.map((f) => `\`${f}\``).join(', ')}${v.loosen > v.loose.length ? ` and ${v.loosen - v.loose.length} more` : ''} are programs no skill and no kit holds`]),
       ...v.skills.map((s) => `skill ${s.skill} took ${s.calls} calls the last time, the same mechanics each time: a tool of a kit of your own would hold it, and the skill would call it`),
       ...v.equipment.map((q) => `you run \`${q.program}\` from ${q.place}, which a restart loses; it is equipment: a kit with \`fetch\` keeps it, and other agents would use it too`),
@@ -773,10 +712,60 @@ const mechanics: Measure<Mechanics> = {
     return [...said, 'decide each by work on your agenda, or by a reason you set down'].map((s, i) => (i === 0 ? s : `${s[0]!.toUpperCase()}${s.slice(1)}`)).join('. ');
   },
   owner: (v) => [
-    v.again > 0 ? `${v.again} pieces of code written again` : '', v.loosen > 0 ? `${v.loosen} loose programs` : '',
+    // Code written again was counted here until it had a measure of its own (`byhand`): notes from before still say it.
+    (v.again ?? 0) > 0 ? `${v.again} pieces of code written again` : '', v.loosen > 0 ? `${v.loosen} loose programs` : '',
     v.skilled > 0 ? `${v.skilled} skills of mechanics` : '', v.brought > 0 ? `${v.brought} programs run from temporary places` : '',
   ].filter(Boolean).join(', '),
+  // Told once, the programs no kit holds went from 27 to 49 without another word (Kocia, 14 to 30 Dec 2026).
+  level: (v) => Math.max(MECHANICS_FEW, v.loosen + v.skilled + v.brought),
 };
+
+/** Fewer than so many findings are as good as so many: one more is not twice as bad. */
+const MECHANICS_FEW = 10;
+
+/** How often it wrote a thing by hand again, and how much it called the tools of its own kits meanwhile. */
+export interface HandWork extends ByHand { own: { tool: string; times: number }[] }
+/** Less than so much written again is as good as so much, for telling whether it has grown. */
+const HAND_FEW = 20;
+const byHand: Measure<HandWork> = {
+  id: 'byhand', what: 'what it writes by hand again and again',
+  count: (src) => {
+    const v = src.hands?.(src.at);
+    if (v === undefined || v === null) return null;
+    // The very same moments as the work (brain/hands-table.ts): the first and the last millisecond are both within.
+    const upTo = Math.trunc(src.at), iso = (ms: number): string => new Date(ms).toISOString();
+    const called = new Map(src.tallied({ type: 'tool.intent', since: iso(Math.trunc(src.at - HANDS_DAYS * DAY_MS)), until: iso(upTo + 1) }, 'source').map((c) => [c.key, c.n]));
+    return { ...v, own: (src.ownTools?.() ?? []).map((tool) => ({ tool, times: called.get(tool) ?? 0 })).sort((a, b) => b.times - a.times || (a.tool < b.tool ? -1 : 1)) };
+  },
+  agent: (v) => (v.kinds === 0 ? '' : `in the last week you wrote ${v.pieces} pieces of shell and script by hand, and ${v.again} of them were of ${v.kinds} ${v.kinds === 1 ? 'kind' : 'kinds'} you had written before${v.kinds > v.top.length ? `, the most written of which are` : ''}:\n`
+    + v.top.map((t) => `- \`${t.code}\`: ${t.times} times, in ${t.turns} turns on ${t.days} days`).join('\n')
+    + `\n${v.own.length === 0 ? '' : `The tools of your own kits, with how often you called each in that week: ${v.own.slice(0, 20).map((o) => `\`${o.tool}\` ${o.times}`).join(', ')}${v.own.length > 20 ? ` and ${v.own.length - 20} more` : ''}. `}`
+    + 'Look at each. Where one of your tools does it already, call that from now on, and mend it if it is why you did not. Where what comes out could be told before you see the data, make it a tool of a kit of your own. '
+    + 'Where each writing takes your judgement, leave it. Decide each by work on your agenda, or by a reason you set down'),
+  owner: (v) => `${v.again} of ${v.pieces} pieces of code in a week written by hand again${v.kinds === 0 ? '' : `, of ${v.kinds} kinds`}${v.own.length === 0 ? '' : `; its own tools: ${v.own.slice(0, 8).map((o) => `${o.tool} ${o.times}`).join(', ')}${v.own.length > 8 ? ` and ${v.own.length - 8} more` : ''}`}`,
+  level: (v) => Math.max(HAND_FEW, v.again),
+};
+
+// --- where it stands with what is outside it ---
+//
+// What the body finds out and says in words of its own. These were told beside the measures, each by a path of its own,
+// so that no list showed them and none had a history.
+
+/** What a measure of the body's words holds: the words. */
+export interface Said { text: string }
+const said = (id: keyof Standings, what: string, before = ''): Measure<Said> => ({
+  id, what,
+  count: (src) => { const text = src.standings?.[id] ?? ''; return text === '' ? null : { text }; },
+  agent: (v) => `${before}${v.text}`,
+  owner: (v) => { const line = v.text.split('\n')[0]!; return line.length > 200 ? `${line.slice(0, 199)}…` : line; },
+});
+const standings: Measure<Said>[] = [
+  said('account', 'its own measures it is held to'),
+  { ...said('initiative', 'what came of its own ideas', 'what has come of your ideas so far: '), aside: true },
+  said('species', 'where it stands with its species', 'where you stand with your species: '),
+  said('kits', 'its kits that are behind', 'kits of yours that are behind: '),
+  said('lain', 'its own changes the species does not have'),
+];
 
 // --- the room left on its disk ---
 
@@ -896,7 +885,7 @@ const unlooked: Measure<Unlooked> = {
   owner: (v) => `${v.memories} memories in ${v.days} days since it last looked at itself`,
 };
 
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, brought, pastTheTools, voice, mechanics, repeated, unlooked, refusals, room, spend] as unknown as readonly Measure<never>[];
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, brought, pastTheTools, voice, mechanics, byHand, repeated, unlooked, refusals, ...standings, room, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;
@@ -929,7 +918,7 @@ export function measure(src: Source, list: readonly Measure<never>[] = MEASURES)
       const text = m.agent(value, src).trim();
       if (text === '') continue;
       said.push(each[m.id] = `${text[0]!.toUpperCase()}${text.slice(1).replace(/\.$/, '')}.`);
-      told[m.id] = m.level?.(value) ?? 1;
+      if (m.aside !== true) told[m.id] = m.level?.(value) ?? 1;
     } catch (err) {
       console.error(`[memory] the measure ${m.id} was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
     }
