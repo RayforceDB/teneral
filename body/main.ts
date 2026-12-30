@@ -10,6 +10,7 @@ import { repoRoot } from '../immune/gates';
 import { git } from '../immune/run';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentsSince, subagentTool, tiersFrom } from './subagents';
 import { dueIn, think } from '../heart/hold';
+import { freed, setAside } from '../heart/aside';
 import { GLANCE_SAID, OVERHEARD_KIND, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
 import { aheadText, dueWorkOf, heldByInterrupt, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
@@ -637,6 +638,10 @@ async function turn(): Promise<{ error: unknown } | null> {
         const by = await lookedBy(question, glanceProvider, current?.signal);
         past.sync();
         return chooseReminder(past.find(by, { kinds: ['memory'], limit: 12, words: true }), inFront, lately(past.notes([REMINDED_KIND])), past);
+      },
+      aside: {
+        leaveOut: (shown, times) => { past.sync(); return setAside({ journal, gen, past, shown, times, provider: glanceProvider, say, ...(current === null ? {} : { signal: current.signal }) }); },
+        freed: () => { past.sync(); freed({ journal, gen, past, say }); },
       },
       imageRoute: imageRoute(process.env), budget: budgetChoice,
       // Composed again every round: the agent may have just rewritten its soul.

@@ -6,6 +6,7 @@ import { EPISODE_KIND } from './remembered';
 import type { Repeat } from './repeats-table';
 import type { Chosen, TalliedBy } from './store';
 import { isConditionalUpdate, stepWait, waiting } from './wait-receipts';
+import { WITHHELD_KIND } from './withheld';
 import { SELF_KIND, WORKING_KIND, WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, neverCalled, wokeOf, wokeText, workersOf, type Woke, type Workers } from './working';
 
 // The measures of how the agent works, in one list. Each says three things: how it is counted from
@@ -742,6 +743,30 @@ const room: Measure<Room> = {
   level: (v) => v.total / Math.max(1, v.free),
 };
 
+// --- what the provider's filter would not take ---
+
+export interface Refusals { times: number; freed: number; given: number; from: { tool: string; times: number }[] }
+/** Whole conversations were refused for one text somebody else wrote (heart/aside.ts): where such texts come from is what the agent can change. */
+const refusals: Measure<Refusals> = {
+  id: 'refusals', what: 'what the provider\'s filter would not take',
+  count: (src) => {
+    const from = new Map<string, number>();
+    const v = { times: 0, freed: 0, given: 0 };
+    for (const e of src.notes([WITHHELD_KIND])) {
+      if (e.type !== 'note' || Date.parse(e.ts) < src.at - 7 * DAY_MS) continue;
+      const d = e.data as { what?: unknown; helped?: unknown; back?: unknown } | null;
+      if (d?.helped === true) v.freed += 1;
+      else if (Array.isArray(d?.back)) v.given += 1;
+      else if (Array.isArray(d?.what)) for (const w of d.what) { v.times += 1; from.set(String(w), (from.get(String(w)) ?? 0) + 1); }
+    }
+    return v.times === 0 ? null : { ...v, from: [...from].map(([tool, times]) => ({ tool, times })).sort((a, b) => b.times - a.times || a.tool.localeCompare(b.tool)).slice(0, 5) };
+  },
+  agent: (v) => `in the last week the provider's safety filter refused your whole conversation for something in it, and ${v.times} texts were left out to go on (${v.from.map((f) => `\`${f.tool}\` ${f.times}`).join(', ')}): `
+    + 'read such reports in part, by a search for what you need, and not whole; decide whether a tool of yours should shorten them before you see them',
+  owner: (v) => `${v.times} texts left out in a week (${v.from.map((f) => `${f.tool} ${f.times}`).join(', ')}); ${v.freed} times that helped, ${v.given} times it did not`,
+  level: (v) => v.times,
+};
+
 // --- what it writes again and again, and whether anything was looked at ---
 
 /** What it wrote again and again and was not yet asked about, and how many such things there were in all when they were last counted. Nothing under `due` when it was asked within the day. */
@@ -810,7 +835,7 @@ const unlooked: Measure<Unlooked> = {
   owner: (v) => `${v.memories} memories in ${v.days} days since it last looked at itself`,
 };
 
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, voice, mechanics, repeated, unlooked, room, spend] as unknown as readonly Measure<never>[];
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, voice, mechanics, repeated, unlooked, refusals, room, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;

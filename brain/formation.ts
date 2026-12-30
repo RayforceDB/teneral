@@ -14,9 +14,9 @@ export function receipt(data: unknown): Receipt | null {
 
 export function policyRefusal(error: unknown): boolean {
   if (!(error instanceof ProviderError) || error.status !== 400) return false;
-  const code = 'content_policy_violation';
-  if (error.body === code) return true; // An adapter that supplies just the code.
-  try { return JSON.parse(error.body)?.error?.code === code; } catch { return false; }
+  const codes = ['content_policy_violation', 'cyber_policy'];
+  if (codes.includes(error.body)) return true; // An adapter that supplies just the code.
+  try { return codes.includes(JSON.parse(error.body)?.error?.code); } catch { return false; }
 }
 
 export const DECISION_KIND = 'memory.formation-decision.v1';
