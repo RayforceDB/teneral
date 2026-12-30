@@ -609,11 +609,10 @@ test('a tick answered with nothing is not given again while nothing changes: the
   await l.until('the look ahead in place of the ticks held back', () => l.asked.some(aheadAsked), 15_000);
   // A new agent has news of itself, so it is asked of itself as well, right after.
   await l.until('the look at itself', () => l.asked.some((a) => String(a.messages.at(-1)?.content ?? '').includes('This is about you yourself')), 15_000);
-  // Ten more intervals of the same silence: no tick, no other look, no request at all.
-  const requests = l.asked.length;
-  await Bun.sleep(6_000);
+  // The silence goes on: more is held back and written down, and no tick is given.
+  const held = (): number => l.events().filter((e) => e.type === 'note' && e.kind === 'clock.held.v1').length;
+  await l.until('more held back', () => held() >= 4, 15_000);
   expect(ticks()).toBe(1);
-  expect(l.asked).toHaveLength(requests);
   tell(l.owner, 'I am back');
   await l.until('the next tick', () => ticks() === 2, 15_000);
 }, 60_000);

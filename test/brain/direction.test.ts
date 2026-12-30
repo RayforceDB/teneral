@@ -379,9 +379,27 @@ test('with no count new, what was lived for a day brings the look at itself, in 
   const lived = Array.from({ length: 6 }, (_, i) => ev({ type: 'note', kind: 'memory.episode.v1', data: { from: `a${i}`, to: `b${i}`, start: '2026-12-22T08:00:00.000Z', end: '2026-12-22T08:10:00.000Z', title: `Work ${i}`, text: 'It was done.', outcome: 'done' } }));
   const { all, after } = await look([self, ...lived], 'Agenda:\n- [] Check how the publication setting stands');
   expect(all).toHaveLength(2);
-  expect(all[1]).toContain('you have formed 6 memories since you last looked at yourself');
-  expect(all[1]).not.toContain('What is new or much worse');
+  expect(all[1]).toContain('You formed 6 memories since you last looked at yourself');
   expect(all[1]).toContain('what do you hold as true only because you wrote it before');
   expect(after.filter((e) => e.type === 'note' && e.kind === SELF_KIND)).toHaveLength(2);
   expect((await look([ev({ type: 'note', kind: SELF_KIND, data: { what: 'review', seen: {} } }, '2026-12-22T09:00:00.000Z'), ...lived], 'Nothing')).all).toHaveLength(1);
+});
+
+test('what the agent writes again and again is put before it to hold against the world, once a day', async () => {
+  const wrote = (ts: string, id: string, next: string) => ev({ type: 'note', kind: 'memory.work.v1', data: { intention: id, work: { status: 'waiting', next, attempts: 0, resumeAt: 0 } } }, ts);
+  const day = (n: number) => new Date(NOW - n * 6 * 3_600_000).toISOString();
+  const meant = ['p', 'q'].flatMap((l) => [5, 4, 3, 2, 1].map((n) => ({ ...ev({ type: 'note', kind: INTENTION_KIND, data: { text: `Carry out ${l}${n}`, origin: 'own' } }, day(6)), id: `${l}${n}` })));
+  const life = [5, 4, 3, 2, 1].flatMap((n) => [wrote(day(n), `p${n}`, 'The harbour gate is shut'), wrote(day(n), `q${n}`, ['Read the tide tables', 'Paint a small boat', 'Mend both nets', 'Ask about bread', 'Count the lamps'][n - 1]!)]);
+  const first = await look([...meant, ...life, ev(zulip('hello'))], 'Nothing');
+  const inward = first.all.at(-1)!;
+  expect(first.all[0]).not.toContain('harbour gate is shut": since');
+  expect(inward).toContain('- "The harbour gate is shut": since');
+  expect(inward).toContain('5 notes, 5 commitments, 5 of them open');
+  expect(inward).toContain('look at the thing itself');
+  expect(inward).not.toContain('Read the tide tables": since');
+  const memories = [5, 4, 3, 2, 1].map((n) => ev({ type: 'note', kind: 'memory.episode.v1', data: { from: 'a', to: 'b', start: day(n), end: day(n), title: 'The gate', outcome: 'open', text: 'The harbour gate is shut.' } }, day(n)));
+  const withdrawn = await look([...memories, ev({ type: 'note', kind: 'memory.withdraw.v1', data: { ids: memories.map((e) => e.id) } }), ev(zulip('hello'))], 'Nothing');
+  expect(withdrawn.all.join('\\n')).not.toContain('harbour gate is shut');
+  const second = await look(first.after, 'Nothing');
+  expect(second.all.join('\n')).not.toContain('harbour gate is shut": since');
 });

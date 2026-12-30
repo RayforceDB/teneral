@@ -30,6 +30,7 @@ import { RESULT_KIND, due, sitPortion, sittingOf, type Sitting } from '../brain/
 import { passagesOf } from '../brain/standing';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
+import { TICK_HELD_KIND } from '../brain/idle';
 import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, shownLately, nothingOffered, silentSince, reportAsk, settle, kitsText, ownText, standingText, tickDueAt, tickDueOf } from '../brain/agenda';
 import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
@@ -705,7 +706,6 @@ async function rest(): Promise<boolean> {
       writer: formationWriter,
       skills: () => keptSkills(ctx),
       ownTokensDay,
-      tickMs: heartbeatMs,
       quotas: () => subagents.quotas(),
       journal, gen, specs: baseTools.map((t) => t.spec), budgetChars: budgetChoice.budgetChars, tailChars, logbookChars,
       // While a turn runs, the pulse file says what the turn is doing, not this.
@@ -801,17 +801,14 @@ const agendaNow = (now: number): string => {
 function nextTickAt(): number | undefined {
   const s = past.stands();
   const ready = heartbeatMs > 0 && Date.parse(s.clock) < startedAt ? past.known() : undefined;
-  const at = tickDueAt(s.idle, s.clock, startedAt, heartbeatMs, ready);
-  return at !== undefined && samePut.clock === s.clock && nothingSince(Date.now()) ? Math.max(at, samePut.until) : at;
+  return tickDueAt(s.idle, s.clock, startedAt, heartbeatMs, ready);
 }
-/** The tick whose question is not put again for now, and when it is looked at again whether that still holds: no model is asked for it. */
-let samePut = { clock: '', until: 0 };
-const nothingSince = (now: number): boolean => silentSince(past.stands(), past.latest('stimulus'), past.latest('assistant'), now);
-/** Whether a tick would put the same question to an agent that just answered it with nothing: nothing arrived, was overheard, became ready or is news. */
+/** Whether a tick would put the same question to an agent that just answered it with nothing: nothing arrived, was overheard, became ready, is news or changed what it goes by. */
 function sameQuestion(now: number): boolean {
-  if (!nothingSince(now) || !nothingOffered(past.known(), now, report(now))) return false;
-  const heard = past.notes([HEARD_KIND, OVERHEARD_KIND]).at(-1);
-  return !(heard !== undefined && heard.ts > past.stands().clock) && whoNow(past.notes([EPISODE_KIND, WHO_ASKED_KIND]), soulWritten(soulDir)) === null && !newsOfKind()?.text;
+  const asked = past.latest('stimulus');
+  if (!silentSince(past.stands().idle, asked, past.latest('assistant'), now) || !nothingOffered(past.known(), now, report(now))) return false;
+  const since = past.notes([HEARD_KIND, OVERHEARD_KIND, GOALS_KIND]).at(-1);
+  return !(since !== undefined && since.ts > asked!.ts) && whoNow(past.notes([EPISODE_KIND, WHO_ASKED_KIND]), soulWritten(soulDir)) === null && !newsOfKind()?.text;
 }
 /** Whether time of its own may be given now. Heartbeat and /heart share the same pulse construction; only the owner command is manual. */
 function mayTick(now: number): boolean {
@@ -825,7 +822,8 @@ function mayTick(now: number): boolean {
   if (restInOf(stands.owner, now, restMs) !== 0 || !tickDueOf(stands.idle, stands.clock, now, heartbeatMs)) return false;
   if (loadSoul(soulDir).trim() !== '') {
     if (!sameQuestion(now)) return true;
-    samePut = { clock: stands.clock, until: now + heartbeatMs };
+    // Written down, so that it counts as the idle tick it would have been: for the pace of the clock and for the look ahead, also after a restart.
+    appendEvent(journal, gen, { type: 'note', kind: TICK_HELD_KIND, data: {} });
     return false;
   }
   // A meeting left unfinished: the owner may have typed nothing yet, so their silence is counted from the last word said by either side,

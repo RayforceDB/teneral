@@ -102,8 +102,6 @@ export interface SleepDeps {
   tailChars?: number;
   /** Aborts the request: nothing is written, and the memory is formed another time. */
   signal?: AbortSignal;
-  /** The clock's usual interval in milliseconds: a tick held back because it would ask the same again counts towards a look ahead as one that came to nothing (`silentSince` in brain/agenda.ts). */
-  tickMs?: number;
   /** The time, for what is due by the passing of time alone (a look ahead a day after the last). The machine's clock when not given. */
   now?: () => number;
   /**
