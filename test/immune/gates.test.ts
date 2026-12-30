@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DEFAULT_CHECKS, MEMORY_FILES, STEM_CHECK_GATE, closureAt, dropLeftoverGateTrees, keepsFiles, makeGateTmp, memoryFiles, runGates, startStubProvider, stemDiff, type GateOptions } from '../../immune/gates';
 import { git, run } from '../../immune/run';
+import { ENGINES_FILE, archivePath, organCache } from '../../immune/organs';
 import { importClosure, specifiers } from '../../immune/closure';
 import { readResponsesStream } from '../../brain/provider';
 import { commitAll, makeLineage, makeRepo, writeFiles } from '../helpers';
@@ -1113,4 +1114,46 @@ process.exit(0);
   expect(said.filter((s) => s.what === 'beside')).toHaveLength(4);
   expect(new Set(said.map((s) => dirname(s.journal))).size).toBe(4);
   expect(said.findLastIndex((s) => s.who === 'candidate')).toBeLessThan(said.findIndex((s) => s.who === 'running'));
+});
+
+/** Puts an engine whose one file says `version` in the cache of `root`, and gives the text of the file that pins it. */
+function enginePinned(root: string, version: string, cached = true): string {
+  const from = join(tmpdir(), `teneral-engine-${randomUUID()}`);
+  mkdirSync(join(from, 'rf'), { recursive: true });
+  writeFileSync(join(from, 'rf', 'version'), version);
+  run(['tar', '-czf', join(from, 'rf.tar.gz'), '-C', from, 'rf'], { cwd: from });
+  const bytes = readFileSync(join(from, 'rf.tar.gz')), sha256 = createHash('sha256').update(bytes).digest('hex');
+  mkdirSync(organCache(root).archives, { recursive: true });
+  if (cached) writeFileSync(archivePath(root, sha256), bytes);
+  return JSON.stringify({ rayforce: { url: `https://example.org/rf-${version}.tar.gz`, sha256, dir: 'rf' } });
+}
+
+test.each([
+  ['another engine than the candidate', 'pinned', ['B', 'B', 'A', 'A']],
+  ['no engine at all', 'none', ['B', 'B', 'none', 'none']],
+  ['an engine that is no longer to be had', 'gone', ['B', 'B', 'none', 'none']],
+  ['an engine it can give no answers with', 'broken', ['B', 'B', 'A', 'A', 'none', 'none']],
+])('the generation running sits its exam with what it pins itself: %s', async (_what, kind, expected) => {
+  const { journal } = examined(30, 30);
+  const log = join(tmpdir(), `teneral-exam-log-${randomUUID()}`);
+  /** Says which engine it was given, and finds the first `right`; with engine A it fails when that one is `broken`. */
+  const examiner = (right: number): string => `import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+const at = (process.env.TENERAL_ORGANS ?? '/nowhere') + '/rayforce/version';
+const version = existsSync(at) ? readFileSync(at, 'utf8') : 'none';
+appendFileSync(${JSON.stringify(log)}, version + '\\n');
+if (version === 'A' && ${kind === 'broken'}) process.exit(1);
+const [journal, asked, answers] = process.argv.slice(3);
+const n = (await Bun.file(asked).text()).trim().split('\\n').length;
+await Bun.write(answers, JSON.stringify(Array.from({ length: n }, (_, i) => [i < ${right} ? 'answer-' + i : 'elsewhere'])));
+`;
+  const { dir } = makeRepo({ 'brain/exam.ts': examiner(30), 'brain/recall.ts': 'export const a = 1;\n' });
+  if (kind !== 'none') writeFiles(dir, { [ENGINES_FILE]: enginePinned(dir, 'A', kind !== 'gone') });
+  else writeFiles(dir, { 'brain/other.ts': 'export {};\n' });
+  const from = commitAll(dir, 'what runs');
+  writeFiles(dir, { 'brain/exam.ts': examiner(10), 'brain/recall.ts': 'export const a = 2;\n', [ENGINES_FILE]: enginePinned(dir, 'B') });
+  const result = await runGates(dir, from, commitAll(dir, 'another memory and engine'), NO_CHECKS, { journal });
+  expect(readFileSync(log, 'utf8').trim().split('\n')).toEqual(expected);
+  // Whatever it could be asked with, it was asked, and the worse memory is held to it.
+  expect(result).toMatchObject({ ok: false, gate: 'memory' });
+  expect(result.output).toContain('the generation running finds the answer to 30 of the same questions');
 });

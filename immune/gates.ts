@@ -918,6 +918,19 @@ function answersIn(file: string, questions: { question: string }[]): Map<string,
   return new Map(questions.map((q, i) => [q.question, Array.isArray(given[i]) ? (given[i] as unknown[]).filter((id): id is string => typeof id === 'string') : []]));
 }
 
+/** The organs and engines `commit` pins, for a check of that commit's own code: null when it pins none or they cannot be had, which is said. */
+async function organsOf(root: string, commit: string, signal?: AbortSignal): Promise<{ dir: string | null; interrupted: boolean }> {
+  let problem: string;
+  try {
+    const provided = await provideOrgans(root, parsePins(pinsAt(root, commit)), { verify: false, signal });
+    if (provided.problem === undefined) return { dir: provided.dir, interrupted: false };
+    if (provided.interrupted) return { dir: null, interrupted: true };
+    problem = provided.problem;
+  } catch (err) { problem = err instanceof Error ? err.message : String(err); }
+  console.error(`[gates] what the generation running (${commit.slice(0, 12)}) pins could not be had, so its memory is asked of the journal alone: ${problem}`);
+  return { dir: null, interrupted: false };
+}
+
 /**
  * The memory's own gate. A mutation that changes how the agent remembers must find, of what its
  * exam asks, no less than the generation running does. The candidate is only asked for its answers
@@ -967,10 +980,12 @@ async function memoryExam(
   const withoutKeys = readFileSync(journal, 'utf8').split('\n').filter((line) => !line.includes(EXAM_KIND) || !isKey(line)).join('\n');
   writeFileSync(bare, withoutKeys);
   writeFileSync(asked, questions.map((q) => `${JSON.stringify({ question: q.question })}\n`).join(''));
-  const [r, alone] = await Promise.all([
-    runCheck(['bun', 'brain/exam.ts', '--answer', copy, asked, answers], tree, env, o),
-    runCheck(['bun', 'brain/exam.ts', '--answer', bare, asked, answersBare], tree, env, o),
-  ]);
+  /** Two sittings side by side. Both are over when this is, also when one could not even be begun: their checkout is removed next. */
+  const sat = async (at: string, given: Record<string, string>, one: [string, string], other: [string, string]): Promise<[CheckRun, CheckRun]> => {
+    const ended = await Promise.allSettled([one, other].map(([from, into]) => runCheck(['bun', 'brain/exam.ts', '--answer', from, asked, into], at, given, o)));
+    return ended.map((e) => { if (e.status === 'rejected') throw e.reason; return e.value; }) as [CheckRun, CheckRun];
+  };
+  const [r, alone] = await sat(tree, env, [copy, answers], [bare, answersBare]);
   if (r.interrupted || alone.interrupted) return { interrupted: true, problem: null };
   const answerOf = answersIn(answers, questions);
   if (answerOf === null) return { interrupted: false, problem: `${r.output}\nthe candidate gave no answers to the memory's exam` };
@@ -996,13 +1011,18 @@ async function memoryExam(
     }
     linkPackages(was, had.dir);
     if (existsSync(join(was, 'brain', 'exam.ts'))) {
-      const [b, c] = await Promise.all([
-        runCheck(['bun', 'brain/exam.ts', '--answer', again, asked, theirs], was, env, o),
-        runCheck(['bun', 'brain/exam.ts', '--answer', againBare, asked, theirsBare], was, env, o),
-      ]);
-      if (b.interrupted || c.interrupted) return { interrupted: true, problem: null };
-      // Where it gave no answers that is said below.
-      running = answersIn(theirs, questions);
+      // The engine it pins itself, and never the candidate's: its code knows its own. Where that cannot be had, or it gives
+      // no answers with it, it is asked of the journal alone: with no answers of its own a candidate would pass unheld.
+      const { TENERAL_ORGANS: _candidates, ...without } = env;
+      const engine = await organsOf(root, from, o.signal);
+      if (engine.interrupted) return { interrupted: true, problem: null };
+      for (const given of engine.dir === null ? [without] : [{ ...without, TENERAL_ORGANS: engine.dir }, without]) {
+        const [b, c] = await sat(was, given, [again, theirs], [againBare, theirsBare]);
+        if (b.interrupted || c.interrupted) return { interrupted: true, problem: null };
+        // Where it gave no answers that is said below.
+        running = answersIn(theirs, questions);
+        if (running !== null) break;
+      }
       if (running !== null) {
         runningAlone = answersIn(theirsBare, questions);
         if (runningAlone === null) console.error(`[gates] the generation running (${from.slice(0, 12)}) gives no answers once the agent's questions are left out of the journal: the candidate is held only to the journal as it is`);
