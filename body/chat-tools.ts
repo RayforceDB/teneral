@@ -58,6 +58,11 @@ export interface ChatService {
    * service has no such thing, and the tool says so and sends nothing.
    */
   carries?: { choices?: boolean; file?: { caption: number } };
+  /**
+   * One line of the body's own to the owner, bound to a message they wrote to the agent alone: undefined when the service
+   * does not confirm that message as the owner's, or others can read it. For when no agent runs that could answer (body/porter.ts).
+   */
+  noticeTarget?: (id: string, signal: AbortSignal) => Promise<{ send: (content: string, stop: AbortSignal) => Promise<void> } | undefined>;
   /** What was said in a place, newest last, as untrusted text. */
   history?: (ctx: ToolContext, where: Partial<{ channel: string; thread: string; user: string; before: string }>) => Promise<string>;
   /** Whether `user` is the owner there, or has written to the agent before: only they are written to first. */
