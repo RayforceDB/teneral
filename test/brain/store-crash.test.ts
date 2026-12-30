@@ -3,7 +3,8 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { EventBody, JournalEvent } from '../../brain/journal';
-import { journalPast, storePast } from '../../brain/past';
+import { WITHDRAW_KIND } from '../../brain/owned';
+import { journalPast, projections, storePast } from '../../brain/past';
 import { openStore, scan, storeDir } from '../../brain/store';
 import { firstOf, firstStates, lastOf, lastStates, type StateRow } from '../../brain/states-table';
 import { usedFrom, usesProjection } from '../../brain/uses-table';
@@ -326,4 +327,37 @@ test('the vectors of other versions beside a journal are removed when this one i
   for (const name of [`vectors-v${VECTORS_VERSION + 1}`, 'vectors-v0', 'vectors-values']) mkdirSync(join(memory, name));
   openVectors(recorded().ray, journal, () => []);
   expect(readdirSync(memory).filter((name) => name.startsWith('vectors')).sort()).toEqual(['vectors-values']);
+});
+
+real('ranked by the database, the finds are those of the journal read through: past any number of the agent\'s own searches, without a memory that no longer stands, and with what it once opened', () => {
+  const events: JournalEvent[] = [];
+  let n = 0;
+  const put = (body: Record<string, unknown>): JournalEvent => { const e = { v: 1, id: `k${++n}`, ts: new Date(Date.UTC(2026, 10, 1) + n * 1000).toISOString(), gen: 'g', ...body } as JournalEvent; events.push(e); return e; };
+  const remember = (title: string): string => {
+    const from = put({ type: 'stimulus', source: 'terminal', text: `about ${title}` }), to = put({ type: 'assistant', text: 'noted', toolCalls: [] });
+    return put({ type: 'note', kind: 'memory.episode.v1', data: { from: from.id, to: to.id, start: from.ts, end: to.ts, title, text: `The parted average of ${title}.`, outcome: 'done' } }).id;
+  };
+  const gone = remember('symbols long ago');
+  remember('symbols');
+  put({ type: 'note', kind: WITHDRAW_KIND, data: { ids: [gone] } });
+  // More searches than are looked through, each holding every word of the question.
+  for (let i = 0; i < 300; i++) put({ type: 'tool.intent', callId: `c${i}`, name: 'recall', args: { question: 'parted average symbols' } });
+  // A crowd that answers better than the one that was opened.
+  for (let i = 0; i < 200; i++) put({ type: 'stimulus', source: 'terminal', text: `parted average symbols ${i % 7}` });
+  const old = put({ type: 'stimulus', source: 'terminal', text: 'a long line that says parted only once among many other words of no matter at all' });
+  for (let i = 0; i < 3; i++) put({ type: 'tool.intent', callId: `o${i}`, name: 'open', args: { event: old.id } });
+  put({ type: 'tool.intent', callId: 'o9', name: 'open', args: { event: 'no such event' } });
+  const path = journalOf(events), store = openStore(ray(), path, undefined, projections());
+  const [byStore, byJournal] = [storePast(path, ray(), store, false), journalPast(path)];
+  const told = (past: typeof byJournal, question: string, options: object): unknown => past.find(question, { words: true, ...options }).map((hit) => [hit.event.id, hit.score, hit.cover, hit.terms]);
+  const check = (): void => {
+    for (const question of ['parted average symbols', 'parted', 'symbols long ago', 'nothing of the kind']) for (const options of [{}, { limit: 3 }, { limit: 250 }, { kinds: ['memory'] }, { kinds: ['owner'], limit: 5 }, { keys: false }]) {
+      expect(told(byStore, question, options)).toEqual(told(byJournal, question, options));
+    }
+  };
+  check();
+  expect(JSON.stringify(told(byStore, 'symbols long ago', { kinds: ['memory'] }))).not.toContain(gone);
+  // What is written later is found: nothing laid out for the question before is taken for it, and an event that was not there is looked for again.
+  appendFileSync(path, line({ v: 1, id: 'no such event', ts: '2026-11-03T00:00:00.000Z', gen: 'g', type: 'stimulus', source: 'terminal', text: 'parted average symbols at last' } as JournalEvent));
+  check();
 });

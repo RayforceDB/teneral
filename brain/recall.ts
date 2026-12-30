@@ -23,7 +23,7 @@ import { asText } from './stemnote';
 export type Kind = 'owner' | 'heard' | 'memory' | 'reply' | 'did' | 'tool' | 'key';
 
 /** The tools that only look into the agent's own journal. */
-const LOOKS: ReadonlySet<string> = new Set(['recall', 'open', 'timeline', 'events']);
+export const LOOKS: ReadonlySet<string> = new Set(['recall', 'open', 'timeline', 'events']);
 /**
  * Whether an event is a question put to the journal, which is no account of anything that happened: the call of a
  * tool that looks into it. A call is journaled before it runs, so a search held every word it asked for and
@@ -169,6 +169,13 @@ export interface Match {
 export interface Index {
   matches(terms: string[]): Match[];
   documents(): number;
+  /**
+   * The matches of the documents that may be among the best `most`, and of `also`, with how many documents hold each term:
+   * the ranking is made where the terms are kept, and only what may be an answer is fetched. A question of Morsel's matched
+   * 176 thousand rows, which were all fetched to give ten finds (30 December 2026). `rarity` says what a term held by so many
+   * documents weighs. The agent's own searches are not among the best, being no answer to anything. Absent, everything is fetched and ranked here.
+   */
+  ranked?(terms: string[], q: { kinds?: Kind[]; most: number; also?: Also }, rarity: (holders: number) => number): { matches: Match[]; holders: Map<string, number> };
   /** The journal offsets of current memory derivatives. Undefined means no filter. */
   current?: () => Set<number>;
 }
@@ -183,11 +190,19 @@ export interface Hit {
   cover: number;
 }
 
+/** Documents wanted whatever their place: by name, and all in a stretch of the journal, from one byte to another. */
+export interface Also { docs: number[]; spans: { from: number; to: number }[] }
+
 export interface RecallOptions {
   /** Only documents of these kinds. */
   kinds?: Kind[];
   limit?: number;
+  /** Documents that match and are given beside the best `limit`, wherever they stand: what a caller is to lift. */
+  also?: Also;
 }
+
+/** How many more than are asked for the database ranks: its sums may differ from the ones made here in their last digit, and with them the order of two that all but tie. */
+const RANKED_BESIDE = 20;
 
 /**
  * The documents that answer `question` best, the best first. A term counts the more the fewer
@@ -197,20 +212,20 @@ export interface RecallOptions {
 export function recall(index: Index, question: string, options: RecallOptions = {}): Hit[] {
   const terms = queryTerms(question);
   if (terms.length === 0) return [];
-  const current = index.current?.();
+  const limit = options.limit ?? 10;
   // Keys are weighed among keys and everything else among everything else: writing questions must not change how rare a word is in what happened.
   const forKeys = options.kinds?.includes('key') === true;
-  const found = index.matches(terms).filter((match) => (match.kind === 'key') === forKeys && (match.kind !== 'memory' || current === undefined || current.has(match.doc)));
   const total = Math.max(1, index.documents());
+  const weigh = (n: number): number => Math.log(1 + (total - n + 0.5) / (n + 0.5));
+  const ranked = Number.isFinite(limit) && limit < Number.MAX_SAFE_INTEGER ? index.ranked?.(terms, { ...(options.kinds === undefined ? {} : { kinds: options.kinds }), most: limit + RANKED_BESIDE, ...(options.also === undefined ? {} : { also: options.also }) }, weigh) : undefined;
+  const current = ranked === undefined ? index.current?.() : undefined;
+  const found = (ranked?.matches ?? index.matches(terms)).filter((match) => (match.kind === 'key') === forKeys && (match.kind !== 'memory' || current === undefined || current.has(match.doc)));
   const holders = new Map<string, Set<number>>();
-  for (const m of found) {
+  if (ranked === undefined) for (const m of found) {
     if (!holders.has(m.term)) holders.set(m.term, new Set());
     holders.get(m.term)!.add(m.doc);
   }
-  const rarity = (term: string): number => {
-    const n = holders.get(term)?.size ?? 0;
-    return Math.log(1 + (total - n + 0.5) / (n + 0.5));
-  };
+  const rarity = (term: string): number => weigh(ranked?.holders.get(term) ?? holders.get(term)?.size ?? 0);
   /** What every term of the question would come to together: a term nothing holds is the rarest of all. */
   const whole = terms.reduce((sum, term) => sum + rarity(term), 0) || 1;
   // What each document holds of each term of the question, by the term's place in it. The sums below are then taken in
@@ -240,7 +255,11 @@ export function recall(index: Index, question: string, options: RecallOptions = 
     }
     hits.push(hit);
   }
-  return hits.sort((a, b) => b.score - a.score || b.doc - a.doc).slice(0, options.limit ?? 10);
+  hits.sort((a, b) => b.score - a.score || b.doc - a.doc);
+  const { also } = options;
+  if (also === undefined) return hits.slice(0, limit);
+  const named = new Set(also.docs);
+  return hits.filter((hit, i) => i < limit || named.has(hit.doc) || also.spans.some((s) => hit.doc >= s.from && hit.doc <= s.to));
 }
 
 /** How many of the best by words and of the nearest by meaning are put together, and how gently a place in either counts. */

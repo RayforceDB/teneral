@@ -195,28 +195,32 @@ const CLOSING = 0.4;
  */
 function finder(
   index: Index,
-  read: (off: number) => JournalEvent | null,
+  read: ((off: number) => JournalEvent | null) & { ahead?: (offs: number[]) => void },
   offsetsOf: (ids: string[]) => Map<string, number>,
   closingReply: (from: number, to: number) => number | null,
   used: () => Map<string, number>,
 ): Past['find'] {
   return (question, options) => {
     const limit = options?.limit ?? 10;
-    const withEvent = (hits: Hit[]): Found[] => hits.flatMap((hit) => {
-      const event = read(hit.doc);
-      return event === null ? [] : [{ ...hit, event }];
-    });
+    const withEvent = (hits: Hit[]): Found[] => {
+      read.ahead?.(hits.map((hit) => hit.doc));
+      return hits.flatMap((hit) => {
+        const event = read(hit.doc);
+        return event === null ? [] : [{ ...hit, event }];
+      });
+    };
     /** The first `most` of `hits`, the best first, with their events, passing over the agent's own searches (`isLook`). */
     const taken = (hits: Hit[], most = limit): Found[] => {
       const out: Found[] = [];
-      for (const hit of hits) {
+      for (const [i, hit] of hits.entries()) {
         if (out.length >= most) break;
+        // Fetched together, as many as are wanted: one by one, a question asked the database a thousand times.
+        if (i % most === 0) read.ahead?.(hits.slice(i, i + most).map((one) => one.doc));
         const event = read(hit.doc);
         if (event !== null && !isLook(event)) out.push({ ...hit, event });
       }
       return out;
     };
-    const every = { ...options, limit: Number.MAX_SAFE_INTEGER };
     // The questions written of what happened are keys: each that matches leads to the events it names, which are
     // found by it as well as by their own words, or by it alone.
     const led = new Map<number, number>();
@@ -234,34 +238,37 @@ function finder(
     const opened = new Map<number, number>();
     const times = used();
     if (times.size > 0) for (const [id, doc] of offsetsOf([...times.keys()])) opened.set(doc, times.get(id)!);
-    const recallWith: typeof recall = (ix, q, o) => {
-      if (led.size === 0 && opened.size === 0) return recall(ix, q, o);
-      const all = recall(ix, q, { ...o, limit: Number.MAX_SAFE_INTEGER }).map((hit) => (opened.has(hit.doc) ? { ...hit, score: hit.score * useLift(opened.get(hit.doc)!) } : hit));
+    /** The best matches, enough of them for the finds and for what is lifted among them, and every match that may be lifted. */
+    const matching = (spans: { from: number; to: number }[]): Hit[] => {
+      // Where the database does not rank, the agent's own searches are among what is given, any number of them: nothing is cut.
+      const o = { ...options, limit: index.ranked === undefined ? Number.MAX_SAFE_INTEGER : LOOKED + limit, also: { docs: [...led.keys(), ...opened.keys()], spans } };
+      const plain = recall(index, question, o);
+      if (led.size === 0 && opened.size === 0) return plain;
+      const all = plain.map((hit) => (opened.has(hit.doc) ? { ...hit, score: hit.score * useLift(opened.get(hit.doc)!) } : hit));
       const seen = new Set(all.map((hit) => hit.doc));
       const lifted = all.map((hit) => (led.has(hit.doc) ? { ...hit, score: hit.score + KEY_LENT * led.get(hit.doc)! } : hit));
       for (const [doc, score] of led) {
         if (seen.has(doc)) continue;
         const event = read(doc);
         const kind = event === null ? undefined : documentOf(event)?.kind;
-        if (kind !== undefined && kind !== 'key' && (o?.kinds === undefined || o.kinds.includes(kind))) lifted.push({ doc, kind, score: KEY_LENT * score, terms: [], cover: 0 });
+        if (kind !== undefined && kind !== 'key' && (o.kinds === undefined || o.kinds.includes(kind))) lifted.push({ doc, kind, score: KEY_LENT * score, terms: [], cover: 0 });
       }
-      return lifted.sort((a, b) => b.score - a.score || b.doc - a.doc).slice(0, o?.limit ?? 10);
+      return lifted.sort((a, b) => b.score - a.score || b.doc - a.doc);
     };
     const memories = withEvent(recall(index, question, { kinds: ['memory'], limit: LENDERS }));
     const stretches = memories.flatMap((m) => {
       const d = (m.event as { data?: { from?: unknown; to?: unknown } }).data;
       return typeof d?.from === 'string' && typeof d?.to === 'string' ? [{ from: d.from, to: d.to, score: m.score }] : [];
     });
-    if (stretches.length === 0 || LENT <= 0) return taken(recallWith(index, question, every));
+    if (stretches.length === 0 || LENT <= 0) return taken(matching([]));
     const at = offsetsOf(stretches.flatMap((st) => [st.from, st.to]));
     const spans = stretches.flatMap((st) => {
       const [from, to] = [at.get(st.from), at.get(st.to)];
       return from === undefined || to === undefined ? [] : [{ from, to, score: st.score }];
     });
-    if (spans.length === 0) return taken(recallWith(index, question, every));
-    // Recall has already scored every matching document. Keep the ordinary global pool, then add
-    // matches from the selected stretches without another index scan or a local rarity calculation.
-    const all = recallWith(index, question, every);
+    if (spans.length === 0) return taken(matching([]));
+    // The ordinary global pool, and beside it every match from the selected stretches, weighed by the same rarity.
+    const all = matching(spans);
     const inside = all.filter((hit) => hit.kind !== 'memory' && spans.some((sp) => hit.doc >= sp.from && hit.doc <= sp.to));
     // Searches are passed over before the pool is cut, or enough of them would fill it and leave what answers outside.
     const candidates = [...new Map([...taken(all, LOOKED + limit), ...inside].map((hit) => [hit.doc, hit])).values()];
@@ -532,8 +539,21 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
     return ranges;
   };
   /** Where the lines of the events with these ids begin. The ids go over as a column: they come out of notes, which are the body's own, and are still never part of a statement. */
-  const offsetsOf = (ids: string[]): Map<string, number> => {
-    if (ids.length === 0) return new Map();
+  // Where an event's line begins never changes, so it is asked once: every question asks it of all the events the agent ever opened.
+  const placeOf = new Map<string, number>();
+  /** The ids that no event had when the journal held so many. */
+  let absent = { events: -1, ids: new Set<string>() };
+  const offsetsOf = (all: string[]): Map<string, number> => {
+    const events = store.count();
+    if (absent.events !== events) absent = { events, ids: new Set() };
+    const ids = [...new Set(all)].filter((id) => !placeOf.has(id) && !absent.ids.has(id));
+    if (ids.length > 0) {
+      for (const [id, off] of askOffsets(ids)) placeOf.set(id, off);
+      for (const id of ids) if (!placeOf.has(id)) absent.ids.add(id);
+    }
+    return new Map(all.flatMap((id) => { const off = placeOf.get(id); return off === undefined ? [] : [[id, off] as const]; }));
+  };
+  const askOffsets = (ids: string[]): Map<string, number> => {
     ray.bind('mem_wanted', { wanted: { type: 'str', data: ids } });
     const t = store.ask("(select {from: events where: (in id (at mem_wanted 'wanted)) id: id off: off})");
     return new Map((t.columns.id as string[] | undefined ?? []).map((id, i) => [id, Number((t.columns.off as BigInt64Array)[i])]));
@@ -794,13 +814,15 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
       // By meaning too, when there are vectors: the questions of the exam are found among themselves by their words, and stay so.
       const meant = vectors !== null && options?.words !== true && options?.kinds?.includes('key') !== true && vectors.covered() > 0;
       const wide = meant ? Math.max(limit, FUSED) : limit;
-      const found = finder(store.index, store.read, offsetsOf, closingReply, () => { store.settle(); return usedFrom(ray); })(question, ranges.length === 0 ? { ...options, limit: wide } : { ...options, limit: wide + 50 });
+      const found = finder(store.index, Object.assign((off: number) => store.read(off), { ahead: store.ahead }), offsetsOf, closingReply, () => { store.settle(); return usedFrom(ray); })(question, ranges.length === 0 ? { ...options, limit: wide } : { ...options, limit: wide + 50 });
       const byWords = ranges.length === 0 ? found : found.filter((hit) => stands(ranges, hit.doc, hit.event)).slice(0, wide);
       if (!meant) return byWords.slice(0, limit);
       const current = store.index.current?.();
       const held = new Map(byWords.map((hit) => [hit.doc, hit]));
       // What is nearest in meaning, of what may be found at all: a memory that still stands, an event the owner did not take back.
-      const near = vectors.near(question, FUSED, options?.kinds).flatMap((one): Found[] => {
+      const meanings = vectors.near(question, FUSED, options?.kinds);
+      store.ahead(meanings.map((one) => one.doc));
+      const near = meanings.flatMap((one): Found[] => {
         if (one.kind === 'memory' && current !== undefined && !current.has(one.doc)) return [];
         const had = held.get(one.doc);
         if (had !== undefined) return [had];

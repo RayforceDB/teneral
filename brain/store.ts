@@ -4,7 +4,7 @@ import type { JournalEvent } from './journal';
 import { BACK_KIND, SAID_TYPES, wasSaid } from './owned';
 import { eventChars, shownChars } from './episodes';
 import { dayName, toRayDay, toRayNs, type Column, type Ray, type Table } from './ray';
-import { CURRENT_NOTES, currentMemoryIds, documentOf, postings, type Index, type Kind, type Match } from './recall';
+import { CURRENT_NOTES, currentMemoryIds, documentOf, KIND_WEIGHT, LOOKS, postings, type Index, type Kind, type Match } from './recall';
 
 // The store is the journal laid out for asking questions of, in two tables of the database that
 // are partitioned by day: one row an event, with the event itself in it, whole, as the line the
@@ -60,6 +60,8 @@ const BATCH = 'mem_batch';
 /** How a day is written: compressed. An event's whole line is in the table, and text takes a fraction of its length on disk; a column is decoded when it is first read. */
 const SAVED = '{compress: true}';
 const ASKED = 'mem_asked';
+/** Made for one question, with columns no other table has, for the reason given at `matches`: the matches of its terms, the agent's own searches, and the documents that answer best. */
+const HITS = 'mem_hits', LOOKED_UP = 'mem_looks', BEST = 'mem_best';
 /** The names a selection's sources, pieces of text and times are handed over under. */
 const CHOSEN_SOURCES = 'mem_chosen_sources';
 const CHOSEN_PIECES = 'mem_chosen_pieces';
@@ -204,6 +206,8 @@ export interface Store {
   index: Index;
   /** The event whose line begins at byte `off` of the journal, or null when no event's line begins there. */
   read(off: number): JournalEvent | null;
+  /** Fetches the events at these offsets together, for the `read`s that follow. */
+  ahead(offs: number[]): void;
   /** The events whose lines begin at byte `from` or after it and before byte `to`, in the journal's order. */
   stretch(from: number, to: number): JournalEvent[];
   /** The newest event of this type, and of this source when one is given (for a stimulus where it came from, for a note its kind, for a call of a tool its name); null when there is none. */
@@ -287,6 +291,12 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
   const dirty = new Set<number>();
   let currentCache: { notes: number; offsets: Set<number> } | null = null;
   /** The rows last fetched for a question's terms, and how many events were laid out then. */
+  /** What the database holds in `HITS` and `LOOKED_UP`: the matches of these terms, laid out when the journal had so many rows. */
+  let laid: { key: string; rows: number; current: Set<number>; counts: { term: string; kind: Kind; n: number }[] } | null = null;
+  /** How many rows the journal had when the agent's own searches were last looked up. */
+  let looksAt = -1;
+  /** The events fetched together last. A line never changes. */
+  let fetched = new Map<number, JournalEvent | null>();
   let matched: { key: string; rows: number; out: Match[] } | null = null;
   /**
    * The `where:` of a selection, with what it compares against bound under names of its own: nothing
@@ -682,18 +692,61 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
         const t = ray.table(
           `(select {from: ${TABLES.terms.bound} where: (in term (at ${ASKED} 'asked)) term: term doc: doc kind: kind w: w})`,
         );
-        const term = t.columns.term as string[];
-        const doc = t.columns.doc as BigInt64Array;
-        const kind = t.columns.kind as string[];
-        const w = t.columns.w as Float64Array;
-        const out = new Array<Match>(t.rows);
-        for (let i = 0; i < t.rows; i++) out[i] = { term: term[i]!, doc: Number(doc[i]), kind: kind[i] as Kind, w: w[i]! };
+        const out = matchesOf(t);
         matched = { key, rows, out };
         return out;
       },
+      ranked(asked, q, rarity) {
+        if (!mounted || asked.length === 0) return { matches: [], holders: new Map() };
+        const current = this.current!();
+        const key = asked.join('\n');
+        if (laid === null || laid.key !== key || laid.rows !== rows || laid.current !== current) {
+          // The table of terms is gone through once for a question, however often it is asked: its keys, its memories, everything.
+          // A memory that no longer stands is left out here, so it neither answers nor counts as a holder of a word.
+          ray.bind(ASKED, { asked: { type: 'sym', data: asked } });
+          ray.bind(`${ASKED}_current`, { stands: { type: 'i64', data: BigInt64Array.from(current, BigInt) } });
+          laid = null;
+          // The terms first, and which memories stand only of what that leaves.
+          ray.run(`(do (set ${HITS} (select {from: (select {from: ${TABLES.terms.bound} where: (in term (at ${ASKED} 'asked)) term: term doc: doc kind: kind w: w}) where: (or (!= kind 'memory) (in doc (at ${ASKED}_current 'stands)))})) null)`);
+          if (looksAt !== rows) {
+            ray.bind(`${ASKED}_looks`, { name: { type: 'sym', data: [...LOOKS] } });
+            ray.run(`(do (set ${LOOKED_UP} (select {from: ${BOUND} where: (and (== type 'tool.intent) (in source (at ${ASKED}_looks 'name))) look: off})) null)`);
+            looksAt = rows;
+          }
+          const t = ray.table(`(select {from: ${HITS} by: {term: term kind: kind} n: (count doc)})`);
+          const [term, kind, n] = [t.columns.term as string[] | undefined ?? [], t.columns.kind as string[] | undefined ?? [], t.columns.n as BigInt64Array | undefined ?? new BigInt64Array(0)];
+          laid = { key, rows, current, counts: term.map((one, i) => ({ term: one, kind: kind[i] as Kind, n: Number(n[i]) })) };
+        }
+        // Keys are weighed among keys and everything else among everything else, as in `recall`.
+        const forKeys = q.kinds?.includes('key') === true;
+        const counts = laid.counts.filter((one) => (one.kind === 'key') === forKeys);
+        const holders = new Map<string, number>();
+        for (const one of counts) holders.set(one.term, (holders.get(one.term) ?? 0) + one.n);
+        const wanted = counts.filter((one) => q.kinds === undefined || q.kinds.includes(one.kind));
+        if (wanted.length === 0) return { matches: [], holders };
+        // What a match of each term counts for, by the kind of its document: the sum of them is the score.
+        ray.bind(`${ASKED}_worth`, {
+          term: { type: 'sym', data: wanted.map((one) => one.term) }, kind: { type: 'sym', data: wanted.map((one) => one.kind) },
+          worth: { type: 'f64', data: Float64Array.from(wanted, (one) => rarity(holders.get(one.term)!) * (KIND_WEIGHT[one.kind] ?? KIND_WEIGHT.reply)) },
+        });
+        ray.run(`(do (set ${BEST} (select {from: (select {from: (inner-join (select {from: ${HITS} where: (not (in doc (at ${LOOKED_UP} 'look)))}) ${ASKED}_worth [term kind]) by: doc score: (sum (* w worth))}) desc: [score doc] take: ${Math.max(1, Math.floor(q.most))} best: doc})) null)`);
+        ray.bind(`${ASKED}_also`, { named: { type: 'i64', data: BigInt64Array.from(q.also?.docs ?? [], BigInt) } });
+        ray.bind(`${ASKED}_kinds`, { wanted: { type: 'sym', data: [...new Set(wanted.map((one) => one.kind))] } });
+        const inSpans = (q.also?.spans ?? []).reduce((where, s) => `(or ${where} (and (>= doc ${Math.floor(s.from)}) (<= doc ${Math.floor(s.to)})))`, `(or (in doc (at ${BEST} 'best)) (in doc (at ${ASKED}_also 'named)))`);
+        return { matches: matchesOf(ray.table(`(select {from: ${HITS} where: (and (in kind (at ${ASKED}_kinds 'wanted)) ${inSpans}) term: term doc: doc kind: kind w: w})`)), holders };
+      },
+    },
+    ahead(offs) {
+      const wanted = [...new Set(offs)].filter((off) => Number.isSafeInteger(off) && off >= 0);
+      if (!mounted || wanted.every((off) => fetched.has(off))) return;
+      ray.bind(ASKED, { offs: { type: 'i64', data: BigInt64Array.from(wanted, BigInt) } });
+      const t = ray.table(`(select {from: ${BOUND} where: (in off (at ${ASKED} 'offs)) off: off line: line})`);
+      const [off, line] = [t.columns.off as BigInt64Array | undefined ?? new BigInt64Array(0), t.columns.line as string[] | undefined ?? []];
+      fetched = new Map(line.map((one, i) => [Number(off[i]), eventOf(one)]));
     },
     read(off) {
       if (!mounted || !Number.isSafeInteger(off) || off < 0) return null;
+      if (fetched.has(off)) return fetched.get(off)!;
       const [event] = eventsOf(ray.table(`(select {from: ${BOUND} where: (== off ${off}) line: line})`));
       return event ?? null;
     },
@@ -810,13 +863,26 @@ function ofKinds(ray: Ray, kinds: readonly string[]): string {
 }
 
 /** The events a table's `line` column holds, in its order. A cell that is not an event is passed over, as a line of the journal that is not one is. */
+/** The rows of a table of terms, as recall takes them. */
+function matchesOf(t: Table): Match[] {
+  const [term, doc, kind, w] = [t.columns.term as string[], t.columns.doc as BigInt64Array, t.columns.kind as string[], t.columns.w as Float64Array];
+  const out = new Array<Match>(t.rows);
+  for (let i = 0; i < t.rows; i++) out[i] = { term: term[i]!, doc: Number(doc[i]), kind: kind[i] as Kind, w: w[i]! };
+  return out;
+}
+
+function eventOf(line: string): JournalEvent | null {
+  try {
+    const parsed = JSON.parse(line) as JournalEvent;
+    return typeof parsed === 'object' && parsed !== null && typeof parsed.type === 'string' ? parsed : null;
+  } catch { return null; }
+}
+
 function eventsOf(table: Table): JournalEvent[] {
   const events: JournalEvent[] = [];
   for (const line of (table.columns.line as string[] | undefined) ?? []) {
-    try {
-      const parsed = JSON.parse(line) as JournalEvent;
-      if (typeof parsed === 'object' && parsed !== null && typeof parsed.type === 'string') events.push(parsed);
-    } catch { /* not an event */ }
+    const event = eventOf(line);
+    if (event !== null) events.push(event);
   }
   return events;
 }
