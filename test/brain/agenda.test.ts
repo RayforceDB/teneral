@@ -1001,6 +1001,7 @@ test('how long it has not looked at itself is a measure, which speaks once a day
   expect(said([self, ...six], looked + DAY)).toContain('you formed 6 memories since you last looked at yourself');
   expect(said([self, ...six], looked + DAY / 2)).toBe('');
   expect(said([self, ...six.slice(1), memory('quiet')], looked + DAY)).toBe('');
+  expect(said([self, ...six.slice(1), ev({ type: "note", kind: EPISODE_KIND, data: { outcome: "done", recovered: true } })], looked + DAY)).toBe("");
   expect(said([...six, self], looked + 2 * DAY)).toBe('');
   // One that never looked at itself has a day from its first memory.
   expect(said(six, looked)).toBe('');

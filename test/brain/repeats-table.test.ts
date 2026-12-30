@@ -177,3 +177,19 @@ test('it is asked of them once a day, of each again only when it has stood twice
   expect(freshOf(told, { repeated: 1 })).toEqual(['repeated']);
   expect(measure(source(at + HOUR, [counted, looked], [old]), [m] as never).told).toEqual({});
 });
+
+test('recovering an old summary does not repeat its claim today', () => {
+  const text = 'The harbour gate is shut';
+  const old = [60, 55, 50].map(h => memory(T0 - h * HOUR, text));
+  const recovered = note(T0, 'memory.episode.v1', { from: 'a', to: 'b', recovered: true, text });
+  const events = [...old, recovered];
+  expect(repeatsOf(events, T0)).toEqual([]);
+  expect(repeatsOf([...old, memory(T0, text)], T0)).toHaveLength(1);
+  if (!library) return;
+  const journal = join(mkdtempSync(join(tmpdir(), 'historic-')), 'journal.jsonl');
+  writeFileSync(journal, events.map(e => JSON.stringify(e)).join('\n') + '\n');
+  const store = openStore(ray(), journal, undefined, projections());
+  expect(storePast(journal, ray(), store, false).repeats(T0)).toEqual([]);
+  store.persist();
+  expect(storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false).repeats(T0)).toEqual([]);
+});

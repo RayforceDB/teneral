@@ -2,7 +2,7 @@ import type { JournalEvent } from './journal';
 import { DAY_MS } from './journal';
 import type { Lesson } from './lessons';
 import { WITHDRAW_KIND } from './owned';
-import { EPISODE_KIND, remembered } from './remembered';
+import { EPISODE_KIND, freshEpisode, remembered } from './remembered';
 import { HANDS_DAYS, type ByHand } from './hands-table';
 import type { Repeat } from './repeats-table';
 import { TEMP_ROOTS } from './runs';
@@ -950,7 +950,7 @@ const UNLOOKED_DAYS = 1, UNLOOKED_MEMORIES = 6;
 const unlooked: Measure<Unlooked> = {
   id: 'unlooked', what: 'what it lived since it last looked at itself', paced: true,
   count: (src) => {
-    const notes = src.notes([SELF_KIND, EPISODE_KIND]);
+    const notes = src.notes([SELF_KIND, EPISODE_KIND]).filter((e) => e.type === 'note' && (e.kind === SELF_KIND || freshEpisode(e)));
     const at = notes.findLastIndex((e) => e.type === 'note' && e.kind === SELF_KIND);
     // One that never looked at itself is counted from its first memory.
     const from = notes[Math.max(at, 0)];

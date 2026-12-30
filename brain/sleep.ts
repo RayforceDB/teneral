@@ -1,7 +1,7 @@
 import { requestBudget } from './budget';
 import { policyRefusal, refusedFor, DECISION_KIND, type Blocked, REFUSAL_KIND, type Writer } from './formation';
-import { WITHDRAW_KIND as refusalWithdrawal } from './owned';
-import { type EventBody, type JournalEvent, type Usage } from './journal';
+import { WITHDRAW_KIND as refusalWithdrawal, withdrawn } from './owned';
+import { DAY_MS, type EventBody, type JournalEvent, type Usage } from './journal';
 import { frameAsOf, knownAsOf, notesAsOf } from './frame';
 import { assemble, buildMessages } from './memory';
 import { DEFAULT_LOGBOOK_CHARS, MEMORY_MARK, entries, sizeOf, type Entry, pinnedOf } from './logbook';
@@ -101,7 +101,7 @@ export interface SleepDeps {
   logbookChars?: number;
   /** Characters shown as they happened in a turn's request: looking ahead (brain/agenda.ts) sends what a turn would. */
   tailChars?: number;
-  /** Aborts the request: nothing is written, and the memory is formed another time. */
+  /** Aborts the request. Recovery still records the attempt and any reported usage. */
   signal?: AbortSignal;
   /** The time, for what is due by the passing of time alone (a look ahead a day after the last). The machine's clock when not given. */
   now?: () => number;
@@ -135,7 +135,7 @@ export interface SleepDeps {
   standing?: () => Passage[];
 }
 
-/** What one call did. `nothing`: nothing is waiting. `merged`: several memories were made into one. `reflected`: the agent looked over what it is doing (brain/agenda.ts). `sorted`: it looked for lessons that say the same (brain/lesson-merge.ts). `woken`: something arrived first, and nothing was written. */
+/** What one call did. `nothing`: nothing is waiting. `merged`: several memories were made into one. `reflected`: the agent looked over what it is doing (brain/agenda.ts). `sorted`: it looked for lessons that say the same (brain/lesson-merge.ts). `woken`: something arrived first, and no memory was formed. */
 export type Slept = 'nothing' | 'remembered' | 'quiet' | 'quarantined' | 'merged' | 'sorted' | 'reflected' | 'woken';
 
 /** How many memories of one kind are made into one of the next. */
@@ -190,6 +190,10 @@ function opening(events: JournalEvent[]): string {
 
 /** What the agent is asked, after the journal up to the end of the episode. */
 export function question(episode: Episode, events: JournalEvent[], chars: number, earlier: Earlier[] = [], skills: KeptSkill[] | null = null, lessons = false): string {
+  return [summaryQuestion(episode, events, chars), listsQuestion(earlier, skills, lessons)].join('\n\n');
+}
+
+function summaryQuestion(episode: Episode, events: JournalEvent[], chars: number): string {
   const begins = opening(events);
   return [
     `${MEMORY_MARK} It is time to form a memory. It is of the stretch of the conversation above from ${when(episode.start)} to ${when(episode.end)}: `
@@ -208,6 +212,11 @@ export function question(episode: Episode, events: JournalEvent[], chars: number
     'Outcome is how the main thing asked for in this stretch stood when the stretch ended: done when it was finished, failed when it was tried and did not work, '
     + 'dropped when it was given up or set aside, open only when work on it was left unfinished and you meant to go on with it. '
     + 'Your life going on is no reason to say open: most stretches end with something done.',
+  ].join('\n\n');
+}
+
+function listsQuestion(earlier: Earlier[], skills: KeptSkill[] | null, lessons: boolean): string {
+  return [
     'After the memory you may add these lists, each only when there is something for it.',
     'Facts:\n- [owner] <one thing that holds, in a sentence that can be understood on its own> => <the first words of the message above that shows it>\n'
     + 'A fact is worth a line only if knowing it would change what you do some later week: who your owner is and what they want, how they want things done, what is on their mind now, '
@@ -580,12 +589,111 @@ function asOfRequest(d: SleepDeps, asOf: () => JournalEvent[], episode: Episode,
   return { messages: buildMessages(asOf(), system, budget, undefined, view), ...shown };
 }
 
+function fitRequest(d: SleepDeps, read: Read, episode: Episode, lived: JournalEvent[], ask: string) {
+  // Where the stretch begins to be shown: its first message. What lies before that in it is the stem's records and the body's notes.
+  const begins = episode.from + Math.max(0, lived.findIndex((e) => e.type === 'stimulus' || e.type === 'assistant' || e.type === 'turn.interrupted'));
+  // A request too small for the stretch is cut from the front: the model would be asked for a memory of a stretch it is
+  // shown the end of, or nothing of, and whatever it wrote would be kept for good as lived. So the stretch is first
+  // shown whole; where that does not fit, with the long outputs of its tools by their beginning and end, which is what
+  // an episode is measured by when it is cut (brain/episodes.ts); and where even that does not, no memory is asked for.
+  const whole = (request: { from: number | null; cut: boolean }): boolean => !request.cut || (request.from !== null && request.from <= begins);
+  return (room: number): ReturnType<typeof asOfRequest> | null => {
+    if (room <= 0) return null;
+    for (const results of [Number.MAX_SAFE_INTEGER, 0]) {
+      const request = asOfRequest(d, () => read.asOf(episode), episode, room, ask, results);
+      if (whole(request)) return request;
+    }
+    return null;
+  };
+}
+
+// Each send spends one attempt, even if the process crashes. The original quarantine stays in
+// place until a validated summary for exactly the same stretch supersedes it.
+const RECOVERY = 'memory.recovery-attempt.v1';
+const RECOVERY_FAILED = 'memory.recovery-failed.v1';
+const RECOVERY_LIMIT = 3;
+// No repeated frame builds on every idle wake at the same ceiling. A restart
+// may recheck fit locally; only the journal decides whether we can send.
+const tooSmall = new WeakMap<Past, Map<string, number>>();
+async function recover(d: SleepDeps, read: Read, blocked: Blocked): Promise<Slept> {
+  const all = d.asked.remembered();
+  if (!all.quarantined.size) return 'nothing';
+  if (d.ownTokensDay != null && d.asked.ownSpent((d.now?.() ?? Date.now()) - DAY_MS) >= d.ownTokensDay) return 'nothing';
+  const checked = tooSmall.get(d.asked) ?? new Map<string, number>();
+  tooSmall.set(d.asked, checked);
+  const spent = new Map<string, number>();
+  const key = (s: { from: string; to: string }) => JSON.stringify([s.from, s.to]);
+  const gone = withdrawn(d.asked.notes([refusalWithdrawal]));
+  // Replay in order: a withdrawn success releases the whole allowance, but
+  // never any attempts made since then. A definitive failure closes the span.
+  const kinds = [RECOVERY, RECOVERY_FAILED, REFUSAL_KIND];
+  if (gone.size) kinds.push(EPISODE_KIND);
+  for (const e of d.asked.notes(kinds)) {
+    if (e.type !== 'note') continue;
+    const data = e.data as { from: string; to: string; recovered?: boolean; final?: boolean } | null;
+    if (!data?.from || !data.to) continue;
+    const id = key(data);
+    if (e.kind === RECOVERY) spent.set(id, (spent.get(id) ?? 0) + 1);
+    else if (e.kind === REFUSAL_KIND && spent.has(id)) spent.set(id, RECOVERY_LIMIT);
+    else if (e.kind === RECOVERY_FAILED && data.final === true) spent.set(id, RECOVERY_LIMIT);
+    else if (e.kind === EPISODE_KIND && data.recovered === true && gone.has(e.id)) spent.delete(id);
+  }
+  const eligible = (q: QuarantineData) => q.reason === DID_NOT_FIT && (spent.get(key(q)) ?? 0) < RECOVERY_LIMIT
+    && Math.max(q.budget ?? 0, checked.get(q.from) ?? 0) < d.budgetChars;
+  if (![...all.quarantined.values()].some(eligible)) return 'nothing';
+  const kept = d.asked.kept();
+  for (const entry of entries(kept, kept.length, all)) {
+    if (entry.level !== 1) continue; // don't replace part of an existing wider account
+    const episode = kept[entry.from]!;
+    const q = all.quarantined.get(episode.first);
+    if (!q || !eligible(q) || q.to !== episode.last || blocked(q.from, q.to, 1)) continue;
+    // Old quarantine notes lack a budget. Always verify the actual view before spending the attempt.
+    const lived = read.stretch(episode, episode);
+    const chars = targetChars(episode.chars);
+    const ask = summaryQuestion(episode, lived, chars);
+    const request = fitRequest(d, read, episode, lived, ask)(d.budgetChars - JSON.stringify([]).length);
+    if (!request) { checked.set(q.from, d.budgetChars); continue; }
+    if (d.signal?.aborted) return 'woken';
+    put(d, { type: 'note', kind: RECOVERY, data: span(episode) });
+    let reply;
+    try {
+      reply = await d.provider(request.messages, [], d.signal && { signal: d.signal });
+    } catch (error) {
+      if (policyRefusal(error)) {
+        const notes: EventBody[] = [{ type: 'note', kind: RECOVERY_FAILED, data: { ...span(episode), final: true } }];
+        if (d.writer) notes.push({ type: 'note', kind: REFUSAL_KIND, data: { ...d.writer, from: q.from, to: q.to, level: 1 } });
+        putAll(d, notes);
+        return d.signal?.aborted ? 'woken' : 'quarantined';
+      }
+      if (d.signal?.aborted) return 'woken';
+      throw error; // Let rest() delay the next attempt while the provider is unavailable.
+    }
+    if (d.signal?.aborted) {
+      if (reply.usage) put(d, { type: 'note', kind: RECOVERY_FAILED, data: { ...span(episode), usage: reply.usage } });
+      return 'woken';
+    }
+    const memory = unfinished(reply) ?? (reply.toolCalls.length ? { problem: 'a tool was called' } : parseMemory(reply.text, chars));
+    if ('problem' in memory) {
+      put(d, { type: 'note', kind: RECOVERY_FAILED, data: { ...span(episode), final: true, usage: reply.usage } });
+      return 'quarantined';
+    }
+    // No effects from a historical answer, even if it volunteered facts or settled work.
+    const { title, text, outcome } = memory;
+    put(d, { type: 'note', kind: EPISODE_KIND, data: {
+      ...span(episode), recovered: true, title, text, outcome, ...conversationOf(lived), voices: voicesOf(lived),
+      ...(reply.usage ? { usage: reply.usage } : {}),
+    } satisfies MemoryData & { recovered: true; usage?: Usage } });
+    return 'remembered';
+  }
+  return 'nothing';
+}
+
 /** Why a stretch that is not in the request from its beginning gets no memory: said in the record that none could be formed. */
 export const DID_NOT_FIT = 'the stretch did not fit a request from its beginning, and a memory of the rest of it would be a memory of something else';
 
 /**
  * Forms one memory: of the oldest episode that waits for one. Throws what the provider throws; a
- * failed request writes nothing, and the episode waits on.
+ * failed ordinary request writes nothing, and the episode waits on. Recovery instead spends one attempt before each send.
  */
 export async function sleep(d: SleepDeps): Promise<Slept> {
   requestBudget(d.budgetChars);
@@ -593,6 +701,8 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
   const { blocked, look } = refusedFor(read.refusals(), d.writer);
   const episode = read.waiting().find(e => !blocked(e.first, e.last, 1));
   if (episode === undefined) {
+    const recovered = await recover(d, read, blocked);
+    if (recovered !== 'nothing') return recovered;
     // Everything is remembered: first the memories are kept to their size, then, now and then, the agent looks ahead.
     const merged = await merge(d, read, blocked);
     if (merged !== 'nothing') return merged;
@@ -613,23 +723,9 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
   // A lesson is asked for unless lessons are switched off.
   const heldLessons = process.env.TENERAL_LESSONS === '0' ? null : read.lessons();
   const ask = question(episode, lived, chars, near, keptSkills, heldLessons !== null);
-  // Where the stretch begins to be shown: its first message. What lies before that in it is the stem's records and the body's notes.
-  const begins = episode.from + Math.max(0, lived.findIndex((e) => e.type === 'stimulus' || e.type === 'assistant' || e.type === 'turn.interrupted'));
-  // A request too small for the stretch is cut from the front: the model would be asked for a memory of a stretch it is
-  // shown the end of, or nothing of, and whatever it wrote would be kept for good as lived. So the stretch is first
-  // shown whole; where that does not fit, with the long outputs of its tools by their beginning and end, which is what
-  // an episode is measured by when it is cut (brain/episodes.ts); and where even that does not, no memory is asked for.
-  const whole = (request: { from: number | null; cut: boolean }): boolean => !request.cut || (request.from !== null && request.from <= begins);
-  const made = (room: number): ReturnType<typeof asOfRequest> | null => {
-    if (room <= 0) return null;
-    for (const results of [Number.MAX_SAFE_INTEGER, 0]) {
-      const request = asOfRequest(d, () => read.asOf(episode), episode, room, ask, results);
-      if (whole(request)) return request;
-    }
-    return null;
-  };
+  const made = fitRequest(d, read, episode, lived, ask);
   const unfit = (): Slept => {
-    put(d, { type: 'note', kind: QUARANTINE_KIND, data: { ...span(episode), reason: DID_NOT_FIT } satisfies QuarantineData });
+    put(d, { type: 'note', kind: QUARANTINE_KIND, data: { ...span(episode), reason: DID_NOT_FIT, budget: d.budgetChars } satisfies QuarantineData });
     return 'quarantined';
   };
   let request = made(budget);
