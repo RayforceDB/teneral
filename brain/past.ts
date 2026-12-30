@@ -9,7 +9,7 @@ import { openVectors } from './vectors';
 import { LINE_MAX, OUTDATED_KIND, links, tiesOf, type Since } from './links';
 import { FACT_KIND, known, type Known } from './known';
 import { frameProjection, standsFrom, type Stands } from './frame-table';
-import { idleTicks, ownStart, ownStep } from './idle';
+import { idleTicks, ofClock, ownStart, ownStep } from './idle';
 import { ownSpentSince, spendProjection } from './spend-table';
 import { livedFrom, livedOf, livedProjection, livedStart, livedStep, type LivedRow } from './lived-table';
 import { costStart, costStep, costsFrom, costsOf, costsProjection, type Cost, type Costs } from './costs-table';
@@ -425,7 +425,7 @@ export function journalPast(journal: string): Past {
       const events = lines().map((line) => line.event);
       return {
         idle: idleTicks(events), owner: events.findLast((e) => e.type === 'stimulus' && fromOwner(e.source))?.ts ?? '',
-        clock: events.findLast((e) => e.type === 'stimulus' && e.source === 'clock')?.ts ?? '', report: 0,
+        clock: events.findLast(ofClock)?.ts ?? '', report: 0,
       };
     },
     states(name, where) { return lastOf(statesOf(lines.all().map((line) => line.event), name), where); },

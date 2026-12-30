@@ -30,7 +30,8 @@ import { RESULT_KIND, due, sitPortion, sittingOf, type Sitting } from '../brain/
 import { passagesOf } from '../brain/standing';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, shownLately, reportAsk, settle, kitsText, ownText, standingText, tickDueAt, tickDueOf } from '../brain/agenda';
+import { TICK_HELD_KIND } from '../brain/idle';
+import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, shownLately, nothingOffered, silentSince, reportAsk, settle, kitsText, ownText, standingText, tickDueAt, tickDueOf } from '../brain/agenda';
 import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -802,16 +803,29 @@ function nextTickAt(): number | undefined {
   const ready = heartbeatMs > 0 && Date.parse(s.clock) < startedAt ? past.known() : undefined;
   return tickDueAt(s.idle, s.clock, startedAt, heartbeatMs, ready);
 }
+/** Whether a tick would put the same question to an agent that just answered it with nothing: nothing arrived, was overheard, became ready, is news or changed what it goes by. */
+function sameQuestion(now: number): boolean {
+  const asked = past.latest('stimulus');
+  if (!silentSince(past.stands().idle, asked, past.latest('assistant'), now) || !nothingOffered(past.known(), now, report(now))) return false;
+  const since = past.notes([HEARD_KIND, OVERHEARD_KIND, GOALS_KIND]).at(-1);
+  return !(since !== undefined && since.ts > asked!.ts) && whoNow(past.notes([EPISODE_KIND, WHO_ASKED_KIND]), soulWritten(soulDir)) === null && !newsOfKind()?.text;
+}
 /** Whether time of its own may be given now. Heartbeat and /heart share the same pulse construction; only the owner command is manual. */
 function mayTick(now: number): boolean {
   // Past what the owner allows a day for time of its own, there is no tick: whatever arrives is still answered.
   if (!clockMayTick(sinceSaid(), soulDir) || (ownTokensDay !== null && past.ownSpent(now - DAY_MS) >= ownTokensDay)) return false;
   // Time of its own is time at rest: no tick while the owner is in conversation, and fewer when the
   // last ones came to nothing. An agenda with nothing ready does not hold a tick back: that is when
-  // an idea of its own has room, and an agent that is never asked has no moment to have one.
+  // an idea of its own has room, and an agent that is never asked has no moment to have one. Asked and
+  // answered with nothing, it is asked again when something has changed, or a day later.
   const stands = past.stands();
   if (restInOf(stands.owner, now, restMs) !== 0 || !tickDueOf(stands.idle, stands.clock, now, heartbeatMs)) return false;
-  if (loadSoul(soulDir).trim() !== '') return true;
+  if (loadSoul(soulDir).trim() !== '') {
+    if (!sameQuestion(now)) return true;
+    // Written down, so that it counts as the idle tick it would have been: for the pace of the clock and for the look ahead, also after a restart.
+    appendEvent(journal, gen, { type: 'note', kind: TICK_HELD_KIND, data: {} });
+    return false;
+  }
   // A meeting left unfinished: the owner may have typed nothing yet, so their silence is counted from the last word said by either side,
   // and the agent is asked to go on alone a few times, not for ever.
   const lastWord = Math.max(...[past.latest('stimulus'), past.latest('assistant')].map((e) => Date.parse(e?.ts ?? '') || startedAt));

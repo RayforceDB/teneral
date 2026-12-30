@@ -1,4 +1,4 @@
-import { REPORT_MARK, idleOf, idleStart, idleStep, type IdleState } from './idle';
+import { REPORT_MARK, idleOf, idleStart, idleStep, ofClock, type IdleState } from './idle';
 import type { JournalEvent } from './journal';
 import { fromOwner } from './owned';
 import { reply, wireNames } from './wire';
@@ -24,7 +24,7 @@ import { boundAs, type Projection } from './store';
 
 export const FRAME = 'frame';
 /** Changed with the naming of calls or with the columns below. */
-export const FRAME_VERSION = 4;
+export const FRAME_VERSION = 5;
 
 
 /** A journaled id that looks like a name made from a place. */
@@ -71,10 +71,11 @@ export function frameProjection(): Projection {
         }
       }
       if (idleStep(state.idle, e)) changed = true;
+      // One held back was due as any other: the wait for the next is counted from it.
+      if (ofClock(e)) state.clock = e.ts;
       if (e.type === 'stimulus') {
         state.said = seq;
         if (fromOwner(e.source)) state.owner = e.ts;
-        if (e.source === 'clock') state.clock = e.ts;
         changed = true;
       } else if (e.type === 'assistant' && REPORT_MARK.test(`${e.text}\n${Array.isArray(e.toolCalls) && e.toolCalls.length > 0 ? JSON.stringify(e.toolCalls) : ''}`)) {
         state.report = state.said;

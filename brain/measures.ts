@@ -2,6 +2,7 @@ import { tmpdir } from 'node:os';
 import type { JournalEvent } from './journal';
 import { DAY_MS } from './journal';
 import type { Lesson } from './lessons';
+import { EPISODE_KIND } from './remembered';
 import type { Repeat } from './repeats-table';
 import type { Chosen, TalliedBy } from './store';
 import { isConditionalUpdate, stepWait, waiting } from './wait-receipts';
@@ -784,7 +785,32 @@ const repeated: Measure<Repeated> = {
   owner: (v) => `${v.all} things written again and again in its notes in a week${v.due.length === 0 ? '' : `, ${v.due.length} put before it to hold against the world`}`,
 };
 
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, voice, mechanics, repeated, room, spend] as unknown as readonly Measure<never>[];
+// --- how long since it looked at itself ---
+
+export interface Unlooked { memories: number; days: number }
+/** Asked for what was lived alone at most once in so many days, and when so many memories were formed. */
+const UNLOOKED_DAYS = 1, UNLOOKED_MEMORIES = 6;
+/**
+ * The look at itself is taken when a measure is news, so once each had been told there was none: Kocia had none from 26 to
+ * 30 Dec 2026, through 51 memories and 28 looks ahead, though of 65 things its looks had set down 60 were done. That it
+ * has not looked is itself counted here, and is what brings it to look.
+ */
+const unlooked: Measure<Unlooked> = {
+  id: 'unlooked', what: 'what it lived since it last looked at itself', paced: true,
+  count: (src) => {
+    const notes = src.notes([SELF_KIND, EPISODE_KIND]);
+    const at = notes.findLastIndex((e) => e.type === 'note' && e.kind === SELF_KIND);
+    // One that never looked at itself is counted from its first memory.
+    const from = notes[Math.max(at, 0)];
+    if (from === undefined) return null;
+    const memories = notes.slice(at + 1).filter((e) => e.type === 'note' && (e.data as { outcome?: unknown } | null)?.outcome !== 'quiet').length;
+    return { memories, days: Math.floor(Math.max(0, src.at - Date.parse(from.ts)) / DAY_MS * 10) / 10 };
+  },
+  agent: (v) => (v.days < UNLOOKED_DAYS || v.memories < UNLOOKED_MEMORIES ? '' : `you formed ${v.memories} memories since you last looked at yourself, and most of what stands in your way no count shows: go through what you did in them, and decide what you would change`),
+  owner: (v) => `${v.memories} memories in ${v.days} days since it last looked at itself`,
+};
+
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, pastTheTools, voice, mechanics, repeated, unlooked, room, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;

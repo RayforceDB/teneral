@@ -1,3 +1,4 @@
+import { ofClock } from './idle';
 import { fromOwner } from './owned';
 import type { JournalEvent } from './journal';
 import { stemNote } from './stemnote';
@@ -115,14 +116,14 @@ export interface Slim {
   calls: number;
   /** Whether it asks for a turn. */
   asks: boolean;
-  /** Whether it is a tick of the clock. */
+  /** Whether it is of the clock: a tick, or one held back (`ofClock`). */
   clock: boolean;
 }
 
 export function slimOf(e: JournalEvent): Slim {
   const calls = e.type === 'assistant' ? (e as { toolCalls?: unknown }).toolCalls : undefined;
   // A result a script was given answers no call of the reply: the rule that counts those must not take it for one.
-  return { id: e.id, ts: e.ts, type: inner(e) ? `${e.type}.inner` : e.type, chars: eventChars(e), shown: shownChars(e), calls: Array.isArray(calls) ? calls.length : 0, asks: asks(e), clock: e.type === 'stimulus' && (e as { source?: unknown }).source === 'clock' };
+  return { id: e.id, ts: e.ts, type: inner(e) ? `${e.type}.inner` : e.type, chars: eventChars(e), shown: shownChars(e), calls: Array.isArray(calls) ? calls.length : 0, asks: asks(e), clock: ofClock(e) };
 }
 
 /**

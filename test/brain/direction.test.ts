@@ -374,6 +374,17 @@ test('a disk that fills up is told at a look at itself, once until it is much wo
   expect([await told(87), await told(20), await told(19), await told(9), await told(87), await told(20)]).toEqual([false, true, false, true, false, true]);
 });
 
+test('with no count new, what was lived for a day brings the look at itself, in a question of its own that asks what is held as true unseen', async () => {
+  const self = ev({ type: 'note', kind: SELF_KIND, data: { what: 'review', seen: {} } }, '2026-12-21T09:00:00.000Z');
+  const lived = Array.from({ length: 6 }, (_, i) => ev({ type: 'note', kind: 'memory.episode.v1', data: { from: `a${i}`, to: `b${i}`, start: '2026-12-22T08:00:00.000Z', end: '2026-12-22T08:10:00.000Z', title: `Work ${i}`, text: 'It was done.', outcome: 'done' } }));
+  const { all, after } = await look([self, ...lived], 'Agenda:\n- [] Check how the publication setting stands');
+  expect(all).toHaveLength(2);
+  expect(all[1]).toContain('You formed 6 memories since you last looked at yourself');
+  expect(all[1]).toContain('what do you hold as true only because you wrote it before');
+  expect(after.filter((e) => e.type === 'note' && e.kind === SELF_KIND)).toHaveLength(2);
+  expect((await look([ev({ type: 'note', kind: SELF_KIND, data: { what: 'review', seen: {} } }, '2026-12-22T09:00:00.000Z'), ...lived], 'Nothing')).all).toHaveLength(1);
+});
+
 test('what the agent writes again and again is put before it to hold against the world, once a day', async () => {
   const wrote = (ts: string, id: string, next: string) => ev({ type: 'note', kind: 'memory.work.v1', data: { intention: id, work: { status: 'waiting', next, attempts: 0, resumeAt: 0 } } }, ts);
   const day = (n: number) => new Date(NOW - n * 6 * 3_600_000).toISOString();
