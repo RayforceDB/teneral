@@ -375,11 +375,18 @@ export function report(memory: Score, plain: Score, by: Past['by'], made: boolea
 // line of JSON each, and for each the ids of the events found are written to the third file. It is how a
 // body that is not running is examined by someone else: the gates ask a candidate this way and count the
 // answers themselves, so that no body grades its own exam (immune/gates.ts).
+//
+// It is asked of the database when there is one, as a living body asks. The journal alone reads every document
+// through for every question: on a journal of 270 MB that was most of a second each, and nine minutes for 481.
+// The store is laid out beside the journal it is given, which is a copy of the gate's own.
 if (import.meta.main && process.argv[2] === '--answer') {
   const [journal = '', asked = '', answers = ''] = process.argv.slice(3);
-  const find = byMemory(journalPast(journal));
+  const organs = process.env.TENERAL_ORGANS ?? '';
+  const past = openPast(journal, organs === '' ? null : libraryAt(organs), (line) => console.error(line));
+  const find = byMemory(past);
   const questions = readFileSync(asked, 'utf8').split('\n').filter((line) => line.trim() !== '').map((line) => String((JSON.parse(line) as { question?: unknown }).question ?? ''));
   await Bun.write(answers, JSON.stringify(questions.map((question) => find(question, TOP))));
+  console.error(`[memory] ${questions.length} questions of the exam answered from the ${past.by}`);
   process.exit(0);
 }
 

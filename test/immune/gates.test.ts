@@ -1089,3 +1089,28 @@ test('cleanup under another temp root preserves evidence for the original root',
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the two sittings of a generation go side by side, each with its journal in a directory of its own, and the running generation sits after the candidate', async () => {
+  const { journal } = examined(30, 30);
+  const log = join(tmpdir(), `teneral-exam-log-${randomUUID()}.jsonl`);
+  // Each waits until another has begun, a while at most: one after the other, the first would wait in vain.
+  const examiner = (who: string): string => `import { appendFileSync, readFileSync } from 'node:fs';
+const [journal, asked, answers] = process.argv.slice(3);
+const log = ${JSON.stringify(log)}, say = (what) => appendFileSync(log, JSON.stringify({ who: '${who}', what, journal }) + '\\n');
+const begun = () => readFileSync(log, 'utf8').split('\\n').filter((l) => l.includes('"who":"${who}"') && l.includes('"begun"')).length;
+say('begun');
+for (let i = 0; i < 400 && begun() < 2; i++) await Bun.sleep(25);
+say(begun() < 2 ? 'alone' : 'beside');
+const n = (await Bun.file(asked).text()).trim().split('\\n').length;
+await Bun.write(answers, JSON.stringify(Array.from({ length: n }, (_, i) => ['answer-' + i])));
+say('done');
+process.exit(0);
+`;
+  const { dir, seed } = makeRepo({ 'brain/exam.ts': examiner('running'), 'brain/recall.ts': 'export const a = 1;\n' });
+  writeFiles(dir, { 'brain/exam.ts': examiner('candidate'), 'brain/recall.ts': 'export const a = 2;\n' });
+  expect(await runGates(dir, seed, commitAll(dir, 'another memory'), NO_CHECKS, { journal })).toEqual({ ok: true, gate: 'all', output: '' });
+  const said = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { who: string; what: string; journal: string });
+  expect(said.filter((s) => s.what === 'beside')).toHaveLength(4);
+  expect(new Set(said.map((s) => dirname(s.journal))).size).toBe(4);
+  expect(said.findLastIndex((s) => s.who === 'candidate')).toBeLessThan(said.findIndex((s) => s.who === 'running'));
+});

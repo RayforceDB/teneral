@@ -929,6 +929,10 @@ function answersIn(file: string, questions: { question: string }[]): Map<string,
  * find passes when it leads to the answer (`leadsIn` in brain/exam.ts), not only when it is the answering event: counted
  * so, a memory that shows its own memories in place of a tool's output is no worse for it.
  *
+ * The two are asked side by side, each of a journal in a directory of its own: the store a memory lays out lies beside
+ * its journal, and two in one place would be one store. The generation running is asked after the candidate and not
+ * beside it: its copies are made when nothing of the candidate's runs any more.
+ *
  * Both sit the same exam: the generation running is asked the same questions of the same copy, in a
  * checkout of its own commit that the gate makes for it. What it scored when it last sat the exam
  * was on an older journal with other questions, and is no measure of a candidate. Returns why the
@@ -948,31 +952,38 @@ async function memoryExam(
   const questions = own.length >= QUESTIONS_MIN ? own : [...own, ...cloze(events)];
   if (questions.length < QUESTIONS_MIN) return pass;
   if (!existsSync(join(tree, 'brain', 'exam.ts'))) return { interrupted: false, problem: 'the candidate changes the memory and has no brain/exam.ts: a memory that cannot be examined is not taken' };
-  const [copy, asked, answers] = [join(tmp, 'exam-journal.jsonl'), join(tmp, 'exam-questions.jsonl'), join(tmp, 'exam-answers.json')];
+  const asked = join(tmp, 'exam-questions.jsonl');
+  /** Where one sitting has its journal and leaves its answers. */
+  const place = (name: string): { copy: string; answers: string } => {
+    const dir = join(tmp, `exam-${name}`);
+    mkdirSync(dir, { recursive: true });
+    return { copy: join(dir, 'journal.jsonl'), answers: join(dir, 'answers.json') };
+  };
+  const { copy, answers } = place('candidate');
   // A copy: what the candidate does with the journal it is given is nobody's concern but the gate's.
   copyFileSync(journal, copy);
   // The same without the questions: whatever a generation does with keys, it is given none.
-  const [bare, answersBare] = [join(tmp, 'exam-journal-bare.jsonl'), join(tmp, 'exam-answers-bare.json')];
+  const { copy: bare, answers: answersBare } = place('candidate-bare');
   const withoutKeys = readFileSync(journal, 'utf8').split('\n').filter((line) => !line.includes(EXAM_KIND) || !isKey(line)).join('\n');
   writeFileSync(bare, withoutKeys);
   writeFileSync(asked, questions.map((q) => `${JSON.stringify({ question: q.question })}\n`).join(''));
-  const r = await runCheck(['bun', 'brain/exam.ts', '--answer', copy, asked, answers], tree, env, o);
-  if (r.interrupted) return { interrupted: true, problem: null };
+  const [r, alone] = await Promise.all([
+    runCheck(['bun', 'brain/exam.ts', '--answer', copy, asked, answers], tree, env, o),
+    runCheck(['bun', 'brain/exam.ts', '--answer', bare, asked, answersBare], tree, env, o),
+  ]);
+  if (r.interrupted || alone.interrupted) return { interrupted: true, problem: null };
   const answerOf = answersIn(answers, questions);
   if (answerOf === null) return { interrupted: false, problem: `${r.output}\nthe candidate gave no answers to the memory's exam` };
   const leads = leadsIn(events);
   const count = (given: Map<string, string[]>) => examine((question) => given.get(question) ?? [], questions, leads);
   const score = count(answerOf);
-  const alone = await runCheck(['bun', 'brain/exam.ts', '--answer', bare, asked, answersBare], tree, env, o);
-  if (alone.interrupted) return { interrupted: true, problem: null };
   const aloneOf = answersIn(answersBare, questions);
   if (aloneOf === null) return { interrupted: false, problem: `${alone.output}\nthe candidate gave no answers to the memory's exam once its questions were left out of the journal` };
   // The generation running, asked the same now, in a checkout of its own commit with its own packages.
-  const theirs = join(tmp, 'exam-answers-running.json');
-  const again = join(tmp, 'exam-journal-running.jsonl');
+  const { copy: again, answers: theirs } = place('running');
   // A copy of its own: the candidate has had its hands on the other one.
   copyFileSync(journal, again);
-  const [theirsBare, againBare] = [join(tmp, 'exam-answers-running-bare.json'), join(tmp, 'exam-journal-running-bare.jsonl')];
+  const { copy: againBare, answers: theirsBare } = place('running-bare');
   writeFileSync(againBare, withoutKeys);
   const { tree: was } = makeGateTree(root, from, 'running-');
   let running: Map<string, string[]> | null = null;
@@ -985,13 +996,14 @@ async function memoryExam(
     }
     linkPackages(was, had.dir);
     if (existsSync(join(was, 'brain', 'exam.ts'))) {
-      const b = await runCheck(['bun', 'brain/exam.ts', '--answer', again, asked, theirs], was, env, o);
-      if (b.interrupted) return { interrupted: true, problem: null };
+      const [b, c] = await Promise.all([
+        runCheck(['bun', 'brain/exam.ts', '--answer', again, asked, theirs], was, env, o),
+        runCheck(['bun', 'brain/exam.ts', '--answer', againBare, asked, theirsBare], was, env, o),
+      ]);
+      if (b.interrupted || c.interrupted) return { interrupted: true, problem: null };
       // Where it gave no answers that is said below.
       running = answersIn(theirs, questions);
       if (running !== null) {
-        const c = await runCheck(['bun', 'brain/exam.ts', '--answer', againBare, asked, theirsBare], was, env, o);
-        if (c.interrupted) return { interrupted: true, problem: null };
         runningAlone = answersIn(theirsBare, questions);
         if (runningAlone === null) console.error(`[gates] the generation running (${from.slice(0, 12)}) gives no answers once the agent's questions are left out of the journal: the candidate is held only to the journal as it is`);
       }
