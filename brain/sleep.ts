@@ -126,6 +126,8 @@ export interface SleepDeps {
   kits?: () => Promise<string>;
   /** The files of code that lie loose in the workspace and the memory (`looseCode` in body/kits.ts), which the look at itself names when no skill and no kit holds them. */
   files?: () => string[];
+  /** The tools of the kits the agent made itself, by name: which of them it uses is told beside what it still does by hand. */
+  ownTools?: () => string[];
   /** The room left where the agent writes (`roomOf` in body/room.ts), of which a look at itself is told when it runs out. */
   room?: () => Room | null;
   /** What the agent carries into every request beside the species' own words, its soul and what its kits say (brain/standing.ts): a new word of its owner's is held against it. Without it nothing is. */

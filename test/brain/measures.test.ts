@@ -26,7 +26,7 @@ test('every measure supplies its evidence and displays it without requiring a pr
     ...Array.from({ length: 6 }, (_, i) => [ev({ type: 'stimulus', source: 'terminal', text: 'Where is it?' }), ev({ type: 'note', kind: 'brain.shown.v1', data: { through: `e${n - 1}` } }), ev({ type: 'assistant', text: i < 3 ? '[teneral: no reply]' : 'Here.', toolCalls: [] })]).flat(),
   ];
   const lived = Array.from({ length: 6 }, (_, i): JournalEvent => ({ v: 1, id: `lived${i}`, ts: new Date(at - 2 * 86_400_000).toISOString(), gen: 'g', type: 'note', kind: 'memory.episode.v1', data: { from: 'a', to: 'b', outcome: 'done' } }) as JournalEvent);
-  const src = source(recent, { notes: (kinds) => [...recent, ...lived].filter((e) => e.type === 'note' && kinds.includes(e.kind)), spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'], repeats: () => [{ text: 'publication off', was: 'Publication stays off', notes: 71, works: 4, open: 2, since: at - 3 * 86_400_000, first: 'e9' }], room: () => ({ place: '/work', free: 4e9, total: 200e9, temp: '/tmp', entries: 6500 }) });
+  const src = source(recent, { hands: () => ({ pieces: 90, again: 24, kinds: 1, top: [{ code: 'gh api graphql', times: 24, turns: 20, days: 5 }] }), ownTools: () => ['report_total'], standings: { account: 'you dropped a measure of your own while it was bad: say why', species: 'the species holds 3 commits you have not taken', kits: 'zulip is behind', lain: 'changes of your own the species does not have: body/x.ts, 3 days' }, notes: (kinds) => [...recent, ...lived].filter((e) => e.type === 'note' && kinds.includes(e.kind)), spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'], repeats: () => [{ text: 'publication off', was: 'Publication stays off', notes: 71, works: 4, open: 2, since: at - 3 * 86_400_000, first: 'e9' }], room: () => ({ place: '/work', free: 4e9, total: 200e9, temp: '/tmp', entries: 6500 }) });
   for (const m of MEASURES as unknown as Measure[]) {
     expect(m.what.length).toBeGreaterThan(8);
     const value = m.count(src);
@@ -160,28 +160,6 @@ const said = (ago?: number): JournalEvent => ev({ type: 'stimulus', source: 'ter
 const shell = (command: string, ago?: number): JournalEvent => ev({ type: 'tool.intent', callId: `b${n}`, name: 'bash', args: { command } }, ago);
 const noted = (recent: JournalEvent[]) => (kinds: readonly string[]) => recent.filter((e) => e.type === 'note' && kinds.includes(e.kind));
 
-test('code alike written in several turns since the last look is told as one piece, with how it begins', () => {
-  const code = (i: number) => `node -e "const rows = require('/tmp/rows-${i}.json'); for (const r of rows) { if (r.amount > ${i * 100}) console.log(r.name, r.amount, r.date); }" | sort | uniq -c | head -${20 + i}`;
-  const recent = [
-    // Before the last look: not counted.
-    said(80_000_000), shell(code(9), 79_000_000),
-    ...[1, 2, 3, 4].flatMap((i) => [said(), shell(code(i)), shell('ls')]),
-  ];
-  const m = mechanicsOf();
-  const src = source(recent, { notes: noted(recent), looked: at - LOOKED });
-  const v = m.count(src)!;
-  expect(v).not.toBeNull();
-  const told = m.agent(v, src);
-  expect(told).toContain(`code alike was written in 4 turns since your last look, as \`${code(1).slice(0, 80)}\`: a tool of a kit of your own would hold it, or say why not`);
-  expect(m.owner(v)).toBe('1 pieces of code written again');
-  const scripted = recent.map(e => e.type === 'tool.intent' ? { ...e, within: 'script' } : e);
-  expect(m.count(source(scripted, { notes: noted(scripted), looked: at - LOOKED }))).toEqual(v);
-  const nested = recent.map(e => e.type === 'tool.intent' ? { ...e, within: 'kit:reports/' + e.callId } : e);
-  expect(m.count(source(nested, { notes: noted(nested), looked: at - LOOKED, files: () => [] }))).toBeNull();
-  const mixed = [...recent.slice(0, -3), ...nested.slice(-3)];
-  expect(m.agent(m.count(source(mixed, { notes: noted(mixed), looked: at - LOOKED }))!, src)).toContain('written in 3 turns');
-});
-
 test('unused tools stay visible without asking for the same decision again', () => {
   const m = (MEASURES as unknown as Measure[]).find(x => x.id === 'tools')!;
   const src = source([]);
@@ -284,25 +262,6 @@ test('the calls of a use are those after the skill is shown, to the end of its t
   expect(m.count(source(brief, { notes: noted(brief), files: () => [] }))).toBeNull();
 });
 
-test('code alike is found among thousands of pieces, quickly', () => {
-  // Numbers are taken out of code before it is compared, so what makes each piece its own is its words.
-  const word = (x: number) => Array.from({ length: 4 }, (_, k) => String.fromCharCode(97 + (Math.floor(x / 26 ** k) % 26))).join('');
-  const unique = (i: number) => `node -e "${Array.from({ length: 30 }, (_, k) => `${word(i * 30 + k)} = ${word((i * 7919 + k * 104_729) % 456_976)};`).join(' ')}"`;
-  const alike = (i: number) => `python3 - <<'PY'\nimport csv, sys\nrows = list(csv.reader(open('/tmp/in-${i}.csv')))\nfor r in rows:\n    if float(r[2]) > ${i}: print(r[0], r[1], r[2])\nPY`;
-  const recent: JournalEvent[] = [];
-  // As many as are read since the last look, the alike among them.
-  for (let i = 0; i < 2995; i++) {
-    if (i % 600 === 0) recent.push(said(), shell(alike(i)));
-    recent.push(shell(unique(i)));
-  }
-  const m = mechanicsOf();
-  const src = source(recent, { notes: noted(recent), looked: at - LOOKED, files: () => [] });
-  const t = performance.now();
-  const v = m.count(src) as { alike: { code: string; turns: number }[] } | null;
-  expect(performance.now() - t).toBeLessThan(2000);
-  expect(v?.alike.map((a) => a.turns)).toEqual([5]);
-}, 30_000);
-
 test('voice ignores a numeric article URL slug prefix but still checks the rest of the message', () => {
   const url = 'https://docs.example.org/en/articles/1234567-widget-guide';
   const voice = (content: string) => voiceOf(source([ev({ type: 'tool.intent', callId: 'faq', name: 'chat_send', args: { content } })]), at - 86_400_000);
@@ -390,4 +349,11 @@ test('a measure is new when it was not told before or stands twice as high as wh
   expect(freshOf({ failures: 5, voice: 0.3 }, { failures: 4, voice: 0.3 })).toEqual([]);
   expect(freshOf({ failures: 8, voice: 0.3 }, { failures: 4, voice: 0.3 })).toEqual(['failures']);
   expect(freshOf({ failures: 4 }, { voice: 0.3 })).toEqual(['failures']);
+});
+
+test('more loose programs, twice as many as when it was told, are told again', () => {
+  const told = (n: number) => measure(source([], { files: () => Array.from({ length: n }, (_, i) => `memory/p${i}.ts`) })).told;
+  expect(freshOf(told(19), told(4))).not.toContain('mechanics');
+  expect(freshOf(told(27), told(27))).not.toContain('mechanics');
+  expect(freshOf(told(54), told(27))).toContain('mechanics');
 });

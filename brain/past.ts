@@ -13,6 +13,7 @@ import { idleTicks, ofClock, ownStart, ownStep } from './idle';
 import { ownSpentSince, spendProjection } from './spend-table';
 import { livedFrom, livedOf, livedProjection, livedStart, livedStep, type LivedRow } from './lived-table';
 import { costStart, costStep, costsFrom, costsOf, costsProjection, type Cost, type Costs } from './costs-table';
+import { HANDS, handsFrom, handsOf, handsProjection, type ByHand } from './hands-table';
 import { REPEATS, repeatsFrom, repeatsOf, repeatsProjection, type Repeat } from './repeats-table';
 import { workedFrom, workedProjection } from './worked-table';
 import { workedOf, type Worked } from './measures';
@@ -67,6 +68,8 @@ export interface Past {
   worked(): Worked;
   /** What the agent wrote again and again in its notes up to a moment, in ms (brain/repeats-table.ts). */
   repeats(at: number): Repeat[];
+  /** What the agent wrote by hand in the week up to a moment, in ms, and how much of it again (brain/hands-table.ts). */
+  hands(at: number): ByHand | null;
   /** What the owner said after the event numbered `seq` (from the terminal or a source `owner:…`), in order, of the conversation as it stands. */
   ownerSaidSince(seq: number): JournalEvent[];
   /** The lessons as they stand (brain/lessons.ts), and the conversation being lived as the rules alone cut the journal: the first event of it. */
@@ -169,7 +172,7 @@ function reader(journal: string): (() => Line[]) & { all: () => Line[] } {
 }
 
 /** What is made from the events and kept in tables of the store, for everything that asks the database. */
-export const projections = (): Projection[] => [knownProjection(), memoryProjection(), tiesProjection(), frameProjection(), lessonsProjection(), spendProjection(), costsProjection(), livedProjection(), wakesProjection(), statesProjection(), entitiesProjection(), usesProjection(), workedProjection(), repeatsProjection()];
+export const projections = (): Projection[] => [knownProjection(), memoryProjection(), tiesProjection(), frameProjection(), lessonsProjection(), spendProjection(), costsProjection(), livedProjection(), wakesProjection(), statesProjection(), entitiesProjection(), usesProjection(), workedProjection(), repeatsProjection(), handsProjection()];
 
 /** How many of the best memories lend weight to the events of their stretches, and how much of their own score they lend. */
 const LENDERS = 3;
@@ -401,6 +404,7 @@ export function journalPast(journal: string): Past {
     ofType: (type) => lines.all().flatMap((line) => (line.event.type === type ? [line.event] : [])),
     worked: () => workedOf(lines().map((line) => line.event)),
     repeats: (at) => repeatsOf(lines.all().map((line) => line.event), at),
+    hands: (at) => handsOf(lines().map((line) => line.event), at),
     chosen: (q, newest, limit) => chosenOf(lines().map((line) => line.event), q, newest, limit),
     tallied: (q, by) => talliedOf(lines().map((line) => line.event), q, by),
     called(since) {
@@ -629,6 +633,11 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
       store.sync();
       store.settle(REPEATS);
       return repeatsFrom(ray, at);
+    },
+    hands(at) {
+      store.sync();
+      store.settle(HANDS);
+      return handsFrom(ray, at);
     },
     worked() {
       // Each asks the tables as they stand when it is asked: brought up to the journal first.
@@ -1078,6 +1087,7 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
       chosen: (q, newest, limit) => through((past) => past.chosen(q, newest, limit)),
       tallied: (q, by) => through((past) => past.tallied(q, by)),
       repeats: (at) => through((past) => past.repeats(at)),
+      hands: (at) => through((past) => past.hands(at)),
       worked: () => ({
         woke: (since) => through((past) => past.worked().woke(since)),
         failures: (since) => through((past) => past.worked().failures(since)),

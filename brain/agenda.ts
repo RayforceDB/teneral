@@ -1,7 +1,7 @@
 import { DECISION, quotaView } from './quota-view';
 import { requestBudget } from './budget';
 import { SELF_KIND, WORKING_KIND } from './working';
-import { MEASURES, measure, workedOf, type Source, freshOf, type Told } from './measures';
+import { MEASURES, measure, workedOf, type Source, type Standings, freshOf, type Told } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
 import { type EventBody, type JournalEvent, type Usage, appendEvents, DAY_MS } from './journal';
 import { DONE_KIND, INTENTION_KIND, WORK_KIND, affected, agenda, known, knownText, type Intention, type IntentionData, type Known, type WorkState } from './known';
@@ -266,7 +266,7 @@ export function reflectQuestion(held: Known, toward = '', stands = false): strin
 }
 
 /** What the agent is shown of itself when something there is new: `fresh` says what, the rest is everything that stands. */
-export interface Inward { fresh: string[]; working?: string; species?: string; kits?: string; lain?: string; measured?: string; }
+export interface Inward { fresh: string[]; working?: string; measured?: string }
 
 /**
  * What the agent is asked of itself, apart from the look ahead and only when something in it is new. The two were one
@@ -274,7 +274,7 @@ export interface Inward { fresh: string[]; working?: string; species?: string; k
  */
 export function inwardQuestion(held: Known, about: Inward): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
-  const { fresh, working = '', species = '', kits = '', lain = '', measured = '' } = about;
+  const { fresh, working = '', measured = '' } = about;
   return [
     `${MEMORY_MARK} This is about you yourself, and is asked because something here has changed. What is new or much worse since you last looked at yourself:\n${fresh.join('\n')}`,
     'In what you did since then, where did how you are made stand in your way, or could serve you better? A step you take by hand every time, a tool that hid what you needed, a thing you looked up twice, something your owner had to say again. '
@@ -284,9 +284,6 @@ export function inwardQuestion(held: Known, about: Inward): string {
     ...(working === '' ? [] : [`How you work, counted from your journal, for you to know: ${working} `
       + 'Mend one only where it keeps you from a goal, or somebody has felt it, or it has grown worse; where the fault is in how you are made, the description of a tool, a word of your prompt, a share fixed in your code, mending it is work of your own. '
       + 'Others may have met it before you: while you mend it, look how they solve it. Otherwise leave it: the measure goes on counting.']),
-    ...(species === '' ? [] : [`Where you stand with your species: ${species}`]),
-    ...(kits === '' ? [] : [`Kits of yours that are behind: ${kits}`]),
-    ...(lain === '' ? [] : [lain]),
     ...(measured === '' ? [] : [`What has come of your ideas so far: ${measured}.`]),
     SET_DOWN + (own >= OWN_OPEN_MANY ? ` You already hold ${own} ideas of your own that are open: close under Done those that no longer matter.` : ''),
     'Call no tool. Reply with these lists and nothing else, each only when there is something for it:',
@@ -440,13 +437,13 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   const budget = d.budgetChars - JSON.stringify(d.specs).length;
   const at = Date.parse(events.at(-1)?.ts ?? '') || when;
   let src: Source = { at, spend, events: () => [], tallied: (_q, by) => (by === null ? [{ key: '', n: 0 }] : []), worked: workedOf([]), tools: [], lessons: [], called: () => [], notes: () => [] };
-  let list = MEASURES.filter(m => m.id === 'spend');
+  let list = MEASURES.filter(m => ['spend', 'account', 'species', 'kits', 'lain'].includes(m.id));
   try {
     src = {
       spend,
       at, tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held,
       // Each measure asks for its own events over its own stretch of time, and the database chooses and counts them.
-      events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(), repeats: (until) => asked.repeats(until),
+      events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(), repeats: (until) => asked.repeats(until), hands: (until) => asked.hands(until), ownTools: d.ownTools,
       called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
       looked: Date.parse(asked.notes([REFLECTION_KIND]).at(-1)?.ts ?? '') || undefined, files: d.files, room: d.room,
     };
@@ -455,8 +452,6 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   } catch (err) {
     console.error(`[memory] how the agent works was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
   }
-  const all = measure(src, list);
-  const tally = all.counted;
   // What it dropped while bad, and what it closed as done that its measure says is not: said beside the counts.
   let account = '';
   try {
@@ -471,14 +466,12 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   const quota = quotaView(quotas, quotas.length === 0 ? [] : asked.notes([DECISION, 'memory.withdraw.v1']), when);
   // Worker status is context, not a measure asking for action. Only quotaView asks for a quota choice.
   // Of itself it is asked apart, and only when something of all this is new.
-  let species = '';
-  try { species = d.species?.() ?? ''; } catch { /* asked another day */ }
-  let kits = '';
-  try { kits = await d.kits?.() ?? ''; } catch { /* asked another day */ }
-  let lain = '';
-  try { lain = d.own?.() ?? ''; } catch { /* asked at the next look */ }
-  const facts: Record<string, string> = { ...all.each, ...(account === '' ? {} : { account }), ...(species === '' ? {} : { species }), ...(kits === '' ? {} : { kits }), ...(lain === '' ? {} : { lain }) };
-  const told: Told = { ...Object.fromEntries(Object.keys(facts).map((id) => [id, 1])), ...all.told };
+  const standings: Standings = { account };
+  try { standings.species = d.species?.() ?? ''; } catch { /* asked another day */ }
+  try { standings.kits = await d.kits?.() ?? ''; } catch { /* asked another day */ }
+  try { standings.lain = d.own?.() ?? ''; } catch { /* asked at the next look */ }
+  const all = measure({ ...src, standings }, list);
+  const tally = all.counted, told = all.told;
   const seen = seenLast(asked.notes([REFLECTION_KIND, SELF_KIND]));
   const news = freshOf(told, seen);
   // What the owner said and where people talk come first. Dialogue the writer of memories refused is not put before it here either.
@@ -593,16 +586,9 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
         const current = asked.known();
         const counted = initiativeOf(current, asked.ofType('generation.rolledback'), asked.stands().idle);
         const question = inwardQuestion(current, {
-          fresh: news.map((id) => {
-            if (id === 'species') return 'Where you stand with your species: ' + species;
-            if (id === 'kits') return 'Kits of yours that are behind: ' + kits;
-            return facts[id]!;
-          }),
-          species: news.includes('species') ? '' : species,
-          kits: news.includes('kits') ? '' : kits,
-          lain: news.includes('lain') ? '' : lain,
+          fresh: news.map((id) => all.each[id]!),
           measured: initiativeText(counted),
-          working: Object.entries({ ...all.each, account }).filter(([id, text]) => text !== '' && !news.includes(id)).map(([, text]) => text).join(' '),
+          working: Object.entries(all.each).filter(([id]) => !news.includes(id)).map(([, text]) => text).join(' '),
         });
         await lookInward(d, current, messagesFor(question), told, said, ended);
       }

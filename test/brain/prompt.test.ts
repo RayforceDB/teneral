@@ -52,6 +52,9 @@ test('the prompt keeps the agent\'s measures in its sight: where to see them, wh
   expect(core).toContain('`measure` with `add` makes one');
   expect(core).toContain('it is done when the measure says so, not when you close it');
   expect(TOOLS.map(tool => tool.spec.name)).toContain('measure');
+  // That everything of its own working goes through them was said nowhere, and was forgotten by whoever changed the body.
+  expect(core).toContain('are the one place where you hear how you work');
+  expect(manual).toContain('## How you hear how you work');
 });
 
 test('every tool the agent would not find by its work alone is named in the prompt', () => {

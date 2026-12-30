@@ -720,6 +720,7 @@ async function rest(): Promise<boolean> {
       // A kit taken from another place, before kits came only from the species and the agent itself, cannot be taken again: it is not told as behind.
       kits: async () => kitsText((await kitsBehind(kitsDir, { primal })).filter((k) => k.source === (process.env.TENERAL_KITS_REPOSITORY ?? KITS_REPOSITORY) || k.source === ownKitsOf(kitsDir))),
       files: () => looseCode(workspace, dirname(dirname(kitsDir))),
+      ownTools: () => { const taken = readInstalled(kitsDir); return kitsNow.loaded.filter((k) => taken[k.name]?.source === ownKitsOf(kitsDir)).flatMap((k) => k.tools.map((t) => t.spec.name)); },
       room: () => roomOf([dirname(journal), workspace, tmpdir()], tmpdir()),
       standing: () => passagesOf(soulDir, kitsNow.loaded),
     }).then((slept) => {
