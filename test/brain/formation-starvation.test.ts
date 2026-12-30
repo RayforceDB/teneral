@@ -121,6 +121,8 @@ for (const store of [false, true]) for (const merge of [false, true]) {
   test.skipIf(store && !library)(`look reviews only current ${merge ? 'merge' : 'episode'} skips (${store ? 'store' : 'journal'})`, async () => {
     const f = fixture(merge, store);
     const note = (kind: string, data: unknown) => appendEvent(f.journal, 'g', { type: 'note', kind, data });
+    // It looked at itself today: the look at itself for what was lived (`livedSinceSelf`) is not counted here.
+    note('agenda.self.v1', { what: 'review', seen: {} });
     const span = { from: f.first[0], to: f.first[1], level: merge ? 2 : 1, provider: 'fixture', model: 'first' };
     for (let i = 0; i < 2; i++) await expect(f.run('g', async () => { throw refusal(); })).rejects.toThrow();
     expect(await f.run('g', async () => valid)).toBe(merge ? 'merged' : 'remembered');

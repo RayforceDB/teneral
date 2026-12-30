@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DECIDE_AFTER, PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, shownLately, shownSince, ticksRead, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion } from '../../brain/agenda';
+import { DECIDE_AFTER, PASSED_TICKS, REFLECTION_KIND, SAME_QUESTION_MS, SELF_KIND, livedSinceSelf, nothingOffered, reflect, silentSince, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, shownLately, shownSince, ticksRead, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion } from '../../brain/agenda';
 import { dueWorkOf } from '../../body/work';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
@@ -43,7 +43,7 @@ function setup(events: JournalEvent[], replies: Reply[]) {
     if (next === undefined) throw new Error('the script ran out of replies');
     return next;
   };
-  return { journal, seen, deps: { budgetChars: 200_000, journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS' } };
+  return { journal, seen, deps: { budgetChars: 200_000, journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS', now: () => clock } };
 }
 const answer = (text: string): Reply => ({ text, toolCalls: [] });
 const intention = (text: string, more: Record<string, unknown> = {}) => ev({ type: 'note', kind: INTENTION_KIND, data: { text, ...more } });
@@ -908,4 +908,58 @@ test('an idea that leads to no goal is reached though newer ones that lead to a 
   const pages = afterTicks(withGoals, PASSED_TICKS);
   expect(pages[0]).not.toContain('Idea without a goal');
   expect(pages[PASSED_TICKS]).toContain('Idea without a goal');
+});
+
+test('a question answered with silence is not put again until something changes or a day is over', () => {
+  const tick = ev({ type: 'stimulus', source: 'clock', text: 'Clock tick.' });
+  const quiet = ev({ type: 'assistant', text: 'Nothing.', toolCalls: [] });
+  const s = { idle: 1, clock: tick.ts }, at = Date.parse(quiet.ts);
+  expect(silentSince(s, tick, quiet, at + 60_000)).toBe(true);
+  expect(silentSince(s, tick, quiet, Date.parse(tick.ts) + SAME_QUESTION_MS)).toBe(false);
+  // Something was done, something else arrived, or the tick's turn failed and nothing answered it.
+  expect(silentSince({ ...s, idle: 0 }, tick, quiet, at)).toBe(false);
+  expect(silentSince(s, ev({ type: 'stimulus', source: 'agent:zulip', text: 'hello' }), quiet, at)).toBe(false);
+  expect(silentSince(s, tick, ev({ type: 'assistant', text: 'before', toolCalls: [] }, -600_000), at)).toBe(false);
+  expect(silentSince(s, tick, null, at)).toBe(false);
+});
+
+test('a tick has nothing to offer only when nothing is ready, due for a look, to be asked or to be reported', () => {
+  const at = clock + 1000;
+  const work = (more: Record<string, unknown>) => ({ work: { next: 'x', attempts: 0, resumeAt: 0, ...more } });
+  expect(nothingOffered(known([]), at)).toBe(true);
+  expect(nothingOffered(known([]), at, 'Tell your owner.')).toBe(false);
+  expect(nothingOffered(known([intention('Water the plants')]), at)).toBe(false);
+  expect(nothingOffered(known([intention('Wait', work({ status: 'waiting', checkAt: at + 1000 }))]), at)).toBe(true);
+  expect(nothingOffered(known([intention('Wait', work({ status: 'waiting', checkAt: at - 1 }))]), at)).toBe(false);
+  expect(nothingOffered(known([intention('Later', work({ status: 'queued', resumeAt: at + 1000 }))]), at)).toBe(true);
+  expect(nothingOffered(known([intention('Which colour?', { origin: 'ask' })]), at)).toBe(false);
+});
+
+test('the ticks held back bring the look ahead when three would have, once, and none before', async () => {
+  const half = 30 * 60_000;
+  const tick = ev({ type: 'stimulus', source: 'clock', text: 'Clock tick.' }, LONG);
+  const quiet = ev({ type: 'assistant', text: 'Nothing.', toolCalls: [] });
+  const at = Date.parse(tick.ts);
+  const { deps, journal } = setup([tick, quiet], [answer('Nothing'), answer('Nothing')]);
+  const run = (now: number, tickMs?: number) => reflect({ ...deps, now: () => now, tickMs }, readEvents(journal));
+  expect(await run(at + 1.9 * half, half)).toBe('nothing');
+  expect(await run(at + 5 * half)).toBe('nothing');
+  expect(await run(at + 2 * half, half)).toBe('reflected');
+  // The look is noted at the machine's own time, after that tick: the same silence brings no other.
+  expect(await run(Date.now() + half, half)).toBe('nothing');
+});
+
+test('the agent looks at itself for what it lived when no count is new, at most once a day', () => {
+  const memory = (outcome = 'done') => ev({ type: 'note', kind: EPISODE_KIND, data: { outcome } });
+  const self = ev({ type: 'note', kind: SELF_KIND, data: { what: 'review', seen: {} } });
+  const six = Array.from({ length: REFLECT_EVERY }, () => memory());
+  const looked = Date.parse(self.ts);
+  expect(livedSinceSelf([self, ...six], looked + DAY)).toBe(REFLECT_EVERY);
+  expect(livedSinceSelf([self, ...six], looked + DAY - 1)).toBe(0);
+  expect(livedSinceSelf([self, ...six.slice(1), memory('quiet')], looked + DAY)).toBe(0);
+  expect(livedSinceSelf([...six, self], looked + 2 * DAY)).toBe(0);
+  // One that never looked at itself has a day from its first memory.
+  expect(livedSinceSelf(six, looked)).toBe(0);
+  expect(livedSinceSelf(six, Date.parse(six[0]!.ts) + DAY)).toBe(REFLECT_EVERY);
+  expect(livedSinceSelf([], looked)).toBe(0);
 });
