@@ -89,6 +89,8 @@ export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
       const most = o.calls ?? SCRIPT_CALLS;
       const within = call?.id ?? 'script';
 
+      // Receipt numbers match the inner journal ids, not refused IPC requests.
+      const receipts: string[] = [];
       let made = 0;
       let ended: { ok: boolean; value: string } | null = null;
       let finish: () => void = () => {};
@@ -136,6 +138,7 @@ export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
                 output = `error: ${err instanceof Error ? err.message : String(err)}`;
               }
               appendEvent(ctx.journal, ctx.gen, { type: 'tool.result', callId, ok, output: output.toWellFormed(), within });
+              receipts.push(`${made} ${name} ${ok ? 'returned' : 'failed'}`);
             }
             try { p.send({ call: n, ok, output }); } catch { /* the script is gone */ }
           });
@@ -185,6 +188,7 @@ export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
         : done.ok ? 'returned' : 'failed';
       const out = printed.text();
       const parts = [`${status}; it made ${Math.min(made, most)} ${Math.min(made, most) === 1 ? 'call' : 'calls'}`];
+      if ((interrupted || !done?.ok) && receipts.length) parts.push(`journal ${within}: ${receipts.join('; ')}`);
       if (done !== null && done.value !== '') parts.push(clip(done.value, OUTPUT_CAP));
       if (out.trim() !== '') parts.push(`[printed]\n${out}`);
       if (done !== null && !done.ok && !interrupted) throw new Error(parts.join('\n'));

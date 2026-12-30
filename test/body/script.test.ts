@@ -18,6 +18,15 @@ function setup() {
   return { dir, ctx };
 }
 
+test('a failed script identifies journal receipts without repeating tool data', async () => {
+  const { ctx } = setup();
+  const code = 'await tools.write({path:"saved",content:"private text"}); await tools.read({path:"missing"})';
+  const failure = await scriptTool(tools).run({ code }, ctx, undefined, { id: 'batch' }).catch((err: Error) => err.message);
+  expect(failure).toContain('journal batch: 1 write returned; 2 read failed');
+  expect(failure).not.toContain('private text');
+  expect(inner(ctx.journal).filter(e => e.type === 'tool.result').map(e => [e.callId, e.ok])).toEqual([['batch/1', true], ['batch/2', false]]);
+});
+
 const spoke: string[] = [];
 /** A tool that speaks to someone: no script may call it. */
 const speak: Tool = { spec: { name: 'speak', description: '', parameters: {} }, async run(args) { spoke.push(JSON.stringify(args)); return 'said'; } };
@@ -89,6 +98,7 @@ test('a script is stopped by its owner and at its limit of calls, with what it s
   const slow = await scriptTool(tools).run({ code: 'await tools.bash({ command: "echo $$ > pid; sleep 60" }); return "never";' }, ctx, first.signal, { id: 'slow' });
   expect(Date.now() - began).toBeLessThan(15_000);
   expect(slow).toStartWith('interrupted by your owner and killed, with everything it started; it made 1 call');
+  expect(slow).toContain('journal slow: 1 bash returned');
   const last = inner(ctx.journal).at(-1) as { type: string; callId: string; output: string };
   expect(`${last.type} ${last.callId}`).toBe('tool.result slow/1');
   expect(last.output).toStartWith('interrupted by your owner; recording shell exited; descendant exit not verified');
