@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { chosenOf, talliedOf } from '../../brain/past';
-import { MEASURES, freshOf, voiceOf, workedOf, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source, broughtOf } from '../../brain/measures';
+import { equipmentOf, fromTempOf, MEASURES, freshOf, voiceOf, workedOf, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source, broughtOf } from '../../brain/measures';
 import type { JournalEvent } from '../../brain/journal';
 
 const at = Date.parse('2026-12-03T12:00:00Z');
@@ -382,6 +382,24 @@ test('reminders of long ago cost nothing to look past, and an opened memory coun
   expect(performance.now() - start).toBeLessThan(1000);
   const now = [lead(-1, 2_000_000, ['a', 'b']), lead(-2, 2_000_001, ['b']), opens(-1, 2_000_002, 'b'), opens(-2, 2_000_003, 'm1-0'), lead(-3, 2_000_004, ['b'])];
   expect(broughtOf([...old, ...now], since)).toEqual({ times: 3, searched: 0, whole: 3, wholeOpened: 1, lines: 1, linesOpened: 1 });
+});
+
+test('temporary paths in inline code and input are not commands', () => {
+  const command = `bun -e 'readFileSync("/tmp/current.json"); console.log("/tmp")'
+node -e "mkdtemp('/tmp/trial-')"
+cat <<'STOP'
+/tmp/data
+STOP
+# and ; /tmp/comment
+/tmp; /tmp/; "/tmp/suite/real tool" arg`;
+  expect(fromTempOf(command, new Map())).toEqual([{ program: 'real tool', place: '/tmp/suite' }]);
+});
+
+test('two programs in a temporary directory do not make a repeated program', () => {
+  const events = [said(), shell('/tmp/suite.ABC123/a'), said(), shell('/tmp/suite.ABC123/b')];
+  expect(equipmentOf(source(events), 0)).toEqual([]);
+  events.push(said(), shell('R=/tmp/suite.XYZ999; "$R/a"'));
+  expect(equipmentOf(source(events), 0)).toEqual([{ program: 'a', place: '/tmp/suite.ABC123', turns: 2 }]);
 });
 
 test('what it told people as so and had to take back is told once it is more than one message, by when it was said and by the memories that stand', () => {
