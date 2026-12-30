@@ -167,6 +167,17 @@ export function writeInstalled(dir: string, installed: Record<string, Installed>
   writeFileSync(join(dir, INSTALLED), `${JSON.stringify(installed, null, 2)}\n`);
 }
 
+/** The copy of an installed kit that a body has checked and laid out (`loadKits`), with its entry, or null when there is none. */
+export function installedCopy(dir: string, name: string): { dir: string; entry: string } | null {
+  const record = readInstalled(dir)[name];
+  if (record === undefined || !NAME.test(name)) return null;
+  try {
+    const at = join(dir, COPIES, `${name}-${record.sha256.slice(0, 16)}`);
+    const entry = inside(at, (JSON.parse(readFileSync(join(at, 'kit.json'), 'utf8')) as { entry?: unknown }).entry);
+    return entry !== null && existsSync(entry) ? { dir: at, entry } : null;
+  } catch { return null; }
+}
+
 /** One hash for all a kit's directory holds: every file's path and bytes, in the order of the paths. */
 export function kitHash(dir: string): string {
   const hash = createHash('sha256');

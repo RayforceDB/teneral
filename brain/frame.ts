@@ -18,6 +18,7 @@ import { readEventsFrom, type JournalEvent } from './journal';
 import { forFrameReads, type FrameReads, type Past } from './past';
 import type { Ray } from './ray';
 import { reply } from './wire';
+import { WITHHELD_KIND, veiled, withheldOf } from './withheld';
 
 /**
  * The frame of a request (brain/memory.ts), asked of the database: the last part of the
@@ -42,15 +43,17 @@ export function frameFrom(past: Past, room: number, chosen: Sizes = {}, sees = f
     try { const result = build(forFrameReads(past, part)); reads.retained = part; return result; }
     finally { count(reads, part); }
   };
+  /** What the provider's filter would not take is left out of every request, whoever makes it (brain/withheld.ts). */
+  const without = (frame: Frame): Frame => ({ ...frame, events: veiled(frame.events, withheldOf(past.notes([WITHHELD_KIND]))) });
   const fallback = () => candidate(p => narrow(frameOf(p.standingFrom(0, end), p.known()), room, chosen, sees));
-  if (past.by !== 'store' || past.ray === undefined) return fallback();
+  if (past.by !== 'store' || past.ray === undefined) return without(fallback());
   try {
-    return candidate(p => framed(p, room, chosen, sees, end));
+    return without(candidate(p => framed(p, room, chosen, sees, end)));
   } catch (err) {
     // The database went away in the middle of it (brain/past.ts says so, and reads the journal through from then on): the
     // frame is the one the journal gives, the same request. Any other error is this function's own.
     if (past.by === 'store' && past.ray !== undefined) throw err;
-    return fallback();
+    return without(fallback());
   }
 }
 
@@ -233,7 +236,7 @@ export function frameAsOf(past: Past, episode: Placed, room: number, chosen: Siz
     }
   }
   const head: Head = { last, knowing: knowingOf(known, last, lessons, health), told, kept, whole, pinned: held, outdated: outdatedStretches(notes, told) };
-  return { events, first, before: counts, usedBefore: (id) => used.has(id), head };
+  return { events: veiled(events, withheldOf(past.notes([WITHHELD_KIND]))), first, before: counts, usedBefore: (id) => used.has(id), head };
 }
 
 /**

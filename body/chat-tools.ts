@@ -58,6 +58,11 @@ export interface ChatService {
    * service has no such thing, and the tool says so and sends nothing.
    */
   carries?: { choices?: boolean; file?: { caption: number } };
+  /**
+   * One line of the body's own to the owner, bound to a message they wrote to the agent alone: undefined when the service
+   * does not confirm that message as the owner's, or others can read it. For when no agent runs that could answer (body/porter.ts).
+   */
+  noticeTarget?: (id: string, signal: AbortSignal) => Promise<{ send: (content: string, stop: AbortSignal) => Promise<void> } | undefined>;
   /** What was said in a place, newest last, as untrusted text. */
   history?: (ctx: ToolContext, where: Partial<{ channel: string; thread: string; user: string; before: string }>) => Promise<string>;
   /** Whether `user` is the owner there, or has written to the agent before: only they are written to first. */
@@ -139,6 +144,8 @@ const services = new Map<string, ChatService>();
 export function register(service: ChatService): void { services.set(service.name, service); }
 /** A service is gone: the kit that brought it was dropped, or is being read anew. */
 export function unregister(name: string): void { services.delete(name); }
+/** The service of this name, when one is connected. */
+export const serviceOf = (name: string): ChatService | undefined => services.get(name);
 const named = (name: unknown): ChatService => {
   const found = typeof name === 'string' ? services.get(name.trim().toLowerCase()) : undefined;
   if (found === undefined) throw new Error(`no chat service of that name. Known: ${[...services.keys()].join(', ') || 'none'}`);
