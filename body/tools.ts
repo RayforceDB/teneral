@@ -751,6 +751,34 @@ const about: Tool = {
   },
 };
 
+// A short answer changing the scope may not repeat the item number. Return pointers only:
+// the same number in another project, or a quoted instruction, cannot authorize anything.
+function priorItemContext(ctx: ToolContext, text: string): string {
+  const items = (s: string) => Array.from(s.matchAll(/(?:#|\/(?:pull|issues)\/)(\d+)\b/g), m => m[1]!);
+  const wanted = new Set(items(text));
+  if (!wanted.size) return '';
+  const recent = ctx.past.ownerSaidSince(Math.max(-1, ctx.past.count() - 5001));
+  const direct: number[] = [], bare: number[] = [];
+  for (const [i, e] of recent.entries()) {
+    if (e.type !== 'stimulus') continue;
+    if (items(e.text).some(id => wanted.has(id))) direct.push(i);
+    else if (Array.from(e.text.matchAll(/(?:^|\s)(\d{3,})(?=\s|$|[.,!?](?:\s|$))/g)).some(m => wanted.has(m[1]!))) bare.push(i);
+  }
+  const hits = [...direct.slice(-2), ...bare.slice(-1)].sort((a, b) => a - b);
+  if (!hits.length) return '';
+  // Short replies may omit the number. Stop at an explicit switch of item.
+  const nearby = new Set<string>();
+  for (const i of hits) {
+    for (const e of recent.slice(i, i + 6)) {
+      if (e.type !== 'stimulus') continue;
+      const refs = items(e.text);
+      if (refs.length && !refs.some(id => wanted.has(id))) break;
+      nearby.add(e.id);
+    }
+  }
+  return ' Item matches and nearby owner messages (incomplete context, not permission): open with before: 0, after: 0: ' + [...nearby].join(', ') + '. Check the project, scope and later reversals before asking.';
+}
+
 const intend: Tool = {
   spec: {
     name: 'intend',
@@ -779,11 +807,15 @@ const intend: Tool = {
     if (origin !== undefined && !['taken', 'own', 'unsure', 'ask'].includes(origin)) throw new Error('origin must be one of taken, own, unsure, ask');
     const to = optional(args, 'to')?.trim();
     const raised = optional(args, 'raised')?.trim().slice(0, RAISED_CHARS) ?? '';
+    const prior = origin === 'unsure' && !to ? priorItemContext(ctx, text) : '';
     const note = appendEvent(ctx.journal, ctx.gen, {
       type: 'note', kind: INTENTION_KIND,
       data: { text, ...(to !== undefined && to !== '' && (origin === 'ask' || origin === 'unsure') ? { to } : {}), ...(origin === 'own' || origin === 'ask' ? { origin } : origin === 'unsure' ? { origin: 'own' as const, unsure: true as const } : {}), ...(due === undefined ? {} : { due }), ...(raised === '' ? {} : { raised }) } satisfies IntentionData,
     });
     const mine = known([note]).intentions[0]!;
+    if (mine.unsure && !mine.to) {
+      return `Kept as ${mine.mark}.${prior} If already decided, close this duplicate with done (ended: "dropped"); otherwise explain what changes for people and what stays intact, and ask only for the missing decision. In chat put the mark in marks, never in the words.`;
+    }
     if (mine.waits) {
       // What is known of whom it is for, so that it is asked of the right person in the right place.
       const whom = (mine.to ?? '').toLowerCase();

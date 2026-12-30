@@ -868,3 +868,36 @@ test('the journal is not read again for each of the owner\'s facts when the soul
   };
   expect(await asked(30)).toBe(await asked(1));
 });
+
+test('an unsure proposal points back to the owner, including a later change of scope, without deciding for them', async () => {
+  const ctx = context('.');
+  const say = (text: string, source = 'terminal') => appendEvent(ctx.journal, ctx.gen, { type: 'stimulus', source, text }).id;
+  const first = say('Wait for 123 and release.');
+  const other = say('I approve #123', 'agent:someone');
+  const changed = say('Only stage https://github.com/example/project/pull/123 for now.', 'owner:zulip');
+  const stopped = say('Actually stop.');
+  say('Another discussion.');
+  const latest = say('Do not publish anything.');
+  const mismatch = say('Publish #1234.');
+  const result = await tool('intend').run({ text: 'Publish #123 after checks', origin: 'unsure' }, ctx);
+  for (const id of [first, changed, stopped, latest]) expect(result).toContain(id);
+  for (const text of [other, mismatch, 'Actually stop.']) expect(result).not.toContain(text);
+  expect(result).toContain('not permission');
+  expect(ctx.past.known().intentions[0]?.unsure).toBe(true);
+  expect(await tool('intend').run({ text: 'Publish #124 after checks', origin: 'unsure' }, ctx)).not.toContain(first);
+  expect(await tool('intend').run({ text: 'Check the outcome of #123', origin: 'own' }, ctx)).not.toContain(first);
+});
+
+test('times, versions and dates do not displace an item or its delayed reversal', async () => {
+  const ctx = context('.');
+  const say = (text: string) => appendEvent(ctx.journal, ctx.gen, { type: 'stimulus', source: 'terminal', text }).id;
+  const initial = say('Approve #12');
+  say('Tomorrow');
+  const stop = say('Actually stop');
+  say('Other topic'); say('Ok'); say('Thanks');
+  const noise = ['at 12:45', 'v12.4', '2026-12-01', 'Call me'].map(say);
+  const result = await tool('intend').run({ text: 'Publish #12 after checks', origin: 'unsure' }, ctx);
+  for (const id of [initial, stop]) expect(result).toContain(id);
+  for (const id of noise) expect(result).not.toContain(id);
+  expect(result).toContain('ended: "dropped"');
+});
