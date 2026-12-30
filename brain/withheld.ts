@@ -17,7 +17,8 @@ import { fromOwner } from './owned';
 
 /**
  * `{ route, ids, hashes, by }`: these events are left out, for this provider and model. `{ route, helped: true }`: the
- * request without them was taken. `{ route, back: ids }`: leaving them out did not help, and they are shown again.
+ * request without them was taken. `{ route, back: ids }`: leaving them out did not help, and they are shown again; with
+ * `broken`, it was never found out, for the turn ended first.
  */
 export const WITHHELD_KIND = 'request.withheld.v1';
 
@@ -51,10 +52,15 @@ export function withheldOf(notes: readonly JournalEvent[], route: ImageRoute = r
   return { ids: new Set(held.keys()), hashes: new Set([...held.values()].filter((h): h is string => h !== undefined)) };
 }
 
-const STANDS = (id: string, chars: number): string =>
-  `[left out: ${chars} characters. The provider's safety filter refused every request that held this text, so it is no longer sent, and you can go on. It stays in your journal as event ${id}. `
-  + 'Do not read it whole again, here or where it came from: the same would happen. If you need something of it, take only that part, by a search. '
-  + 'Your owner has not been told: if somebody waits for what was in it, say in a line what is missing and why.]';
+/** What stands in the text's place. How the call ended stays said: without it the agent might do a thing again that was done, or half done. */
+function stands(e: JournalEvent, chars: number): string {
+  const ended = e.type !== 'tool.result' ? '' : e.ok
+    ? 'The call itself went through: do not make it again only because its answer is missing here. '
+    : 'The call did not end well, and its error is in what was left out: part of it may have been done. Before you make it again, look at what is there. ';
+  return `[left out: ${chars} characters. The provider's safety filter refused requests that held this text, and this may be what it stopped at, so it is no longer sent and you can go on. ${ended}`
+    + `It stays in your journal as event ${e.id}. Do not read it whole again, here or where it came from: the same may happen. If you need something of it, take only that part, by a search. `
+    + 'If somebody waits for what was in it, say in a line what is missing and why.]';
+}
 
 /** `events` with what is left out replaced by a line that says so: also where the same text came again. */
 export function veiled(events: JournalEvent[], held: Withheld): JournalEvent[] {
@@ -62,6 +68,6 @@ export function veiled(events: JournalEvent[], held: Withheld): JournalEvent[] {
   return events.map((e) => {
     const text = foreignText(e);
     if (text === null || (!held.ids.has(e.id) && !held.hashes.has(hashOf(text)))) return e;
-    return (e.type === 'tool.result' ? { ...e, output: STANDS(e.id, text.length) } : { ...e, text: STANDS(e.id, text.length) }) as JournalEvent;
+    return (e.type === 'tool.result' ? { ...e, output: stands(e, text.length) } : { ...e, text: stands(e, text.length) }) as JournalEvent;
   });
 }

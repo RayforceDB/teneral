@@ -756,7 +756,7 @@ const refusals: Measure<Refusals> = {
       if (e.type !== 'note' || Date.parse(e.ts) < src.at - 7 * DAY_MS) continue;
       const d = e.data as { what?: unknown; helped?: unknown; back?: unknown } | null;
       if (d?.helped === true) v.freed += 1;
-      else if (Array.isArray(d?.back)) v.given += 1;
+      else if (Array.isArray(d?.back)) { if ((d as { broken?: unknown }).broken !== true) v.given += 1; }
       else if (Array.isArray(d?.what)) for (const w of d.what) { v.times += 1; from.set(String(w), (from.get(String(w)) ?? 0) + 1); }
     }
     return v.times === 0 ? null : { ...v, from: [...from].map(([tool, times]) => ({ tool, times })).sort((a, b) => b.times - a.times || a.tool.localeCompare(b.tool)).slice(0, 5) };

@@ -11,8 +11,8 @@ import { MEASURES, type Measure, type Refusals, type Source } from '../../brain/
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
 import { ProviderError, type ChatMessage, type Provider, type ToolSpec } from '../../brain/provider';
 import { openStore } from '../../brain/store';
-import { WITHHELD_KIND, withheldOf } from '../../brain/withheld';
-import { ASIDE_TRIES, REST_MS, freed, setAside, suspects } from '../../heart/aside';
+import { WITHHELD_KIND, hashOf, veiled, withheldOf } from '../../brain/withheld';
+import { ASIDE_TRIES, REST_MS, broken, freed, setAside, suspects } from '../../heart/aside';
 import { library, ray } from '../brain/rayforce';
 
 const AUDIT = `FINDING: high. Repeated indices write past the list and the process dies with SIGSEGV. ${'It was run on a debug build. '.repeat(20)}`;
@@ -93,8 +93,10 @@ test('where the rule does not find it the model is asked, and is shown what was 
   expect(await l.turn()).toBe('done');
   expect(l.asked).toHaveLength(1);
   expect(l.asked[0]).toContain(`2. `);
-  expect(l.asked[0]).toContain(`room_read {"room":0}: ${AUDIT.length} characters`);
+  expect(l.asked[0]).toContain(`room_read: ${AUDIT.length} characters`);
   expect(l.asked[0]).not.toContain('SIGSEGV');
+  // Nor what the tools were asked: it may be a message itself.
+  expect(l.asked[0]).not.toContain('"room"');
   expect(l.asked[0]).not.toContain('one large task');
   expect(l.notes().map((n) => n.by ?? 'end')).toEqual(['rule', 'rule', 'rule', 'model', 'end']);
   expect(l.sent.at(-1)).toContain('build 1: all is well');
@@ -150,4 +152,40 @@ test('how often it happened is a measure, with where the texts came from', async
   const v = m.count({ at: Date.now(), notes: (k: readonly string[]) => l.past.notes([...k]) } as unknown as Source)!;
   expect(v).toEqual({ times: 1, freed: 1, given: 0, from: [{ tool: 'room_read', times: 1 }] });
   expect(m.owner(v)).toContain('room_read 1');
+});
+
+test('a trial that is broken off leaves nothing out, does not rest, and keeps what was confirmed before', async () => {
+  const l = life([plain(0), plain(1), plain(2), plain(3), AUDIT], (t) => t.includes('SIGSEGV'));
+  expect(await l.turn()).toBe('done');
+  l.past.sync();
+  const confirmed = [...withheldOf(l.past.notes([WITHHELD_KIND])).ids];
+  expect(confirmed).toHaveLength(1);
+  const shown = readEvents(l.journal), stop = new AbortController();
+  for (let i = 0; i < 3; i++) { l.past.sync(); expect(await setAside({ ...l.deps, shown, times: 2 + i })).toBe(true); }
+  l.past.sync();
+  expect(withheldOf(l.past.notes([WITHHELD_KIND])).ids.size).toBe(4);
+  // Interrupted while the model is asked.
+  expect(await setAside({ ...l.deps, shown, times: 5, signal: stop.signal, provider: async () => { stop.abort(); throw new Error('aborted'); } })).toBe(false);
+  l.past.sync();
+  broken(l.deps);
+  l.past.sync();
+  expect([...withheldOf(l.past.notes([WITHHELD_KIND])).ids]).toEqual(confirmed);
+  // Nothing more is written for a trial that is over, and the next has all its tries.
+  const before = l.notes().length;
+  broken(l.deps);
+  expect(l.notes()).toHaveLength(before);
+  expect(await setAside({ ...l.deps, shown, times: 2 })).toBe(true);
+  expect(l.notes().at(-1)).toMatchObject({ by: 'rule' });
+});
+
+test('whether a message was delivered is never left out, and of any other call it stays said how it ended', () => {
+  const e = (id: string, body: object): JournalEvent => ({ v: 1, id, ts: '2026-12-30T20:00:00.000Z', gen: 'g', ...body }) as JournalEvent;
+  const long = 'part 1 was sent '.repeat(20);
+  const shown = ['chat_send', 'chat_reply', 'bash'].flatMap((name) => [e(`i${name}`, { type: 'tool.intent', callId: name, name, args: { content: 'SECRET' } }), e(name, { type: 'tool.result', callId: name, ok: name !== 'bash', output: `${name} ${long}` })]);
+  const found = suspects(shown);
+  expect(found.map((s) => [s.id, s.what])).toEqual([['bash', 'bash']]);
+  const out = (ok: boolean) => (veiled([e('x', { type: 'tool.result', callId: 'c', ok, output: long })], { ids: new Set(['y']), hashes: new Set([hashOf(long)]) })[0] as { output: string }).output;
+  expect(out(true)).toContain('The call itself went through');
+  expect(out(false)).toContain('part of it may have been done');
+  expect(out(false)).not.toContain('part 1 was sent');
 });
