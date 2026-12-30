@@ -36,7 +36,7 @@ import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
 import { bringModel, modelPin, modelState } from '../brain/model';
 import { OVER_KIND, TROUBLE_KIND, ender, teller } from '../brain/trouble';
-import { REMINDED_KIND, chooseReminder, lately, lookedBy } from '../brain/reminded';
+import { REMINDED_KIND, chooseReminder, lately, lookedBy, REMINDER_LOOKED } from '../brain/reminded';
 import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
 import { sleep } from '../brain/sleep';
 import { birth, composeSystem, loadSoul } from '../brain/soul';
@@ -627,7 +627,7 @@ async function turn(): Promise<{ error: unknown } | null> {
       journal, gen, provider, tools: allTools, ctx, tailChars, logbookChars, sight,
       // Each request goes on from the one before, across turns, until it no longer fits its budget.
       steady: requests,
-      // Older memories the thing just said brings back: the search `recall` makes, asked once before the turn's first request. One a later memory made outdated is left out.
+      // Older memories the thing just said brings back: the search `recall` makes, asked once for each thing said, also in the middle of a turn. One a later memory made outdated is left out.
       // The latest reminders are asked of the past: the turn hands over only the end of the journal it holds.
       // A skill the agent keeps that fits what was said: offered by a line, opened by the agent if it judges that it fits.
       offer: (question) => offerFor(ctx, question),
@@ -635,7 +635,8 @@ async function turn(): Promise<{ error: unknown } | null> {
       remind: async (question, inFront) => {
         const by = await lookedBy(question, glanceProvider, current?.signal);
         past.sync();
-        return chooseReminder(past.find(by, { kinds: ['memory'], limit: 12, words: true }), inFront, lately(past.notes([REMINDED_KIND])), past);
+        const before = past.notes([REMINDED_KIND]);
+        return chooseReminder(past.find(by, { kinds: ['memory'], limit: REMINDER_LOOKED, words: true }), inFront, lately(before), past, lately(before, 'lines'));
       },
       imageRoute: imageRoute(process.env), budget: budgetChoice,
       // Composed again every round: the agent may have just rewritten its soul.

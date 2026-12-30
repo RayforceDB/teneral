@@ -11,7 +11,8 @@ import { OUTDATED_KIND } from '../../brain/links';
 import { journalPast, type Found } from '../../brain/past';
 import type { ChatMessage, Provider } from '../../brain/provider';
 import { EPISODE_KIND } from '../../brain/remembered';
-import { QUESTION_MIN, REMINDED_KIND, REMINDER_MEMORIES, chooseReminder, lately, lookedBy, otherThanEnglish, remindedNote, saidIn } from '../../brain/reminded';
+import { QUESTION_MIN, REMINDED_KIND, REMINDER_MEMORIES, chooseReminder, lately, lookedBy, otherThanEnglish, remindedNote, saidIn, unasked } from '../../brain/reminded';
+import { SHOWN_KIND } from '../../brain/shown';
 import type { ToolContext } from '../../body/tools';
 /** A past in which nothing became of any memory since. */
 const UNTOUCHED = { since: () => null, around: () => null };
@@ -59,6 +60,7 @@ test('what was brought back lately is read from the journal\'s own notes', () =>
     ev({ type: 'note', kind: 'other', data: { ids: ['m9'] } }),
   ];
   expect([...lately(events)].sort()).toEqual(['m1', 'm2', 'm3']);
+  expect([...lately([ev({ type: 'note', kind: REMINDED_KIND, data: { ids: ['m1'], lines: ['m4'], text: 'x' } })], 'lines')]).toEqual(['m4']);
   expect(remindedNote(events[0]!)).toBe('x');
   expect(remindedNote(events[1]!)).toBeNull();
   expect(remindedNote(ev({ type: 'note', kind: REMINDED_KIND, data: { ids: [] } }))).toBeNull();
@@ -101,7 +103,7 @@ test('the past is asked once, before the first request of a turn, and what it gi
   for (const request of s.seen) expect(request.slice(1, 3).map((m) => m.content)).toEqual([QUESTION, '[memory] it was the group map']);
   const notes = readEvents(s.journal).filter((e) => e.type === 'note' && e.kind === REMINDED_KIND);
   expect(notes).toHaveLength(1);
-  expect((notes[0] as { data: unknown }).data).toEqual({ ids: ['m1'], text: '[memory] it was the group map' });
+  expect((notes[0] as { data: unknown }).data).toEqual({ ids: ['m1'], text: '[memory] it was the group map', of: [readEvents(s.journal)[0]!.id] });
   // The note lies between what was said and the first reply.
   expect(readEvents(s.journal).filter((e) => e.type !== 'note' || e.kind === REMINDED_KIND).map((e) => e.type).slice(0, 3)).toEqual(['stimulus', 'note', 'assistant']);
 });
@@ -216,4 +218,76 @@ test('a past that answers a moment later is waited for: what it gives is in the 
   const s = setup(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); return { ids: ['m1'], text: '[memory] it was the group map' }; }, QUESTION);
   expect(await runTurn(s.deps)).toBe('done');
   expect(s.seen[0]!.slice(1, 3).map((m) => m.content)).toEqual([QUESTION, '[memory] it was the group map']);
+});
+
+const OTHER = 'and another thing: how did we settle the release of the mail adapter?';
+const reminding = (asked: string[]) => (question: string) => { asked.push(question); return { ids: [], text: `[memory] of: ${question}` }; };
+
+test('a question about another thing that comes while a tool runs is looked by before the request that shows it', async () => {
+  const asked: string[] = [];
+  const s = setup(reminding(asked), QUESTION);
+  const echo = { ...s.deps.tools[0]!, async run() { appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: OTHER }); return 'ok'; } };
+  expect(await runTurn({ ...s.deps, tools: [echo] })).toBe('done');
+  expect(asked).toEqual([QUESTION, OTHER]);
+  // In the very request that first shows it, after it, and nothing that was sent before has moved.
+  expect(s.seen[1]!.slice(-2).map((m) => m.content)).toEqual([`[arrived while you were working]\n${OTHER}`, `[memory] of: ${OTHER}`]);
+  expect(s.seen[1]!.slice(0, s.seen[0]!.length)).toEqual(s.seen[0]!);
+});
+
+test('one that comes while the last reply is written is looked by too, and stands after that reply', async () => {
+  for (const calls of [[], [{ id: 'c1', name: 'echo', args: {} }]]) {
+    const asked: string[] = [];
+    const s = setup(reminding(asked), QUESTION);
+    const provider: Provider = async (messages) => {
+      s.seen.push(messages);
+      if (s.seen.length > 1) return { text: 'both done', toolCalls: [] };
+      appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: OTHER });
+      return { text: 'the first', toolCalls: calls };
+    };
+    expect(await runTurn({ ...s.deps, provider })).toBe('done');
+    expect(asked).toEqual([QUESTION, OTHER]);
+    expect(s.seen).toHaveLength(2);
+    expect(s.seen[1]!.slice(-2).map((m) => m.content)).toEqual([`[arrived while you were working]\n${OTHER}`, `[memory] of: ${OTHER}`]);
+  }
+});
+
+test('what comes during the looking is looked by before the same request; a short remark and what others say are not; a search that finds nothing is not made again', async () => {
+  const asked: string[] = [];
+  const s = setup((question) => {
+    asked.push(question);
+    if (asked.length === 1) for (const [source, text] of [['terminal', OTHER], ['terminal', 'ok, go on'], ['agent:zulip', QUESTION]] as const) appendEvent(s.journal, 'g1', { type: 'stimulus', source, text });
+    return null;
+  }, QUESTION);
+  expect(await runTurn(s.deps)).toBe('done');
+  // Nothing was found for the first, so it is looked by again only together with what came after it; and in later rounds not at all.
+  expect(asked).toEqual([QUESTION, `${QUESTION}\n${OTHER}`]);
+  expect(s.seen).toHaveLength(2);
+});
+
+test('several long lines are looked by together, each with its share', () => {
+  const [a, b] = ['a'.repeat(5000), OTHER];
+  const events = [ev({ type: 'stimulus', source: 'terminal', text: a }), ev({ type: 'stimulus', source: 'terminal', text: b })];
+  expect(unasked(events, REMINDED_KIND)).toEqual({ ids: events.map((e) => e.id), question: `${'a'.repeat(1000)}\n${OTHER}` });
+  // Shown by a request already, or looked by before the process died.
+  expect(unasked([...events, ev({ type: 'note', kind: SHOWN_KIND, data: { through: events[0]!.id } })], REMINDED_KIND)!.ids).toEqual([events[1]!.id]);
+  expect(unasked([...events, ev({ type: 'note', kind: REMINDED_KIND, data: { ids: [], text: 'x', of: [events[1]!.id] } })], REMINDED_KIND)!.ids).toEqual([events[0]!.id]);
+});
+
+test('beside the memories shown whole, the next ones that answer are named by a line, unless the request names them or a line did lately', () => {
+  const of = (i: number, title = `Title ${i}`) => ev({ type: 'note', kind: EPISODE_KIND, data: { from: `s${i}`, to: `t${i}`, start: '2026-11-02T10:00:00.000Z', title, text: `The text of memory ${i}, which is long enough to be told apart.`, outcome: 'done' } });
+  const all = Array.from({ length: 12 }, (_, i) => of(i));
+  const found = all.map((e, i) => hit(e, 10 - i * 0.1, ['a', 'b']));
+  const r = chooseReminder(found, 'its contents: 2026-11-02 Title 3 (event s3)', new Set(), UNTOUCHED, new Set([all[4]!.id]))!;
+  expect(r.ids).toEqual(all.slice(0, 3).map((e) => e.id));
+  expect(r.lines).toEqual(all.slice(5, 10).map((e) => e.id));
+  expect(r.leads!.map((l) => `${l.how} ${l.to}`)).toEqual(['text s0', 'text s1', 'text s2', 'line s5', 'line s6', 'line s7', 'line s8', 'line s9']);
+  expect(r.text).toContain('2026-11-02 Title 5 (event s5)');
+  expect(r.text).not.toContain('The text of memory 5');
+  expect(r.text).not.toContain('Title 3');
+  // Too weak to be shown whole, and good enough for a line; weaker than that, for nothing.
+  const weak = chooseReminder([hit(all[0]!, 10, ['a', 'b']), hit(all[1]!, 5.5, ['a', 'b']), hit(all[2]!, 4, ['a', 'b'])], '', new Set([all[0]!.id]), UNTOUCHED)!;
+  expect([weak.ids, weak.lines]).toEqual([[], [all[1]!.id]]);
+  expect(weak.text.startsWith('[memory] ')).toBe(true);
+  // One a later memory made outdated is named by no line either.
+  expect(chooseReminder([hit(all[0]!, 10, ['a', 'b']), hit(all[1]!, 5.5, ['a', 'b'])], '', new Set([all[0]!.id]), { ...UNTOUCHED, since: () => ({ direct: [{ id: 'x', why: '' }], latest: [] }) })).toBeNull();
 });
