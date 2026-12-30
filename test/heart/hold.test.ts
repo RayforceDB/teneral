@@ -6,7 +6,7 @@ import { appendEvent, readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
 import { HOLDING_ON, costStart, costStep } from '../../brain/costs-table';
 import type { ChatMessage, Provider } from '../../brain/provider';
-import { AWAY_MS, CAPPED_MS, FAILED_MS, HELD_KIND, LOOK_THROUGH_MS, PROMISES_MAX, PROMISE_FLOOR_MS, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, UNHEARD_MAX, dueIn, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
+import { AWAY_MS, CAPPED_MS, FAILED_MS, HELD_KIND, HELD_MAX, KNOWN_MAX, LOOK_THROUGH_MS, OTHERS_MAX, PROMISES_MAX, PROMISES_OTHERS_MAX, PROMISE_FLOOR_MS, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, UNHEARD_MAX, dueIn, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
 import { Heart } from '../../heart/coordinator';
 
 const NEW = 'TROUBLE new\nBADLY: The night report comes out short.\nDIFFERENT: Maria can rely on the report every morning.\nPEOPLE:\n- Maria | has it | nothing yet\n- Lena | brought it | asked for a look\nKNOWN:\n- said: Maria thinks the network drops\nUNTRIED:\n- run it while something writes\nOVER: no\nPUSH: Run the report while a second process writes orders, and compare the totals.';
@@ -299,7 +299,7 @@ test('what is known is added to and not written anew; what turned out wrong is t
   expect(l.held()[0]!.known.map((k) => k.what)).toEqual(['ran it once']);
 });
 
-test('what others bring leaves room for the owner, and is looked through at once and not turn by turn', async () => {
+test('all that others bring is held, beside what the owner brings, and is looked through at once and not turn by turn', async () => {
   const one = (what: string, from: number) => NEW.replace('BADLY:', `FROM: #${from}\nBADLY:`).replace('night report', what);
   const l = life([`${one('backup', 1)}\n\n${one('printer', 2)}\n\n${one('mailer', 3)}`, one('door', 1), 'NONE']);
   const first = l.hears('agent:zulip', 'Tom: the backup fails');
@@ -309,12 +309,12 @@ test('what others bring leaves room for the owner, and is looked through at once
   l.hears('agent:zulip', 'Bo: the mailer is late');
   l.does();
   await l.thinks();
-  expect(l.held().map((h) => h.badly)).toEqual(['The backup comes out short.', 'The printer comes out short.']);
+  expect(l.held().map((h) => h.badly)).toEqual(['The backup comes out short.', 'The printer comes out short.', 'The mailer comes out short.']);
   expect(l.held()[0]).toMatchObject({ of: first.id, owner: false });
   l.hears('owner:zulip', 'the door does not open');
   l.does();
   await l.thinks();
-  expect(l.held().map((h) => h.owner)).toEqual([false, false, true]);
+  expect(l.held().map((h) => h.owner)).toEqual([false, false, false, true]);
 
   const calm = life(['NONE', 'NONE']);
   calm.hears('agent:zulip', 'Tom: a question');
@@ -594,18 +594,33 @@ test('what the agent told people and what its owner said is shown however much h
   expect(shown.slice(shown.indexOf('--- what has happened since ---')).length).toBeLessThan(24_200);
 });
 
-test('much talk leaves room for what else happened last', async () => {
-  const l = life([NEW, on('WAIT')]);
+test('more talk than one thought can be shown is thought about in parts, and no step is given before the last of them', async () => {
+  const l = life([NEW, on('Too early.'), on('Too early still.'), on('Too early again.'), on('Now.'), 'NONE']);
   brought(l);
   await l.thinks();
   for (let i = 0; i < 60; i++) l.does('chat_send', { content: `word ${i} ${'z'.repeat(800)}` }, 'sent');
   for (let i = 0; i < 40; i++) l.does('bash', { command: `look ${i}` }, 'y'.repeat(690));
+  const given: string[] = [];
+  while (thinkAt(l.past())! <= l.now() + THINK_FLOOR_MS + 1000 && l.asked.length < 9) given.push((await l.thinks())?.text ?? '-');
+  const shown = l.asked.slice(1).map((_, i) => shownTo(l, i + 1));
+  for (let i = 0; i < 60; i++) expect(shown.filter((one) => one.includes(`word ${i} `))).toHaveLength(1);
+  for (const one of shown) expect(one.slice(one.indexOf('--- what has happened since ---')).length).toBeLessThan(24_200);
+  expect(shown.at(-1)).toContain('look 39');
+  expect(shown.at(-1)).toContain('look 30');
+  expect(given.slice(0, -1).every((one) => one === '-')).toBe(true);
+  expect(given.at(-1)).not.toContain('early');
+});
+
+test('what somebody said to the agent, and it took up, is shown however much happened since', async () => {
+  const l = life([NEW, on('WAIT')]);
+  brought(l);
   await l.thinks();
-  const shown = shownTo(l, 1);
-  expect(shown).toContain('word 59 ');
-  expect(shown).not.toContain('word 5 ');
-  expect(shown).toContain('look 39');
-  expect(shown).toContain('look 30');
+  l.hears('agent:zulip', 'Tom: nothing I send comes through since the update');
+  l.does('chat_reply', { message: 'zulip:9', content: 'I am looking' }, 'sent');
+  l.hears('agent:github', 'a comment nobody took up');
+  for (let i = 0; i < 80; i++) l.does('bash', { command: `look ${i}` }, 'y'.repeat(690));
+  await l.thinks();
+  expect(shownTo(l, 1)).toContain('nothing I send comes through');
 });
 
 test('a trouble is said anew only after a message of whoever brought it', async () => {
@@ -905,4 +920,159 @@ test('a promise is no trouble in what is known of somebody', async () => {
   await l.thinks();
   expect(l.past().troublesLike(l.held()[0]!.of)).toEqual([]);
   expect(l.past().about('Lena').found.flatMap((f) => f.troubles)).toEqual([]);
+});
+
+const other = (what: string, more = '') => NEW.replace('night report', what).replace('OVER:', `${more}OVER:`);
+/** What a thought had to say and is not held, with the reason. */
+const passed = (l: ReturnType<typeof life>) => readEvents(l.journal).flatMap((e) => (e.type === 'note' && e.kind === HELD_KIND ? (e.data as { passed?: { badly: string; why: string }[] }).passed ?? [] : []));
+
+test('a new trouble is held however many others wait for an answer, and one that stops somebody altogether has the first step', async () => {
+  const l = life([other('backup'), other('printer'), other('mailer'), other('door', 'DOWN: yes\nKIN: yes\n'), 'NONE']);
+  for (const what of ['backup', 'printer', 'mailer']) { l.hears('agent:zulip', `Tom: the ${what}`); l.does(); l.later(LOOK_THROUGH_MS); await l.thinks(); }
+  const event = l.hears('agent:zulip', 'Ann: Rook the second answers nobody since the update');
+  l.does();
+  expect((await l.thinks())!.text).toContain('The door comes out short.');
+  expect(l.held()).toHaveLength(4);
+  expect(l.held()[3]).toMatchObject({ of: event.id, down: true, kin: true });
+});
+
+test('one that stops somebody comes before the others, but not twice running; among the rest, one of its own kind', async () => {
+  const all = (i: number) => [1, 2, 3].map((n) => on(`Step ${n} of ${i}.`, 'no', n)).join('\n\n');
+  const l = life([[other('backup', 'FROM: #1\n'), other('printer', 'FROM: #2\nDOWN: yes\n'), other('mailer', 'FROM: #3\nKIN: yes\n')].join('\n\n'), all(1), all(2), all(3), all(4)]);
+  for (const what of ['backup', 'printer', 'mailer']) { l.hears('agent:zulip', `Tom: the ${what}`); l.does(); }
+  const given: string[] = [];
+  for (let i = 0; i < 5; i++) { given.push(/The (\w+) comes/.exec((await l.thinks())?.text ?? '')?.[1] ?? '-'); l.does(); }
+  expect(given).toEqual(['printer', 'mailer', 'printer', 'mailer', 'printer']);
+  expect(l.held()[0]!.pushed).toEqual([]);
+});
+
+test('whether it still stops somebody is said anew, and stays as it was where nothing is said of it', async () => {
+  const l = life([other('door', 'DOWN: yes\n'), on('Look.'), on('Look again.').replace('OVER:', 'DOWN: no\nOVER:')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  await l.thinks();
+  expect(l.held()[0]!.down).toBe(true);
+  l.does();
+  await l.thinks();
+  expect(l.held()[0]!.down).toBeUndefined();
+});
+
+test('two troubles brought in one message are both held, and the words they were brought in stand for both', async () => {
+  const l = life([`${other('backup', 'FROM: #1\n')}\n\n${other('printer', 'FROM: #1\n')}`, on('', 'stopped: it is settled', 2), 'NONE']);
+  l.hears('agent:zulip', 'Tom: the backup fails, and the printer too');
+  l.does();
+  await l.thinks();
+  expect(l.held().map((h) => h.badly)).toEqual(['The backup comes out short.', 'The printer comes out short.']);
+  l.does();
+  await l.thinks();
+  expect(l.held().map((h) => h.badly)).toEqual(['The backup comes out short.']);
+});
+
+test('what is not held though a thought named it is set down with the reason, and the owner still finds room', async () => {
+  const l = life([]);
+  const say = (i: number, owner = false): Held => ({ of: l.hears(owner ? 'owner:zulip' : 'agent:zulip', `trouble ${i}`).id, owner, badly: `Trouble ${i}.`, different: 'x', people: [], about: [], known: [], untried: [], told: [], over: '', push: '', pushed: [], still: 0 });
+  for (let i = 0; i < OTHERS_MAX; i++) { const held = say(i); appendEvent(l.journal, 'g', { type: 'note', kind: HELD_KIND, data: { held, until: held.of } }); }
+  const more = life([other('door'), NEW]);
+  for (const e of readEvents(l.journal)) appendEvent(more.journal, 'g', e.type === 'stimulus' ? { type: 'stimulus', source: e.source, text: e.text } : { type: 'note', kind: HELD_KIND, data: { held: { ...(e as unknown as { data: { held: Held } }).data.held, of: readEvents(more.journal).at(-1)!.id }, until: readEvents(more.journal).at(-1)!.id } });
+  expect(more.held()).toHaveLength(OTHERS_MAX);
+  more.hears('agent:zulip', 'Tom: the door');
+  more.does();
+  await more.thinks();
+  expect(more.held()).toHaveLength(OTHERS_MAX);
+  expect(passed(more)).toMatchObject([{ badly: 'The door comes out short.', why: expect.stringContaining('room') }]);
+  brought(more);
+  await more.thinks();
+  expect(more.held()).toHaveLength(OTHERS_MAX + 1);
+  expect(HELD_MAX).toBeGreaterThan(OTHERS_MAX);
+  expect(PROMISES_MAX).toBeGreaterThan(PROMISES_OTHERS_MAX);
+});
+
+test('when more is known than is kept, what was only concluded goes first, and what was tried stays', async () => {
+  const known = (how: string, n: number, from = 0) => Array.from({ length: n }, (_, i) => `- ${how}: ${how} number ${from + i}`).join('\n');
+  const l = life([NEW.replace('- said: Maria thinks the network drops', known('tried', KNOWN_MAX - 5)), on('WAIT').replace('- tried: ran it once', known('concluded', 5)), on('WAIT').replace('- tried: ran it once', known('seen', 5))]);
+  brought(l);
+  for (let i = 0; i < 3; i++) { await l.thinks(); l.does(); }
+  const how = l.held()[0]!.known.map((k) => k.how);
+  expect(how.filter((h) => h === 'tried')).toHaveLength(KNOWN_MAX - 5);
+  expect(how.filter((h) => h === 'seen')).toHaveLength(5);
+  expect(how).not.toContain('concluded');
+});
+
+test('of many troubles a thought is shown in full those that are next and those that what happened is about, and the rest in short', async () => {
+  const names = ['Ada', 'Ben', 'Cleo', 'Dan', 'Eve', 'Fay', 'Gus'];
+  const l = life([names.map((name, i) => other(`thing of ${name}`, `FROM: #${i + 1}\n`).replace('- Maria | has it', `- ${name} | has it`).replace('Maria thinks the network drops', `${name} saw it first`)).join('\n\n'), 'NONE']);
+  for (const name of names) { l.hears('agent:zulip', `${name}: it fails`); l.does(); }
+  await l.thinks();
+  l.hears('agent:zulip', 'Gus: it failed again');
+  l.does();
+  await l.thinks();
+  const shown = shownTo(l, 1);
+  for (const name of names) expect(shown).toContain(`The thing of ${name} comes out short.`);
+  expect(shown).toContain('1. said: Gus saw it first');
+  expect(shown).not.toContain('Ada saw it first');
+  expect(shown).toContain('(1 thing is known, not shown here)');
+});
+
+/** One long turn: the owner asks, and the agent writes more than one thought is shown. */
+const longTurn = (l: ReturnType<typeof life>, last = '') => {
+  const asked = l.hears('owner:zulip', 'Please send Maria the results.');
+  for (let i = 0; i < 60; i++) l.does('chat_send', { user: '7', content: `word ${i} ${'z'.repeat(800)}` }, 'sent');
+  if (last !== '') l.does('chat_send', { user: '7', content: last }, 'sent');
+  return asked;
+};
+/** Thinks for as long as a thought is due within its floor, and says what each was shown. */
+const thinksOn = async (l: ReturnType<typeof life>, wait = THINK_FLOOR_MS) => {
+  const from = l.asked.length;
+  for (let i = 0; i < 12 && (thinkAt(l.past()) ?? Infinity) <= l.now() + wait + 1000; i++) { l.later(wait - THINK_FLOOR_MS); await l.thinks(); }
+  return l.asked.slice(from).map((_, i) => shownTo(l, from + i));
+};
+const wordsOf = (shown: string[]) => shown.flatMap((one) => [...one.matchAll(/word (\d+) z/g)].map((m) => Number(m[1])));
+
+test('the parts of one long turn are all thought about while nothing is held, each with what the turn answered', async () => {
+  const l = life([]);
+  longTurn(l);
+  const shown = await thinksOn(l);
+  expect(shown.length).toBeGreaterThan(2);
+  expect(wordsOf(shown)).toEqual(Array.from({ length: 60 }, (_, i) => i));
+  for (const one of shown) expect(one).toContain('#1 ');
+  for (const one of shown) expect(one).toContain('Please send Maria the results.');
+  // And then it is done: nothing of it is thought about again.
+  expect(thinkAt(l.past())).toBeUndefined();
+  expect(l.past().latest('note', HELD_KIND)).not.toMatchObject({ data: { more: true } });
+});
+
+test('a promise given in the last part of a long turn is the owner\u2019s, who asked at its beginning', async () => {
+  const said = 'I will measure the pump at night and send Lena the number.';
+  // The other parts say it too: there nobody said these words yet, so it is not held.
+  const m = life(Array.from({ length: 12 }, () => WORD.replace(SAID, said)));
+  longTurn(m, said);
+  await thinksOn(m);
+  expect(m.held()).toMatchObject([{ promise: true, owner: true, badly: said }]);
+});
+
+test('a part whose thought failed is thought about again, and the rest after it', async () => {
+  const l = life(['NONE', new Error('gone'), 'no answer at all', 'NONE']);
+  longTurn(l);
+  await l.thinks();
+  await l.thinks();
+  expect(l.past().latest('note', HELD_KIND)).toMatchObject({ data: { failed: true, more: true } });
+  await thinksOn(l, STILL_MS);
+  const shown = l.asked.map((_, i) => shownTo(l, i));
+  // Asked for three times: after the request that failed, and after the answer that could not be read.
+  expect(wordsOf([shown[1]!])).toEqual(wordsOf([shown[2]!]));
+  expect(wordsOf([shown[2]!])).toEqual(wordsOf([shown[3]!]));
+  expect([...new Set(wordsOf(shown))]).toEqual(Array.from({ length: 60 }, (_, i) => i));
+  expect(thinkAt(l.past())).toBeUndefined();
+});
+
+test('what comes before the rest of a long turn was thought about does not take its place', async () => {
+  const l = life([]);
+  longTurn(l);
+  await l.thinks();
+  l.hears('agent:zulip', 'Tom: another matter');
+  l.does();
+  const shown = await thinksOn(l);
+  expect(wordsOf([shownTo(l, 0), ...shown])).toEqual(Array.from({ length: 60 }, (_, i) => i));
+  expect(shown.at(-1)).toContain('another matter');
 });

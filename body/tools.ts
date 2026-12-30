@@ -741,7 +741,7 @@ const about: Tool = {
     for (const one of found.found) {
       out.push(`${label(one)}: ${one.stretches.length} ${one.stretches.length === 1 ? 'stretch is' : 'stretches are'} about ${one.kind === 'person' ? 'them' : 'it'}.`
         + (one.kind === 'person' && one.who === '' ? ' Named by a name alone, so this may be several people, and none of it is tied to anyone you know by an id.' : ''), ...byTime(one.stretches));
-      if (one.troubles.length > 0) out.push(`Troubles ${one.kind === 'person' ? 'they were in' : 'about it'}:`, ...one.troubles.map((t) => `${when(t.at)}  ${t.over === '' ? 'held' : 'over'}: ${t.badly}${t.part === '' ? '' : ` [${t.part}]`}${t.over === '' ? '' : ` It ended: ${t.over}`}  (event ${t.of})`));
+      if (one.troubles.length > 0) out.push(`Troubles ${one.kind === 'person' ? 'they were in' : 'about it'}:`, ...one.troubles.map((t) => `${when(t.at)}  ${t.over === '' ? 'held' : 'over'}: ${t.badly}${t.part === '' ? '' : ` [${t.part}]`}${t.over === '' ? '' : ` It ended: ${t.over}`}  (event ${t.of.split('#')[0]})`));
       if (one.beside.length > 0) out.push(`Named in the same stretches: ${one.beside.map(label).join(', ')}`);
       out.push('');
     }
