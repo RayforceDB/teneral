@@ -101,6 +101,16 @@ export function verdict(kind: FailureKind, inARow: number): 'retry' | 'record' |
  */
 const FILTERED = /"code":\s*"cyber_policy"/;
 
+/** Whether the provider's safety filter stopped the request for what is in it. */
+export const saysFiltered = (err: unknown): err is ProviderError => err instanceof ProviderError && FILTERED.test(err.body);
+
+/** Why no answer comes, in a line for the owner's chat. What the provider said is not repeated there: it may quote the conversation. */
+export function whySilent(err: unknown): string {
+  if (saysFiltered(err)) return 'my provider\'s safety filter refuses our conversation, and leaving out what I had read last did not help. Something in it has to be taken back, or another model chosen (`/model` in the terminal).';
+  if (err instanceof ProviderError) return `my provider does not take my requests${err.status ? ` (status ${err.status})` : ''}. The terminal shows what it says.`;
+  return 'my turns fail. The terminal shows why.';
+}
+
 /** The reply journaled in place of the one the provider would not give. */
 export function refusalNote(err: ProviderError, kind: FailureKind): string {
   const said = err.body.trim().slice(0, 500).toWellFormed();
@@ -112,7 +122,7 @@ export function refusalNote(err: ProviderError, kind: FailureKind): string {
   if (FILTERED.test(err.body)) {
     return `[not from the model] The provider's safety filter stopped the request ${PATIENCE} times in a row: ${said}\n` +
       'The messages before this one could not be answered; they stay in the conversation, and it is tried again when something new arrives. ' +
-      'Owner, if this goes on: what the filter objects to may be anything in the recent conversation. The provider says above how to ask for access, and `/model` shows and changes the model.';
+      'What was read last was left out for a try, and that did not help. Owner, if this goes on: what the filter objects to may be anything in the recent conversation, also what you or I wrote. The provider says above how to ask for access, and `/model` shows and changes the model.';
   }
   return `[not from the model] The provider refused the request ${PATIENCE} times in a row with status ${err.status}: ${said}\n` +
     'The messages before this one could not be answered. Owner, please look: something in the journal or in how the request is built is not accepted.';

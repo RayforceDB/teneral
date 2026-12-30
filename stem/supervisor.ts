@@ -1,6 +1,6 @@
 import {
   existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { identity } from '../body/envelope';
 import { BODY_CMD, DEFAULT_CHECKS, allowance, bodyEnv, dropLeftoverGateTrees, linkModules, organsAt, packagesAt, pinsAt, protectedDiff, runGates, stemDiff, strayModules, type GateResult } from '../immune/gates';
 import { LINEAGE_BRANCH, git, gitOk, gitRun, run, reasonOf, COMMIT, pause } from '../immune/run';
@@ -488,6 +488,8 @@ async function stopOrphan(p: Paths, graceMs: number, log: (line: string) => void
 export interface Options {
   root: string;
   agentCmd?: string[];
+  /** What runs beside the gates, from the generation that asked. Default: its porter, when it has one. */
+  porterCmd?: readonly string[];
   /** Judges a candidate. `stop` is aborted when the supervisor is told to stop; the run should then end at once. */
   gates?: (dir: string, from: string, to: string, stop?: AbortSignal) => GateResult | Promise<GateResult>;
   /** How long a generation has to journal `generation.ready` before it is killed. Default 60 s. */
@@ -512,6 +514,19 @@ export interface Options {
   log?: (line: string) => void;
   /** How the record of a started body is written. Default: whole or not at all (immune/whole.ts). */
   record?: (path: string, text: string) => void;
+}
+
+const PORTER_CMD: readonly string[] = ['bun', 'body/porter.ts'];
+
+/** Starts what answers the owner while no body runs, and gives what ends it. A courtesy: nothing of it can stop or delay a mutation. */
+export function startPorter(cmd: readonly string[] | null, live: string, env: Record<string, string | undefined>, show: (chunk: Uint8Array) => void): (() => Promise<void>) | null {
+  if (cmd === null || !existsSync(resolve(live, cmd.at(-1)!))) return null;
+  try {
+    const running = Bun.spawn([...cmd], { cwd: live, env: { ...env, TENERAL_PORTER_STEM: String(process.pid) }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
+    void (async () => { for await (const chunk of running.stderr) show(chunk); })().catch(() => {});
+    // Outright: it holds nothing that must be put down, and the next body is not to wait for it.
+    return async () => { running.kill('SIGKILL'); await running.exited; };
+  } catch { return null; }
 }
 
 /** How much of a body's stderr is kept to explain a rollback. */
@@ -552,6 +567,10 @@ function forwardStderr(stream: ReadableStream<Uint8Array>, show: (chunk: Uint8Ar
 export async function supervise(opts: Options): Promise<'stopped' | 'halted' | 'relaunch'> {
   const p = paths(opts.root);
   const cmd = opts.agentCmd ?? [...BODY_CMD];
+  // A command of a test's own is no body with chats.
+  const porterCmd = opts.porterCmd ?? (opts.agentCmd === undefined ? PORTER_CMD : null);
+  /** The environment of the body that ran last. */
+  let envOf: Record<string, string | undefined> = {};
   const readyTimeoutMs = opts.readyTimeoutMs ?? 60_000;
   const killGraceMs = opts.killGraceMs ?? 5_000;
   const restartDelayMs = opts.restartDelayMs ?? 1_000;
@@ -745,7 +764,7 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
       const { TENERAL_ORGANS: _inherited, TENERAL_ROOT: _root, TENERAL_LAUNCHER: _launcher, ...inherited } = process.env;
       const running = Bun.spawn(cmd, {
         cwd: p.live,
-        env: {
+        env: envOf = {
           ...inherited,
           ...bodyEnv({
             gen, journal: p.journal, workspace: p.candidate, id: identity(join(p.root, '.teneral')),
@@ -945,10 +964,13 @@ export async function supervise(opts: Options): Promise<'stopped' | 'halted' | '
         // journal, and the next start answers it as interrupted.
         const abort = new AbortController();
         terminate = () => abort.abort();
+        // No body runs meanwhile: whoever writes to the agent is told so by the generation that asked (body/porter.ts).
+        const porter = startPorter(porterCmd, p.live, envOf, showStderr);
         try {
           result = await gates(p.candidate, gen, request.commit, abort.signal);
         } finally {
           terminate = null;
+          await porter?.();
         }
         if (stopping) return 'stopped';
       }
