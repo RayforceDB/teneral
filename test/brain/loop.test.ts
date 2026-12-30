@@ -1,7 +1,7 @@
 import { checkWaits } from "./check-waits";
 import { expect, test } from 'bun:test';
 import { openCommunity } from '../../body/community';
-import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runTurn, noOpCall, NO_OP_RESULT } from '../../brain/loop';
@@ -14,7 +14,8 @@ import { BACK_KIND, standing } from '../../brain/owned';
 import { steady } from '../../brain/steady';
 import { decideBudget } from '../../body/adaptive-budget';
 
-import { appendEvent, appendEvents, readEvents } from '../../brain/journal';
+import { appendEvent, appendEvents, readEvents, type EventBody } from '../../brain/journal';
+import { SHOWN_KIND } from '../../brain/shown';
 import { INTENTION_KIND } from '../../brain/known';
 import { EPISODE_KIND } from '../../brain/remembered';
 import { buildMessages } from '../../brain/memory';
@@ -1158,36 +1159,40 @@ test('without then: end, or with anything else beside it, or when it was not del
 });
 
 test('work recorded with then: end ends a turn that owes nobody words; closed work, a failed record, another tool beside it, or the terminal keep it going', async () => {
-  const wake = (source: string): { type: 'stimulus'; source: string; text: string } => ({ type: 'stimulus', source, text: 'Resume a waiting commitment.' });
-  const record = (args: Record<string, unknown>, id = 'w') => ({ id, name: 'work', args });
   const failing: Tool = { ...recordWork, async run(args) { if ((args as { task?: string }).task === 'bad') throw new Error('refused'); return 'recorded'; } };
-  const requests = async (source: string, calls: Reply['toolCalls'], answered = true, oneMoment = false): Promise<number> => {
-    const s = setup([{ text: '', toolCalls: calls }, { text: QUIET_REPLY, toolCalls: [] }], [chatTool('chat_reply'), failing, echo]);
-    // What `setup` has the owner say in the terminal was answered in a turn before, or was not.
-    if (answered) { appendEvent(s.journal, 'g1', { type: 'assistant', text: 'Going.', toolCalls: [] }); }
-    else { const [go] = readEvents(s.journal); writeFileSync(s.journal, ''); appendEvent(s.journal, 'g1', { type: 'assistant', text: 'Before.', toolCalls: [] }); appendFileSync(s.journal, `${JSON.stringify(go)}\n`); }
-    appendEvent(s.journal, 'g1', wake(source));
-    // On a fast machine all of it is of one millisecond; on a slow one none is. The answer is the same.
-    let n = 0;
-    writeFileSync(s.journal, readFileSync(s.journal, 'utf8').replace(/"ts":"[^"]+"/g, () => `"ts":"2026-12-30T10:00:00.${oneMoment ? '000' : `00${n++}`}Z"`));
+  const record = (args: Record<string, unknown>, id = 'w') => ({ id, name: 'work', args });
+  const shown: EventBody = { type: 'note', kind: SHOWN_KIND, data: { through: 'the line' } }, reply: EventBody = { type: 'assistant', text: 'Going.', toolCalls: [] };
+  const ended: EventBody[] = [shown, reply];
+  // `before`: what came of the owner's line in the terminal (`setup`) before this wake.
+  const requests = async (source: string, calls: Reply['toolCalls'], before: EventBody[] = ended): Promise<number> => {
+    const s = setup([{ text: '', toolCalls: calls }, { text: QUIET_REPLY, toolCalls: [] }], [chatTool('chat_reply'), failing, echo, { ...recordWork, spec: { ...recordWork.spec, name: 'done' } }]);
+    const [line] = readEvents(s.journal);
+    for (const body of [...before, { type: 'stimulus', source, text: 'Resume a waiting commitment.' } as EventBody]) appendEvent(s.journal, 'g1', body === shown ? { ...shown, data: { through: line!.id } } as EventBody : body);
+    // All of one millisecond, as on a fast machine: only the order of the journal tells them apart.
+    writeFileSync(s.journal, readFileSync(s.journal, 'utf8').replace(/"ts":"[^"]+"/g, '"ts":"2026-12-30T10:00:00.000Z"'));
     expect(await runTurn(s.deps)).toBe('done');
     expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', toolCalls: [] });
     return s.seen.length;
   };
   const waiting = record({ status: 'waiting', then: 'end' });
   for (const source of ['work', 'clock', 'agent:kinetic-brain', 'owner:zulip']) expect(await requests(source, [waiting])).toBe(1);
-  expect(await requests('work', [record({ status: 'queued', then: 'end' }), record({ status: 'done' }, 'x'), answer()])).toBe(1);
-  // A message that ends the turn ends it whatever work is recorded beside it.
-  expect(await requests('work', [answer('end'), record({ status: 'done', then: 'end' })])).toBe(1);
+  expect(await requests('work', [record({ status: 'queued', then: 'end' }), record({ status: 'waiting' }, 'x'), answer()])).toBe(1);
   expect(await requests('work', [record({ status: 'waiting' })])).toBe(2);
-  expect(await requests('work', [record({ status: 'done', then: 'end' })])).toBe(2);
   expect(await requests('work', [record({ status: 'waiting', then: 'end', task: 'bad' })])).toBe(2);
   expect(await requests('work', [waiting, { id: 'e', name: 'echo', args: {} }])).toBe(2);
+  // What closing answers is to be read, whichever of the two comes first; a message that ends the turn ends it all the same.
+  const closed = record({ status: 'done', then: 'end' }, 'x'), done = { id: 'd', name: 'done', args: {} };
+  for (const calls of [[closed], [closed, waiting], [waiting, closed], [waiting, done], [done, waiting]]) expect(await requests('work', calls)).toBe(2);
+  expect(await requests('work', [answer('end'), closed])).toBe(1);
+  // The owner's line in the terminal: answered now, not answered yet, or in a turn broken off after a step; stopped by the owner, it is owed nothing.
+  const step: EventBody[] = [shown, { type: 'assistant', text: '', toolCalls: [{ id: 's', name: 'echo', args: {} }] }, { type: 'tool.intent', callId: 's', name: 'echo', args: {} }, { type: 'tool.result', callId: 's', ok: true, output: 'x' }];
   expect(await requests('terminal', [waiting])).toBe(2);
-  for (const oneMoment of [false, true]) {
-    expect(await requests('work', [waiting], true, oneMoment)).toBe(1);
-    expect(await requests('work', [waiting], false, oneMoment)).toBe(2);
-  }
+  expect(await requests('work', [waiting], [])).toBe(2);
+  // A reply that was being written when the line came did not see it.
+  expect(await requests('work', [waiting], [reply])).toBe(2);
+  expect(await requests('work', [waiting], step)).toBe(2);
+  expect(await requests('work', [waiting], [...step, ...ended])).toBe(1);
+  expect(await requests('work', [waiting], [...step, { type: 'turn.interrupted' }])).toBe(1);
 });
 
 test('what arrived while the message went out is not left unseen: the turn goes on', async () => {
