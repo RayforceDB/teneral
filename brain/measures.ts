@@ -2,7 +2,7 @@ import type { JournalEvent } from './journal';
 import { DAY_MS } from './journal';
 import type { Lesson } from './lessons';
 import { EPISODE_KIND } from './remembered';
-import type { ByHand } from './hands-table';
+import { HANDS_DAYS, type ByHand } from './hands-table';
 import type { Repeat } from './repeats-table';
 import { TEMP_ROOTS } from './runs';
 import type { Chosen, TalliedBy } from './store';
@@ -29,8 +29,8 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 
 export interface Spend { tokens: number; cap: number | null }
 
-/** What the body says of how the agent stands: its own measures it is held to, the species, its kits, the changes it did not offer. Each is '' or left out when there is nothing to say. */
-export interface Standings { account?: string; species?: string; kits?: string; lain?: string }
+/** What the body says of how the agent stands: its own measures it is held to, what came of its ideas, the species, its kits, the changes it did not offer. Each is '' or left out when there is nothing to say. */
+export interface Standings { account?: string; initiative?: string; species?: string; kits?: string; lain?: string }
 
 /** What a measure is counted from: the journal's last stretch, read once, and what the past answers without reading it. */
 export interface Source {
@@ -94,6 +94,8 @@ export interface Measure<T = unknown> {
   level?(value: T): number;
   /** It says itself when it is due, by what it speaks of: whenever it speaks, it is news. */
   paced?: true;
+  /** Said whenever it is asked of itself, and never a reason to ask: a count to know, with nothing wrong in it. */
+  aside?: true;
 }
 
 const spendText = (v: Spend) => `own work in the last 24h: ${v.tokens} tokens; daily cap: ${v.cap ?? 'unset'}`;
@@ -495,7 +497,7 @@ const SKILL_KIND = 'skill.v1';
 
 export interface Mechanic { skill: string; calls: number }
 export interface Equipment { program: string; place: string; turns: number }
-export interface Mechanics { offset?: number; loose: string[]; loosen: number; skills: Mechanic[]; skilled: number; equipment: Equipment[]; brought: number }
+export interface Mechanics { offset?: number; /** Only in notes from before `byhand`. */ again?: number; loose: string[]; loosen: number; skills: Mechanic[]; skilled: number; equipment: Equipment[]; brought: number }
 
 // Kit internals are packaged already, but may still depend on temporary equipment.
 const insideKit = (e: JournalEvent) => e.type === 'tool.intent' && e.within?.startsWith('kit:');
@@ -648,7 +650,8 @@ const mechanics: Measure<Mechanics> = {
     return [...said, 'decide each by work on your agenda, or by a reason you set down'].map((s, i) => (i === 0 ? s : `${s[0]!.toUpperCase()}${s.slice(1)}`)).join('. ');
   },
   owner: (v) => [
-    v.loosen > 0 ? `${v.loosen} loose programs` : '',
+    // Code written again was counted here until it had a measure of its own (`byhand`): notes from before still say it.
+    (v.again ?? 0) > 0 ? `${v.again} pieces of code written again` : '', v.loosen > 0 ? `${v.loosen} loose programs` : '',
     v.skilled > 0 ? `${v.skilled} skills of mechanics` : '', v.brought > 0 ? `${v.brought} programs run from temporary places` : '',
   ].filter(Boolean).join(', '),
   // Told once, the programs no kit holds went from 27 to 49 without another word (Kocia, 14 to 30 Dec 2026).
@@ -667,7 +670,7 @@ const byHand: Measure<HandWork> = {
   count: (src) => {
     const v = src.hands?.(src.at);
     if (v === undefined || v === null) return null;
-    const called = new Map(src.called(src.at - WORKING_DAYS * DAY_MS).map((c) => [c.name, c.n]));
+    const called = new Map(src.called(src.at - HANDS_DAYS * DAY_MS).map((c) => [c.name, c.n]));
     return { ...v, own: (src.ownTools?.() ?? []).map((tool) => ({ tool, times: called.get(tool) ?? 0 })).sort((a, b) => b.times - a.times || (a.tool < b.tool ? -1 : 1)) };
   },
   agent: (v) => (v.kinds === 0 ? '' : `in the last week you wrote ${v.pieces} pieces of shell and script by hand, and ${v.again} of them were of ${v.kinds} ${v.kinds === 1 ? 'kind' : 'kinds'} you had written before${v.kinds > v.top.length ? `, the most written of which are` : ''}:\n`
@@ -694,6 +697,7 @@ const said = (id: keyof Standings, what: string, before = ''): Measure<Said> => 
 });
 const standings: Measure<Said>[] = [
   said('account', 'its own measures it is held to'),
+  { ...said('initiative', 'what came of its own ideas', 'what has come of your ideas so far: '), aside: true },
   said('species', 'where it stands with its species', 'where you stand with your species: '),
   said('kits', 'its kits that are behind', 'kits of yours that are behind: '),
   said('lain', 'its own changes the species does not have'),
@@ -826,7 +830,7 @@ export function measure(src: Source, list: readonly Measure<never>[] = MEASURES)
       const text = m.agent(value, src).trim();
       if (text === '') continue;
       said.push(each[m.id] = `${text[0]!.toUpperCase()}${text.slice(1).replace(/\.$/, '')}.`);
-      told[m.id] = m.level?.(value) ?? 1;
+      if (m.aside !== true) told[m.id] = m.level?.(value) ?? 1;
     } catch (err) {
       console.error(`[memory] the measure ${m.id} was not counted for the look ahead: ${err instanceof Error ? err.message : String(err)}`);
     }

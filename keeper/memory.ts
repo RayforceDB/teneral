@@ -73,13 +73,14 @@ function page(past: Past, now: number): string[] {
   }
   const goals = goalsOf(past.notes([GOALS_KIND]));
   if (goals.length > 0) lines.push('', 'What it means its own time to come to, as it last set it down. Tell it where you want something else:', ...goals.map((g) => `  ${brief(g, 200)}`));
+  // As it stands now, and so not once more among what was counted at the last look ahead.
   const measured = initiativeText(initiativeOf(held, past.ofType('generation.rolledback'), past.stands().idle));
   if (measured !== '') lines.push('', `What has come of the agent's initiative (said as it is said to the agent): ${measured}.`);
   // How it works, as it was last counted for the agent itself: the same counts, from the same list (brain/measures.ts).
   const counted = past.notes([WORKING_KIND]).at(-1);
   // The species' measures and the ones the agent set itself, in one list.
   const own = ownList(past.notes(MEASURE_NOTES));
-  const shown = counted === undefined || counted.type !== 'note' ? [] : ownerLines(counted.data, [...MEASURES, ...own]);
+  const shown = counted === undefined || counted.type !== 'note' ? [] : ownerLines(counted.data, [...MEASURES, ...own]).filter((m) => m.id !== 'initiative');
   if (shown.length > 0) lines.push('', `How it works, as last counted for the agent itself (${when(counted!.ts)}); it is asked to decide about each:`, ...shown.map((m) => `  ${m.what}: ${m.text}`));
   return [...lines, '', ...HOW];
 }

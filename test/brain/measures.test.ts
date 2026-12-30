@@ -26,7 +26,7 @@ test('every measure supplies its evidence and displays it without requiring a pr
     ...Array.from({ length: 6 }, (_, i) => [ev({ type: 'stimulus', source: 'terminal', text: 'Where is it?' }), ev({ type: 'note', kind: 'brain.shown.v1', data: { through: `e${n - 1}` } }), ev({ type: 'assistant', text: i < 3 ? '[teneral: no reply]' : 'Here.', toolCalls: [] })]).flat(),
   ];
   const lived = Array.from({ length: 6 }, (_, i): JournalEvent => ({ v: 1, id: `lived${i}`, ts: new Date(at - 2 * 86_400_000).toISOString(), gen: 'g', type: 'note', kind: 'memory.episode.v1', data: { from: 'a', to: 'b', outcome: 'done' } }) as JournalEvent);
-  const src = source(recent, { hands: () => ({ pieces: 90, again: 24, kinds: 1, top: [{ code: 'gh api graphql', times: 24, turns: 20, days: 5 }] }), ownTools: () => ['report_total'], standings: { account: 'you dropped a measure of your own while it was bad: say why', species: 'the species holds 3 commits you have not taken', kits: 'zulip is behind', lain: 'changes of your own the species does not have: body/x.ts, 3 days' }, notes: (kinds) => [...recent, ...lived].filter((e) => e.type === 'note' && kinds.includes(e.kind)), spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'], repeats: () => [{ text: 'publication off', was: 'Publication stays off', notes: 71, works: 4, open: 2, since: at - 3 * 86_400_000, first: 'e9' }], room: () => ({ place: '/work', free: 4e9, total: 200e9, temp: '/tmp', entries: 6500 }) });
+  const src = source(recent, { hands: () => ({ pieces: 90, again: 24, kinds: 1, top: [{ code: 'gh api graphql', times: 24, turns: 20, days: 5 }] }), ownTools: () => ['report_total'], standings: { initiative: 'of 9 ideas of your own 4 were done and 1 was given up', account: 'you dropped a measure of your own while it was bad: say why', species: 'the species holds 3 commits you have not taken', kits: 'zulip is behind', lain: 'changes of your own the species does not have: body/x.ts, 3 days' }, notes: (kinds) => [...recent, ...lived].filter((e) => e.type === 'note' && kinds.includes(e.kind)), spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'], repeats: () => [{ text: 'publication off', was: 'Publication stays off', notes: 71, works: 4, open: 2, since: at - 3 * 86_400_000, first: 'e9' }], room: () => ({ place: '/work', free: 4e9, total: 200e9, temp: '/tmp', entries: 6500 }) });
   for (const m of MEASURES as unknown as Measure[]) {
     expect(m.what.length).toBeGreaterThan(8);
     const value = m.count(src);
@@ -356,4 +356,13 @@ test('more loose programs, twice as many as when it was told, are told again', (
   expect(freshOf(told(19), told(4))).not.toContain('mechanics');
   expect(freshOf(told(27), told(27))).not.toContain('mechanics');
   expect(freshOf(told(54), told(27))).toContain('mechanics');
+});
+
+test('what came of its ideas is said when it is asked of itself, and is never what it is asked for', () => {
+  const all = measure(source([], { standings: { initiative: 'of your own ideas 4 were done, 1 given up' } }));
+  expect(all.each.initiative).toBe('What has come of your ideas so far: of your own ideas 4 were done, 1 given up.');
+  expect(all.text).toContain(all.each.initiative!);
+  expect(all.told).not.toHaveProperty('initiative');
+  expect(freshOf(all.told, null)).not.toContain('initiative');
+  expect(ownerLines(all.counted).map((l) => l.id)).toContain('initiative');
 });

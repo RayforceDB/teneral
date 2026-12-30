@@ -266,7 +266,7 @@ export function reflectQuestion(held: Known, toward = '', stands = false): strin
 }
 
 /** What the agent is shown of itself when something there is new: `fresh` says what, the rest is everything that stands. */
-export interface Inward { fresh: string[]; working?: string; measured?: string }
+export interface Inward { fresh: string[]; working?: string }
 
 /**
  * What the agent is asked of itself, apart from the look ahead and only when something in it is new. The two were one
@@ -274,7 +274,7 @@ export interface Inward { fresh: string[]; working?: string; measured?: string }
  */
 export function inwardQuestion(held: Known, about: Inward): string {
   const own = held.intentions.filter((i) => i.origin === 'own').length;
-  const { fresh, working = '', measured = '' } = about;
+  const { fresh, working = '' } = about;
   return [
     `${MEMORY_MARK} This is about you yourself, and is asked because something here has changed. What is new or much worse since you last looked at yourself:\n${fresh.join('\n')}`,
     'In what you did since then, where did how you are made stand in your way, or could serve you better? A step you take by hand every time, a tool that hid what you needed, a thing you looked up twice, something your owner had to say again. '
@@ -284,7 +284,6 @@ export function inwardQuestion(held: Known, about: Inward): string {
     ...(working === '' ? [] : [`How you work, counted from your journal, for you to know: ${working} `
       + 'Mend one only where it keeps you from a goal, or somebody has felt it, or it has grown worse; where the fault is in how you are made, the description of a tool, a word of your prompt, a share fixed in your code, mending it is work of your own. '
       + 'Others may have met it before you: while you mend it, look how they solve it. Otherwise leave it: the measure goes on counting.']),
-    ...(measured === '' ? [] : [`What has come of your ideas so far: ${measured}.`]),
     SET_DOWN + (own >= OWN_OPEN_MANY ? ` You already hold ${own} ideas of your own that are open: close under Done those that no longer matter.` : ''),
     'Call no tool. Reply with these lists and nothing else, each only when there is something for it:',
     'Agenda:\n- [] <a thing you mean to change in yourself>\n- [YYYY-MM-DD] <the same, when it has a day>',
@@ -467,6 +466,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   // Worker status is context, not a measure asking for action. Only quotaView asks for a quota choice.
   // Of itself it is asked apart, and only when something of all this is new.
   const standings: Standings = { account };
+  try { standings.initiative = initiativeText(initiativeOf(held, asked.ofType('generation.rolledback'), asked.stands().idle)); } catch { /* counted another day */ }
   try { standings.species = d.species?.() ?? ''; } catch { /* asked another day */ }
   try { standings.kits = await d.kits?.() ?? ''; } catch { /* asked another day */ }
   try { standings.lain = d.own?.() ?? ''; } catch { /* asked at the next look */ }
@@ -584,10 +584,8 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       // Refused dialogue is not put before it in this question either: it waits for a look that holds the ordinary frame.
       if (review) {
         const current = asked.known();
-        const counted = initiativeOf(current, asked.ofType('generation.rolledback'), asked.stands().idle);
         const question = inwardQuestion(current, {
           fresh: news.map((id) => all.each[id]!),
-          measured: initiativeText(counted),
           working: Object.entries(all.each).filter(([id]) => !news.includes(id)).map(([, text]) => text).join(' '),
         });
         await lookInward(d, current, messagesFor(question), told, said, ended);

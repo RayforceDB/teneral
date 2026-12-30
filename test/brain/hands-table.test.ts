@@ -100,3 +100,15 @@ test('the measure says what was written, which tools of its own it has and calls
   expect(freshOf(measure(src(60)).told, all.told)).toContain('byhand');
   expect(m.count({ ...src(1), hands: undefined })).toBeNull();
 });
+
+test('the tools of its own are counted over the same week as the work', () => {
+  const calls = [{ at: T0 - 2 * DAY, name: 'sample' }, { at: T0 - 15 * DAY, name: 'sample' }, { at: T0 - 15 * DAY, name: 'older' }];
+  const called = (since: number) => [...new Set(calls.map((c) => c.name))].map((name) => ({ name, n: calls.filter((c) => c.name === name && c.at >= since).length })).filter((c) => c.n > 0);
+  const src = { at: T0, events: () => [], tallied: () => [], worked: workedOf([]), tools: [], lessons: [], notes: () => [], called, hands: () => ({ pieces: 9, again: 4, kinds: 1, top: [{ code: 'x', times: 4, turns: 4, days: 2 }] }), ownTools: () => ['older', 'sample'] } as unknown as Source;
+  expect((measure(src).counted.byhand as HandWork).own).toEqual([{ tool: 'sample', times: 1 }, { tool: 'older', times: 0 }]);
+});
+
+test('what was counted of code written again before it had a measure of its own is still shown', () => {
+  const old = { mechanics: { alike: [{ code: 'x', turns: 4 }], again: 4, loose: [], loosen: 0, skills: [], skilled: 0, equipment: [], brought: 0 } };
+  expect(ownerLines(old)).toEqual([{ id: 'mechanics', what: expect.any(String), text: '4 pieces of code written again' }]);
+});
