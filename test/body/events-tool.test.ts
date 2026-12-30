@@ -73,3 +73,15 @@ test('strict checks formatted values before returning any rows, without changing
   await expect(run(ctx, { strict: 'true' })).rejects.toThrow(/must be a boolean/);
   expect(await run(ctx, { count: 'all', strict: true })).toStartWith('2 counted.');
 });
+
+test('events advertises the journal filter limits before a script runs', async () => {
+  const ctx = context();
+  const { properties } = eventsTool.spec.parameters as { properties: Record<string, unknown> };
+  for (const [key, count, length] of [['has', 6, 200], ['source', 12, 64]] as const) {
+    expect(properties[key]).toMatchObject({ maxItems: count, items: { maxLength: length } });
+    const values = Array(count).fill('a'.repeat(length));
+    expect(await run(ctx, { [key]: values })).toBe('None.');
+    await expect(run(ctx, { [key]: [...values, 'ab'] })).rejects.toThrow('takes at most');
+    await expect(run(ctx, { [key]: ['a'.repeat(length + 1)] })).rejects.toThrow('takes at most');
+  }
+});
