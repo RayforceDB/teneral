@@ -1,6 +1,7 @@
 import { followUps, toAsk } from '../brain/agenda';
 import { type Known } from '../brain/known';
 import { fromOwner } from '../brain/owned';
+import { PAIRED_SOURCE } from '../brain/owners';
 import { QUIET_REPLY, ROUND_LIMIT_REPLY } from '../brain/quiet';
 import type { JournalEvent } from '../brain/journal';
 import { type Stimulus } from '../body/sensors';
@@ -64,6 +65,14 @@ export function afterTurn(state: HeartState, recent: JournalEvent[]): void {
   if (recent.slice(ordinary + 1).some(e => e.type === 'turn.interrupted')) return;
   const said = recent.findLast(e => e.type === 'assistant');
   if (said?.type !== 'assistant') return;
+  // A chat receipt ends that delivery, not a separate terminal request. Let
+  // settlement see the actual questions, calls and results even if the agent
+  // also kept its agenda. It decides whether anything needs another turn.
+  if (recent.some(e => e.type === 'stimulus' && e.source === 'terminal') &&
+      recent.some(e => e.type === 'stimulus' && e.source !== 'terminal' && e.source !== PAIRED_SOURCE && fromOwner(e.source))) {
+    state.look = true;
+    return;
+  }
   const cut = said.text === ROUND_LIMIT_REPLY;
   const calls = recent.flatMap(e => e.type === 'tool.intent' ? [e.name] : []);
   if (!cut && calls.some(name => AGENDA_TOOLS.has(name))) return;

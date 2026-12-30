@@ -1010,3 +1010,21 @@ test('how long it has not looked at itself is a measure, which speaks once a day
   expect(freshOf({ unlooked: 1 }, { unlooked: 1 })).toEqual(['unlooked']);
   expect(m.owner({ memories: 51, days: 3.8 } as never)).toBe('51 memories in 3.8 days since it last looked at itself');
 });
+
+test('mixed settlement sees both requests and the exact chat receipt even with a latest-stimulus tail', async () => {
+  const terminal = ev({ type: 'stimulus', source: 'terminal', text: 'Which build is live?' });
+  const chat = ev({ type: 'stimulus', source: 'owner:zulip', text: 'Zulip private 321\nWhat time is it?' });
+  const call = { id: 'm', name: 'chat_reply', args: { message: 'zulip:321', content: 'Noon.', then: 'end' } };
+  for (const pair of [[terminal, chat], [chat, terminal]]) {
+    const s = setup([...pair,
+      ev({ type: 'assistant', text: '', toolCalls: [call] }),
+      ev({ type: 'tool.intent', callId: call.id, name: call.name, args: call.args }),
+      ev({ type: 'tool.result', callId: call.id, ok: true, output: 'Reply sent as zulip:322.' }),
+      ev({ type: 'assistant', text: '[teneral: no reply]', toolCalls: [] }),
+    ], [answer('Nothing')]);
+    await settle(s.deps, readEvents(s.journal).slice(1));
+    const shown = JSON.stringify(s.seen[0]);
+    for (const part of ['Which build is live?', 'What time is it?', call.args.message, 'Reply sent as zulip:322.']) expect(shown).toContain(part);
+    expect(known(readEvents(s.journal)).intentions).toHaveLength(0);
+  }
+});
