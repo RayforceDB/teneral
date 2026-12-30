@@ -191,24 +191,34 @@ function takenUp(events: JournalEvent[], talk = true): JournalEvent[] {
   return out;
 }
 
-type Asked = Pick<Past, 'latest' | 'places' | 'standingFrom' | 'states' | 'count' | 'troublesLike'>;
-const lastThought = (past: Pick<Past, 'latest'>): { at: number; until?: string; failed: boolean; unread: number; more: boolean } | null => {
+type Asked = Pick<Past, 'latest' | 'places' | 'standingFrom' | 'states' | 'count' | 'troublesLike' | 'around'>;
+const lastThought = (past: Pick<Past, 'latest'>): { at: number; until?: string; failed: boolean; unread: number; more: boolean; turn?: string } | null => {
   const e = past.latest('note', HELD_KIND);
   if (e?.type !== 'note') return null;
-  const d = (typeof e.data === 'object' && e.data !== null ? e.data : {}) as { until?: unknown; failed?: unknown; unread?: unknown; more?: unknown };
-  return { at: Date.parse(e.ts), failed: d.failed === true, unread: typeof d.unread === 'number' ? d.unread : 0, more: d.more === true, ...(typeof d.until === 'string' ? { until: d.until } : {}) };
+  const d = (typeof e.data === 'object' && e.data !== null ? e.data : {}) as { until?: unknown; failed?: unknown; unread?: unknown; more?: unknown; turn?: unknown };
+  return { at: Date.parse(e.ts), failed: d.failed === true, unread: typeof d.unread === 'number' ? d.unread : 0, more: d.more === true, ...(typeof d.turn === 'string' ? { turn: d.turn } : {}), ...(typeof d.until === 'string' ? { until: d.until } : {}) };
 };
 
 /** While nothing is held, no more than this many events are looked back on: what came before has had its time. */
 const BACK_EVENTS = 600;
-/** What happened since the last thought, of the conversation as it stands. While nothing is held, only from the first that the agent took up: before that there is nothing. */
-export function since(past: Asked, open: number): JournalEvent[] {
-  const until = lastThought(past)?.until;
+/**
+ * What happened since the last thought, of the conversation as it stands. While nothing is held, only from the first that the agent
+ * took up: before that there is nothing. Where the last thought was shown a part only, the rest of it, whatever is held: it was
+ * found worth a thought already. When the part ended within a turn, `events` begins with what that turn answers, which was shown
+ * before (`again`): without it nobody could tell who was spoken to, nor to whom a word was given.
+ */
+export function since(past: Asked, open: number): { events: JournalEvent[]; again: boolean } {
+  const last = lastThought(past), until = last?.until;
   const from = until === undefined ? 0 : (past.places([until]).get(until) ?? -1) + 1;
-  if (open > 0) return past.standingFrom(from);
+  if (last?.more) {
+    const events = past.standingFrom(from);
+    const turn = last.turn === undefined || events.length === 0 || !past.places([last.turn]).has(last.turn) ? undefined : past.around(last.turn, 0, 0)?.events[0];
+    return turn === undefined ? { events, again: false } : { events: [turn, ...events], again: true };
+  }
+  if (open > 0) return { events: past.standingFrom(from), again: false };
   const events = past.standingFrom(Math.max(from, past.count() - BACK_EVENTS));
   const first = takenUp(events)[0];
-  return first === undefined ? [] : events.slice(events.indexOf(first));
+  return { events: first === undefined ? [] : events.slice(events.indexOf(first)), again: false };
 }
 
 /** What the agent does itself in these events, notes aside. */
@@ -216,9 +226,10 @@ const lived = (events: JournalEvent[]): JournalEvent[] => events.filter((e) => e
 
 /**
  * Whether these events call for a thought. While nothing is held, only a turn in which somebody spoke, or that was the agent's
- * own time, and it took something up; while something is, any in which it did or was told something.
+ * own time, and it took something up; while something is, any in which it did or was told something. The rest of what was shown in part always does.
  */
-export function calls(events: JournalEvent[], open: number): boolean {
+export function calls(events: JournalEvent[], open: number, more = false): boolean {
+  if (more) return events.length > 0;
   if (open === 0) return takenUp(events).length > 0;
   return events.some((e) => e.type === 'tool.intent' || (brings(e) && (e as { source: string }).source !== 'clock'));
 }
@@ -246,11 +257,11 @@ const stillFor = (still: number): number => Math.min(STILL_MAX_MS, STILL_MS * 2 
 /** When the next thought is due, as a time: now or earlier when there is something to think about. Undefined when there is nothing to come. */
 export function thinkAt(past: Asked): number | undefined {
   const open = holding(past), last = lastThought(past);
-  const events = since(past, open.length);
+  const { events } = since(past, open.length);
   // A step whose time comes is given then, whatever else happens or does not; one of a trouble that had its day's fill is not.
   const rest = (last?.at ?? 0) + (last?.failed ? Math.min(STILL_MS, FAILED_MS * 2 ** Math.min(10, Math.max(0, last.unread - 1))) : floorOf(open));
   const steps = open.flatMap((h) => (h.wait === undefined || h.pushed.filter((p) => Date.parse(p.at) > Date.parse(h.wait!.at) - DAY_MS).length >= PUSHES_A_DAY ? [] : [Math.max(rest, Date.parse(h.wait.at))]));
-  if (calls(events, open.length)) return last === null ? 0 : last.at + (last.failed ? Math.min(STILL_MS, FAILED_MS * 2 ** Math.min(10, Math.max(0, last.unread - 1))) : last.more ? THINK_FLOOR_MS : open.length > 0 || takenUp(events, false).some(byOwner) ? floorOf(open) : LOOK_THROUGH_MS);
+  if (calls(events, open.length, last?.more)) return last === null ? 0 : last.at + (last.failed ? Math.min(STILL_MS, FAILED_MS * 2 ** Math.min(10, Math.max(0, last.unread - 1))) : last.more ? THINK_FLOOR_MS : open.length > 0 || takenUp(events, false).some(byOwner) ? floorOf(open) : LOOK_THROUGH_MS);
   return open.length === 0 ? undefined : Math.min((last?.at ?? 0) + stillFor(Math.min(...open.map((h) => h.still))), ...steps);
 }
 
@@ -300,19 +311,23 @@ function lineOf(e: JournalEvent, n: number | undefined): string {
 
 /**
  * As much of what happened as one thought can be shown without leaving out what was said between the agent and people: all of it,
- * or up to where a turn begins; within one long turn, up to where one of its rounds does. The rest is for the next thought.
+ * or up to where a turn begins; within one long turn, up to where one of its rounds does, and then `turn` is what that turn answers.
+ * The rest is for the next thought. `again`: the first event was shown before, and a part of nothing else would be none.
  */
-function partOf(events: JournalEvent[]): JournalEvent[] {
-  const said = spoken(lived(events));
+function partOf(events: JournalEvent[], again: boolean): { events: JournalEvent[]; more: boolean; turn?: string } {
+  const said = spoken(lived(events)), least = again ? 1 : 0;
   let sum = 0, turn = 0, round = 0;
   for (const [i, e] of events.entries()) {
     if (e.type === 'stimulus') turn = i;
     if (e.type === 'stimulus' || e.type === 'assistant') round = i;
     if (!said.has(e)) continue;
     sum += lineOf(e, i).length + 1;
-    if (sum > SPOKEN_CHARS && (turn > 0 || round > 0)) return events.slice(0, turn > 0 ? turn : round);
+    if (sum <= SPOKEN_CHARS || Math.max(turn, round) <= least) continue;
+    if (turn > least) return { events: events.slice(0, turn), more: true };
+    const answers = events.slice(0, round).findLast((x) => x.type === 'stimulus');
+    return { events: events.slice(0, round), more: true, ...(answers === undefined ? {} : { turn: answers.id }) };
   }
-  return events;
+  return { events, more: false };
 }
 
 /** What happened, one line for each event, the newest kept when it is too much; of what is older, what was said between the agent and people. */
@@ -422,7 +437,7 @@ export interface HoldDeps {
   gen: string;
   provider: Provider;
   who: () => string;
-  past: Asked & Pick<Past, 'around'>;
+  past: Asked;
   signal?: AbortSignal;
   now?: () => number;
 }
@@ -537,13 +552,16 @@ export async function think(d: HoldDeps): Promise<Stimulus | null> {
   const due = thinkAt(d.past);
   if (due === undefined || due > now) return null;
   const open = holding(d.past);
-  const all = since(d.past, open.length), events = partOf(all);
+  const last = lastThought(d.past), all = since(d.past, open.length);
   // A step thought of before all that happened was read may be one that is done by now: none is given until then.
-  const more = events.length < all.length;
-  const quiet = !calls(events, open.length);
-  const before = lastThought(d.past)?.until;
+  const { events, more, turn: within } = partOf(all.events, all.again);
+  const quiet = !calls(events, open.length, last?.more);
+  const before = last?.until;
   const put = (data: Record<string, unknown>, until: string | undefined): void => {
-    appendEvent(d.journal, d.gen, { type: 'note', kind: HELD_KIND, data: { ...data, ...(until === undefined ? {} : { until }), ...(more && data.failed !== true ? { more } : {}) } });
+    // After one that failed the same is thought about again, so what it was the rest of is still so.
+    const [part, answers] = data.failed === true ? [last?.more === true, last?.turn] : [more, within];
+    const rest = part ? { more: true, ...(answers === undefined ? {} : { turn: answers }) } : {};
+    appendEvent(d.journal, d.gen, { type: 'note', kind: HELD_KIND, data: { ...data, ...(until === undefined ? {} : { until }), ...rest } });
   };
   let thoughts: Thought[] | null = null;
   let usage: { usage?: Usage } = {};
@@ -557,7 +575,7 @@ export async function think(d: HoldDeps): Promise<Stimulus | null> {
     put({ failed: true, why: clip(err instanceof Error ? err.message : String(err), 200) }, before);
     return null;
   }
-  if (thoughts === null) { put({ failed: true, unread: (lastThought(d.past)?.unread ?? 0) + 1, why: 'the answer could not be read', ...usage }, before); return null; }
+  if (thoughts === null) { put({ failed: true, unread: (last?.unread ?? 0) + 1, why: 'the answer could not be read', ...usage }, before); return null; }
 
   const heard = events.filter((e) => e.type === 'stimulus'), taken = takenUp(events);
   /** What brought a new one: as the thought names it, else the owner's latest that was taken up, else the latest. */
