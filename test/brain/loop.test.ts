@@ -1157,6 +1157,32 @@ test('without then: end, or with anything else beside it, or when it was not del
   }
 });
 
+test('work recorded with then: end ends a turn that owes nobody words; closed work, a failed record, another tool beside it, or the terminal keep it going', async () => {
+  const wake = (source: string): { type: 'stimulus'; source: string; text: string } => ({ type: 'stimulus', source, text: 'Resume a waiting commitment.' });
+  const record = (args: Record<string, unknown>, id = 'w') => ({ id, name: 'work', args });
+  const failing: Tool = { ...recordWork, async run(args) { if ((args as { task?: string }).task === 'bad') throw new Error('refused'); return 'recorded'; } };
+  const requests = async (source: string, calls: Reply['toolCalls'], answered = true): Promise<number> => {
+    const s = setup([{ text: '', toolCalls: calls }, { text: QUIET_REPLY, toolCalls: [] }], [chatTool('chat_reply'), failing, echo]);
+    // What `setup` has the owner say in the terminal was answered in a turn before, or was not.
+    if (answered) { appendEvent(s.journal, 'g1', { type: 'assistant', text: 'Going.', toolCalls: [] }); await Bun.sleep(2); }
+    appendEvent(s.journal, 'g1', wake(source));
+    expect(await runTurn(s.deps)).toBe('done');
+    expect(readEvents(s.journal).at(-1)).toMatchObject({ type: 'assistant', toolCalls: [] });
+    return s.seen.length;
+  };
+  const waiting = record({ status: 'waiting', then: 'end' });
+  for (const source of ['work', 'clock', 'agent:kinetic-brain', 'owner:zulip']) expect(await requests(source, [waiting])).toBe(1);
+  expect(await requests('work', [record({ status: 'queued', then: 'end' }), record({ status: 'done' }, 'x'), answer()])).toBe(1);
+  // A message that ends the turn ends it whatever work is recorded beside it.
+  expect(await requests('work', [answer('end'), record({ status: 'done', then: 'end' })])).toBe(1);
+  expect(await requests('work', [record({ status: 'waiting' })])).toBe(2);
+  expect(await requests('work', [record({ status: 'done', then: 'end' })])).toBe(2);
+  expect(await requests('work', [record({ status: 'waiting', then: 'end', task: 'bad' })])).toBe(2);
+  expect(await requests('work', [waiting, { id: 'e', name: 'echo', args: {} }])).toBe(2);
+  expect(await requests('terminal', [waiting])).toBe(2);
+  expect(await requests('work', [waiting], false)).toBe(2);
+});
+
 test('what arrived while the message went out is not left unseen: the turn goes on', async () => {
   const s = setup([], [{ ...chatTool('chat_reply'), async run() {
     appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'one more thing' });
