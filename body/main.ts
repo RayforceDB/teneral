@@ -10,6 +10,7 @@ import { repoRoot } from '../immune/gates';
 import { git } from '../immune/run';
 import { SUBAGENT_KIND, Subagents, endedSubagent, limitsFrom, subagentsSince, subagentTool, tiersFrom } from './subagents';
 import { dueIn, think } from '../heart/hold';
+import { broken, freed, setAside } from '../heart/aside';
 import { GLANCE_SAID, OVERHEARD_KIND, decide, glance, ignoredTalk, lastSaid, setDown, waitingTalk } from '../heart/glance';
 import { aheadText, dueWorkOf, heldByInterrupt, workDueAtOf } from './work';
 import { dueSchedule, scheduleDueAt } from './schedule';
@@ -24,13 +25,14 @@ import { assemble } from '../brain/memory';
 import { DEFAULT_IMAGES, IMAGE_MAX_BYTES, imageRoute, imageStore, keepImage, rootOf } from './images';
 import { runTurn, mayStayQuiet } from '../brain/loop';
 import { ProviderError, connect, type Provider } from '../brain/provider';
-import { PATIENCE, describeDelay, failureKind, refusalNote, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
+import { PATIENCE, describeDelay, failureKind, refusalNote, whySilent, retryDelayMs, verdict, type FailureKind } from '../brain/retry';
 import { recordStimulus, TIMER_MAX_MS, clockMayTick, clockTick, inbox, owner, ownerStimulus, terminal, watchJournal, type Sensor, type Stimulus } from './sensors';
 import { RESULT_KIND, due, sitPortion, sittingOf, type Sitting } from '../brain/exam';
 import { passagesOf } from '../brain/standing';
 import { BACK_KIND, noteOf, parseWord, type Word } from '../brain/owned';
 import { clockText } from './sensors';
-import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, shownLately, reportAsk, settle, kitsText, ownText, standingText, tickDueAt, tickDueOf } from '../brain/agenda';
+import { TICK_HELD_KIND } from '../brain/idle';
+import { REFLECTION_KIND, followUps, shownToLook, lookedAt, offered, shownLately, nothingOffered, silentSince, reportAsk, settle, kitsText, ownText, standingText, tickDueAt, tickDueOf } from '../brain/agenda';
 import { WORK_KIND } from '../brain/known';
 import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
@@ -60,6 +62,7 @@ import type { ChatMessage, Mode, Speaker } from './chat';
 import { GOALS_KIND, goalsOf, towardTick } from '../brain/direction';
 import { LATELY_MS, whereabouts } from './whereabouts';
 import { HEARD_KIND, communityReads, openCommunity, type Heard, type How } from './community';
+import { Teller } from './tell';
 import { QUIET_RUN, attentionChosen, ensureHeard, modeFrom, typingFor } from './chat-tools';
 import { Heart, REST_MINUTES, heartCommand, restInOf } from '../heart/coordinator';
 
@@ -281,6 +284,8 @@ for (const { kit, why, without } of taking) {
   catch (err) { say(`[kits] ${why}, and it could not be taken: ${err instanceof Error ? err.message : String(err)}. It is tried again at the next start, and you can take it yourself (\`kit\` with \`take\`, name \`${kit}\`); until then ${without}.`); }
 }
 const ctx: ToolContext = { isOwner: (service, user) => owners.is(service, user), workspace, journal, gen, mutationCommit: null, id, inbox: inboxDir, peers: env('TENERAL_PEERS'), soul: soulDir, past, community, toolNames: allTools.map(t => t.spec.name) };
+/** What the body says to the owner in their chat when the model cannot. */
+const tellOwner = new Teller({ journal, gen, past: { notes: (k) => { past.sync(); return past.notes(k); }, stimuli: (k) => past.stimuli(k) }, ctx, say: (line) => say(line) });
 ctx.chooser = { provider: glanceProvider, note: (body) => { appendEvent(journal, gen, body); } };
 toolsOf = ctx;
 /**
@@ -612,7 +617,10 @@ const sensors: Sensor[] = [
 const requests = steady();
 
 /** One turn. Returns what was thrown, or null when it ran to its end. */
+/** Whether the model answered in the turn that ended last: an interrupted one failed at nothing, and shows nothing of the provider either. */
+let modelAnswered = false;
 async function turn(): Promise<{ error: unknown } | null> {
+  modelAnswered = false;
   // Any wake except the owner's terminal/birth may settle quietly. Keep streamed markers out of the terminal.
   const quietTick = mayStayQuiet(sourceOf(past.latest('stimulus')));
   const genericTyping = typingFor(workspace);
@@ -637,6 +645,10 @@ async function turn(): Promise<{ error: unknown } | null> {
         past.sync();
         return chooseReminder(past.find(by, { kinds: ['memory'], limit: 12, words: true }), inFront, lately(past.notes([REMINDED_KIND])), past);
       },
+      aside: {
+        leaveOut: (shown, times) => { past.sync(); return setAside({ journal, gen, past, shown, times, provider: glanceProvider, say, ...(current === null ? {} : { signal: current.signal }) }); },
+        freed: () => { past.sync(); const what = freed({ journal, gen, past, say }); if (what !== null) void tellOwner.aside(`${what.length === 1 ? 'one text' : `${what.length} texts`} (from ${[...new Set(what)].join(', ')})`); },
+      },
       imageRoute: imageRoute(process.env), budget: budgetChoice,
       // Composed again every round: the agent may have just rewritten its soul.
       system: () => composeSystem(prompt, soulDir, journal),
@@ -653,11 +665,14 @@ async function turn(): Promise<{ error: unknown } | null> {
     if (outcome === 'mutation') handoff = ctx.mutationCommit;
     // Not a failure: nothing is counted and nothing is tried again. The loop below finds no turn owed and waits.
     if (outcome === 'interrupted') say('[interrupted]');
+    else modelAnswered = true;
     return null;
   } catch (error) {
     return { error };
   } finally {
     current = null;
+    past.sync();
+    broken({ journal, gen, past });
   }
 }
 
@@ -802,16 +817,29 @@ function nextTickAt(): number | undefined {
   const ready = heartbeatMs > 0 && Date.parse(s.clock) < startedAt ? past.known() : undefined;
   return tickDueAt(s.idle, s.clock, startedAt, heartbeatMs, ready);
 }
+/** Whether a tick would put the same question to an agent that just answered it with nothing: nothing arrived, was overheard, became ready, is news or changed what it goes by. */
+function sameQuestion(now: number): boolean {
+  const asked = past.latest('stimulus');
+  if (!silentSince(past.stands().idle, asked, past.latest('assistant'), now) || !nothingOffered(past.known(), now, report(now))) return false;
+  const since = past.notes([HEARD_KIND, OVERHEARD_KIND, GOALS_KIND]).at(-1);
+  return !(since !== undefined && since.ts > asked!.ts) && whoNow(past.notes([EPISODE_KIND, WHO_ASKED_KIND]), soulWritten(soulDir)) === null && !newsOfKind()?.text;
+}
 /** Whether time of its own may be given now. Heartbeat and /heart share the same pulse construction; only the owner command is manual. */
 function mayTick(now: number): boolean {
   // Past what the owner allows a day for time of its own, there is no tick: whatever arrives is still answered.
   if (!clockMayTick(sinceSaid(), soulDir) || (ownTokensDay !== null && past.ownSpent(now - DAY_MS) >= ownTokensDay)) return false;
   // Time of its own is time at rest: no tick while the owner is in conversation, and fewer when the
   // last ones came to nothing. An agenda with nothing ready does not hold a tick back: that is when
-  // an idea of its own has room, and an agent that is never asked has no moment to have one.
+  // an idea of its own has room, and an agent that is never asked has no moment to have one. Asked and
+  // answered with nothing, it is asked again when something has changed, or a day later.
   const stands = past.stands();
   if (restInOf(stands.owner, now, restMs) !== 0 || !tickDueOf(stands.idle, stands.clock, now, heartbeatMs)) return false;
-  if (loadSoul(soulDir).trim() !== '') return true;
+  if (loadSoul(soulDir).trim() !== '') {
+    if (!sameQuestion(now)) return true;
+    // Written down, so that it counts as the idle tick it would have been: for the pace of the clock and for the look ahead, also after a restart.
+    appendEvent(journal, gen, { type: 'note', kind: TICK_HELD_KIND, data: {} });
+    return false;
+  }
   // A meeting left unfinished: the owner may have typed nothing yet, so their silence is counted from the last word said by either side,
   // and the agent is asked to go on alone a few times, not for ever.
   const lastWord = Math.max(...[past.latest('stimulus'), past.latest('assistant')].map((e) => Date.parse(e?.ts ?? '') || startedAt));
@@ -979,6 +1007,8 @@ stops.push(() => { for (const stop of kitSensors.splice(0)) stop(); });
 stops.push(watchJournal(journal, () => { if (!resting || quitting || words.length > 0 || turnOwed(past, journal)) wake?.(); }));
 
 // Failed turns in a row, and how many of the latest kind. What each kind leads to is in brain/retry.ts.
+// A body that ended in the middle of a trial left its guesses standing.
+broken({ journal, gen, past });
 let failures = 0;
 let streak: { kind: FailureKind; count: number } = { kind: 'passing', count: 0 };
 for (;;) {
@@ -1024,6 +1054,7 @@ for (;;) {
       retryAt = null;
       failures = 0;
       streak.count = 0;
+      if (modelAnswered) void tellOwner.well();
       continue;
     }
     const { error } = failed;
@@ -1046,6 +1077,7 @@ for (;;) {
       // The one failure that is journaled: as a reply, it ends the owed turn, and it is where the owner will read it.
       const note = refusalNote(error, kind);
       appendEvent(journal, gen, { type: 'assistant', text: note, toolCalls: [] });
+      void tellOwner.stuck(whySilent(error));
       console.log(`\n${note}\n`);
       terminalPrompt.answered();
       failures = 0;
@@ -1064,6 +1096,8 @@ for (;;) {
     // For the owner and the record: the turn is still owed, and the journal shows why nothing is
     // coming and when the next try is. Written before any await, so it cannot loop with the retry.
     appendEvent(journal, gen, note);
+    // Tried again and again: whoever wrote from a chat sees nothing of that.
+    if (failures >= PATIENCE) void tellOwner.stuck(whySilent(error));
     if (spokenTo) {
       // Something was said to the agent while the turn ran; that gets its try now, once.
       say(`[retry] ${failures} in a row; something was said to it meanwhile, trying again now`);

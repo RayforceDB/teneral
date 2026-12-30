@@ -2,15 +2,19 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DECIDE_AFTER, PASSED_TICKS, REFLECTION_KIND, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, shownLately, shownSince, ticksRead, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion } from '../../brain/agenda';
+import { DECIDE_AFTER, PASSED_TICKS, REFLECTION_KIND, SAME_QUESTION_MS, SELF_KIND, nothingOffered, reflect, silentSince, REFLECT_EVERY, REMIND_DAYS, SETTLE_KIND, followUps, idleTicks, tickDueAt, tickDueOf, initiativeText, lookedAt, offered, shownLately, shownSince, ticksRead, parseLook, parseSettle, reflectQuestion, reportAsk, settle, settleQuestion } from '../../brain/agenda';
 import { dueWorkOf } from '../../body/work';
+import { TICK_HELD_KIND } from '../../brain/idle';
+import { MEASURES, freshOf, type Measure, type Source } from '../../brain/measures';
 import { GAP_MS } from '../../brain/episodes';
 import { readEvents, type EventBody, type JournalEvent } from '../../brain/journal';
 import { ALLOWED_KIND, DONE_KIND, INTENTION_KIND, WORK_KIND, agenda, known, knownText, ownerSaid, type Known } from '../../brain/known';
 import type { ChatMessage, Provider, Reply } from '../../brain/provider';
 import { EPISODE_KIND } from '../../brain/remembered';
 import { sleep } from '../../brain/sleep';
-import { journalPast } from '../../brain/past';
+import { journalPast, projections, storePast } from '../../brain/past';
+import { openStore } from '../../brain/store';
+import { library, ray } from './rayforce';
 import { reflectionDue, ownSpend, initiative } from './of-events';
 
 let clock = Date.parse('2026-11-01T00:00:00.000Z');
@@ -43,7 +47,7 @@ function setup(events: JournalEvent[], replies: Reply[]) {
     if (next === undefined) throw new Error('the script ran out of replies');
     return next;
   };
-  return { journal, seen, deps: { budgetChars: 200_000, journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS' } };
+  return { journal, seen, deps: { budgetChars: 200_000, journal, asked: journalPast(journal), gen: 'g2', provider, specs: [], system: () => 'SYS', now: () => clock } };
 }
 const answer = (text: string): Reply => ({ text, toolCalls: [] });
 const intention = (text: string, more: Record<string, unknown> = {}) => ev({ type: 'note', kind: INTENTION_KIND, data: { text, ...more } });
@@ -908,4 +912,101 @@ test('an idea that leads to no goal is reached though newer ones that lead to a 
   const pages = afterTicks(withGoals, PASSED_TICKS);
   expect(pages[0]).not.toContain('Idea without a goal');
   expect(pages[PASSED_TICKS]).toContain('Idea without a goal');
+});
+
+test('a question answered with silence is not put again until something changes or a day is over', () => {
+  const tick = ev({ type: 'stimulus', source: 'clock', text: 'Clock tick.' });
+  const quiet = ev({ type: 'assistant', text: 'Nothing.', toolCalls: [] });
+  const at = Date.parse(quiet.ts);
+  expect(silentSince(1, tick, quiet, at + 60_000)).toBe(true);
+  expect(silentSince(1, tick, quiet, Date.parse(tick.ts) + SAME_QUESTION_MS)).toBe(false);
+  // Something was done, something else arrived, or the tick's turn failed and nothing answered it.
+  expect(silentSince(0, tick, quiet, at)).toBe(false);
+  expect(silentSince(1, ev({ type: 'stimulus', source: 'agent:zulip', text: 'hello' }), quiet, at)).toBe(false);
+  expect(silentSince(1, tick, ev({ type: 'assistant', text: 'before', toolCalls: [] }, -600_000), at)).toBe(false);
+  expect(silentSince(1, tick, null, at)).toBe(false);
+});
+
+test('a tick has nothing to offer only when nothing is ready, due for a look, to be asked or to be reported', () => {
+  const at = clock + 1000;
+  const work = (more: Record<string, unknown>) => ({ work: { next: 'x', attempts: 0, resumeAt: 0, ...more } });
+  expect(nothingOffered(known([]), at)).toBe(true);
+  expect(nothingOffered(known([]), at, 'Tell your owner.')).toBe(false);
+  expect(nothingOffered(known([intention('Water the plants')]), at)).toBe(false);
+  expect(nothingOffered(known([intention('Wait', work({ status: 'waiting', checkAt: at + 1000 }))]), at)).toBe(true);
+  expect(nothingOffered(known([intention('Wait', work({ status: 'waiting', checkAt: at - 1 }))]), at)).toBe(false);
+  expect(nothingOffered(known([intention('Later', work({ status: 'queued', resumeAt: at + 1000 }))]), at)).toBe(true);
+  expect(nothingOffered(known([intention('Which colour?', { origin: 'ask' })]), at)).toBe(false);
+});
+
+const HALF = 30 * 60_000;
+const tickOf = (after = HALF): JournalEvent => ev({ type: 'stimulus', source: 'clock', text: 'Clock tick.' }, after);
+const quietOf = (after = 1000): JournalEvent => ev({ type: 'assistant', text: 'Nothing.', toolCalls: [] }, after);
+const heldBack = (after = HALF): JournalEvent => ev({ type: 'note', kind: TICK_HELD_KIND, data: {} }, after);
+
+test('a tick held back counts as the idle tick it would have been: the same count, pace and look ahead', () => {
+  const lookedNow = (): JournalEvent => ev({ type: 'note', kind: REFLECTION_KIND, data: {} });
+  const owner = (): JournalEvent[] => [ev({ type: 'stimulus', source: 'terminal', text: 'hello' }), quietOf()];
+  const did = (): JournalEvent[] => [tickOf(), ev({ type: 'assistant', text: '', toolCalls: [{ id: 'c', type: 'function', function: { name: 'bash', arguments: '{}' } }] as never })];
+  // Each life twice: with ticks held back, and with a tick answered with nothing in the place of each.
+  const lives: ((held: () => JournalEvent[]) => JournalEvent[])[] = [
+    (held) => [tickOf(), quietOf(), ...held(), ...held()],
+    (held) => [lookedNow(), tickOf(), quietOf(), ...held()],
+    // Something arrives between, and a real tick after it: what was held back before is not forgotten.
+    (held) => [lookedNow(), tickOf(), quietOf(), ...held(), ...owner(), tickOf(), quietOf()],
+    // Work done on a tick ends the run, whatever was held back before.
+    (held) => [lookedNow(), tickOf(), quietOf(), ...held(), ...held(), ...did()],
+    (held) => [lookedNow(), tickOf(), quietOf(), ...held(), ...did(), tickOf(), quietOf(), ...held()],
+    // Six idle ones, a look, and one more.
+    (held) => [tickOf(), quietOf(), ...held(), ...held(), ...held(), ...held(), ...held(), lookedNow(), tickOf(), quietOf()],
+  ];
+  for (const life of lives) {
+    const held = life(() => [heldBack()]), real = life(() => [tickOf(), quietOf(1)]);
+    expect(idleTicks(held)).toBe(idleTicks(real));
+    expect(reflectionDue(held)).toBe(reflectionDue(real));
+  }
+  expect(lives.map((life) => reflectionDue(life(() => [heldBack()])))).toEqual([true, false, true, false, false, false]);
+});
+
+test('a tick that took an hour to answer brings no look by the time alone', async () => {
+  const { deps, journal, seen } = setup([tickOf(), quietOf(61 * 60_000)], []);
+  expect(await reflect({ ...deps, now: () => clock + 5 * HALF }, readEvents(journal))).toBe('nothing');
+  expect(seen).toHaveLength(0);
+});
+
+test('the clock goes on from a tick held back', () => {
+  const held = heldBack();
+  expect(journalPast(setup([tickOf(), quietOf(), held], []).journal).stands()).toMatchObject({ idle: 2, clock: held.ts });
+});
+
+test.skipIf(!library)('the database counts a tick held back as the journal does, also when opened again', () => {
+  const { journal } = setup([tickOf(), quietOf(), heldBack(), ev({ type: 'stimulus', source: 'terminal', text: 'hello' }), quietOf(), tickOf(), quietOf(), heldBack()], []);
+  for (let round = 0; round < 2; round++) {
+    const store = openStore(ray(), journal, undefined, projections());
+    const past = storePast(journal, ray(), store, false);
+    const { idle, clock: last } = past.stands();
+    expect({ idle, clock: last }).toEqual((({ idle, clock }) => ({ idle, clock }))(journalPast(journal).stands()));
+    expect(idle).toBe(4);
+    store.persist();
+  }
+});
+
+test('how long it has not looked at itself is a measure, which speaks once a day when enough was lived', () => {
+  const m = (MEASURES as unknown as Measure[]).find((x) => x.id === 'unlooked')!;
+  const memory = (outcome = 'done') => ev({ type: 'note', kind: EPISODE_KIND, data: { outcome } });
+  const self = ev({ type: 'note', kind: SELF_KIND, data: { what: 'review', seen: {} } });
+  const six = Array.from({ length: REFLECT_EVERY }, () => memory());
+  const said = (notes: JournalEvent[], at: number): string => { const v = m.count({ at, notes: () => notes } as unknown as Source); return v === null ? 'none' : m.agent(v, { tools: [] }); };
+  const looked = Date.parse(self.ts);
+  expect(said([self, ...six], looked + DAY)).toContain('you formed 6 memories since you last looked at yourself');
+  expect(said([self, ...six], looked + DAY / 2)).toBe('');
+  expect(said([self, ...six.slice(1), memory('quiet')], looked + DAY)).toBe('');
+  expect(said([...six, self], looked + 2 * DAY)).toBe('');
+  // One that never looked at itself has a day from its first memory.
+  expect(said(six, looked)).toBe('');
+  expect(said(six, Date.parse(six[0]!.ts) + DAY)).not.toBe('');
+  expect(said([], looked)).toBe('none');
+  // It was told before and is told again: that it stands is the news.
+  expect(freshOf({ unlooked: 1 }, { unlooked: 1 })).toEqual(['unlooked']);
+  expect(m.owner({ memories: 51, days: 3.8 } as never)).toBe('51 memories in 3.8 days since it last looked at itself');
 });

@@ -1,6 +1,6 @@
 import { DECISION, quotaView } from './quota-view';
 import { requestBudget } from './budget';
-import { WORKING_KIND } from './working';
+import { SELF_KIND, WORKING_KIND } from './working';
 import { MEASURES, measure, workedOf, type Source, freshOf, type Told } from './measures';
 import { MEASURE_NOTES, heldToAccount, ownList } from './own-measures';
 import { type EventBody, type JournalEvent, type Usage, appendEvents, DAY_MS } from './journal';
@@ -68,7 +68,7 @@ export const REFLECT_EVERY = 6;
  * look ahead carries on (REFLECTION_KIND) without what has passed, so that what comes again is new again.
  * A journal from before holds `outward` too, for a look of its own once a week, and no `seen`.
  */
-export const SELF_KIND = 'agenda.self.v1';
+export { SELF_KIND };
 
 /** The most lines of one list that a look may set down: a longer list is not a list of what matters. */
 const LIST_MAX = 12;
@@ -266,7 +266,7 @@ export function reflectQuestion(held: Known, toward = '', stands = false): strin
 }
 
 /** What the agent is shown of itself when something there is new: `fresh` says what, the rest is everything that stands. */
-export interface Inward { fresh: string[]; working?: string; species?: string; kits?: string; lain?: string; measured?: string }
+export interface Inward { fresh: string[]; working?: string; species?: string; kits?: string; lain?: string; measured?: string; }
 
 /**
  * What the agent is asked of itself, apart from the look ahead and only when something in it is new. The two were one
@@ -279,6 +279,8 @@ export function inwardQuestion(held: Known, about: Inward): string {
     `${MEMORY_MARK} This is about you yourself, and is asked because something here has changed. What is new or much worse since you last looked at yourself:\n${fresh.join('\n')}`,
     'In what you did since then, where did how you are made stand in your way, or could serve you better? A step you take by hand every time, a tool that hid what you needed, a thing you looked up twice, something your owner had to say again. '
     + 'What you would change goes under Agenda as a change to your body, and is yours to carry out. A way of doing something that you worked out, and would have to work out again next time, is worth setting down as a skill of your own.',
+    'And what do you hold as true only because you wrote it before: how a setting stands, what is not allowed, what is broken, what somebody waits for? A state passed from note to note is no surer for it. '
+    + 'What you act on, or refrain from because of, and have not seen for yourself lately, goes under Agenda as a thing to check where it can be seen, and to set right in your notes if it is otherwise.',
     ...(working === '' ? [] : [`How you work, counted from your journal, for you to know: ${working} `
       + 'Mend one only where it keeps you from a goal, or somebody has felt it, or it has grown worse; where the fault is in how you are made, the description of a tool, a word of your prompt, a share fixed in your code, mending it is work of your own. '
       + 'Others may have met it before you: while you mend it, look how they solve it. Otherwise leave it: the measure goes on counting.']),
@@ -444,7 +446,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
       spend,
       at, tools: d.specs.map((spec) => spec.name).filter((name) => process.env.TENERAL_LESSONS !== '0' || name !== 'lesson'), lessons: process.env.TENERAL_LESSONS === '0' ? [] : asked.lessons().held,
       // Each measure asks for its own events over its own stretch of time, and the database chooses and counts them.
-      events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(),
+      events: (q) => asked.chosen(q, false, MEASURED_MOST), tallied: (q, by) => asked.tallied(q, by), worked: asked.worked(), repeats: (until) => asked.repeats(until),
       called: (since) => asked.called(since), notes: (kinds) => asked.notes(kinds),
       looked: Date.parse(asked.notes([REFLECTION_KIND]).at(-1)?.ts ?? '') || undefined, files: d.files, room: d.room,
     };
@@ -865,6 +867,27 @@ function decideQuestion(i: Intention, times: number): string {
     + 'Each of these is a good answer.';
 }
 
+const readyOf = (listed: Intention[], now: number): Intention[] => listed.filter(i => !i.work || (i.work.status === 'queued' && i.work.resumeAt <= now));
+
+/** Whether a tick would hold nothing but the goals and the question what the agent would like: no line ready, nothing to look at again, nobody to ask, no report due. */
+export const nothingOffered = (held: Known, now: number, report = ''): boolean =>
+  report === '' && readyOf(agenda(held, new Date(now).toISOString().slice(0, 10)), now).length === 0 && followUps(held, now).length === 0 && toAsk(held, now).length === 0;
+
+/** How long a question that was answered with silence is not put again while nothing has changed. */
+export const SAME_QUESTION_MS = DAY_MS;
+/**
+ * Whether the last thing that reached the agent was a tick it answered with nothing, so that the next would find it as it
+ * was. When there is nothing to offer either (`nothingOffered`), the same question is not put again before a day is over:
+ * of 156 such ticks in two weeks of Kocia's, 2 came to anything, and they were a twentieth of all it read (30 Dec 2026).
+ * What they did bring was the look ahead, three of them each: so one held back is written down and counted as an idle tick
+ * (TICK_HELD_KIND). Anything that arrives, or that is ready, brings the next tick at its time.
+ */
+export function silentSince(idle: number, stimulus: JournalEvent | null, answer: JournalEvent | null, now: number): boolean {
+  if (idle === 0 || stimulus?.type !== 'stimulus' || stimulus.source !== 'clock') return false;
+  // A tick whose turn failed was not answered: it is given again.
+  return answer !== null && answer.ts >= stimulus.ts && now - Date.parse(stimulus.ts) < SAME_QUESTION_MS;
+}
+
 /**
  * What a clock tick says of the agenda: its first lines in the order to take them, and what to do
  * with them. Ready work may continue across several commitments within the available budget.
@@ -874,7 +897,7 @@ export function offered(held: Known, now: number, shown: ReadonlyMap<string, Sho
   const listed = agenda(held, today);
   // Ready work comes before waits. Otherwise a full page of dependencies can hide the one commitment
   // that can actually advance, leaving the agent silent while the scheduler waits behind it.
-  const whole = listed.filter(i => !i.work || (i.work.status === 'queued' && i.work.resumeAt <= now));
+  const whole = readyOf(listed, now);
   // What was shown several ticks running with no step taken gives way: to what was not shown yet, then to what was shown
   // longest ago, so that nothing behind a line that is not taken up waits for ever. What is due keeps its place. What was taken on for someone comes round among itself,
   // and so do the agent's own ideas, in the room the commitments leave; once a commitment has been
@@ -919,7 +942,7 @@ export function offered(held: Known, now: number, shown: ReadonlyMap<string, Sho
   ].join('\n');
   if (todo.length === 0) {
     // An agenda with nothing ready is still time of its own: the tick comes, and asks for an idea before it asks for silence.
-    // What keeps an agent with nothing to do from being asked every half hour is the wait that doubles (`tickDueOf`).
+    // What keeps an agent with nothing to do from being asked every half hour: the same question is not put twice in a day while nothing changes (`silentSince`).
     if (waiting.length === 0) return `${report}${ask}Nothing ${report + ask === '' ? '' : 'else '}is on your agenda${listed.length > 0 ? ' that is ready now; what it holds waits for what it names, and you are woken when that arrives' : ''}. ${report + ask === '' ? 'This' : 'When that is done, this'} is time of your own. ${toward}`
       + 'Is there something you would like to do, try, or ask somebody? Begin; `intend` keeps what is for later. '
       + `When you want nothing now, answer exactly ${QUIET_REPLY}.`;

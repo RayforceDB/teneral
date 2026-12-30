@@ -5,7 +5,7 @@ import { InvalidToolArguments, ToolRefusal } from './tool-refusal';
 import { QUESTION_MAX, QUESTION_MIN, REMINDED_KIND, saidIn, type Reminder, OFFERED_KIND, type Offer } from './reminded';
 import { REFUSED_KIND, SENT_KIND, type BudgetDecision } from '../body/adaptive-budget';
 import { appendEvent, journalSize, readEvents, readEventsFrom, type JournalEvent } from './journal';
-import { requestFrom } from './frame';
+import { frameFrom, requestFrom } from './frame';
 import type { ChatMessage } from './provider';
 import { type Now, type Steady } from './steady';
 import { LINK_NOTES, outdatedStretches } from './links';
@@ -16,7 +16,7 @@ import type { Provider, Reply } from './provider';
 import type { Usage } from './journal';
 import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, ROUND_LIMIT_REPLY, SAME_REQUEST_REPLY, quietEnd, quietReply, stoppedAtLimit } from './quiet';
 import { sizeOf, type Layout } from './logbook';
-import { saysNoImages, saysTooLong } from './retry';
+import { saysFiltered, saysNoImages, saysTooLong } from './retry';
 import { SHOWN_KIND } from './shown';
 import type { Tool, ToolContext } from '../body/tools';
 
@@ -58,6 +58,11 @@ interface TurnInputs {
    * The procedure itself is not shown: the agent opens it if it judges that it fits. Null when none fits.
    */
   offer?: (question: string) => Offer | null;
+  /**
+   * Asked when the provider's safety filter refused a request, `times` in a row: from the second on it leaves one more text
+   * out of what is sent. Says whether it is worth asking again (heart/aside.ts). `freed` is told when a request was taken after that.
+   */
+  aside?: { leaveOut: (shown: JournalEvent[], times: number) => Promise<boolean>; freed: () => void };
   /** Characters the memories of older episodes may take. Default: the one in brain/logbook.ts. */
   logbookChars?: number;
   /** The requests of the agent's own conversation, each going on from the one before across turns (brain/steady.ts). Omitted, every request is laid out anew. */
@@ -419,6 +424,8 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     const system = d.system();
     // Refusals for length in this round.
     let shrunk = 0;
+    // How often the provider's filter refused this request, whatever was left out of it.
+    let filtered = 0;
     let reply: Reply;
     let streamed = false;
     for (let attempt = 0; ; attempt++) {
@@ -470,6 +477,7 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
           const estimatedImageTokens = images.reduce((sum, image) => sum + imageChars(image) / 4, 0);
           appendEvent(d.journal, d.gen, { type: 'note', kind: SENT_KIND, data: { restartKey: d.budget.restartKey, ...sentChars(messages), input: reply.usage?.input ?? 0, cached: reply.usage?.cached ?? 0, ...(images.length > 0 ? { estimatedImageTokens } : {}), ...(reply.usage?.images === undefined ? {} : { imageTokens: reply.usage.images }), budget: d.budget.budgetChars, windowTokens: d.budget.windowTokens, ...(timing === undefined ? {} : { durationMs: timing.durationMs, ...(timing.firstByteMs === null ? {} : { firstByteMs: timing.firstByteMs }) }) } });
         }
+        if (filtered > 0) d.aside?.freed();
         break;
       } catch (err) {
         // Whatever the provider threw once the owner had interrupted, it is not a failure, and is not answered by asking again.
@@ -494,6 +502,11 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
           refusedChars ??= sent + specsSize;
           tight = Math.floor(beside / 2);
           shrunk += 1;
+        } else if (d.aside !== undefined && saysFiltered(err)) {
+          filtered += 1;
+          const shown = frameFrom(d.ctx.past, most - system.toWellFormed().length, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) }, d.sight !== undefined).events;
+          if (!await d.aside.leaveOut(shown, filtered)) { if (d.signal?.aborted) return interrupted(); throw err; }
+          if (filtered > 1) d.steady?.drop();
         } else throw err;
       }
     }

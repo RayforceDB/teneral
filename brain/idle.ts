@@ -12,16 +12,25 @@ export function idleTicks(events: JournalEvent[]): number {
   return idleOf(state);
 }
 
+/**
+ * That a tick was due and not given, because it would have put the same question to an agent that had just answered it
+ * with nothing (`silentSince` in brain/agenda.ts). It came to nothing like the ticks before it and is counted with them,
+ * for the pace of the clock and for the look ahead; no model was asked.
+ */
+export const TICK_HELD_KIND = 'clock.held.v1';
+/** Whether an event is of the clock: a tick, or one held back. */
+export const ofClock = (e: JournalEvent): boolean => (e.type === 'stimulus' && e.source === 'clock') || (e.type === 'note' && e.kind === TICK_HELD_KIND);
+
 /** What counting idle ticks holds between two events: the ticks that ended idle since one that did not, and how the latest thing that arrived is being answered. */
 export interface IdleState { ended: number; clock: boolean; worked: boolean; answered: boolean }
 export const idleStart = (): IdleState => ({ ended: 0, clock: false, worked: false, answered: false });
 
 /** Takes one more event in; true when the state changed. */
 export function idleStep(state: IdleState, e: JournalEvent): boolean {
-  return idleTake(state, e.type, e.type === 'assistant' && Array.isArray(e.toolCalls) && e.toolCalls.length > 0, e.type === 'stimulus' && e.source === 'clock');
+  return idleTake(state, e.type, e.type === 'assistant' && Array.isArray(e.toolCalls) && e.toolCalls.length > 0, ofClock(e));
 }
 
-/** The same from what the step reads of an event: its type, whether it is a reply that called a tool, and whether it is a tick of the clock. */
+/** The same from what the step reads of an event: its type, whether it is a reply that called a tool, and whether it is of the clock (`ofClock`). */
 export function idleTake(state: IdleState, type: string, calls: boolean, clock: boolean): boolean {
   if (type === 'assistant') {
     const worked = state.worked || calls;
@@ -30,10 +39,12 @@ export function idleTake(state: IdleState, type: string, calls: boolean, clock: 
     state.worked = worked;
     return true;
   }
-  if (type !== 'stimulus') return false;
+  const held = type === 'note' && clock;
+  if (type !== 'stimulus' && !held) return false;
   // What arrived before is over: a tick that was worked on ends the run of idle ones, one only answered adds to it.
   if (state.clock) state.ended = state.worked ? 0 : state.ended + (state.answered ? 1 : 0);
-  state.clock = clock;
+  if (held) state.ended += 1;
+  state.clock = clock && !held;
   state.worked = false;
   state.answered = false;
   return true;
