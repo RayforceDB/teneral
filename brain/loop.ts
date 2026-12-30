@@ -14,7 +14,7 @@ import { stemNote, type Sight, type View } from './memory';
 import { IMAGE_REFUSAL_KIND, imageChars, refusedImages, type ImageRoute } from '../body/images';
 import type { Provider, Reply } from './provider';
 import type { Usage } from './journal';
-import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, ROUND_LIMIT_REPLY, SAME_REQUEST_REPLY, quietEnd, quietReply } from './quiet';
+import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, ROUND_LIMIT_REPLY, SAME_REQUEST_REPLY, quietEnd, quietReply, stoppedAtLimit } from './quiet';
 import { sizeOf, type Layout } from './logbook';
 import { saysFiltered, saysNoImages, saysTooLong } from './retry';
 import { SHOWN_KIND } from './shown';
@@ -219,9 +219,45 @@ export const HANDED_OVER = 'error: not run. Your mutation is already requested, 
 /** Calls that may stand beside a message that ends the turn: they record or acknowledge, and their result needs no reading. */
 const BESIDE_AN_ENDING = new Set(['chat_reply', 'chat_send', 'chat_react', 'work', 'done', 'intend', 'know', 'contact']);
 
-/** Whether this reply's calls end the turn: a message sent with `then: end`, delivered, and nothing beside it but what records it, all of it done. */
-function endsWithMessage(calls: { id: string; name: string; args: unknown }[], succeeded: Set<string>): boolean {
-  const ends = calls.some((c) => (c.name === 'chat_reply' || c.name === 'chat_send') && (c.args as { then?: unknown } | null)?.then === 'end');
+/** How many events after the owner's line are looked through for the end of its turn: past them it is taken for one that is owed words, which costs one request. */
+const TURN_SEEN = 500;
+
+/**
+ * Whether the owner's latest line in the terminal has had no turn that came to an end: it came just before another wake, or
+ * its turn was broken off and is gone on with now, and the view of this turn begins after it. A reply that calls tools is a
+ * step and no end, and one written before any request showed the line is no answer to it; a turn the owner stopped is owed
+ * nothing. Read in the journal's order, not by the times.
+ */
+function owedInTerminal(past: Past): boolean {
+  const line = past.latest('stimulus', 'terminal');
+  if (line === null) return false;
+  const since = past.around(line.id, 0, TURN_SEEN)?.events ?? [], ids = new Set<unknown>();
+  let shown = false, goesOn = false;
+  for (const e of since) {
+    ids.add(e.id);
+    if (e.type === 'turn.interrupted') return false;
+    if (e.type === 'note' && e.kind === SHOWN_KIND) {
+      const d = e.data as { through?: unknown; continued?: unknown } | null;
+      shown ||= ids.has(d?.through);
+      goesOn = d?.continued === true;
+    }
+    // Stopped by the output limit, and not itself the rest of such a reply: the rest is owed, once (`replyIsCurrent`).
+    if (shown && e.type === 'assistant' && e.toolCalls.length === 0 && (goesOn || !stoppedAtLimit(e.text))) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether this reply's calls end the turn: a message sent with `then: end`, delivered, or work recorded with it, and nothing
+ * beside it but what records it, all of it done. Of 29.9 thousand requests of Morsel's 2.7 thousand were made after a record
+ * of work only to hear that there was nothing to add, and of Kocia's 8.2 thousand 0.9 (December 2026). Work that is closed
+ * ends no turn, nor does a record beside it: what closing answers asks who is to be told and what follows. Nor does a record where words are owed (`quiet`
+ * says no), which only a message can be in place of.
+ */
+function endsTurn(calls: { id: string; name: string; args: unknown }[], succeeded: Set<string>, quiet: () => boolean): boolean {
+  const said = (c: { args: unknown }): { then?: unknown; status?: unknown } => (c.args ?? {}) as { then?: unknown; status?: unknown };
+  const closes = calls.some((c) => c.name === 'done' || (c.name === 'work' && said(c).status === 'done'));
+  const ends = calls.some((c) => said(c).then === 'end' && (c.name === 'chat_reply' || c.name === 'chat_send' || (quiet() && !closes && c.name === 'work')));
   return ends && calls.every((c) => BESIDE_AN_ENDING.has(c.name) && succeeded.has(c.id));
 }
 
@@ -649,10 +685,11 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok, output: output.toWellFormed() });
       if (ok) succeeded.add(call.id);
     }
-    // A message the agent said ends its turn (`then: end`, body/chat-tools.ts) ends it here once it is delivered: asked
+    // A message the agent said ends its turn (`then: end`, body/chat-tools.ts), or a record of work (body/work.ts), ends it here once it is delivered: asked
     // again, the model would only say it has nothing to add, a whole request for that. What else it called beside the
     // message may only be what records or acknowledges it; anything that ran and whose result it has not seen keeps the turn going.
-    if (endsWithMessage(reply.toolCalls, succeeded) && d.ctx.mutationCommit === null && !d.signal?.aborted && !stopped) {
+    const owesNoWords = (): boolean => !owedInTerminal(d.ctx.past) && !journal.read().some((e) => e.type === 'stimulus' && !mayStayQuiet(e.source));
+    if (endsTurn(reply.toolCalls, succeeded, owesNoWords) && d.ctx.mutationCommit === null && !d.signal?.aborted && !stopped) {
       journal.refresh();
       if (arrivedSince(journal.read(), shown)) continue;
       appendEvent(d.journal, d.gen, { type: 'assistant', text: QUIET_REPLY, toolCalls: [], loopCloseFor: requestMarker });
