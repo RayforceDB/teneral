@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatService } from '../../body/chat-tools';
@@ -10,8 +10,8 @@ import { init, paths, supervise } from '../../stem/supervisor';
 import { commitAll, makeRepo, writeFiles } from '../helpers';
 
 /** A conversation with the owner: `said` are ids, those of `owners` written by the owner. */
-function room(o: { fails?: () => boolean; sends?: () => Promise<void> } = {}) {
-  const said: string[] = ['1', '2'], sent: string[] = [], theirs = new Set<string>();
+function room(o: { fails?: () => boolean; sends?: () => Promise<void>; stands?: string[] } = {}) {
+  const said: string[] = o.stands ?? ['1', '2'], sent: string[] = [], theirs = new Set<string>();
   const service = {
     name: 'parley', limit: 1000, reply: async () => '1',
     history: async () => { if (o.fails?.()) throw new Error('down'); return JSON.stringify({ messages: said.map((id) => ({ message: `parley:${id}`, content: 'x' })) }); },
@@ -35,6 +35,31 @@ test('the owner who writes while no agent runs is told so once, and what stood t
   r.said.push('4', '5');
   expect(await r.done).toBe(true);
   expect(r.sent).toEqual([NOTICE]);
+});
+
+test('an older message that comes into sight when a newer one is taken back is not taken for a new one', async () => {
+  const r = room({ stands: Array.from({ length: 50 }, (_, i) => String(i + 2)) });
+  r.theirs.add('1');
+  await Bun.sleep(40);
+  // The last is taken back, and the window reaches one further into the past.
+  r.said.pop(); r.said.unshift('1');
+  await Bun.sleep(40);
+  expect(r.sent).toEqual([]);
+  // All that was seen is gone: what stands there now cannot be told from older ones.
+  r.theirs.add('0');
+  r.said.splice(0, Infinity, '0');
+  await Bun.sleep(40);
+  expect(r.sent).toEqual([]);
+  r.theirs.add('60'); r.said.push('60');
+  expect(await r.done).toBe(true);
+  expect(r.sent).toEqual([NOTICE]);
+});
+
+test('in a conversation that was empty the first message is new', async () => {
+  const r = room({ stands: [] });
+  await Bun.sleep(40);
+  r.theirs.add('1'); r.said.push('1');
+  expect(await r.done).toBe(true);
 });
 
 test('a service that is down is looked at again, a line that may have arrived is not sent twice, and the end of the gates ends it', async () => {
@@ -122,3 +147,27 @@ test('a porter that fails, or is still at it when the gates are done, changes no
     expect(readEvents(p.journal).map((e) => e.type)).toContain('generation.promoted');
   }
 }, 40_000);
+
+/** The processes that run with `marker` in their environment; one that ended and was not collected does not run. */
+const running = (marker: string): string[] => readdirSync('/proc').filter((pid) => {
+  try { return /^\d+$/.test(pid) && readFileSync(`/proc/${pid}/environ`, 'latin1').includes(marker) && !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'latin1')); } catch { return false; }
+});
+
+test.skipIf(!existsSync('/proc/self/environ'))('a porter whose stem is killed ends too, at once after it was started and later', async () => {
+  for (const lives of [0, 700]) {
+    const dir = mkdtempSync(join(tmpdir(), 'porter-')), marker = `PORTER_TEST=${dir}`;
+    mkdirSync(join(dir, 'owner'));
+    writeFileSync(join(dir, 'owners.json'), '{"services":{"parley":["7"]}}');
+    const stem = Bun.spawn([process.execPath, '-e', `
+      const { startPorter } = await import(${JSON.stringify(join(import.meta.dir, '../../stem/supervisor.ts'))});
+      const stop = startPorter(['bun', ${JSON.stringify(join(import.meta.dir, '../../body/porter.ts'))}], ${JSON.stringify(dir)}, { ...process.env, PORTER_TEST: ${JSON.stringify(dir)}, TENERAL_OWNER: ${JSON.stringify(join(dir, 'owner'))}, TENERAL_WORKSPACE: ${JSON.stringify(join(dir, 'w'))} }, () => {});
+      if (stop === null) process.exit(3);
+      await Bun.sleep(${lives});
+      process.kill(process.pid, 'SIGKILL');`], { stdout: 'ignore', stderr: 'inherit' });
+    if (lives > 0) { for (let i = 0; i < 300 && running(marker).length === 0; i++) await Bun.sleep(10); expect(running(marker)).toHaveLength(1); }
+    await stem.exited;
+    expect(stem.exitCode).not.toBe(3);
+    for (let i = 0; i < 500 && running(marker).length > 0; i++) await Bun.sleep(10);
+    expect(running(marker)).toEqual([]);
+  }
+}, 20_000);

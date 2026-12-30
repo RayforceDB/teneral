@@ -21,6 +21,9 @@ const LOOK_MS = 10_000, ASK_MS = 20_000;
 /** A line that never came to be stopped, for its stem was killed, ends by itself. */
 const LONGEST_MS = 3 * 60 * 60_000;
 
+/** The process id of the stem that started this: without it, or under another parent, nothing is done. */
+const STEM_PID = 'TENERAL_PORTER_STEM';
+
 export const NOTICE = 'I am changing myself: a new version of me is being tested, and until that is over I cannot answer. Your message is kept, and I read it when I am back. This is an automatic line.';
 
 export interface PorterDeps {
@@ -48,16 +51,20 @@ export async function attend(d: PorterDeps): Promise<boolean> {
           const ids = [...(await service.history({} as ToolContext, { user })).matchAll(new RegExp(`"message":\\s*"${name}:([A-Za-z0-9_.-]{1,80})"`, 'g'))].map((m) => m[1]!);
           const before = seen.get(key);
           if (before === undefined) { seen.set(key, new Set(ids)); continue; }
-          for (const id of ids.filter((one) => !before.has(one)).reverse()) {
+          // New is only what stands after the newest message seen before. A history is the last so many messages: when one is
+          // taken back, an older one comes into sight at its other end. With none of the seen left nothing can be told apart.
+          const last = ids.findLastIndex((one) => before.has(one));
+          const fresh = last < 0 && before.size > 0 ? [] : ids.slice(last + 1);
+          for (const id of fresh.reverse()) {
             const target = await service.noticeTarget(id, stop);
-            // Looked at, whatever it was: the agent's own last word also stands here.
-            before.add(id);
             if (target === undefined || d.signal.aborted) continue;
             // Said once whatever comes of it: a line that may have arrived is not sent again.
             try { await target.send(NOTICE, stop); d.say?.(`[porter] your owner wrote on ${name}, and was told that a change is being tested`); }
             catch (err) { d.say?.(`[porter] your owner wrote on ${name}, and the line to them may not have been sent: ${err instanceof Error ? err.message : String(err)}`); }
             return true;
           }
+          // Only now: were one of them not to be asked about, all are looked at again.
+          for (const id of ids) before.add(id);
         } catch { /* not reached now: looked at again */ }
       }
     }
@@ -95,9 +102,11 @@ if (import.meta.main) {
   const owners = accountsIn(join(owner, '..', 'owners.json'));
   const kits = join(dirname(workspace), 'kits');
   const over = new AbortController();
-  // The stem that started this may be killed without a word.
-  const parent = process.ppid;
-  setInterval(() => { if (process.ppid !== parent) process.exit(0); }, 2_000).unref();
+  // The stem that started this may be killed without a word, also before this line is reached: so it says who it is.
+  const stem = Number(process.env[STEM_PID]);
+  const orphaned = (): void => { if (process.ppid !== stem) process.exit(0); };
+  orphaned();
+  setInterval(orphaned, 2_000).unref();
   setTimeout(() => process.exit(0), LONGEST_MS).unref();
   process.on('SIGTERM', () => { over.abort(); process.exit(0); });
   for (const name of Object.keys(owners)) {

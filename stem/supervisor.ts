@@ -519,10 +519,10 @@ export interface Options {
 const PORTER_CMD: readonly string[] = ['bun', 'body/porter.ts'];
 
 /** Starts what answers the owner while no body runs, and gives what ends it. A courtesy: nothing of it can stop or delay a mutation. */
-function startPorter(cmd: readonly string[] | null, live: string, env: Record<string, string | undefined>, show: (chunk: Uint8Array) => void): (() => Promise<void>) | null {
+export function startPorter(cmd: readonly string[] | null, live: string, env: Record<string, string | undefined>, show: (chunk: Uint8Array) => void): (() => Promise<void>) | null {
   if (cmd === null || !existsSync(resolve(live, cmd.at(-1)!))) return null;
   try {
-    const running = Bun.spawn([...cmd], { cwd: live, env, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
+    const running = Bun.spawn([...cmd], { cwd: live, env: { ...env, TENERAL_PORTER_STEM: String(process.pid) }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
     void (async () => { for await (const chunk of running.stderr) show(chunk); })().catch(() => {});
     // Outright: it holds nothing that must be put down, and the next body is not to wait for it.
     return async () => { running.kill('SIGKILL'); await running.exited; };
