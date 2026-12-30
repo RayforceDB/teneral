@@ -603,8 +603,8 @@ test('what is said while a third refusal is on its way is tried itself, not answ
 });
 
 test('an owner known on a chat is told there, by the body, that the provider refuses the agent: once, and again when it answers', async () => {
-  let refusing = true;
-  const one = life((n) => (refusing ? new Response('{"error": {"code": "cyber_policy", "message": "flagged: words of the conversation"}}', { status: 400 }) : says(`Answer ${n}.`)), (journal) => {
+  let refusing = true, hanging = false;
+  const one = life((n) => (hanging ? never() : refusing ? new Response('{"error": {"code": "cyber_policy", "message": "flagged: words of the conversation"}}', { status: 400 }) : says(`Answer ${n}.`)), (journal) => {
     const dir = join(dirname(journal), '..', 'kits', 'parley');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'kit.json'), JSON.stringify({ name: 'parley', version: '1.0.0', api: KIT_API, entry: 'index.ts', description: 'A chat of the test.' }));
@@ -630,10 +630,25 @@ test('an owner known on a chat is told there, by the body, that the provider ref
   expect(sent()[0]!.text).toContain('I cannot answer now: my provider\'s safety filter refuses our conversation');
   // What the provider said may quote the conversation: it stays in the terminal.
   expect(sent()[0]!.text).not.toContain('flagged');
-  refusing = false;
+  // Stopped while the model says nothing: that is no answer, and the owner is not told that it answers.
+  hanging = true;
+  const asked = one.asked.length;
   tell(one.owner, 'seventh');
+  await one.until('the request that hangs', () => one.asked.length === asked + 1);
+  interrupt(one.owner);
+  await one.until('stopped', () => one.types().includes('turn.interrupted'));
+  await Bun.sleep(300);
+  expect(sent()).toHaveLength(1);
+  hanging = false; refusing = false;
+  tell(one.owner, 'eighth');
   await one.until('told that it is over', () => sent().length === 2);
   expect(sent()[1]!.text).toBe('My model answers again.');
+  const answers = (): number => one.events().filter((e) => e.type === 'assistant' && e.text.startsWith('Answer ')).length;
+  const before = answers();
+  tell(one.owner, 'ninth');
+  await one.until('one more answer', () => answers() > before);
+  await Bun.sleep(300);
+  expect(sent()).toHaveLength(2);
 }, 30_000);
 
 test('a tick answered with nothing is not given again while nothing changes: the look ahead comes instead, and a word of the owner brings the next tick', async () => {
