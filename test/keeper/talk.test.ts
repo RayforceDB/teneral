@@ -728,3 +728,9 @@ for (const last of ['/heart', '/stop']) {
     } finally { clearTimeout(watchdog); }
   });
 }
+
+test('outgoing chat previews show the tool name without the message', () => {
+  for (const name of ['chat_reply', 'chat_send']) {
+    expect(render(ev({ type: 'tool.intent', name, callId: 'c', args: { content: 'chat only' } }))).toBe(`  [${name}]`);
+  }
+});

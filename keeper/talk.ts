@@ -52,6 +52,8 @@ const callsOf = (e: JournalEvent): number => {
   return Array.isArray(calls) ? calls.length : 0;
 };
 
+export const outgoingChat = (name: unknown): boolean => name === 'chat_reply' || name === 'chat_send';
+
 /** A tool call's arguments in a few words: `command: ls -la`. */
 function summary(args: unknown): string {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return asText(args);
@@ -100,6 +102,7 @@ export function render(e: JournalEvent): string | null {
       return text === '' ? null : `${text}\n`;
     }
     case 'tool.intent':
+      if (outgoingChat(f.name)) return `  [${asText(f.name)}]`;
       return `  [${oneLine(asText(f.name), 40)}] ${oneLine(summary(f.args), 120)}`.trimEnd();
     case 'stimulus':
       if (f.source === 'terminal') return `> ${plain(asText(f.text))}`;
