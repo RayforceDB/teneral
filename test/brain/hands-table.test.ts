@@ -108,7 +108,7 @@ for (const stored of [false, true]) test.skipIf(stored && !library)(`the tools o
   writeFileSync(journal, times.flatMap((ms, i) => [
     { type: 'tool.intent', callId: `s${i}`, name: 'sample', args: {} }, { type: 'tool.intent', callId: `b${i}`, name: 'bash', args: { command: queue(i) } },
   ].map((e, k) => `${JSON.stringify({ v: 1, id: `e${i}${k}`, ts: new Date(ms).toISOString(), gen: 'g', ...e })}\n`)).join(''));
-  const past = stored ? storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false) : journalPast(journal);
+  const past = stored ? storePast(journal, ray(), openStore(ray(), journal, undefined, projections(), () => now + DAY), false) : journalPast(journal);
   const m = (MEASURES as unknown as Measure<HandWork>[]).find((x) => x.id === 'byhand')!;
   const v = m.count({ at: now, tallied: (q, by) => past.tallied(q, by), hands: (at) => past.hands(at), ownTools: () => ['older', 'sample'] } as Partial<Source> as Source)!;
   // One call and one piece of code at each moment: as many of the one as of the other.

@@ -62,7 +62,7 @@ function life(): JournalEvent[] {
 }
 function i9(day: number): string { return String(day * 7 + 3); }
 
-const round = (w: Worked, since: number): unknown => ({ woke: w.woke(since), failures: w.failures(since), changes: w.changes(since), requests: w.requests(since), waits: w.waits(since), asked: w.asked(since) });
+const round = (w: Worked, since: number): unknown => ({ woke: w.woke(since), failures: w.failures(since), changes: w.changes(since), requests: w.requests(since), waits: w.waits(since), asked: w.asked(since), brought: w.brought(since) });
 
 test('how the agent worked, made from its events: what woke it, what failed again, what was refused, how full a request is, how long the owner waits, whom it asks', () => {
   const events = life();
@@ -125,4 +125,51 @@ test('only wordless exact terminal update requests are annotated, without excusi
     expect(text).toContain('whether those conditions applied is unknown');
   }
   expect(m.owner({ ...v, conditionalUpdates: undefined })).not.toContain('matched');
+});
+
+/** Memories brought back, on nine days: on even ones the agent opens one named by a line and searches all the same. */
+function reminding(): JournalEvent[] {
+  const out: JournalEvent[] = [];
+  for (let day = 0; day < 9; day++) {
+    let at = T0 + day * DAY;
+    const put = (body: Record<string, unknown>): void => { out.push(ev(at += 1_000, body)); };
+    const call = (name: string, args: unknown): void => put({ type: 'tool.intent', callId: `b${n}`, name, args });
+    put({ type: 'stimulus', source: 'terminal', text: 'What did we decide about the parted average?' });
+    put({ type: 'note', kind: 'memory.reminded.v1', data: { ids: ['m'], lines: ['l', 'k'], leads: [{ to: `whole${day}`, how: 'text' }, { to: `line${day}`, how: 'line' }, { to: `other${day}`, how: 'line' }], text: 'x' } });
+    // From before what it led to was noted: not counted.
+    put({ type: 'note', kind: 'memory.reminded.v1', data: { ids: ['old'], text: 'x' } });
+    if (day % 2 === 0) { call('open', { event: `line${day}` }); call('open', { event: `line${day}` }); call('recall', { question: 'average' }); }
+    // A search after the next thing said is no part of it; opening what was named is, whenever it is done.
+    put({ type: 'stimulus', source: 'clock', text: 'Clock tick' });
+    call('recall', { question: 'x' });
+    if (day === 7) call('open', { event: 'whole7' });
+  }
+  return out;
+}
+
+test('what came of the memories brought back: how many were opened, and after how many reminders the past was searched all the same', () => {
+  const events = reminding();
+  const end = Date.parse(events.at(-1)!.ts);
+  expect(workedOf(events).brought(end - 7 * DAY)).toEqual({ times: 7, searched: 4, whole: 7, wholeOpened: 1, lines: 14, linesOpened: 4 });
+  expect(workedOf(events).brought(end + 1)).toBeNull();
+});
+
+test.skipIf(library === null)('the database counts the same of them, after a restart too, and an opening that comes later is set down on the earlier row', () => {
+  const events = reminding();
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-brought-')), 'journal.jsonl');
+  const open = (): Past => storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
+  // Cut between a reminder and the opening of what it named.
+  const cut = events.findLastIndex((e) => e.type === 'tool.intent' && e.name === 'open' && (e.args as { event: string }).event === 'line8');
+  writeFileSync(journal, events.slice(0, cut).map((e) => `${JSON.stringify(e)}\n`).join(''));
+  const end = Date.parse(events.at(-1)!.ts);
+  const same = (past: Past): void => { for (const since of [end - DAY, end - 7 * DAY, end + 1]) expect(past.worked().brought(since)).toEqual(journalPast(journal).worked().brought(since)); };
+  let past = open();
+  same(past); past.persist(); past.close();
+  past = open();
+  same(past);
+  appendFileSync(journal, events.slice(cut).map((e) => `${JSON.stringify(e)}\n`).join(''));
+  past.sync();
+  same(past);
+  expect(past.worked().brought(end - DAY)).toMatchObject({ linesOpened: 1 });
+  past.close();
 });

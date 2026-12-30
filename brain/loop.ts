@@ -2,7 +2,7 @@ import { fromOwner } from './owned';
 import { isDeepStrictEqual } from 'node:util';
 import { requestBudget } from './budget';
 import { InvalidToolArguments, ToolRefusal } from './tool-refusal';
-import { QUESTION_MAX, QUESTION_MIN, REMINDED_KIND, saidIn, type Reminder, OFFERED_KIND, type Offer } from './reminded';
+import { REMINDED_KIND, unasked, type Reminder, OFFERED_KIND, type Offer } from './reminded';
 import { REFUSED_KIND, SENT_KIND, type BudgetDecision } from '../body/adaptive-budget';
 import { appendEvent, journalSize, readEvents, readEventsFrom, type JournalEvent } from './journal';
 import { frameFrom, requestFrom } from './frame';
@@ -14,7 +14,7 @@ import { stemNote, type Sight, type View } from './memory';
 import { IMAGE_REFUSAL_KIND, imageChars, refusedImages, type ImageRoute } from '../body/images';
 import type { Provider, Reply } from './provider';
 import type { Usage } from './journal';
-import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, ROUND_LIMIT_REPLY, SAME_REQUEST_REPLY, quietEnd, quietReply } from './quiet';
+import { CUT_CALL_REPLY, EMPTY_REPLY, NO_OP_REPLY, QUIET_REPLY, ROUND_LIMIT_REPLY, SAME_REQUEST_REPLY, quietEnd, quietReply, stoppedAtLimit } from './quiet';
 import { sizeOf, type Layout } from './logbook';
 import { saysFiltered, saysNoImages, saysTooLong } from './retry';
 import { SHOWN_KIND } from './shown';
@@ -48,7 +48,7 @@ interface TurnInputs {
   /** Characters of the conversation shown as it happened; what is older is shown as memories. Default: brain/logbook.ts. */
   tailChars?: number;
   /**
-   * Asked once, at the start of a turn: what of the agent's older memories the thing just said
+   * Asked once for each thing said, before the first request that shows it: what of the agent's older memories it
    * brings back (brain/reminded.ts). `inFront` is the request as it would be sent without it.
    * Null when nothing does. Omitted in tests of everything else.
    */
@@ -111,6 +111,22 @@ export function mayStayQuiet(source: string | undefined): boolean {
 
 /** How far back a refresh looks for an event it already holds: what one read can overlap the next by is a line or two. */
 const KEPT_IDS = 64;
+
+/**
+ * What was journaled since the last request and before the latest thing said, which is where a turn's own view begins:
+ * two things said before a turn are both shown by its first request, and both are to be looked by. Where no request
+ * left its mark, a reply is taken for one; where there is neither, nothing was ever shown.
+ */
+function beforeTurn(journal: string, past: Past): JournalEvent[] {
+  const from = past.asked();
+  if (from === null) return [];
+  const through = (past.latest('note', SHOWN_KIND) as { data?: { through?: unknown } } | null)?.data?.through;
+  const last = typeof through === 'string' ? through : past.latest('assistant')?.id;
+  const place = last === undefined ? 0 : past.placeOf(last);
+  if (place === null || place >= from) return [];
+  const events = readEventsFrom(journal, place), own = events.findLastIndex((e) => e.type === 'stimulus');
+  return events.slice(0, Math.max(0, own));
+}
 
 /**
  * One turn's view of the journal: from the latest thing said to the agent on, which is all a turn
@@ -219,9 +235,45 @@ export const HANDED_OVER = 'error: not run. Your mutation is already requested, 
 /** Calls that may stand beside a message that ends the turn: they record or acknowledge, and their result needs no reading. */
 const BESIDE_AN_ENDING = new Set(['chat_reply', 'chat_send', 'chat_react', 'work', 'done', 'intend', 'know', 'contact']);
 
-/** Whether this reply's calls end the turn: a message sent with `then: end`, delivered, and nothing beside it but what records it, all of it done. */
-function endsWithMessage(calls: { id: string; name: string; args: unknown }[], succeeded: Set<string>): boolean {
-  const ends = calls.some((c) => (c.name === 'chat_reply' || c.name === 'chat_send') && (c.args as { then?: unknown } | null)?.then === 'end');
+/** How many events after the owner's line are looked through for the end of its turn: past them it is taken for one that is owed words, which costs one request. */
+const TURN_SEEN = 500;
+
+/**
+ * Whether the owner's latest line in the terminal has had no turn that came to an end: it came just before another wake, or
+ * its turn was broken off and is gone on with now, and the view of this turn begins after it. A reply that calls tools is a
+ * step and no end, and one written before any request showed the line is no answer to it; a turn the owner stopped is owed
+ * nothing. Read in the journal's order, not by the times.
+ */
+function owedInTerminal(past: Past): boolean {
+  const line = past.latest('stimulus', 'terminal');
+  if (line === null) return false;
+  const since = past.around(line.id, 0, TURN_SEEN)?.events ?? [], ids = new Set<unknown>();
+  let shown = false, goesOn = false;
+  for (const e of since) {
+    ids.add(e.id);
+    if (e.type === 'turn.interrupted') return false;
+    if (e.type === 'note' && e.kind === SHOWN_KIND) {
+      const d = e.data as { through?: unknown; continued?: unknown } | null;
+      shown ||= ids.has(d?.through);
+      goesOn = d?.continued === true;
+    }
+    // Stopped by the output limit, and not itself the rest of such a reply: the rest is owed, once (`replyIsCurrent`).
+    if (shown && e.type === 'assistant' && e.toolCalls.length === 0 && (goesOn || !stoppedAtLimit(e.text))) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether this reply's calls end the turn: a message sent with `then: end`, delivered, or work recorded with it, and nothing
+ * beside it but what records it, all of it done. Of 29.9 thousand requests of Morsel's 2.7 thousand were made after a record
+ * of work only to hear that there was nothing to add, and of Kocia's 8.2 thousand 0.9 (December 2026). Work that is closed
+ * ends no turn, nor does a record beside it: what closing answers asks who is to be told and what follows. Nor does a record where words are owed (`quiet`
+ * says no), which only a message can be in place of.
+ */
+function endsTurn(calls: { id: string; name: string; args: unknown }[], succeeded: Set<string>, quiet: () => boolean): boolean {
+  const said = (c: { args: unknown }): { then?: unknown; status?: unknown } => (c.args ?? {}) as { then?: unknown; status?: unknown };
+  const closes = calls.some((c) => c.name === 'done' || (c.name === 'work' && said(c).status === 'done'));
+  const ends = calls.some((c) => said(c).then === 'end' && (c.name === 'chat_reply' || c.name === 'chat_send' || (quiet() && !closes && c.name === 'work')));
   return ends && calls.every((c) => BESIDE_AN_ENDING.has(c.name) && succeeded.has(c.id));
 }
 
@@ -270,6 +322,9 @@ function asked(past: Past, events: JournalEvent[], key: string, most: number): N
   const at = ((last === undefined ? undefined : past.places([last.id]).get(last.id)) ?? past.count() - 1) + 1;
   return { key, most, at, day: (last?.ts ?? '').slice(0, 10), since: (from) => past.standingFrom(from, at), known: () => past.known(), outdated: () => outdatedStretches(past.notes(LINK_NOTES), past.remembered()) };
 }
+
+/** How often in a row, before one request, the past is asked about what was said while it was being asked. */
+const LOOKS_MOST = 3;
 
 /** A request refused as too long with no more than this beside its system prompt cannot be helped by leaving something out. */
 const LEAST_BESIDE = 500;
@@ -323,6 +378,16 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
   let lastCall: { name: string; args: unknown; ok: boolean; output: string; invalid: InvalidToolArguments | undefined } | undefined;
   // Everything journaled so far (including the wake) has been shown; only what arrives after this is new.
   shown = journal.read().length;
+  // What the past, and the skills, were asked about in this turn: a search that found nothing leaves no note.
+  const looked = new Set<string>(), offered = new Set<string>();
+  // The view of a turn begins at the latest thing said; what was said before that and not shown is held beside it.
+  const earlier = d.remind === undefined && d.offer === undefined ? [] : beforeTurn(d.journal, d.ctx.past);
+  /** Both together, without what the owner took back: that is asked of the past, for the stretch taken back may begin before either. */
+  const stand = (events: JournalEvent[]): JournalEvent[] => {
+    const all = [...earlier, ...events], said = all.flatMap((e) => (e.type === 'stimulus' ? [e.id] : []));
+    const places = d.ctx.past.places(said);
+    return places.size === said.length ? all : all.filter((e) => e.type !== 'stimulus' || places.has(e.id));
+  };
   for (let round = 0; round < (d.maxRounds ?? 50); round++) {
     if (d.signal?.aborted) return interrupted();
     // A sensor may have journaled a stimulus while a tool ran; read only that new suffix.
@@ -346,41 +411,34 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       specs = tools.map(t => t.spec);
       specsSize = specs.length ? JSON.stringify(specs).length : 0;
     }
-    if (round === 0 && d.remind !== undefined) {
-      // Before the first request of the turn, and only for something said that is a question to look by.
-      const asked = events.findLast((e) => e.type === 'stimulus');
-      const question = asked?.type === 'stimulus' ? saidIn(asked).slice(0, QUESTION_MAX) : '';
-      const answered = asked === undefined || events.slice(events.indexOf(asked) + 1).some((e) => e.type === 'assistant' || (e.type === 'note' && e.kind === REMINDED_KIND));
-      if (question.length >= QUESTION_MIN && !answered) {
+    // What was said and no request has shown yet is looked by before the one that shows it: at the start of a turn, and as well
+    // when it came in the middle of one, about another thing maybe. What is said during the looking is looked by too, a few times at most.
+    for (let pass = 0; pass < LOOKS_MOST && !d.signal?.aborted; pass++) {
+      const asked = d.remind === undefined ? null : unasked(stand(events), REMINDED_KIND);
+      const fresh = asked !== null && asked.ids.some((id) => !looked.has(id));
+      if (fresh) {
         let reminder: Reminder | null = null;
         try {
           const inFront = request(events, d.system(), budget - specsSize, undefined, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
-          reminder = await d.remind(question, inFront.map((m) => m.content ?? '').join('\n'), events);
+          reminder = await d.remind!(asked.question, inFront.map((m) => m.content ?? '').join('\n'), events);
         } catch (err) {
           // Remembering is a help, not a condition: the turn goes on without it.
           console.error(`[memory] nothing was brought back for this turn: ${err instanceof Error ? err.message : String(err)}`);
         }
-        if (reminder !== null) {
-          appendEvent(d.journal, d.gen, { type: 'note', kind: REMINDED_KIND, data: reminder });
-          journal.refresh();
-          events = journal.read();
-        }
+        if (reminder !== null) appendEvent(d.journal, d.gen, { type: 'note', kind: REMINDED_KIND, data: { ...reminder, of: asked.ids } });
       }
-    }
-    if (round === 0 && d.offer !== undefined) {
-      // As with a reminder: before the first request of the turn, for something said, and once.
-      const asked = events.findLast((e) => e.type === 'stimulus');
-      const question = asked?.type === 'stimulus' ? saidIn(asked).slice(0, QUESTION_MAX) : '';
-      const answered = asked === undefined || events.slice(events.indexOf(asked) + 1).some((e) => e.type === 'assistant' || (e.type === 'note' && e.kind === OFFERED_KIND));
-      if (question.length >= QUESTION_MIN && !answered) {
+      const wanted = d.offer === undefined ? null : unasked(stand(events), OFFERED_KIND);
+      const freshly = wanted !== null && wanted.ids.some((id) => !offered.has(id));
+      if (freshly) {
         let offer: Offer | null = null;
-        try { offer = d.offer(question); } catch (err) { console.error(`[skills] no skill was offered for this turn: ${err instanceof Error ? err.message : String(err)}`); }
-        if (offer !== null) {
-          appendEvent(d.journal, d.gen, { type: 'note', kind: OFFERED_KIND, data: offer });
-          journal.refresh();
-          events = journal.read();
-        }
+        try { offer = d.offer!(wanted.question); } catch (err) { console.error(`[skills] no skill was offered for this turn: ${err instanceof Error ? err.message : String(err)}`); }
+        if (offer !== null) appendEvent(d.journal, d.gen, { type: 'note', kind: OFFERED_KIND, data: { ...offer, of: wanted.ids } });
       }
+      if (!fresh && !freshly) break;
+      asked?.ids.forEach((id) => looked.add(id));
+      wanted?.ids.forEach((id) => offered.add(id));
+      journal.refresh();
+      events = journal.read();
     }
     // A stimulus may have come while the reminder or the offer was looked for: read against what was shown before, then move that mark.
     pendingArrival = pendingArrival || arrivedSince(events, shown);
@@ -649,10 +707,11 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
       appendEvent(d.journal, d.gen, { type: 'tool.result', callId: call.id, ok, output: output.toWellFormed() });
       if (ok) succeeded.add(call.id);
     }
-    // A message the agent said ends its turn (`then: end`, body/chat-tools.ts) ends it here once it is delivered: asked
+    // A message the agent said ends its turn (`then: end`, body/chat-tools.ts), or a record of work (body/work.ts), ends it here once it is delivered: asked
     // again, the model would only say it has nothing to add, a whole request for that. What else it called beside the
     // message may only be what records or acknowledges it; anything that ran and whose result it has not seen keeps the turn going.
-    if (endsWithMessage(reply.toolCalls, succeeded) && d.ctx.mutationCommit === null && !d.signal?.aborted && !stopped) {
+    const owesNoWords = (): boolean => !owedInTerminal(d.ctx.past) && !journal.read().some((e) => e.type === 'stimulus' && !mayStayQuiet(e.source));
+    if (endsTurn(reply.toolCalls, succeeded, owesNoWords) && d.ctx.mutationCommit === null && !d.signal?.aborted && !stopped) {
       journal.refresh();
       if (arrivedSince(journal.read(), shown)) continue;
       appendEvent(d.journal, d.gen, { type: 'assistant', text: QUIET_REPLY, toolCalls: [], loopCloseFor: requestMarker });
