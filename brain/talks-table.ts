@@ -172,6 +172,15 @@ function apart(found: { seq: number; score: number; at: number }[]): number[] {
 const T = (table: string): string => boundAs(TALKS, table);
 const col = (t: Table, name: string): number[] => Array.from((t.columns[name] as BigInt64Array | undefined) ?? [], Number);
 
+/** Which of these events were said in a direct conversation, by either side, asked of the database. */
+export function directFrom(ray: Ray, ids: readonly string[]): Set<string> {
+  if (ids.length === 0) return new Set();
+  ray.bind('tlk_asked', { i: { type: 'str', data: [...ids] } });
+  return new Set((ray.table(`(select {from: ${T('lines')} where: (in id (at tlk_asked 'i)) id: id})`).columns.id as string[] | undefined) ?? []);
+}
+/** The same, from a journal read through. */
+export const directIn = (state: TalksState, ids: readonly string[]): Set<string> => new Set(state.lines.filter((l) => ids.includes(l.id)).map((l) => l.id));
+
 /** The conversation the message of this stimulus was heard in, asked of the database: for `talkOf`. */
 export function placedFrom(ray: Ray, e: JournalEvent): Places {
   const of = messageOf(e);

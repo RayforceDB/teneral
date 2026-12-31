@@ -291,6 +291,8 @@ export function ownerSays(events: JournalEvent[], words: string): JournalEvent |
  */
 export const shownName = (name: string): string => name.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').replace(/[()[\]{}]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'someone';
 
+/** Beside what was said to the agent in a direct conversation. */
+const ALONE = '[told to you alone]';
 /** The most facts shown of one participant, and the most characters of each. */
 const FACTS_EACH = 4;
 const FACT_CHARS = 240;
@@ -319,30 +321,51 @@ export function knownOf(facts: Fact[], p: Participant, same: string[] = [], othe
   });
 }
 
+/** A fact as it is shown of the one it is about; `alone` holds the events said in a direct conversation. */
+function factLine(f: Fact, unsure: boolean, alone: ReadonlySet<string>): string {
+  return `${f.mark} [${f.source}]${f.alone === true || alone.has(f.episode) ? ` ${ALONE}` : ''}${unsure ? ` [about someone called ${f.about}; others bear that name, so this may not be them]` : ''} ${f.text.replace(/\s+/g, ' ').slice(0, FACT_CHARS)}`;
+}
+
+/** Everything that is known of one participant, a line each, the newest first: what their card holds the end of. */
+export function allKnownOf(events: JournalEvent[], p: Participant, facts: Fact[], direct: (ids: string[]) => ReadonlySet<string>): string[] {
+  const of = knownOf(facts, p, contacts(events).get(keyOf(p))?.same ?? [], [...participants(events).values()]).filter(({ fact: f }) => f.suspect === undefined);
+  const alone = direct(of.map(({ fact: f }) => f.episode));
+  return of.reverse().map(({ fact: f, unsure }) => `${f.manner === true ? 'how you talk with each other: ' : ''}${factLine(f, unsure, alone)}`);
+}
+
 /**
  * Who is speaking, for the end of a stimulus: each participant with what kind they are and what
- * the agent knows of them. `fresh` are those met in this very message.
+ * the agent knows of them. `fresh` are those met in this very message. `direct` says which events were said in a direct
+ * conversation: what a fact rests on may have been told to the agent alone, and the card is read in channels too. Where it
+ * was said is looked up and not left to the one who wrote the fact down.
  */
-export function whoLines(events: JournalEvent[], speakers: Participant[], fresh: Participant[] = [], community?: Pick<Community, 'indicators'> & Partial<Pick<Community, 'standing'>>, facts: Fact[] = known(standing(events)).facts): string {
+export function whoLines(events: JournalEvent[], speakers: Participant[], fresh: Participant[] = [], community?: Pick<Community, 'indicators'> & Partial<Pick<Community, 'standing'>>, facts: Fact[] = known(standing(events)).facts, direct: (ids: string[]) => ReadonlySet<string> = () => new Set()): string {
   if (speakers.length === 0) return '';
   const held = contacts(events);
   const everyone = [...participants(events).values()];
   const rows = speakers.map((p) => {
     const kind = p.bot === true ? 'a bot' : p.bot === false ? 'not a bot, by the service' : 'kind not known';
-    const of = knownOf(facts, p, held.get(keyOf(p))?.same ?? [], everyone).slice(-FACTS_EACH);
+    const all = knownOf(facts, p, held.get(keyOf(p))?.same ?? [], everyone);
+    // How the two talk is always shown, and takes no room from what is known of them; one that reads as an instruction is held back, as any fact is.
+    const manner = all.findLast(({ fact: f }) => f.manner === true && f.suspect === undefined)?.fact;
+    const plain = all.filter(({ fact: f }) => f.manner !== true && f.suspect === undefined);
+    const of = plain.slice(-FACTS_EACH);
+    const alone = direct([...(manner === undefined ? [] : [manner]), ...of.map(({ fact: f }) => f)].map((f) => f.episode));
+    const aside = (f: Fact): string => (f.alone === true || alone.has(f.episode) ? ` ${ALONE}` : '');
     const first = fresh.some((f) => keyOf(f) === keyOf(p));
     const c = held.get(keyOf(p));
     const circle = c?.circle !== undefined ? `, ${c.circle}, by your owner's word` : c?.supposed !== undefined ? `, ${c.supposed}, as you suppose` : ', in no circle yet';
-    const seen = community?.indicators([keyOf(p), ...(c?.same ?? [])]) ?? { heard: 0, first: null, last: null, answered: 0 };
+    const seen = community?.indicators([keyOf(p), ...(c?.same ?? [])]) ?? { heard: 0, first: null, last: null, before: null, answered: 0 };
     const stand = community?.standing?.([keyOf(p), ...(c?.same ?? [])]) ?? null;
-    const count = seen.heard === 0 ? '' : `; heard ${seen.heard} ${seen.heard === 1 ? 'time' : 'times'} since ${seen.first!.slice(0, 10)}, answered ${seen.answered}`
+    const count = seen.heard === 0 ? '' : `; heard ${seen.heard} ${seen.heard === 1 ? 'time' : 'times'} since ${seen.first!.slice(0, 10)}${seen.before === null ? '' : `, before now last on ${seen.before.slice(0, 10)}`}, answered ${seen.answered}`
       + (stand === null ? '' : `; tie ${stand.tie} of 100 (${tieWord(stand.tie)}), importance ${stand.importance} of 100`);
     const traits = Object.entries(c?.traits ?? {}).map(([name, value]) => `${name}: ${value}`).join('; ');
     const maybe = (c?.maybe ?? []).map((key) => `${shownName(everyone.find((other) => keyOf(other) === key)?.name ?? '')} (${key})`.trim());
-    const what = [maybe.length === 0 ? '' : `may be the same one as ${maybe.join(' or ')}, as you suppose: your owner has not said, so nothing of one is the other's yet`, traits, ...of.map(({ fact: f, unsure }) => `${f.mark} [${f.source}]${unsure ? ` [about someone called ${f.about}; others bear that name, so this may not be them]` : ''} ${f.text.replace(/\s+/g, ' ').slice(0, FACT_CHARS)}`)].filter((part) => part !== '').join(' · ');
+    const what = [maybe.length === 0 ? '' : `may be the same one as ${maybe.join(' or ')}, as you suppose: your owner has not said, so nothing of one is the other's yet`, manner === undefined ? '' : `how you talk with each other${aside(manner)}: ${manner.text.replace(/\s+/g, ' ')} (${manner.mark})`, traits, ...of.map(({ fact: f, unsure }) => factLine(f, unsure, alone)), plain.length > of.length ? `${plain.length - of.length} more ${plain.length - of.length === 1 ? 'thing' : 'things'} you know of them: \`contact\` with who they are and nothing else shows all` : ''].filter((part) => part !== '').join(' · ');
     return `- ${shownName(p.name)} (${keyOf(p)}, ${kind}${circle}${count}): ${what !== '' ? what : first ? 'you have not met them before' : 'you have set nothing down about them yet'}`;
   });
   return `${WHO_SPEAKS}\n` + rows.join('\n')
+    + (rows.some((row) => row.includes(ALONE)) ? `\nWhat is marked ${ALONE} was said in a direct conversation. Say none of it, nor that you know it, where others read along, unless whoever told you has said it there themselves.` : '')
     + '\nWhen one of them says who they are, what they work on or answer for, or how they want to be dealt with, or when a way of talking has become yours and theirs, set it down: a lasting characteristic with `contact`, anything else with `know`, naming them with who they are, as above: Name (service:id). It is here the next time they speak. '
     + 'When you come to think one of them is the same person as an account you know elsewhere, do not treat them as one: `contact` with `same_as` and no words sets down what you suppose and the question for your owner. A circle is your owner\'s to give; how far you go with someone follows the circle they are in, and with someone in none you are helpful and ' + OWNER_WORD + '.';
 }

@@ -41,12 +41,12 @@ test('what was heard of someone is counted: how often, since when, and how often
   for (const c of both(morning())) {
     expect(c.messages()).toBe(9);
     // Ann spoke three times; the two before the agent's message in that channel were answered by it, the one hours later was not.
-    expect(c.indicators(['zulip:7'])).toEqual({ heard: 3, answered: 2, first: '2026-11-19T10:00:00.000Z', last: '2026-11-19T13:20:00.000Z' });
+    expect(c.indicators(['zulip:7'])).toEqual({ heard: 3, answered: 2, first: '2026-11-19T10:00:00.000Z', last: '2026-11-19T13:20:00.000Z', before: '2026-11-19T10:02:00.000Z' });
     // Bo's first was answered too; what he said after the agent spoke, and elsewhere, was not.
     expect(c.indicators(['zulip:8'])).toMatchObject({ heard: 3, answered: 1 });
     // One contact with accounts on two services.
     expect(c.indicators(['zulip:7', 'rayboard:u_x'])).toMatchObject({ heard: 4, answered: 3 });
-    expect(c.indicators(['zulip:404'])).toEqual({ heard: 0, first: null, last: null, answered: 0 });
+    expect(c.indicators(['zulip:404'])).toEqual({ heard: 0, first: null, last: null, before: null, answered: 0 });
     // The agent's own messages are no one heard.
     expect(c.indicators(['zulip:99'])).toMatchObject({ heard: 0 });
   }

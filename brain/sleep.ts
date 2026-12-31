@@ -1,6 +1,7 @@
 import { requestBudget } from './budget';
 import { policyRefusal, refusedFor, DECISION_KIND, type Blocked, REFUSAL_KIND, type Writer } from './formation';
-import { WITHDRAW_KIND as refusalWithdrawal, withdrawn } from './owned';
+import { between, HEARD, sendersIn } from './between';
+import { WHO_SPEAKS, WITHDRAW_KIND as refusalWithdrawal, withdrawn } from './owned';
 import { DAY_MS, type EventBody, type JournalEvent, type Usage } from './journal';
 import { frameAsOf, knownAsOf, notesAsOf } from './frame';
 import { assemble, buildMessages } from './memory';
@@ -10,7 +11,7 @@ import { LESSON_KIND, type Lesson } from './lessons';
 import { LESSON_WEIGHED_KIND, heldAlready, learnedAgain } from './lesson-again';
 import { mergeLessons } from './lesson-merge';
 import type { Room } from './measures';
-import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
+import { CONFIRMED_KIND, DONE_KIND, FACT_KIND, INTENTION_KIND, SOURCES, WHO, byMark, known, type FactData, type IntentionData, type Known, type Source } from './known';
 import { ENTITY_KIND, ENTITY_KINDS, NAME_CHARS, keyOf, named, type EntityKind } from './entities-table';
 import { suspectIn } from './suspect';
 import { AGAINST_KIND, against, ownMessage, putRight, type Found, type Passage } from './standing';
@@ -190,7 +191,7 @@ function opening(events: JournalEvent[]): string {
 
 /** What the agent is asked, after the journal up to the end of the episode. */
 export function question(episode: Episode, events: JournalEvent[], chars: number, earlier: Earlier[] = [], skills: KeptSkill[] | null = null, lessons = false): string {
-  return [summaryQuestion(episode, events, chars), listsQuestion(earlier, skills, lessons)].join('\n\n');
+  return [summaryQuestion(episode, events, chars), listsQuestion(earlier, skills, lessons, spokeIn(events).size > 0)].join('\n\n');
 }
 
 function summaryQuestion(episode: Episode, events: JournalEvent[], chars: number): string {
@@ -215,7 +216,19 @@ function summaryQuestion(episode: Episode, events: JournalEvent[], chars: number
   ].join('\n\n');
 }
 
-function listsQuestion(earlier: Earlier[], skills: KeptSkill[] | null, lessons: boolean): string {
+/** Who spoke in these events, as the agent was shown them when they did (`whoLines` in body/participants.ts): each by service and id. */
+function spokeIn(events: JournalEvent[]): Set<string> {
+  const all = new Set<string>();
+  for (const e of events) {
+    if (e.type !== 'stimulus' || typeof e.text !== 'string') continue;
+    // Only below its heading: above it stands what others wrote, and a line of a message may look like one of these.
+    const at = e.text.lastIndexOf(`\n${WHO_SPEAKS}\n`);
+    if (at >= 0) for (const m of e.text.slice(at).matchAll(/^- [^()\n]*\(([^\s(),]+),/gm)) if (WHO.test(m[1]!)) all.add(m[1]!);
+  }
+  return all;
+}
+
+function listsQuestion(earlier: Earlier[], skills: KeptSkill[] | null, lessons: boolean, people: boolean): string {
   return [
     'After the memory you may add these lists, each only when there is something for it.',
     'Facts:\n- [owner] <one thing that holds, in a sentence that can be understood on its own> => <the first words of the message above that shows it>\n'
@@ -228,6 +241,15 @@ function listsQuestion(earlier: Earlier[], skills: KeptSkill[] | null, lessons: 
     + 'When a fact is about a person, who they are, what they answer for, where they are reached, name them, with who they are as you were shown it when they spoke, since several people may bear one name: - [seen] (about <name>, <service>:<id>) <the fact>\n'
     + 'And when this stretch shows that a fact you already hold, listed above with its mark, still holds, say so in a line of its own, with nothing after it: - [seen] (confirms F1a2b3c4)\n'
     + 'A fact you have not seen to hold for a long time is shown to you with a word of caution; this is how it loses it.',
+    // Asked for by itself: of 133 facts one individual held, 44 were of people, and none said how it talked with any of them.
+    ...(!people ? [] : [
+      'Between you:\n- <name> (<service>:<id>): <how you and they talk with each other, in a sentence or two that name them and can be understood on their own> => <the first words of the message above that shows it>\n'
+      + 'How it is between you and someone you spoke with in this stretch: a joke or a sign that is yours and theirs and what it means, how you address each other, what they asked you to do or stop doing in the way you talk, what they answer to. '
+      + 'It is what makes you the same one to them the next time, and it is shown to you whenever they speak. '
+      + 'One line for each person, and only where this stretch shows something of it that you do not hold yet, or shows that what you hold has changed: then write the whole of it as it is now, for it takes the place of what stood there. '
+      + 'Say how you talk and not what about: they may speak to you where others read along, so nothing here that was told to you alone: what somebody told you, a secret above all, is a fact about them and goes with the facts. Only what both of you did or what they said of it; that somebody is polite or brief is not worth a line. '
+      + 'After => copy exactly the first six words or so of the one message in this stretch that shows it, theirs or your own. Most stretches give none.',
+    ]),
     'Done:\n- I1a2b3c4 <how it ended>\n'
     + 'For each thing you meant to do, listed above with its mark, that this stretch shows was done or given up: its mark, and in a few words how it ended. '
     + 'An intention left open stays in front of you for good, so close every one this stretch settles.',
@@ -319,7 +341,10 @@ export function nearest(past: Pick<Past, 'find'>, asOf: JournalEvent[], episode:
 const plain = (line: string): string => line.replace(/^[\s#*_>-]+/, '').replace(/[*_]+/g, '').trim();
 
 /** A fact as a reply gives it. `begins` is how the message that shows it begins, when the reply says; `whole` is then the line as it was written, for when no message begins so. */
-export interface NotedFact { text: string; source: Source; replaces: string[]; about?: string; who?: string; begins?: string; whole?: string }
+/** The most characters of how the agent and someone talk with each other, and the most people one stretch may say it of. */
+const MANNER_CHARS = 400, MANNERS_MAX = 6;
+const MANNER_LINE = /^-\s*(.+?\([^()\s]+\))\s*:\s*(.+?)\s*=>\s*(.+)$/;
+export interface NotedFact { text: string; source: Source; replaces: string[]; about?: string; who?: string; manner?: true; begins?: string; whole?: string }
 export interface Formed {
   title: string;
   text: string;
@@ -366,7 +391,7 @@ const QUESTIONS_MAX = 2;
 /** The most of either that one episode may set down: a list longer than this is not a list of what matters. */
 const LIST_MAX = 12;
 
-type List = 'takenBack' | 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'about' | 'procedures' | 'lessons';
+type List = 'manners' | 'takenBack' | 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'about' | 'procedures' | 'lessons';
 /** A lesson a stretch gives: `- topic: the lesson => how the message that shows it begins`. One stretch gives one at most. */
 const LESSON_LINE = /^-\s*([^:]{3,120}?)\s*:\s*(.+?)\s*=>\s*(.+)$/;
 const LESSONS_MAX = 1;
@@ -382,7 +407,7 @@ export interface KeptSkill { id: string; summary: string }
 /** The note that a stretch named a procedure: `{ op, id, what, episode }`. */
 export const PROCEDURE_KIND = 'skill.proposed.v1';
 const ABOUT_LINE = /^-\s*\[\s*([a-z]+)\s*\]\s*(.+)$/i;
-const HEADINGS: Record<string, List> = { 'matters:': 'matters', 'facts:': 'facts', 'intentions:': 'intentions', 'done:': 'done', 'questions:': 'questions', 'outdated:': 'outdated', 'about:': 'about', 'procedures:': 'procedures', 'lessons:': 'lessons', 'taken back:': 'takenBack' };
+const HEADINGS: Record<string, List> = { 'matters:': 'matters', 'facts:': 'facts', 'intentions:': 'intentions', 'done:': 'done', 'questions:': 'questions', 'outdated:': 'outdated', 'about:': 'about', 'procedures:': 'procedures', 'lessons:': 'lessons', 'taken back:': 'takenBack', 'between you:': 'manners' };
 
 /** The lists at the end of an answer, and the answer without them. A line that is not in form is left out. */
 function lists(lines: string[]): Pick<Formed, 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'confirmed' | 'about' | 'procedures' | 'lessons' | 'takenBack'> & { body: string[] } {
@@ -409,6 +434,12 @@ function lists(lines: string[]): Pick<Formed, 'matters' | 'facts' | 'intentions'
         const [said, begins] = cut > 0 ? [whole.slice(0, cut).trim(), whole.slice(cut + 2).trim()] : [whole, ''];
         const led = said.length >= 8 && begins !== '';
         found.facts.push({ source, text: led ? said : whole, replaces: replaces.split(/[\s,]+/).filter((mark) => mark !== ''), ...(about === '' ? {} : { about: whom.name }), ...(whom.who === '' ? {} : { who: whom.who }), ...(led ? { begins, whole } : {}) });
+      }
+    } else if (list === 'manners' && found.facts.filter((f) => f.manner).length < MANNERS_MAX) {
+      const m = MANNER_LINE.exec(item);
+      const whom = named(m?.[1] ?? '');
+      if (m && whom.who !== '' && m[2]!.length >= 8 && !found.facts.some((f) => f.manner && f.who === whom.who)) {
+        found.facts.push({ source: 'seen', text: m[2]!.slice(0, MANNER_CHARS).toWellFormed(), replaces: [], about: whom.name, who: whom.who, manner: true, begins: m[3]!.trim() });
       }
     } else if (list === 'intentions' && found.intentions.length < LIST_MAX) {
       const m = INTENTION_LINE.exec(item);
@@ -773,18 +804,27 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       };
       const answers = questions.map((one) => ({ question: one.question, answer: cite(one.begins) }));
       const lessonsAt = new Map((heldLessons === null ? [] : taught).map((one) => [one, cite(one.begins)?.id ?? episode.first]));
-      const facts = noted.map(({ begins, whole, ...fact }) => {
-        const place = begins === undefined ? null : cite(begins);
-        return place !== null ? { ...fact, at: place.id, said: place.type === 'stimulus' ? ownMessage(place) || undefined : undefined } : { ...fact, text: whole ?? fact.text, at: episode.first, said: undefined };
+      const senders = noted.some((fact) => fact.manner) ? sendersIn(d.asked.notes([HEARD])) : new Map<string, string>();
+      const facts = noted.flatMap(({ begins, whole, ...fact }) => {
+        // How the two talk is shown each time that person speaks: only with a message of theirs, or of the agent's to them, that shows it.
+        const place = begins === undefined ? null : fact.manner ? between(lived, fact.who!, begins, senders) : cite(begins);
+        if (fact.manner && place === null) return [];
+        return place !== null ? { ...fact, shown: true, at: place.id, said: place.type === 'stimulus' ? ownMessage(place) || undefined : undefined } : { ...fact, shown: false, text: whole ?? fact.text, at: episode.first, said: undefined };
       });
       // Only what a message of its own shows it said, and one that reached somebody: words of the forming alone count for nothing.
       const told = takenBack.length === 0 ? [] : toldIn(lived);
       const back = takenBack.flatMap(({ begins, ...one }): TakenBack[] => { const e = saidSo(told, begins); return e === undefined ? [] : [{ ...one, event: e.id, at: e.ts }]; });
       const heldFacts: Held[] = held.facts.map((f) => ({ mark: f.mark, text: f.text }));
       const things = d.asked.entities().filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));
+      // What was said to the agent alone stays marked so in all that is made of it: in a fact that names no message, when any in the
+      // stretch was direct, and in one that takes the place of another. The events are looked up, and no model is asked.
+      const direct = facts.length === 0 ? new Set<string>() : d.asked.direct([...lived.map((e) => e.id), ...held.facts.map((f) => f.episode)]);
+      const inStretch = lived.some((e) => direct.has(e.id));
+      const heldManner = (who: string) => held.facts.filter((f) => f.manner && f.who === who);
       const items = [
         // A fact that names the one it replaces has said what it is.
-        ...facts.map((fact) => ({ text: fact.text, near: fact.replaces.length > 0 ? [] : nearestHeld(fact.text, heldFacts) })),
+        // How the agent and someone talk is held against what is held of that and of nobody else: said again, it is confirmed; anything else takes its place.
+        ...facts.map((fact) => ({ text: fact.text, near: fact.manner ? heldManner(fact.who!).map((f) => ({ mark: f.mark, text: f.text })) : fact.replaces.length > 0 ? [] : nearestHeld(fact.text, heldFacts) })),
         // A person is a contact, by the owner's word: only what is named by a name alone is weighed here, and only against its own kind.
         ...about.map((one) => {
           const same = things.filter((thing) => thing.kind === one.kind);
@@ -831,10 +871,10 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         const other = verdict.is === 'new' ? undefined : held.facts.find((f) => f.mark === verdict.mark);
         // Said again in other words: it is not set down twice. The one held was seen to hold, by this stretch.
         if (verdict.is === 'same' && other !== undefined) { again.add(other.mark); continue; }
-        const replaces = [...fact.replaces.map((mark) => byMark(held, mark)).filter((item) => item !== null && held.facts.some((f) => f.id === item.id)).map((item) => item!.id), ...(verdict.is === 'replaces' && other !== undefined ? [other.id] : [])];
+        const replaces = [...fact.replaces.map((mark) => byMark(held, mark)).filter((item) => item !== null && held.facts.some((f) => f.id === item.id)).map((item) => item!.id), ...(fact.manner ? heldManner(fact.who!).map((f) => f.id) : verdict.is === 'replaces' && other !== undefined ? [other.id] : [])];
         formed.push({
           type: 'note', kind: FACT_KIND,
-          data: { text: fact.text, source: fact.source, episode: fact.at, ...(replaces.length > 0 ? { replaces } : {}), ...(fact.about === undefined ? {} : { about: fact.about }), ...(fact.who === undefined ? {} : { who: fact.who }), ...held2(fact) } satisfies FactData,
+          data: { text: fact.text, source: fact.source, episode: fact.at, ...(replaces.length > 0 ? { replaces } : {}), ...(fact.about === undefined ? {} : { about: fact.about }), ...(fact.who === undefined ? {} : { who: fact.who }), ...(fact.manner ? { manner: true as const } : {}), ...(direct.has(fact.at) || (!fact.shown && inStretch) || replaces.some((id) => { const was = held.facts.find((f) => f.id === id); return was !== undefined && (was.alone === true || direct.has(was.episode)); }) ? { alone: true as const } : {}), ...held2(fact) } satisfies FactData,
         });
       }
       // A fact this stretch showed to hold still is known to hold as of now: only one held then, named by the mark it was shown with.
