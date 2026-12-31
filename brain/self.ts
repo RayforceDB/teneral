@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { JournalEvent } from './journal';
-import { EPISODE_KIND } from './remembered';
+import { freshEpisode } from './remembered';
 
 // Who the agent is now. SOUL.md is written at birth, by someone who has lived through nothing yet, and it goes
 // with every request after that: an agent whose soul stands still goes on being who it was on its first day.
@@ -37,7 +37,7 @@ const titleOf = (e: JournalEvent): string => {
  */
 export function whoNow(notes: readonly JournalEvent[], written: number | null): { text: string; lived: number } | null {
   if (written === null) return null;
-  const episodes = notes.filter((e) => e.type === 'note' && e.kind === EPISODE_KIND);
+  const episodes = notes.filter(freshEpisode);
   const asked = notes.filter((e) => e.type === 'note' && e.kind === WHO_ASKED_KIND).at(-1);
   const since = Math.max(written, asked === undefined ? 0 : Date.parse(asked.ts));
   const fresh = episodes.filter((e) => Date.parse(e.ts) > since);

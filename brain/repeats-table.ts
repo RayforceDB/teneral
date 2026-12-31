@@ -3,7 +3,7 @@ import { FORGET_KIND, WORK_KIND, knownStart, knownStep } from './known';
 import { KNOWN } from './known-table';
 import { WITHDRAW_KIND } from './owned';
 import { nums, strs, syms, type Column, type Ray, type Table } from './ray';
-import { EPISODE_KIND } from './remembered';
+import { freshEpisode } from './remembered';
 import { boundAs, type Projection } from './store';
 
 // What the agent writes again and again in its own notes, as tables of the database.
@@ -28,7 +28,7 @@ import { boundAs, type Projection } from './store';
 
 export const REPEATS = 'repeats';
 /** Changed with how a note is read or with the columns below. */
-export const REPEATS_VERSION = 1;
+export const REPEATS_VERSION = 2;
 export const REPEATS_DAYS = 7;
 const KEPT_MS = (REPEATS_DAYS + 1) * 86_400_000;
 /** Said in at least so many notes, over at least so long, and last within so long: what is told of. */
@@ -60,7 +60,7 @@ export function sayings(text: string): { text: string; words: string[] }[] {
 function saidIn(e: JournalEvent): { work: string | null; text: string } | null {
   if (e.type !== 'note') return null;
   const d = e.data as { intention?: unknown; text?: unknown; work?: { next?: unknown; evidence?: unknown } | null } | null;
-  if (e.kind === EPISODE_KIND) return typeof d?.text === 'string' ? { work: null, text: d.text } : null;
+  if (freshEpisode(e)) return typeof d?.text === 'string' ? { work: null, text: d.text } : null;
   if (e.kind !== WORK_KIND || typeof d?.intention !== 'string' || !d.work) return null;
   // Where a look ahead sets a step anew, the body puts the old one behind it: that is not said again.
   const next = typeof d.work.next === 'string' ? d.work.next.replace(/ ?\(It stood waiting for: [\s\S]*$/, '') : '';

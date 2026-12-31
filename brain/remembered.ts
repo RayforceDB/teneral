@@ -10,6 +10,10 @@ import { withdrawn, fromOwner } from './owned';
 
 /** A memory of one episode: what happened in a stretch of the journal, in the agent's own words. */
 export const EPISODE_KIND = 'memory.episode.v1';
+/** A late reconstruction belongs in recall but isn't a new experience for the agenda. */
+export function freshEpisode(e: JournalEvent): boolean {
+  return e.type === 'note' && e.kind === EPISODE_KIND && (e.data as { recovered?: unknown } | null)?.recovered !== true;
+}
 /** A stretch no memory could be formed of. It is shown as it happened for as long as it fits, then as a line saying so. */
 export const QUARANTINE_KIND = 'memory.quarantine.v1';
 
@@ -113,6 +117,8 @@ export interface QuarantineData extends Span {
   end: string;
   /** Why no memory was kept, in a line. */
   reason: string;
+  /** Original context ceiling; absent on older notes. */
+  budget?: number;
 }
 
 export interface Remembered {
@@ -178,7 +184,7 @@ export function remembered(events: JournalEvent[]): Remembered {
       quarantined.delete(at.from);
     } else {
       if (memories.has(at.from)) continue;
-      quarantined.set(at.from, { ...at, reason: text(d.reason) ? d.reason : 'unknown' });
+      quarantined.set(at.from, { ...at, reason: text(d.reason) ? d.reason : 'unknown', ...(typeof d.budget === 'number' ? { budget: d.budget } : {}) });
     }
     // A stretch stays the stretch it was first recorded as: a later record of it, which names the same
     // first event, cannot move where it ends. So the stretches only ever gain one at their end, and what

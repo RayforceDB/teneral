@@ -9,7 +9,7 @@ import { DECISION_KIND, formationAnswer, formationQuestion, type Evidence } from
 import { MEMORY_MARK } from './logbook';
 import { requestFrom } from './frame';
 import type { ChatMessage } from './provider';
-import { EPISODE_KIND } from './remembered';
+import { EPISODE_KIND, freshEpisode } from './remembered';
 import { QUIET_REPLY, ROUND_LIMIT_REPLY, unfinished } from './quiet';
 import type { SleepDeps, Slept } from './sleep';
 
@@ -185,7 +185,7 @@ export function reflectionDueOf(notes: JournalEvent[], held: Known, idleSince: (
       last = e.ts;
       break;
     }
-    if (e.kind === EPISODE_KIND && (e.data as { outcome?: unknown } | null)?.outcome !== 'quiet') since += 1;
+    if (freshEpisode(e) && (e.data as { outcome?: unknown } | null)?.outcome !== 'quiet') since += 1;
   }
   if (since >= REFLECT_EVERY) return true;
   // An idea that waits for something carries nothing now: four such kept Morsel from ever looking ahead, however many ticks came to nothing (22 Dec 2026).
