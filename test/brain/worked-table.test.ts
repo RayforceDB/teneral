@@ -31,6 +31,7 @@ function life(): JournalEvent[] {
     at = T0 + day * DAY;
     // The owner asks; the first word comes after a call.
     say('terminal', day % 2 ? updateRequest : 'Where is it?');
+    say("owner:zulip", "Zulip stream 11\nAPI-verified owner messages in a channel. Nobody addressed you with a mention: this is talk in a channel you are a member of, shown once it paused.");
     note('budget.sent.v1', { input: 80_000 + day * 1000, cached: 30_000, windowTokens: 272_000 });
     reply('', 50_000, ['bash']);
     call('bash', true, 'exit 127\nbash: line 1: python3: command not found');
@@ -70,7 +71,7 @@ test('how the agent worked, made from its events: what woke it, what failed agai
   const w = workedOf(events);
   const day = w.woke(end - DAY);
   expect(day.find((x) => x.what === 'the clock')).toMatchObject({ turns: 3, quiet: 3 });
-  expect(day.find((x) => x.what === 'your owner')!.turns).toBe(5);
+  expect(day.find((x) => x.what === 'your owner')!.turns).toBe(6); // Includes ambient talk; the waits below do not.
   expect(w.failures(end - DAY).again).toEqual([{ tool: 'bash', said: 'bash: line #: python3: command not found', times: 5 }]);
   expect(w.changes(end - 7 * DAY).refused.map((r) => r.gate).sort()).toEqual(['species', 'tests-body']);
   expect(w.waits(end - 7 * DAY)).toMatchObject({ wordless: 14, conditionalUpdates: 7, unknown: 0 });

@@ -18,6 +18,13 @@ interface Call { id: string; within?: string; gen: string; kind: string; service
 export interface Waiting { omitted?: number[]; lines: Line[]; calls: Call[]; tail: [string, number][]; boundary?: string; markerId?: string; through?: number; pendingThrough?: number; intentThrough?: number; intentProven?: boolean }
 export const waiting = (): Waiting => ({ lines: [], calls: [], tail: [] });
 
+// body/chat.ts emits these owner-only channel batches after a pause. They still
+// participate in shown boundaries, but are not individual requests for this measure.
+function ambientBatch(source: string, text: string): boolean {
+  const match = /^(Zulip stream|Telegram group|Rayboard message) [1-9]\d*\nAPI-verified owner messages in a channel\. [^\n]*?Nobody addressed you with a mention: this is talk in /.exec(text);
+  return !!match && source === 'owner:' + match[1]!.split(' ')[0]!.toLowerCase();
+}
+
 function line(e: Extract<JournalEvent, { type: 'stimulus' }>, key: number): Line {
   const result: Line = { id: waitKey(e.id), key, terminal: e.source === 'terminal' };
   const [header, notice, row] = e.text.split('\n', 3);
@@ -124,7 +131,7 @@ export function stepWait(s: Waiting, e: JournalEvent, key: number, opened: () =>
     s.markerId = waitKey(e.id);
     s.boundary = typeof id === 'string' ? id : undefined;
   }
-  if (e.type === 'stimulus' && fromOwner(e.source) && !e.text.startsWith('/')) {
+  if (e.type === 'stimulus' && fromOwner(e.source) && !e.text.startsWith('/') && !ambientBatch(e.source, e.text)) {
     if (s.lines.length === MATCH_LIMIT) forget(s.lines.shift()!);
     s.lines.push(line(e, key)); opened();
   }
@@ -135,7 +142,8 @@ export function stepWait(s: Waiting, e: JournalEvent, key: number, opened: () =>
     s.intentThrough = through >= 0 ? through : key; // chronological upper bound, not visibility evidence
     s.intentProven = through >= 0;
   }
-  if (!s.lines.length) return marker || e.type === 'assistant';
+  // A shown marker may end at an ambient batch before the first direct arrival.
+  if (!s.lines.length && e.type !== 'stimulus') return marker || e.type === 'assistant';
   // Resolve recent arbitrary boundaries, open stimuli and the last resolved marker.
   // An older evicted ID is unknown, never an approximate position.
   // Only ids and positions are retained, never message bodies.
@@ -191,6 +199,6 @@ export function stepWait(s: Waiting, e: JournalEvent, key: number, opened: () =>
   } else return true;
   s.lines = s.lines.filter(l => { if (!matches(l)) return true; record(l.key, answered ? 'answered' : 'wordless', l.unknown); return false; });
   s.calls = s.calls.filter(c => s.lines.some(l => l.key === c.key));
-  if (!s.lines.length) { s.calls = []; s.tail = []; }
+  if (!s.lines.length) s.calls = [];
   return true;
 }

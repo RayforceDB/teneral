@@ -218,3 +218,24 @@ test('10k markerless calls cannot revive an overflowed wait', () => {
     expect(Buffer.byteLength(JSON.stringify(open))).toBeLessThan(8192);
   });
 });
+
+const ambient = (header: string): EventBody => ({ type: 'stimulus', source: `owner:${header.split(' ')[0]!.toLowerCase()}`,
+  text: `${header} 11\nAPI-verified owner messages in a channel. Nobody addressed you with a mention: this is talk in a channel you are a member of, shown once it paused.\n{"sender_id":7}` });
+for (const header of ['Zulip stream', 'Telegram group', 'Rayboard message']) test(`${header}: ambient talk is not a direct wait`, () => {
+  const events = [ambient(header), shown('e0'), quiet].map((body, i) => ({ ...body, gen: 'test', v: 1, id: `e${i}`, ts: new Date(i).toISOString() }));
+  expect(waitsOf(events, 0)).toBeNull();
+  both([term, ambient(header), shown('e1'), quiet], [-1], 1);
+});
+test('an ambient boundary still proves visibility but a reply to the batch tail does not answer a DM', () => {
+  const pair = [dm(12), ambient('Zulip stream'), shown('e1')];
+  both([...pair, { ...intent, name: 'chat_reply', args: reply }, { ...result, output: delivered }, quiet], [-1], 2);
+  both([...pair, intent, result, quiet], [4000], 1);
+  both([ambient('Zulip mention'), ambient('Zulip private'), shown('e1'), quiet], [-1, -1]);
+});
+test('a leading ambient boundary excludes later direct arrivals across restore', () => {
+  const first = ambient('Zulip stream');
+  both([first, term, shown('e0'), quiet], [-2], 0);
+  both([first, dm(12), shown('e0'), quiet], [-2], 0);
+  both([first, dm(11), shown('e0'), words(''), { ...intent, name: 'chat_reply', args: reply },
+    { ...result, output: delivered }], [-2], 0);
+});
