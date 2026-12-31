@@ -323,7 +323,7 @@ export function knownOf(facts: Fact[], p: Participant, same: string[] = [], othe
 
 /** A fact as it is shown of the one it is about; `alone` holds the events said in a direct conversation. */
 function factLine(f: Fact, unsure: boolean, alone: ReadonlySet<string>): string {
-  return `${f.mark} [${f.source}]${alone.has(f.episode) ? ` ${ALONE}` : ''}${unsure ? ` [about someone called ${f.about}; others bear that name, so this may not be them]` : ''} ${f.text.replace(/\s+/g, ' ').slice(0, FACT_CHARS)}`;
+  return `${f.mark} [${f.source}]${f.alone === true || alone.has(f.episode) ? ` ${ALONE}` : ''}${unsure ? ` [about someone called ${f.about}; others bear that name, so this may not be them]` : ''} ${f.text.replace(/\s+/g, ' ').slice(0, FACT_CHARS)}`;
 }
 
 /** Everything that is known of one participant, a line each, the newest first: what their card holds the end of. */
@@ -351,7 +351,7 @@ export function whoLines(events: JournalEvent[], speakers: Participant[], fresh:
     const plain = all.filter(({ fact: f }) => f.manner !== true && f.suspect === undefined);
     const of = plain.slice(-FACTS_EACH);
     const alone = direct([...(manner === undefined ? [] : [manner]), ...of.map(({ fact: f }) => f)].map((f) => f.episode));
-    const aside = (f: Fact): string => (alone.has(f.episode) ? ` ${ALONE}` : '');
+    const aside = (f: Fact): string => (f.alone === true || alone.has(f.episode) ? ` ${ALONE}` : '');
     const first = fresh.some((f) => keyOf(f) === keyOf(p));
     const c = held.get(keyOf(p));
     const circle = c?.circle !== undefined ? `, ${c.circle}, by your owner's word` : c?.supposed !== undefined ? `, ${c.supposed}, as you suppose` : ', in no circle yet';

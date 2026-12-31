@@ -65,6 +65,8 @@ export interface FactData {
   suspect?: string;
   /** Of the person in `who`: how they and the agent talk with each other. One holds for each person, set down when a stretch with them is remembered (brain/sleep.ts), and shown whenever they speak. */
   manner?: true;
+  /** It rests, in whole or in part, on what was said in a direct conversation: on the message in `episode`, on one the fact it replaced rested on, or on one it could have come from when none was named. Facts from before this was kept have none; the message itself still says it. */
+  alone?: true;
   /** Who that person is: the service and the id it gives them, `zulip:7`. A name is not a person; without this the fact is about a name, which several may bear. */
   who?: string;
 }
@@ -284,7 +286,7 @@ function step(state: KnownState, e: JournalEvent): boolean {
     // Only a fact is replaced by a fact: an id that names an intention, or nothing, replaces nothing.
     const replaces = Array.isArray(d.replaces) ? d.replaces.filter((id): id is string => typeof id === 'string' && facts.has(id)) : [];
     for (const id of replaces) gone.add(id);
-    facts.set(e.id, { id: e.id, mark: markOf('F', e.id), at: e.ts, text: d.text, source: d.source as Source, episode: d.episode, ...(replaces.length > 0 ? { replaces } : {}), ...(text(d.about) ? { about: d.about.trim().slice(0, 80) } : {}), ...(typeof d.who === 'string' && WHO.test(d.who) ? { who: d.who } : {}), ...(typeof d.suspect === 'string' && d.suspect !== '' ? { suspect: d.suspect.slice(0, 120) } : {}), ...(d.manner === true ? { manner: true as const } : {}) });
+    facts.set(e.id, { id: e.id, mark: markOf('F', e.id), at: e.ts, text: d.text, source: d.source as Source, episode: d.episode, ...(replaces.length > 0 ? { replaces } : {}), ...(text(d.about) ? { about: d.about.trim().slice(0, 80) } : {}), ...(typeof d.who === 'string' && WHO.test(d.who) ? { who: d.who } : {}), ...(typeof d.suspect === 'string' && d.suspect !== '' ? { suspect: d.suspect.slice(0, 120) } : {}), ...(d.manner === true ? { manner: true as const } : {}), ...(d.alone === true ? { alone: true as const } : {}) });
   } else if (e.kind === INTENTION_KIND) {
     if (!text(d.text)) return false;
     const origin = ORIGINS.includes(d.origin as Origin) ? (d.origin as Origin) : undefined;

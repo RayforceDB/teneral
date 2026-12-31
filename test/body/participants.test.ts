@@ -448,3 +448,28 @@ test('a card says what was told to the agent alone, when they last spoke before 
   const shown = String(await contact.run({ who: 'zulip:7' }, { journal, gen: 'g', past: journalPast(journal), community } as unknown as ToolContext));
   for (const text of ['Older thing 0.', 'Ann leaves in March.', 'how you talk with each other: ']) expect(shown).toContain(text);
 });
+
+test('a fact set down in a channel of what was told in private is marked, whether or not its message is named', async () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-know-')), 'journal.jsonl');
+  const say = (id: number, how: string, place: string, content: string) => {
+    appendEvent(journal, 'g', { type: 'note', kind: 'chat.heard.v1', data: { service: 'zulip', id, place, where: place, sender: '7', name: 'Ann', how } });
+    return appendEvent(journal, 'g', { type: 'stimulus', source: 'agent:zulip', text: `Zulip ${how === 'dm' ? 'private' : 'mention'} ${id}\n${JSON.stringify({ content })}` });
+  };
+  const at = () => ({ journal, gen: 'g', past: journalPast(journal) }) as unknown as ToolContext;
+  const facts = () => journalPast(journal).known().facts.map((f) => [f.text, f.episode, f.alone]);
+  const alone = say(1, 'dm', 'dm:7', 'I "leave" in March,\ntell nobody'), open = say(2, 'mention', '5 / general', 'I maintain the build');
+  const about = 'Ann (zulip:7)';
+  expect(await know.run({ text: 'Ann leaves in March.', source: 'read', about }, at())).toContain('You named no message that shows it');
+  await know.run({ text: 'Ann will be gone by spring.', source: 'read', about, shown_by: 'I "leave" in March, tell' }, at());
+  expect(await know.run({ text: 'Ann maintains the build.', source: 'read', about, shown_by: 'I maintain the build' }, at())).not.toContain('told to you alone');
+  await expect(know.run({ text: 'Ann likes the sea a lot.', source: 'read', about, shown_by: 'the sea is lovely' }, at())).rejects.toThrow('no message said to you holds those words');
+  expect(facts()).toEqual([['Ann leaves in March.', open.id, true], ['Ann will be gone by spring.', alone.id, true], ['Ann maintains the build.', open.id, undefined]]);
+  // What takes its place carries the mark on, though a channel shows it.
+  const mark = journalPast(journal).known().facts[1]!.mark;
+  await know.run({ text: 'Ann maintains the build until spring.', source: 'read', about, shown_by: 'I maintain the build', replaces: mark }, at());
+  expect(facts().at(-1)).toEqual(['Ann maintains the build until spring.', open.id, true]);
+  const past = journalPast(journal);
+  const card = whoLines(readEvents(journal), [{ service: 'zulip', id: '7', name: 'Ann' }], [], undefined, past.known().facts, (ids) => past.direct(ids));
+  expect(card).toContain('[read] [told to you alone] Ann leaves in March.');
+  expect(card).toContain('[read] Ann maintains the build.');
+});

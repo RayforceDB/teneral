@@ -1,5 +1,6 @@
 import { requestBudget } from './budget';
 import { policyRefusal, refusedFor, DECISION_KIND, type Blocked, REFUSAL_KIND, type Writer } from './formation';
+import { between, HEARD, sendersIn } from './between';
 import { WHO_SPEAKS, WITHDRAW_KIND as refusalWithdrawal, withdrawn } from './owned';
 import { DAY_MS, type EventBody, type JournalEvent, type Usage } from './journal';
 import { frameAsOf, knownAsOf, notesAsOf } from './frame';
@@ -803,18 +804,22 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       };
       const answers = questions.map((one) => ({ question: one.question, answer: cite(one.begins) }));
       const lessonsAt = new Map((heldLessons === null ? [] : taught).map((one) => [one, cite(one.begins)?.id ?? episode.first]));
-      const spoke = spokeIn(lived);
+      const senders = noted.some((fact) => fact.manner) ? sendersIn(d.asked.notes([HEARD])) : new Map<string, string>();
       const facts = noted.flatMap(({ begins, whole, ...fact }) => {
-        const place = begins === undefined ? null : cite(begins);
-        // How the two talk is shown each time that person speaks: only of someone who spoke here, and only with the message that shows it.
-        if (fact.manner && (place === null || !spoke.has(fact.who!))) return [];
-        return place !== null ? { ...fact, at: place.id, said: place.type === 'stimulus' ? ownMessage(place) || undefined : undefined } : { ...fact, text: whole ?? fact.text, at: episode.first, said: undefined };
+        // How the two talk is shown each time that person speaks: only with a message of theirs, or of the agent's to them, that shows it.
+        const place = begins === undefined ? null : fact.manner ? between(lived, fact.who!, begins, senders) : cite(begins);
+        if (fact.manner && place === null) return [];
+        return place !== null ? { ...fact, shown: true, at: place.id, said: place.type === 'stimulus' ? ownMessage(place) || undefined : undefined } : { ...fact, shown: false, text: whole ?? fact.text, at: episode.first, said: undefined };
       });
       // Only what a message of its own shows it said, and one that reached somebody: words of the forming alone count for nothing.
       const told = takenBack.length === 0 ? [] : toldIn(lived);
       const back = takenBack.flatMap(({ begins, ...one }): TakenBack[] => { const e = saidSo(told, begins); return e === undefined ? [] : [{ ...one, event: e.id, at: e.ts }]; });
       const heldFacts: Held[] = held.facts.map((f) => ({ mark: f.mark, text: f.text }));
       const things = d.asked.entities().filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));
+      // What was said to the agent alone stays marked so in all that is made of it: in a fact that names no message, when any in the
+      // stretch was direct, and in one that takes the place of another. The events are looked up, and no model is asked.
+      const direct = facts.length === 0 ? new Set<string>() : d.asked.direct([...lived.map((e) => e.id), ...held.facts.map((f) => f.episode)]);
+      const inStretch = lived.some((e) => direct.has(e.id));
       const heldManner = (who: string) => held.facts.filter((f) => f.manner && f.who === who);
       const items = [
         // A fact that names the one it replaces has said what it is.
@@ -869,7 +874,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         const replaces = [...fact.replaces.map((mark) => byMark(held, mark)).filter((item) => item !== null && held.facts.some((f) => f.id === item.id)).map((item) => item!.id), ...(fact.manner ? heldManner(fact.who!).map((f) => f.id) : verdict.is === 'replaces' && other !== undefined ? [other.id] : [])];
         formed.push({
           type: 'note', kind: FACT_KIND,
-          data: { text: fact.text, source: fact.source, episode: fact.at, ...(replaces.length > 0 ? { replaces } : {}), ...(fact.about === undefined ? {} : { about: fact.about }), ...(fact.who === undefined ? {} : { who: fact.who }), ...(fact.manner ? { manner: true as const } : {}), ...held2(fact) } satisfies FactData,
+          data: { text: fact.text, source: fact.source, episode: fact.at, ...(replaces.length > 0 ? { replaces } : {}), ...(fact.about === undefined ? {} : { about: fact.about }), ...(fact.who === undefined ? {} : { who: fact.who }), ...(fact.manner ? { manner: true as const } : {}), ...(direct.has(fact.at) || (!fact.shown && inStretch) || replaces.some((id) => { const was = held.facts.find((f) => f.id === id); return was !== undefined && (was.alone === true || direct.has(was.episode)); }) ? { alone: true as const } : {}), ...held2(fact) } satisfies FactData,
         });
       }
       // A fact this stretch showed to hold still is known to hold as of now: only one held then, named by the mark it was shown with.
