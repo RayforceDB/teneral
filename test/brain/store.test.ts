@@ -282,3 +282,20 @@ real('the store reads what stands from its own table, and again only when a note
   store.sync();
   expect(store.index.current!().size).toBe(before.size + 1);
 });
+
+real('a stretch of the past is read to its end and no further', () => {
+  const journal = journalOf(Array.from({ length: 3500 }, (_, i) => said(new Date(Date.UTC(2026, 10, 13) + i * 1000).toISOString(), `line ${i}`)));
+  try {
+    const inner = ray();
+    let read = 0;
+    const store = openStore({ ...inner, table: (source, asking) => { const t = inner.table(source, asking); read += t.rows; return t; } }, journal);
+    const texts = (from: number, to?: number): string[] => store.standingFrom(from, to).map((e) => (e.type === 'stimulus' ? e.text : ''));
+    const lines = (from: number, to: number): string[] => Array.from({ length: Math.max(0, to - from) }, (_, i) => `line ${from + i}`);
+    for (const [from, to] of [[10, 13], [990, 1010], [0, 1000], [5, 5], [7, 3], [3490, 9000]] as const) {
+      read = 0;
+      expect(texts(from, to)).toEqual(lines(from, Math.min(to, 3500)));
+      expect(read).toBe(Math.max(0, Math.min(to, 3500) - from));
+    }
+    expect(texts(3000)).toEqual(lines(3000, 3500));
+  } finally { rmSync(join(journal, '..'), { recursive: true, force: true }); }
+});

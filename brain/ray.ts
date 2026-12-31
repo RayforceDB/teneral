@@ -171,12 +171,24 @@ export interface RayOptions {
    */
   timeoutMs?: number;
   slowMs?: number;
+  /** How long a client has asked nothing before it gives back the memory its answers came in. See `QUIET_MS`. */
+  quietMs?: number;
 }
 
 /** See `RayOptions.timeoutMs`: far above what any question takes (a find at a year's journal is a tenth of a second), and short enough that a hang is noticed within a turn. */
 export const ASK_MS = 30_000;
 /** For what writes or embeds: a day of a long life written out compressed takes seconds, a portion embedded about one. */
 export const SLOW_MS = 600_000;
+
+/**
+ * After this long with nothing asked, a client gives back what its library keeps of the answers
+ * it carried. The library keeps freed blocks for the next query, up to a sixteenth of the
+ * machine's memory in large ones alone, and lets them go once it has been quiet for this same
+ * time; but it notices that in its loop for connections, which the server runs and a library
+ * inside this process does not. Left to itself the client held its peak for as long as the body
+ * lived: 4 GB on a machine of 62.
+ */
+export const QUIET_MS = 10_000;
 
 /** What may be said of one call: that it is one of the long ones (`RayOptions.slowMs`). */
 export interface Asking { slow?: boolean }
@@ -445,6 +457,20 @@ export function openRay(options: RayOptions): Ray {
     return made;
   }
 
+  const quietMs = Math.max(1, Math.floor(options.quietMs ?? QUIET_MS));
+  let carried = 0;
+  let resting: ReturnType<typeof setTimeout> | null = null;
+  const restIn = (ms: number): void => { resting = setTimeout(rest, ms); resting.unref(); };
+  /** Gives back the memory of what was carried, once nothing has been for a while. */
+  function rest(): void {
+    resting = null;
+    if (!open) return;
+    const left = quietMs - (performance.now() - carried);
+    if (left > 1) return restIn(left);
+    // Of the library in this process: the server sees to its own. A tenth of a second with gigabytes to give back, nothing with none.
+    try { evaluate('(.sys.gc 1)', () => undefined); } catch { /* it keeps what it has, and is asked again after the next answer */ }
+  }
+
   /** Evaluates `source` where this `Ray` has its database: here, or in the server it is the client of. */
   function ask<T>(source: string, use: (value: Pointer) => T, asking?: Asking): T {
     if (!remote) return evaluate(source, use);
@@ -456,7 +482,10 @@ export function openRay(options: RayOptions): Ray {
   }
   /** Notes when the connection is lost, so that nothing more is said over it, not even that it is to be closed. */
   function sent<T>(send: () => T): T {
-    try { return send(); } catch (err) { if (err instanceof RayError && err.code === 'io') lost = true; throw err; }
+    try { return send(); } catch (err) { if (err instanceof RayError && err.code === 'io') lost = true; throw err; } finally {
+      carried = performance.now();
+      if (resting === null) restIn(quietMs);
+    }
   }
 
   let build = '';
@@ -533,6 +562,7 @@ export function openRay(options: RayOptions): Ray {
       if (!open) return;
       // A connection that was lost is closed already, by the library, and its other end may be a process that answers nothing.
       if (remote && !lost) { try { evaluate(`(.ipc.close ${HANDLE})`, () => undefined); } catch { /* the server is gone already */ } }
+      if (resting !== null) clearTimeout(resting);
       open = false;
       live = false;
       unpoll();

@@ -172,6 +172,33 @@ console.log(JSON.stringify(out));
   expect(existsSync(join(root, 'memory', `store-v${STORE_VERSION}`))).toBe(true);
 }, 60_000);
 
+test.skipIf(!real)('a client that has been quiet gives back the memory a large answer came in, and goes on answering', async () => {
+  const journal = join(dir('journal'), 'journal.jsonl');
+  const [seen] = await alone(`
+import { dlopen, toArrayBuffer } from 'bun:ffi';
+import { openRay } from ${JSON.stringify(join(BRAIN, 'ray.ts'))};
+import { startRayServer } from ${JSON.stringify(join(BRAIN, 'rayserver.ts'))};
+const server = await startRayServer(${JSON.stringify(program)}, ${JSON.stringify(journal)});
+const ray = openRay({ library: ${JSON.stringify(library)}, server: { port: server.port }, quietMs: 300 });
+// What the library in this process has taken of the machine, asked of it past the client: every question of the client goes to the server.
+const own = dlopen(${JSON.stringify(library)}, { ray_eval_str: { args: ['ptr'], returns: 'ptr' }, ray_release: { args: ['ptr'], returns: 'void' } }).symbols;
+const held = () => { const v = own.ray_eval_str(new TextEncoder().encode("(at (.sys.mem) 'anon-committed)\\0")) as any; const n = Number(new DataView(toArrayBuffer(v, 24, 8)).getBigInt64(0, true)); own.ray_release(v); return Math.round(n / 1e6); };
+const large = () => (ray.query('(til 8000000)') as BigInt64Array).length;
+const before = held(), first = large(), after = held();
+// Asked again and again, it is not quiet, and keeps what the next answer may use.
+for (let i = 0; i < 8; i++) { await Bun.sleep(80); ray.query('(+ 1 2)'); }
+const busy = held();
+await Bun.sleep(1000);
+const quiet = held(), second = large();
+ray.close(); server.stop();
+console.log(JSON.stringify({ first, second, kept: after - before, busy: busy - before, quiet: quiet - before }));
+`) as [Record<string, number>];
+  expect([seen.first, seen.second]).toEqual([8_000_000, 8_000_000]);
+  expect(seen.kept).toBeGreaterThan(60);
+  expect(seen.busy).toBeGreaterThan(60);
+  expect(seen.quiet).toBeLessThan(40);
+}, 30_000);
+
 test.skipIf(!real)('a server an earlier body left running is ended before the next one is started', async () => {
   const journal = join(dir('journal'), 'journal.jsonl');
   const first = await startRayServer(program!, journal);
