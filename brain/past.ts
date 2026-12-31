@@ -19,6 +19,7 @@ import { REPEATS, repeatsFrom, repeatsOf, repeatsProjection, type Repeat } from 
 import { silentPositions, WORKED, workedFrom, workedProjection } from './worked-table';
 import { workedOf, type Worked } from './measures';
 import { countOf, countStates, firstOf, firstStates, lastOf, lastStates, newestState, statesOf, statesProjection, type StateRow } from './states-table';
+import { TALKS, talkFrom, talkIn, talkOf, placedFrom, talksProjection, talksStart, talksStep, type Talk } from './talks-table';
 import { quietFrom, quietOf, wakeStart, wakeStep, wakesProjection } from './wakes-table';
 import { useLift, usedFrom, usedOf, usesProjection } from './uses-table';
 import { aboutFrom, aboutOf, entitiesFrom, entitiesOf, entitiesProjection, entityGraph, read as namings, troublesLikeFrom, troublesLikeOf, type About, type Trouble, type Entity } from './entities-table';
@@ -75,6 +76,8 @@ export interface Past {
   hands(at: number): ByHand | null;
   /** Most recent standing owner lines counted as wordless, not a judgment that a reply was owed. */
   silentLines(since: number): JournalEvent[];
+  /** What was said before in the direct conversation this stimulus belongs to, and in no other (brain/talks-table.ts); null when it belongs to none. */
+  talk(e: JournalEvent): Talk | null;
   /** What the owner said after the event numbered `seq` (from the terminal or a source `owner:…`), in order, of the conversation as it stands. */
   ownerSaidSince(seq: number): JournalEvent[];
   /** The lessons as they stand (brain/lessons.ts), and the conversation being lived as the rules alone cut the journal: the first event of it. */
@@ -177,7 +180,7 @@ function reader(journal: string): (() => Line[]) & { all: () => Line[] } {
 }
 
 /** What is made from the events and kept in tables of the store, for everything that asks the database. */
-export const projections = (): Projection[] => [knownProjection(), memoryProjection(), tiesProjection(), frameProjection(), lessonsProjection(), spendProjection(), costsProjection(), livedProjection(), wakesProjection(), statesProjection(), entitiesProjection(), usesProjection(), workedProjection(), repeatsProjection(), handsProjection()];
+export const projections = (): Projection[] => [knownProjection(), memoryProjection(), tiesProjection(), frameProjection(), lessonsProjection(), spendProjection(), costsProjection(), livedProjection(), wakesProjection(), statesProjection(), entitiesProjection(), usesProjection(), workedProjection(), repeatsProjection(), handsProjection(), talksProjection()];
 
 /** How many of the best memories lend weight to the events of their stretches, and how much of their own score they lend. */
 const LENDERS = 3;
@@ -421,6 +424,13 @@ export function journalPast(journal: string): Past {
         if (outcome === 'wordless' && Date.parse(events[key]!.ts) >= since) silent.add(key);
       }));
       return events.filter((_, i) => silent.has(i)).slice(-20);
+    },
+    talk(e) {
+      const state = talksStart();
+      const all = lines().map((line) => line.event);
+      all.forEach((one, seq) => { talksStep(state, one, seq); });
+      const said = talkOf(e, state.places), at = all.findIndex((one) => one.id === e.id);
+      return said === null ? null : talkIn(state, said.place, said.text, at < 0 ? all.length : at);
     },
     worked: () => workedOf(lines().map((line) => line.event)),
     repeats: (at) => repeatsOf(lines.all().map((line) => line.event), at),
@@ -672,6 +682,12 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
       store.sync();
       store.settle(HANDS);
       return handsFrom(ray, at);
+    },
+    talk(e) {
+      store.sync();
+      store.settle(TALKS);
+      const said = talkOf(e, placedFrom(ray, e));
+      return said === null ? null : talkFrom(ray, said.place, said.text, store.places([e.id]).get(e.id) ?? store.count());
     },
     silentLines(since) {
       store.sync();
@@ -1135,6 +1151,7 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
       repeats: (at) => through((past) => past.repeats(at)),
       hands: (at) => through((past) => past.hands(at)),
       silentLines: (since) => through((past) => past.silentLines(since)),
+      talk: (e) => through((past) => past.talk(e)),
       worked: () => ({
         woke: (since) => through((past) => past.worked().woke(since)),
         failures: (since) => through((past) => past.worked().failures(since)),

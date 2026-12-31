@@ -330,3 +330,17 @@ test('what the owner took back is looked by neither for the past nor for the ski
     expect(JSON.stringify(s.seen[before])).toContain(kept);
   }
 });
+
+test('what the two said before is in the request that answers a message, and a skill is still offered for the owner\'s words only', async () => {
+  const chat = `Zulip private 5\nA Zulip message.\n${JSON.stringify({ sender_id: 7, content: 'and the buttons?' })}`;
+  const s = setup(() => { throw new Error('the memories are the owner\'s to bring back'); }, chat, 'agent:zulip');
+  let asked = 0;
+  const talk = (e: JournalEvent, request: () => string) => { asked++; expect(request()).toContain('and the buttons?'); return { of: e.id, ids: ['x'], text: '[memory] they: buttons are a signature' }; };
+  expect(await runTurn({ ...s.deps, talk, offer: () => { throw new Error('not for them'); } })).toBe('done');
+  expect(asked).toBe(1);
+  expect(s.seen).toHaveLength(2);
+  for (const request of s.seen) expect(request.slice(1, 3).map((m) => m.content)).toEqual([`[agent:zulip] ${chat}`, '[memory] they: buttons are a signature']);
+  // A search that fails costs the agent nothing but the lines.
+  const broken = setup(() => null, chat, 'agent:zulip');
+  expect(await runTurn({ ...broken.deps, talk: () => { throw new Error('no store'); } })).toBe('done');
+});

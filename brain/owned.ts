@@ -36,6 +36,26 @@ export const WHO_SPEAKS = 'Who is speaking, and what you know of each:';
 /** How a board words a message it notifies of: `<name> in <place>: <text>`. The name and the place are not what was said. */
 const BOARD_HEAD = /^\S{1,40} in \S{1,80}: /;
 
+/** The lines of a chat's stimulus that are of the message itself: not the talk before it, nor who is speaking. */
+function beforeOthers(text: string): string {
+  const lines = text.split('\n');
+  const end = lines.findIndex((line) => line.startsWith(EARLIER_TALK) || line === WHO_SPEAKS);
+  return (end < 0 ? lines : lines.slice(0, end)).join('\n');
+}
+/** What was said in a message as a chat brings it, whoever said it: the words in its lines of JSON. */
+export function saidLines(text: string): string[] {
+  const said: string[] = [];
+  for (const line of beforeOthers(text).split('\n')) {
+    if (!line.startsWith('{')) continue;
+    try {
+      const row = JSON.parse(line) as { content?: unknown; text?: unknown } | null;
+      if (typeof row?.content === 'string') said.push(row.content);
+      else if (typeof row?.text === 'string') said.push(row.text.replace(BOARD_HEAD, ''));
+    } catch { /* a line that only looks like one says nothing */ }
+  }
+  return said;
+}
+
 /**
  * The owner's own words in a stimulus that is theirs: nothing for one that is not. A line typed in
  * the terminal is all theirs. What a chat sensor journals for a message of theirs holds more than
@@ -51,19 +71,8 @@ export function ownWords(stimulus: { source?: unknown; text?: unknown }): string
   if (!fromOwner(stimulus.source) || typeof stimulus.text !== 'string') return [];
   if (stimulus.source === 'terminal') return [stimulus.text];
   if (stimulus.source === `${OWNER_PREFIX}pairing`) return [];
-  const said: string[] = [];
-  let lines = 0;
-  for (const line of stimulus.text.split('\n')) {
-    if (line.startsWith(EARLIER_TALK) || line === WHO_SPEAKS) break;
-    if (!line.startsWith('{')) continue;
-    lines += 1;
-    try {
-      const row = JSON.parse(line) as { content?: unknown; text?: unknown } | null;
-      if (typeof row?.content === 'string') said.push(row.content);
-      else if (typeof row?.text === 'string') said.push(row.text.replace(BOARD_HEAD, ''));
-    } catch { /* a line that only looks like one says nothing */ }
-  }
-  return lines === 0 && !stimulus.text.includes(EARLIER_TALK) && !stimulus.text.includes(WHO_SPEAKS) ? [stimulus.text] : said;
+  const said = saidLines(stimulus.text);
+  return said.length === 0 && !/^\{/m.test(beforeOthers(stimulus.text)) && !stimulus.text.includes(EARLIER_TALK) && !stimulus.text.includes(WHO_SPEAKS) ? [stimulus.text] : said;
 }
 
 /**
@@ -124,8 +133,10 @@ export function noteOf(word: Word, events: JournalEvent[]): EventBody | null {
 /** The types of event that are the conversation: what a stretch the owner took back takes with it. */
 export const SAID_TYPES = ['stimulus', 'assistant', 'tool.intent', 'tool.result', 'turn.interrupted'] as const;
 const SAID = new Set<string>(SAID_TYPES);
+/** The note of what was said before in the conversation somebody writes in (`chooseTalk` in brain/reminded.ts). It holds the words themselves, all said before it: one that quotes words in a stretch taken back lies in that stretch, and goes with it. */
+export const TALK_KIND = 'chat.talk.v1';
 /** Whether `e` is part of a conversation, and so is set aside when its stretch is taken back. */
-export const wasSaid = (e: JournalEvent): boolean => SAID.has(e.type);
+export const wasSaid = (e: JournalEvent): boolean => SAID.has(e.type) || (e.type === 'note' && e.kind === TALK_KIND);
 
 /**
  * The journal as it stands: without what the owner took back. For every such note, the events of
