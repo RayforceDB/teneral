@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KIT_API, KIT_PROMPT_CAP, gitTreeOf, kitHash, kitsPrompt, loadKits, looseCode, readInstalled, writeInstalled } from '../../body/kits';
@@ -834,6 +834,48 @@ test('the code that lies loose is what git does not track in the workspace and w
   git('init', '-q'); git('add', 'body/main.ts'); git('commit', '-qm', 'body');
   expect(looseCode(workspace, root).sort()).toEqual(['memory/coworking-v1/january.cjs', 'memory/event-dec26/make.cjs']);
   rmSync(root, { recursive: true, force: true });
+});
+
+test('only byte-identical loose memory files with the same basename in a taken kit are omitted', async () => {
+  const root = kitsDir();
+  try {
+    const dir = join(root, '.teneral', 'kits');
+    const kit = put(dir, 'report', {});
+    const memory = join(root, 'memory');
+    mkdirSync(join(memory, 'draft'), { recursive: true });
+    const workspace = join(root, '.teneral', 'candidate');
+    mkdirSync(workspace);
+    Bun.spawnSync(['git', 'init', '-q'], { cwd: workspace });
+    mkdirSync(join(workspace, 'memory'));
+    writeFileSync(join(workspace, 'memory', 'scorer.ts'), 'export const x = 1;');
+    for (const at of [kit, memory, workspace]) writeFileSync(join(at, 'scorer.ts'), 'export const x = 1;');
+    writeFileSync(join(memory, 'draft', 'scorer.ts'), 'export const x = 2;');
+    writeFileSync(join(memory, 'other.ts'), 'export const x = 1;');
+    writeFileSync(join(put(dir, 'stray', {}), 'other.ts'), 'export const x = 1;');
+    taken(dir, 'report');
+    const { loaded } = await loadKits(dir, env);
+    expect(looseCode(workspace, root, loaded).sort()).toEqual(['memory/draft/scorer.ts', 'memory/other.ts', 'scorer.ts']);
+    for (const at of [kit, memory]) writeFileSync(join(at, 'later.ts'), 'not installed');
+    expect(looseCode(workspace, root, loaded)).toContain('memory/later.ts');
+    const rejected = await loadKits(dir, env);
+    expect(rejected.loaded).toHaveLength(0);
+    expect(looseCode(workspace, root, rejected.loaded)).toContain('memory/later.ts');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('oversize or symlinked kit copies do not hide loose code', async () => {
+  const root = kitsDir();
+  try {
+    const dir = join(root, '.teneral', 'kits');
+    const kit = put(dir, 'report', {});
+    const memory = join(root, 'memory');
+    mkdirSync(memory);
+    for (const at of [kit, memory]) writeFileSync(join(at, 'big.ts'), 'x'.repeat(1 << 20));
+    writeFileSync(join(memory, 'link.ts'), '1');
+    symlinkSync(join(memory, 'link.ts'), join(kit, 'link.ts'));
+    taken(dir, 'report');
+    expect(looseCode(join(root, 'absent'), root, (await loadKits(dir, env)).loaded).sort()).toEqual(['memory/big.ts', 'memory/link.ts']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('a workspace with many files leaves the memory its own reading, and what is built or installed is not loose', () => {

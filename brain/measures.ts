@@ -643,6 +643,52 @@ const placeOf = (path: string): string | null => {
   return first === '' ? root : `${root}/${first}`;
 };
 
+/** Read command positions only. Keep quoted arguments together, including inline programs;
+ * skip here-document input. This is a hint, not a shell: do not interpret code inside strings. */
+function* commandsOf(text: string): Generator<string[]> {
+  let words: string[] = [], word = '', quote = '';
+  const docs: { end: string; tabs: boolean }[] = [];
+  for (let i = 0; i <= text.length; i++) {
+    const c = text[i] ?? '\n';
+    if (c === '\\' && quote !== "'" && i + 1 < text.length) {
+      const next = text[++i]!;
+      if (next !== '\n') word += next;
+    } else if (quote) {
+      word += c;
+      if (quote === c) quote = '';
+    } else if (c === '"' || c === "'") {
+      word += c;
+      quote = c;
+    } else if (c === '#' && !word) {
+      const nl = text.indexOf('\n', i);
+      i = (nl < 0 ? text.length : nl) - 1;
+    } else if (text.startsWith('<<', i) && text[i - 1] !== '<') {
+      const doc = /^<<(-?)[ \t]*(['"]?)([\w.-]+)\2/.exec(text.slice(i));
+      if (doc) {
+        docs.push({ end: doc[3]!, tabs: !!doc[1] });
+        i += doc[0].length - 1;
+      } else word += c;
+    } else if (/\s|[;&|()`]/.test(c)) {
+      if (word) words.push(word);
+      word = '';
+      if (c !== '\n' && /\s/.test(c)) continue;
+      if (words.length) yield words;
+      words = [];
+      if (c !== '\n') continue;
+      for (const { end, tabs } of docs) {
+        for (;;) {
+          const nl = text.indexOf('\n', i + 1);
+          if (nl < 0) return;
+          const line = text.slice(i + 1, nl);
+          i = nl;
+          if ((tabs ? line.replace(/^\t+/, '') : line) === end) break;
+        }
+      }
+      docs.length = 0;
+    } else word += c;
+  }
+}
+
 /**
  * What a shell command runs from a temporary place, read from its text: a program whose path lies
  * there, or one run with `PATH` or `LD_LIBRARY_PATH` set there. Variables set to such a place in
@@ -651,8 +697,7 @@ const placeOf = (path: string): string | null => {
 export function fromTempOf(command: string, vars: Map<string, string>): { program: string; place: string }[] {
   const out: { program: string; place: string }[] = [];
   const expand = (word: string): string => word.replace(/^["']|["']$/g, '').replace(/\$\{?(\w+)\}?/g, (all, name: string) => vars.get(name) ?? all).replace(/["']/g, '');
-  for (const segment of command.split(/\n|;|&&|\|\||\||\$\(|\(|\)|`/)) {
-    const words = segment.trim().split(/\s+/).filter((w) => w !== '');
+  for (const words of commandsOf(command)) {
     let i = 0, envPlace: string | null = null;
     for (; i < words.length; i++) {
       const set = /^(?:export\s+)?(\w+)=(.*)$/.exec(words[i]!);
@@ -668,22 +713,22 @@ export function fromTempOf(command: string, vars: Map<string, string>): { progra
     const run = words[i];
     if (run === undefined) continue;
     const path = expand(run);
+    if (!path || path.endsWith('/') || TEMP_ROOTS.includes(path)) continue;
     const place = placeOf(path) ?? envPlace;
     if (place !== null) out.push({ program: path.split('/').at(-1) ?? path, place });
   }
   return out;
 }
 
-/** The programs run from a temporary place in more than one turn since a time, by the place. */
+/** The programs run from a temporary place in more than one turn since a time, by program and place. */
 export function equipmentOf(src: Pick<Source, 'events'>, since: number): Equipment[] {
   const by = new Map<string, { program: string; place: string; turns: Set<string> }>();
   let vars = new Map<string, string>(), last = '';
   for (const { e, turn } of callsInTurns(src, since, ['bash'])) {
     if (turn !== last) { vars = new Map(); last = turn; }
     for (const { program, place } of fromTempOf(codeOf(e), vars)) {
-      const key = place.replace(/\.[A-Za-z0-9]{6,}$/, '');
+      const key = program + '\0' + place.replace(/\.[A-Za-z0-9]{6,}$/, '');
       const seen = by.get(key) ?? { program, place, turns: new Set<string>() };
-      seen.program = program;
       seen.turns.add(turn);
       by.set(key, seen);
     }

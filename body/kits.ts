@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, normalize, sep } from 'node:path';
+import { cpSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { noCore, type KitCore } from './kit-core';
 import type { Tool } from './tools';
 
@@ -77,6 +77,8 @@ export interface Kit {
 }
 
 export interface LoadedKit {
+  /** Small root programs fingerprinted as part of the verified kit read. */
+  programs?: Map<string, string>;
   name: string;
   version: string;
   dir: string;
@@ -122,6 +124,30 @@ const NOT_LOOSE = new Set(['node_modules', 'dist', 'build', 'out', 'venv', 'site
 /** At most this many entries of each tree are read, the workspace's and the memory's apart: past it, what lies further in that tree is not named. */
 const LOOSE_READ = 20_000;
 
+const PROGRAM_LIMIT = 512 << 10;
+const fingerprint = (data: Buffer): string => createHash('sha256').update(data).digest('hex');
+
+/** Compare only with the bytes seen at successful load, never with later additions to a kit. */
+function packagedCopy(base: string, kits: LoadedKit[]): (path: string) => boolean {
+  let bytes = 4 << 20;
+  const known = new Map<string, Set<string>>();
+  for (const kit of kits) for (const [name, sum] of kit.programs ?? []) {
+    const sums = known.get(name) ?? new Set<string>();
+    sums.add(sum);
+    known.set(name, sums);
+  }
+  return path => {
+    const sums = known.get(basename(path));
+    if (!sums || bytes <= 0) return false;
+    try {
+      const file = join(base, path), info = lstatSync(file);
+      if (!info.isFile() || info.size > PROGRAM_LIMIT || info.size > bytes) return false;
+      bytes -= info.size;
+      return sums.has(fingerprint(readFileSync(file)));
+    } catch { return false; }
+  };
+}
+
 /**
  * The files of code that lie loose in the workspace and in the memory beside it (`<root>/memory`),
  * by path from the workspace and from the root, so that both begin with `memory/` where they lie
@@ -132,7 +158,8 @@ const LOOSE_READ = 20_000;
  * is read up to its own bound, so that a crowded workspace leaves the memory its reading. A
  * workspace git cannot list is passed over, not read whole.
  */
-export function looseCode(workspace: string, root: string): string[] {
+export function looseCode(workspace: string, root: string, kits: LoadedKit[] = []): string[] {
+  const packaged = packagedCopy(workspace, kits);
   const found: string[] = [];
   const walk = (base: string, from: string, skip: (path: string) => boolean): void => {
     let read = 0;
@@ -150,9 +177,11 @@ export function looseCode(workspace: string, root: string): string[] {
   };
   try {
     const tracked = new Set(execFileSync('git', ['ls-files', '-z'], { cwd: workspace, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0'));
-    walk(workspace, '', (path) => tracked.has(path));
+    walk(workspace, '', (path) => tracked.has(path) || (path.startsWith('memory/') && packaged(path)));
   } catch { /* not a checkout git can read: nothing of it is named */ }
-  walk(root, 'memory', () => false);
+  try {
+    if (lstatSync(join(root, 'memory')).isDirectory()) walk(root, 'memory', packagedCopy(root, kits));
+  } catch { /* memory absent or unreadable */ }
   return found;
 }
 
@@ -179,13 +208,15 @@ export function installedCopy(dir: string, name: string): { dir: string; entry: 
 }
 
 /** One hash for all a kit's directory holds: every file's path and bytes, in the order of the paths. */
-export function kitHash(dir: string): string {
+export function kitHash(dir: string, programs?: Map<string, string>): string {
   const hash = createHash('sha256');
   const walk = (rel: string): void => {
     for (const name of readdirSync(join(dir, rel)).sort()) {
       const path = rel === '' ? name : `${rel}/${name}`;
       if (statSync(join(dir, path)).isDirectory()) { walk(path); continue; }
-      hash.update(`${path}\0`).update(readFileSync(join(dir, path))).update('\0');
+      const data = readFileSync(join(dir, path));
+      hash.update(`${path}\0`).update(data).update('\0');
+      if (programs && rel === '' && CODE.test(name) && data.length <= PROGRAM_LIMIT && programs.size < 256 && lstatSync(join(dir, path)).isFile()) programs.set(name, fingerprint(data));
     }
   };
   walk('');
@@ -314,7 +345,8 @@ export async function loadKits(
     const record = installed[name];
     if (record === undefined) { refuse('it was not taken with the `kit` tool, so nothing says where it came from'); continue; }
     let sum = '';
-    try { sum = kitHash(kitDir); } catch { /* unreadable: no match */ }
+    const programs = new Map<string, string>();
+    try { sum = kitHash(kitDir, programs); } catch { /* unreadable: no match */ }
     if (sum !== record.sha256) { refuse('its files are not what was taken; take it again'); continue; }
     // What every agent has is held to what the species pinned, not to what was written down here when it was taken;
     // unless the agent took its own in its place, which is its body's to run.
@@ -407,7 +439,7 @@ export async function loadKits(
     const prompt = [words, (kit.prompt ?? '').trim()].filter((part) => part !== '').join('\n\n');
     if (prompt.length > KIT_PROMPT_CAP) { brought?.(); refuse(`its prompt is ${prompt.length} characters, and at most ${KIT_PROMPT_CAP} are said in every request`); continue; }
     if (entry !== undefined) used.add(`${name}-${record.sha256.slice(0, 16)}`);
-    out.loaded.push({ name, version, dir: kitDir, tools: kit.tools ?? [], sensors: kit.sensors ?? [], prompt, bins: [...(binDir === null ? [] : [binDir]), ...paths], vars });
+    out.loaded.push({ name, version, dir: kitDir, programs, tools: kit.tools ?? [], sensors: kit.sensors ?? [], prompt, bins: [...(binDir === null ? [] : [binDir]), ...paths], vars });
     if (mine) out.notes.push(`I run my own ${name} in place of the one my species pins; once my change to it is merged, I take my species' again (\`kit\` with \`take\`, name \`${name}\`), so that two copies do not drift apart.`);
   }
   // The copies no loaded kit was read from are of versions replaced, dropped or refused, and go: what was read from
