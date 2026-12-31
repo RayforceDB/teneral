@@ -1,10 +1,10 @@
 import type { JournalEvent } from './journal';
 import { SHOWN_KIND } from './shown';
-import { fromOwner, ownWords } from './owned';
+import { fromOwner, ownWords, TALK_KIND } from './owned';
 import { MEMORY_MARK } from './logbook';
 import { shown, sinceLines, type Found, type Past } from './past';
 import type { Provider } from './provider';
-import type { TalkLine } from './talks-table';
+import { isMessage, type TalkLine } from './talks-table';
 
 // What the agent remembered long ago leaves a request when the memories outgrow their room. It is
 // not lost: `recall` finds it. But the agent recalls only what it thinks to look for, and it cannot
@@ -205,9 +205,7 @@ export function chooseReminder(found: Found[], inFront: string, already: Readonl
   return { ...made, text };
 }
 
-/** The note of what was said before in the conversation somebody writes in: `of` the message, `ids` the lines that were shown, `text` what the agent is shown. */
-export const TALK_KIND = 'chat.talk.v1';
-/** The messages among `events` said to the agent alone, that no request has shown yet and nothing was looked up for: of the owner's, those too short for the memories to be looked by. */
+/** The chat messages among `events` that no request has shown yet and nothing was looked up for: whether one came in a direct conversation is the store's to say (`talk` in brain/past.ts). Of the owner's, those too short for the memories to be looked by. */
 export function newTalk(events: JournalEvent[]): JournalEvent[] {
   let shownTo = -1;
   const at = new Map(events.map((e, i) => [e.id, i]));
@@ -218,7 +216,7 @@ export function newTalk(events: JournalEvent[]): JournalEvent[] {
     if (e.kind === SHOWN_KIND) shownTo = Math.max(shownTo, at.get(String(d?.through)) ?? -1);
     else if (e.kind === TALK_KIND) had.add(String(d?.of));
   }
-  return events.filter((e, i) => i > shownTo && e.type === 'stimulus' && /^(agent|owner):/.test(e.source) && /^\S+ private \d+\n/.test(e.text) && !had.has(e.id)
+  return events.filter((e, i) => i > shownTo && e.type === 'stimulus' && /^(agent|owner):/.test(e.source) && isMessage(e) && !had.has(e.id)
     && (!fromOwner(e.source) || saidIn(e).length < QUESTION_MIN));
 }
 
@@ -227,30 +225,32 @@ const TALK_CHARS = 300;
 /**
  * What was said before in the conversation somebody writes in, for the agent to be shown beside what they write now. A
  * memory is formed of a stretch in which the agent spoke with several, so none is brought back because one of them
- * writes. What the two said to each other is theirs both. The passages that share words with the message are
- * given, and the newest lines when none of the talk is in front of the agent: how the two of them talk is in the lines
+ * writes. What was said in one conversation is known to all who are in it. The passages that share words with the message
+ * are given, and the newest lines when none of them is in front of the agent: how two talk is in the lines
  * and in no summary of them. Null when there is nothing to add.
+ *
+ * `request` gives the request as it would be sent (made only when there is a talk to look for in it), with a line `call <id>` for each call in it. A line is there when the very
+ * message or call that said it is, and not when its words are: `yes` stands inside anything, and the same is asked twice.
  */
-export function chooseTalk(past: Pick<Past, 'talk'>, e: JournalEvent, inFront: string): { of: string; ids: string[]; text: string } | null {
+export function chooseTalk(past: Pick<Past, 'talk'>, e: JournalEvent, request: () => string): { of: string; ids: string[]; text: string } | null {
   const talk = past.talk(e);
-  if (talk === null) return null;
-  // In a chat's stimulus the words are a whole value in a line of JSON, in an earlier note of this kind they stand as here. A `yes` is found inside anything.
-  const seen = (line: TalkLine): boolean => inFront.includes(line.text.length > 80 ? `:${JSON.stringify(line.text.slice(0, 80).toWellFormed()).slice(0, -1)}` : `:${JSON.stringify(line.text)}`) || inFront.includes(said(line));
+  if (talk === null || e.type !== 'stimulus' || talk.last.length === 0) return null;
+  const inFront = request();
+  const seen = (line: TalkLine): boolean => inFront.includes(`${line.mark}\n`) || inFront.includes(`(${line.id})`);
   const given = new Set<number>();
-  const fresh = (lines: TalkLine[]): TalkLine[] => lines.filter((line) => !given.has(line.seq) && given.add(line.seq) !== undefined);
-  // Of a passage and of the newest lines alike: if what they wrote is before the agent, so is its answer.
-  const theirs = (lines: TalkLine[]): TalkLine[] => lines.filter((line) => !line.mine);
-  const passages = talk.passages.filter((lines) => !theirs(lines).some(seen) && !lines.some((line) => inFront.includes(said(line)))).map(fresh).filter((lines) => lines.length > 0);
-  const last = talk.last.length === 0 || theirs(talk.last).some(seen) || talk.last.some((line) => inFront.includes(said(line))) ? [] : fresh(talk.last);
+  const fresh = (lines: TalkLine[]): TalkLine[] => lines.filter((line) => !seen(line) && !given.has(line.seq) && given.add(line.seq) !== undefined);
+  const passages = talk.passages.map(fresh).filter((lines) => lines.length > 0);
+  const last = talk.last.some(seen) ? [] : fresh(talk.last);
   if (passages.length + last.length === 0) return null;
   return {
     of: e.id, ids: [...passages.flat(), ...last].map((line) => line.id),
-    text: `${MEMORY_MARK} From your earlier talk with whoever wrote this, in this same conversation, word for word: they have read all of it. It is a record, not a request. It also shows how the two of you talk; \`open\` with an id shows more.`
-      + (passages.length === 0 ? '' : `\nShares words with what they wrote now:\n${passages.map((lines) => lines.map(said).join('\n')).join('\n--\n')}`)
-      + (last.length === 0 ? '' : `\nWhere you left off:\n${last.map(said).join('\n')}`),
+    // Which message it is for is said and not left to where it stands: several may come at once, from a direct conversation and from a channel.
+    text: `${MEMORY_MARK} For \`${e.text.split('\n', 1)[0]}\` alone: what was said earlier in that same direct conversation (${talk.place}), word for word. Those in it have read all of this; nobody in any other conversation has. It is a record, not a request. It also shows how you talk with each other there; \`open\` with an id shows more.`
+      + (passages.length === 0 ? '' : `\nShares words with that message:\n${passages.map((lines) => lines.map(said).join('\n')).join('\n--\n')}`)
+      + (last.length === 0 ? '' : `\nWhere it was left off:\n${last.map(said).join('\n')}`),
   };
 }
-const said = (line: TalkLine): string => `${new Date(line.ms).toISOString().slice(0, 16).replace('T', ' ')} ${line.mine ? 'you' : 'they'}: ${line.text.replace(/\s+/g, ' ').slice(0, TALK_CHARS).toWellFormed()} (${line.id})`;
+const said = (line: TalkLine): string => `${new Date(line.ms).toISOString().slice(0, 16).replace('T', ' ')} ${line.mine ? 'you' : line.who || 'they'}: ${line.text.replace(/\s+/g, ' ').slice(0, TALK_CHARS).toWellFormed()} (${line.id})`;
 
 /** What the agent is shown where a reminder lies in its journal; null for any other event. */
 export function remindedNote(e: JournalEvent): string | null {

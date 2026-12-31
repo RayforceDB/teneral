@@ -1,8 +1,8 @@
-import { fromOwner } from './owned';
+import { fromOwner, TALK_KIND } from './owned';
 import { isDeepStrictEqual } from 'node:util';
 import { requestBudget } from './budget';
 import { InvalidToolArguments, ToolRefusal } from './tool-refusal';
-import { REMINDED_KIND, unasked, type Reminder, OFFERED_KIND, type Offer, TALK_KIND, newTalk, type chooseTalk } from './reminded';
+import { REMINDED_KIND, unasked, type Reminder, OFFERED_KIND, type Offer, newTalk, type chooseTalk } from './reminded';
 import { REFUSED_KIND, SENT_KIND, type BudgetDecision } from '../body/adaptive-budget';
 import { appendEvent, journalSize, readEvents, readEventsFrom, type JournalEvent } from './journal';
 import { frameFrom, requestFrom } from './frame';
@@ -54,7 +54,7 @@ interface TurnInputs {
    */
   remind?: (question: string, inFront: string, events: JournalEvent[]) => Reminder | null | Promise<Reminder | null>;
   /** What was said before in the conversation a message came in, when it is not in front of the agent (`chooseTalk` in brain/reminded.ts). */
-  talk?: (e: JournalEvent, inFront: string) => ReturnType<typeof chooseTalk>;
+  talk?: (e: JournalEvent, request: () => string) => ReturnType<typeof chooseTalk>;
   /**
    * A skill the agent keeps that fits what was just said: offered once, by a line that names it and how to read it.
    * The procedure itself is not shown: the agent opens it if it judges that it fits. Null when none fits.
@@ -443,8 +443,9 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
         try {
           // Read again for each: two messages of one conversation are not given the same lines twice.
           journal.refresh();
-          const inFront = request(journal.read(), d.system(), budget - specsSize, undefined, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) });
-          const earlier = d.talk!(e, inFront.map((m) => m.content ?? '').join('\n'));
+          const inFront = () => request(journal.read(), d.system(), budget - specsSize, undefined, { tailChars: d.tailChars, ...(d.logbookChars === undefined ? {} : { logbookChars: d.logbookChars }) })
+            .map((m) => [m.content ?? '', ...(m.tool_calls ?? []).map((c) => `call ${c.id}`), ''].join('\n')).join('');
+          const earlier = d.talk!(e, inFront);
           if (earlier !== null) appendEvent(d.journal, d.gen, { type: 'note', kind: TALK_KIND, data: earlier });
         } catch (err) {
           console.error(`[memory] the earlier talk was not looked up: ${err instanceof Error ? err.message : String(err)}`);

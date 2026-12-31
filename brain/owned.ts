@@ -133,8 +133,10 @@ export function noteOf(word: Word, events: JournalEvent[]): EventBody | null {
 /** The types of event that are the conversation: what a stretch the owner took back takes with it. */
 export const SAID_TYPES = ['stimulus', 'assistant', 'tool.intent', 'tool.result', 'turn.interrupted'] as const;
 const SAID = new Set<string>(SAID_TYPES);
+/** The note of what was said before in the conversation somebody writes in (`chooseTalk` in brain/reminded.ts). It holds the words themselves, all said before it: one that quotes words in a stretch taken back lies in that stretch, and goes with it. */
+export const TALK_KIND = 'chat.talk.v1';
 /** Whether `e` is part of a conversation, and so is set aside when its stretch is taken back. */
-export const wasSaid = (e: JournalEvent): boolean => SAID.has(e.type);
+export const wasSaid = (e: JournalEvent): boolean => SAID.has(e.type) || (e.type === 'note' && e.kind === TALK_KIND);
 
 /**
  * The journal as it stands: without what the owner took back. For every such note, the events of

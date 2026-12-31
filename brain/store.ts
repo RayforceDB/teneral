@@ -1,7 +1,7 @@
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { JournalEvent } from './journal';
-import { BACK_KIND, SAID_TYPES, wasSaid } from './owned';
+import { BACK_KIND, SAID_TYPES, TALK_KIND, wasSaid } from './owned';
 import { eventChars, shownChars } from './episodes';
 import { dayName, toRayDay, toRayNs, type Column, type Ray, type Table } from './ray';
 import { CURRENT_NOTES, currentMemoryIds, documentOf, KIND_WEIGHT, LOOKS, postings, type Index, type Kind, type Match } from './recall';
@@ -337,7 +337,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
     // The numbers of the stretches set aside are this side's own.
     if (aside.length > 0) {
       const within = aside.map(([from, to]) => `(and (>= seq ${from}) (< seq ${to}))`);
-      parts.push(`(not (and (in type [${SAID_TYPES.map((type) => `'${type}`).join(' ')}]) ${within.length === 1 ? within[0] : `(or ${within.join(' ')})`}))`);
+      parts.push(`(not (and (or (in type [${SAID_TYPES.map((type) => `'${type}`).join(' ')}]) (== source '${TALK_KIND})) ${within.length === 1 ? within[0] : `(or ${within.join(' ')})`}))`);
     }
     return parts.length === 0 ? '' : ` where: ${parts.length === 1 ? parts[0] : `(and ${parts.join(' ')})`}`;
   };
@@ -784,11 +784,12 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
       const out = new Map<string, number>();
       if (!mounted || ids.length === 0) return out;
       ray.bind(ASKED, { ids: { type: 'str', data: ids } });
-      const t = ray.table(`(select {from: ${BOUND} where: (in id (at ${ASKED} 'ids)) asc: seq seq: seq id: id type: type})`);
+      const t = ray.table(`(select {from: ${BOUND} where: (in id (at ${ASKED} 'ids)) asc: seq seq: seq id: id type: type source: source})`);
       const seqs = t.columns.seq as BigInt64Array | undefined ?? new BigInt64Array(0);
+      const sources = t.columns.source as string[] | undefined ?? [];
       const found = t.columns.id as string[] | undefined ?? [];
       const types = t.columns.type as string[] | undefined ?? [];
-      found.forEach((id, i) => { if (!setAside(Number(seqs[i]), { type: types[i] } as JournalEvent)) out.set(id, Number(seqs[i])); });
+      found.forEach((id, i) => { if (!setAside(Number(seqs[i]), { type: types[i], kind: sources[i] } as JournalEvent)) out.set(id, Number(seqs[i])); });
       return out;
     },
     stretch(from, to) {

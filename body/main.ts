@@ -646,7 +646,7 @@ async function turn(): Promise<{ error: unknown } | null> {
         const before = past.notes([REMINDED_KIND]);
         return chooseReminder(past.find(by, { kinds: ['memory'], limit: REMINDER_LOOKED, words: true }), inFront, lately(before), past, lately(before, 'lines'));
       },
-      talk: (e, inFront) => { past.sync(); return chooseTalk(past, e, inFront); },
+      talk: (e, request) => { past.sync(); return chooseTalk(past, e, request); },
       aside: {
         leaveOut: (shown, times) => { past.sync(); return setAside({ journal, gen, past, shown, times, provider: glanceProvider, say, ...(current === null ? {} : { signal: current.signal }) }); },
         freed: () => { past.sync(); const what = freed({ journal, gen, past, say }); if (what !== null) void tellOwner.aside(`${what.length === 1 ? 'one text' : `${what.length} texts`} (from ${[...new Set(what)].join(', ')})`); },

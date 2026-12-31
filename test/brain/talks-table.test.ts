@@ -3,9 +3,10 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EventBody, JournalEvent } from '../../brain/journal';
-import { BACK_KIND } from '../../brain/owned';
+import { requestFrom } from '../../brain/frame';
+import { BACK_KIND, TALK_KIND } from '../../brain/owned';
 import { journalPast, projections, storePast, type Past } from '../../brain/past';
-import { chooseTalk, newTalk, TALK_KIND } from '../../brain/reminded';
+import { chooseTalk, newTalk } from '../../brain/reminded';
 import { SHOWN_KIND } from '../../brain/shown';
 import { openStore } from '../../brain/store';
 import { library, ray } from './rayforce';
@@ -92,39 +93,75 @@ test('what was not delivered was not said, what the owner took back is gone, and
   });
 });
 
-test('it is shown once, only what is not in front already, and where they left off only after a silence', () => {
+const pastOf = (events: JournalEvent[]): Past => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'talks-')), 'journal.jsonl');
+  writeFileSync(journal, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  return journalPast(journal);
+};
+const text = (e: JournalEvent | undefined): string => `[agent:zulip] ${(e as { text: string }).text}\n`;
+
+test('it is shown once, only what is not in front already, and where it was left off only after a silence', () => {
   const old = [...wrote(7, 'зачем тебе в письме кнопочки?'), ...answered('Кнопочка — подпись')], later = Array.from({ length: 8 }, (_, i) => wrote(7, `привет номер ${i}`)).flat();
   const now = wrote(7, 'а что по кнопочкам?');
-  const journal = join(mkdtempSync(join(tmpdir(), 'talks-')), 'journal.jsonl');
-  writeFileSync(journal, [...old, ...later, ...now].map((e) => `${JSON.stringify(e)}\n`).join(''));
-  const past = journalPast(journal);
-  const away = chooseTalk(past, now[1]!, '')!;
-  expect(away.text).toContain('they: зачем тебе в письме кнопочки?');
+  const past = pastOf([...old, ...later, ...now]);
+  const away = chooseTalk(past, now[1]!, () => text(now[1]))!;
+  expect(away.text).toContain('Someone: зачем тебе в письме кнопочки?');
   expect(away.text).toContain('you: Кнопочка — подпись');
-  expect(away.text).toContain('Where you left off:');
+  expect(away.text).toContain('Where it was left off:');
   const lines = away.text.split('\n').filter((l) => /^\d{4}-/.test(l));
   expect(new Set(lines).size).toBe(lines.length);
   expect(away.ids).toHaveLength(lines.length);
   // The talk goes on in front of the agent: only the old passage is new to it.
-  const live = chooseTalk(past, now[1]!, (later.at(-1) as { text: string }).text)!;
+  const live = chooseTalk(past, now[1]!, () => text(later.at(-1)) + text(now[1]))!;
   expect(live.text).toContain('Кнопочка — подпись');
-  expect(live.text).not.toContain('Where you left off:');
-  expect(chooseTalk(past, now[1]!, away.text)).toBeNull();
+  expect(live.text).not.toContain('Where it was left off:');
+  expect(chooseTalk(past, now[1]!, () => away.text)).toBeNull();
 });
 
-test('a word as short as yes is not taken for being in front because it stands inside something else', () => {
-  const life = [...wrote(7, 'да'), ...answered('Хорошо')], now = wrote(7, 'ну как?');
-  const journal = join(mkdtempSync(join(tmpdir(), 'talks-')), 'journal.jsonl');
-  writeFileSync(journal, [...life, ...now].map((e) => `${JSON.stringify(e)}\n`).join(''));
-  const past = journalPast(journal);
-  expect(chooseTalk(past, now[1]!, 'всегда и тогда')!.text).toContain('they: да (');
-  expect(chooseTalk(past, now[1]!, (life[1] as { text: string }).text)).toBeNull();
+test('a line is in front when its own message is, not when its words are: a question asked twice brings the answer it had', () => {
+  const asked = wrote(2, 'when?'), reply = answered('After the last train.'), again = wrote(2, 'when?');
+  const past = pastOf([...asked, ...reply, ...again]);
+  for (const front of [text(again[1]), `${text(again[1])}[agent:zulip] Zulip stream 5\n{"content":"when?"}\n`]) expect(chooseTalk(past, again[1]!, () => front)!.text).toContain('you: After the last train.');
+  expect(chooseTalk(past, again[1]!, () => text(asked[1]) + text(again[1]))).toBeNull();
+  expect(chooseTalk(past, again[1]!, () => `call ${(reply[0] as { callId: string }).callId}\n`)).toBeNull();
 });
 
-test('it is looked up for messages said to the agent alone that no request has shown, and for the owner\'s only the short ones', () => {
+test('it says which message and which conversation it is for, and who said each line where several are in one', () => {
+  const [one, two] = [wrote(7, 'ключ под ковриком'), wrote(8, 'поезд в девять')], [a, b] = [wrote(7, 'ну?'), wrote(8, 'ну?')];
+  const past = pastOf([...one, ...two, ...a, ...b]);
+  const [first, second] = [a, b].map((m) => chooseTalk(past, m[1]!, () => text(a[1]) + text(b[1]))!.text) as [string, string];
+  expect(first).toStartWith(`[memory] For \`${(a[1] as { text: string }).text.split('\n')[0]}\` alone: what was said earlier in that same direct conversation (zulip dm:7)`);
+  expect(first).not.toContain('поезд');
+  expect(second).toContain('(zulip dm:8)');
+  expect(second).not.toContain('ключ');
+  // A direct conversation of three, on a service that names its places and its messages in its own way.
+  const board = (id: number, name: string, content: string): JournalEvent[] => [
+    ev({ type: 'note', kind: 'chat.heard.v1', data: { service: 'rayboard', id, place: 'x_4kq', where: 'a direct message', sender: name, name, how: 'dm' } }),
+    ev({ type: 'stimulus', source: 'agent:rayboard', text: `Rayboard dm ${id}\nA message.\n${JSON.stringify({ text: `${name} in x: ${content}` })}` }),
+  ];
+  const last = board(3, 'Ann', 'So?');
+  const said = chooseTalk(pastOf([...board(1, 'Ann', 'Tea'), ...board(2, 'Bo', 'Coffee'), ...last]), last[1]!, () => '')!.text;
+  expect(said).toContain(' Ann: Tea (');
+  expect(said).toContain(' Bo: Coffee (');
+});
+
+test('of lines that answer equally the newest are taken, by the database too', () => {
+  const life = Array.from({ length: 60 }, (_, i) => wrote(7, `customer support ${String(i).padStart(6, '0')}`)).flat(), now = wrote(7, 'customer support');
+  both([...life, ...now], (past) => { const talk = past.talk(now[1]!)!; expect(talk.passages[0]!.at(-1)!.text).toBe('customer support 000059'); return talk; });
+});
+
+test('what the owner took back leaves the request with the note that quoted it, in every way a request is made', () => {
+  const first = wrote(7, 'синий зонтик'), filler = ev({ type: 'assistant', text: 'x'.repeat(50_000), toolCalls: [] }), now = wrote(7, 'зонтик?');
+  const life = [...first, filler, ...now];
+  const note = ev({ type: 'note', kind: TALK_KIND, data: chooseTalk(pastOf(life), now[1]!, () => '') });
+  const shown = (past: Past): string => JSON.stringify(requestFrom(past, past.standingFrom(0), 'S', 30_000, undefined));
+  expect(shown(pastOf([...life, note]))).toContain('синий зонтик');
+  both([...life, note, ev({ type: 'note', kind: BACK_KIND, data: { to: first[1]!.id } })], (past) => { const request = shown(past); expect(request).not.toContain('зонтик'); expect(past.standingFrom(0).some((e) => e.id === note.id)).toBe(false); return request; });
+});
+
+test('it is looked up for messages no request has shown, and for the owner\'s only the short ones', () => {
   const long = 'x'.repeat(60);
   const [other, short, owner] = [wrote(7, long)[1]!, wrote(9, 'ну да', 'owner:zulip')[1]!, wrote(9, long, 'owner:zulip')[1]!];
-  const room = ev({ type: 'stimulus', source: 'agent:zulip', text: 'Zulip mention 5\n{"content":"hi"}' });
-  expect(newTalk([other, short, owner, room, ev({ type: 'stimulus', source: 'terminal', text: 'hi' })]).map((e) => e.id)).toEqual([other.id, short.id]);
+  expect(newTalk([other, short, owner, ev({ type: 'stimulus', source: 'agent:github', text: 'GitHub answers on your own' }), ev({ type: 'stimulus', source: 'terminal', text: 'hi' })]).map((e) => e.id)).toEqual([other.id, short.id]);
   expect(newTalk([other, ev({ type: 'note', kind: SHOWN_KIND, data: { through: other.id } }), short, ev({ type: 'note', kind: TALK_KIND, data: { of: short.id } })])).toEqual([]);
 });
