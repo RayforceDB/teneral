@@ -574,11 +574,15 @@ async function runTurnInner(d: TurnDeps): Promise<'done' | 'mutation' | 'interru
     const why = quietTick && reply.toolCalls.length === 0 ? quietEnd(reply.text) : null;
     const quiet = quietTick && reply.toolCalls.length === 0 && (quietReply(reply.text) || why !== null);
     const reasoning = [reply.reasoning ?? '', why ?? ''].filter((part) => part !== '').join('\n\n');
+    // A reply whose words went to a chat (a chat_reply or chat_send ran in this same reply) must not
+    // also carry that text in the journal or the terminal: the keeper renders the journal, so the
+    // text would show beside the receipt as a console duplicate. The calls stay; the text is blanked.
+    const saidToChat = journaledCalls.some((c) => c.name === 'chat_reply' || c.name === 'chat_send');
     appendEvent(d.journal, d.gen, {
-      type: 'assistant', text: quiet ? QUIET_REPLY : reply.text, toolCalls: journaledCalls,
+      type: 'assistant', text: quiet ? QUIET_REPLY : (saidToChat ? '' : reply.text), toolCalls: journaledCalls,
       ...(reply.usage ? { usage: reply.usage } : {}), ...(reasoning !== '' ? { reasoning } : {}),
     });
-    if (reply.text !== '' && !streamed && !quiet) d.onText?.(reply.text);
+    if (reply.text !== '' && !streamed && !quiet && !saidToChat) d.onText?.(reply.text);
     if (reply.cutOff === true && !continued && round + 1 < (d.maxRounds ?? 50)) {
       // The fragment is in the next request. No tool call from a cut-off reply was run.
       // The request boundary makes the continuation owed across a crash between these calls.
