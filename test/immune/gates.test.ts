@@ -801,9 +801,9 @@ test('what a gate run started does not outlive the run: killed outright in the m
   writeFiles(dir, { 'body/a.ts': 'export const a = 2;\n' });
   const next = commitAll(dir, 'next');
   const pidFile = join(dir, '..', `left-${randomUUID()}.pid`);
-  // A gate run in a process of its own, whose one check writes where it is and then stays.
+  // A gate run in a process of its own, whose one check starts something in a group of its own, as `bun test --parallel` does, writes where that is and stays.
   const script = `import { runGates } from ${JSON.stringify(resolve(import.meta.dir, '../../immune/gates.ts'))};\n`
-    + `await runGates(${JSON.stringify(dir)}, ${JSON.stringify(seed)}, ${JSON.stringify(next)}, [{ gate: 'stays', cmd: ['bash', '-c', 'echo $$ > ${pidFile}; sleep 300'] }]);\n`;
+    + `await runGates(${JSON.stringify(dir)}, ${JSON.stringify(seed)}, ${JSON.stringify(next)}, [{ gate: 'stays', cmd: ['bash', '-c', 'set -m; sleep 300 & echo $! > ${pidFile}; wait'] }]);\n`;
   const runner = Bun.spawn([process.execPath, '-e', script], { stdout: 'ignore', stderr: 'ignore' });
   const until = async (what: () => boolean, ms: number) => { const end = Date.now() + ms; while (!what() && Date.now() < end) await new Promise((r) => setTimeout(r, 50)); return what(); };
   expect(await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '', 30_000)).toBe(true);

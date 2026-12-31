@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { appendEvent, readEvents } from '../brain/journal';
 import type { Outcome, TurnEnd, TurnSpec } from './driver';
+import { endSession, watchSession } from '../immune/run';
 import { bashEnv, withCommands } from './path';
 
 // What the drivers of programs somebody else makes have in common (the kits `codex`, `claude`
@@ -58,16 +59,15 @@ export interface Ran {
 /**
  * Runs `argv` in `cwd` and hands each line it prints that is a JSON object to `line`. A line that is
  * none is passed over. Ends when the program does, or when `signal` aborts, or when it has printed
- * nothing for `idleMs`: its whole process group is killed then.
+ * nothing for `idleMs`: all it started is killed then.
  */
 export async function runLines(
   argv: string[], cwd: string, env: Record<string, string | undefined>, signal: AbortSignal,
   line: (event: Record<string, unknown>) => void, idleMs = IDLE_MS,
 ): Promise<Ran> {
   const p = Bun.spawn(argv, { cwd, env: withCommands(bashEnv(env)), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
-  const killGroup = (): void => { try { process.kill(-p.pid, 'SIGKILL'); } catch { p.kill('SIGKILL'); } };
-  // No `--` before the group: dash, which is `sh` in the image, takes it for a number and kills nothing.
-  const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+  const killGroup = (): void => endSession(p.pid);
+  const watch = Bun.spawn(watchSession(p.pid), { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
   let killed: Ran['killed'] = null;
   const onAbort = (): void => { killed ??= 'signal'; killGroup(); };
   if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
@@ -102,7 +102,7 @@ export async function runLines(
   const code = await p.exited;
   clearTimeout(idle);
   signal.removeEventListener('abort', onAbort);
-  // Whatever it left running in its group has nobody to report to.
+  // Whatever it left running has nobody to report to.
   killGroup();
   try { watch.kill('SIGKILL'); } catch { /* gone */ }
   await errDone;

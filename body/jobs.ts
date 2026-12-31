@@ -1,6 +1,7 @@
 import { readsState } from '../brain/states-table';
 import { randomUUID } from 'node:crypto';
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
+import { endSession } from '../immune/run';
 import { appendEvent, readEvents, type JournalEvent } from '../brain/journal';
 import type { Stimulus } from './sensors';
 
@@ -35,7 +36,7 @@ export function jobName(value: string | undefined): string {
   return name;
 }
 
-function member(pid: number): (JobMember & { pgid: number; zombie: boolean }) | null {
+function member(pid: number): (JobMember & { pgid: number; session: number; zombie: boolean }) | null {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
     const close = stat.lastIndexOf(')');
@@ -45,13 +46,13 @@ function member(pid: number): (JobMember & { pgid: number; zombie: boolean }) | 
     const pgid = Number(fields[2]);
     const started = fields[19];
     if (!Number.isSafeInteger(pgid) || pgid <= 0 || !started || !/^\d+$/.test(started)) return null;
-    return { pid, started, pgid, zombie: fields[0] === 'Z' };
+    return { pid, started, pgid, session: Number(fields[3]), zombie: fields[0] === 'Z' };
   } catch {
     return null;
   }
 }
 
-/** All non-zombie members of a group, with identities that survive a restart. */
+/** All non-zombie processes of what `pgid` leads, a group and a session both (`endSession` in immune/run.ts), with identities that survive a restart. */
 export function groupMembers(pgid: number): JobMember[] {
   if (!Number.isSafeInteger(pgid) || pgid <= 0) return [];
   let names: string[];
@@ -60,7 +61,7 @@ export function groupMembers(pgid: number): JobMember[] {
   for (const name of names) {
     if (!/^\d+$/.test(name)) continue;
     const p = member(Number(name));
-    if (p !== null && !p.zombie && p.pgid === pgid) found.push({ pid: p.pid, started: p.started });
+    if (p !== null && !p.zombie && (p.pgid === pgid || p.session === pgid)) found.push({ pid: p.pid, started: p.started });
   }
   return found.sort((a, b) => a.pid - b.pid);
 }
@@ -127,7 +128,7 @@ function stop(journal: string, gen: string, job: JobRecord, reason: string): str
   if (job.state === 'stopped') return 'stopped';
   const status = jobStatus(job);
   if (status === 'running') {
-    try { process.kill(-job.pgid, 'SIGKILL'); } catch { /* it exited between verification and kill */ }
+    endSession(job.pgid);
   } else if (status === 'unverified') {
     // Never signal a reused or otherwise unproven group. Keep the record open for inspection.
     return 'unverified';

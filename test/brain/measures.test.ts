@@ -29,7 +29,7 @@ test('every measure supplies its evidence and displays it without requiring a pr
   ];
   recent.push(ev({ type: 'note', kind: 'request.withheld.v1', data: { ids: ['e1'], what: ['room_read'], by: 'rule' } }));
   const lived = Array.from({ length: 6 }, (_, i): JournalEvent => ({ v: 1, id: `lived${i}`, ts: new Date(at - 2 * 86_400_000).toISOString(), gen: 'g', type: 'note', kind: 'memory.episode.v1', data: { from: `a${i}`, to: 'b', start: 's', end: 't', title: 'x', text: 'y', outcome: 'done', takenBack: [{ by: 'asked', what: 'the timer was set though the page was out of reach', check: 'one request to the page', event: `said${i}`, at: new Date(at - 3_600_000).toISOString() }] } }) as JournalEvent);
-  const src = source(recent, { hands: () => ({ pieces: 90, again: 24, kinds: 1, top: [{ code: 'gh api graphql', times: 24, turns: 20, days: 5 }] }), ownTools: () => ['report_total'], standings: { initiative: 'of 9 ideas of your own 4 were done and 1 was given up', account: 'you dropped a measure of your own while it was bad: say why', species: 'the species holds 3 commits you have not taken', kits: 'zulip is behind', lain: 'changes of your own the species does not have: body/x.ts, 3 days' }, notes: (kinds) => [...recent, ...lived].filter((e) => e.type === 'note' && kinds.includes(e.kind)), spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'], repeats: () => [{ text: 'publication off', was: 'Publication stays off', notes: 71, works: 4, open: 2, since: at - 3 * 86_400_000, first: 'e9' }], room: () => ({ place: '/work', free: 4e9, total: 200e9, temp: '/tmp', entries: 6500 }) });
+  const src = source(recent, { hands: () => ({ pieces: 90, again: 24, kinds: 1, top: [{ code: 'gh api graphql', times: 24, turns: 20, days: 5 }] }), ownTools: () => ['report_total'], standings: { initiative: 'of 9 ideas of your own 4 were done and 1 was given up', account: 'you dropped a measure of your own while it was bad: say why', species: 'the species holds 3 commits you have not taken', kits: 'zulip is behind', lain: 'changes of your own the species does not have: body/x.ts, 3 days' }, notes: (kinds) => [...recent, ...lived].filter((e) => e.type === 'note' && kinds.includes(e.kind)), spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'], repeats: () => [{ text: 'publication off', was: 'Publication stays off', notes: 71, works: 4, open: 2, since: at - 3 * 86_400_000, first: 'e9' }], leftovers: () => ({ count: 3, bytes: 8e7, days: 16, kinds: [{ what: 'bun fakehub.ts', times: 3 }] }), room: () => ({ place: '/work', free: 4e9, total: 200e9, temp: '/tmp', entries: 6500 }) });
   for (const m of MEASURES as unknown as Measure[]) {
     expect(m.what.length).toBeGreaterThan(8);
     const value = m.count(src);
@@ -427,4 +427,17 @@ test('what it told people as so and had to take back is told once it is more tha
   expect(told(first, gone, memory('a', [one])).v).toMatchObject({ asked: 1 });
   expect(told(first, gone, memory('a', [])).v).toMatchObject({ asked: 0 });
   expect(told(first, memory('a', [])).v).toMatchObject({ asked: 0 });
+});
+
+test('programs left running are told with what to do about them, as news again when there are twice as many; with none the owner is shown nothing', () => {
+  const look = (count: number) => measure(source([], { leftovers: () => ({ count, bytes: count * 26 * 1024 ** 2, days: 22, kinds: count === 0 ? [] : [{ what: 'bun fakehub.ts', times: count }] }) }));
+  const told = look(35);
+  expect(told.each.leftovers).toContain('35 programs left running with nobody waiting for them, the oldest for 22 days, holding 0.9 GB of memory (bun fakehub.ts 35)');
+  expect(told.each.leftovers).toContain('find what started them');
+  expect(ownerLines(told.counted).find((l) => l.id === 'leftovers')?.text).toContain('35 programs');
+  expect(freshOf(look(40).told, told.told)).not.toContain('leftovers');
+  expect(freshOf(look(70).told, told.told)).toContain('leftovers');
+  expect(look(0).each.leftovers).toBeUndefined();
+  expect(ownerLines(look(0).counted).find((l) => l.id === 'leftovers')).toBeUndefined();
+  expect(measure(source([], { leftovers: () => null })).counted.leftovers).toBeUndefined();
 });

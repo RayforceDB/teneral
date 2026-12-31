@@ -728,7 +728,7 @@ test('a command that is running when the body is killed does not outlive it', { 
   const dir = ws();
   const marker = `300.${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   const script = join(dir, 'body.ts');
-  writeFileSync(script, `import { runBash } from ${JSON.stringify(join(import.meta.dir, '../../body/tools'))};\nconsole.log('started');\nawait runBash('sleep ${marker}', ${JSON.stringify(dir)});\n`);
+  writeFileSync(script, `import { runBash } from ${JSON.stringify(join(import.meta.dir, '../../body/tools'))};\nconsole.log('started');\nawait runBash('set -m; sleep ${marker} & wait', ${JSON.stringify(dir)});\n`);
   for (const how of ['SIGKILL', 'SIGTERM'] as const) {
     const body = Bun.spawn([process.execPath, script], { stdout: 'pipe', stderr: 'ignore' });
     try {

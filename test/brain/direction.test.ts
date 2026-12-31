@@ -359,6 +359,16 @@ test('a newly available species section leaves stable context outside the news',
   }
 });
 
+test('programs left running are put before the agent at a look at itself', async () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-left-')), 'journal.jsonl');
+  writeFileSync(journal, '');
+  const asked: string[] = [];
+  const provider: Provider = async (messages) => { asked.push(JSON.stringify(messages.at(-1))); return charge('Nothing', 1); };
+  await reflect({ journal, asked: journalPast(journal), gen: 'g', provider, specs: [], system: () => 'SYS', budgetChars: 200_000,
+    leftovers: () => ({ count: 3, bytes: 80 * 1024 ** 2, days: 16, kinds: [{ what: 'bun fakehub.ts', times: 3 }] }) }, readEvents(journal), true);
+  expect(asked.some((q) => q.includes('3 programs left running') && q.includes('end by its pid'))).toBe(true);
+});
+
 test('a disk that fills up is told at a look at itself, once until it is much worse, and again when it fills up anew', async () => {
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-room-')), 'journal.jsonl');
   writeFileSync(journal, '');

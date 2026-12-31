@@ -12,7 +12,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, rea
 import { readPeers } from './peers';
 import { dirname, join, resolve } from 'node:path';
 import { ENVELOPE_VERSION, MAX_HOPS, deliver, findSeen, parseEnvelope, type Envelope } from './envelope';
-import { COMMIT, git } from '../immune/run';
+import { COMMIT, endSession, git, watchSession } from '../immune/run';
 import { appendEvent, appendEvents, type JournalEvent } from '../brain/journal';
 import { messagesOf } from '../brain/between';
 import { nearest } from '../brain/identity';
@@ -301,11 +301,11 @@ export function drain(pipe: ReadableStream<Uint8Array>, into: Clipped): { done: 
 
 
 
-/** The process groups of the commands that run now: a body that ends, or is told to, takes them with it. */
+/** The sessions of the commands that run now: a body that ends, or is told to, takes them with it. */
 const liveBash = new Set<number>();
-/** Kills every command that is running, with all it started and did not leave in a group of its own. */
+/** Kills every command that is running, with all it started and did not leave in a session of its own. */
 export function killLiveBash(): void {
-  for (const pid of liveBash) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } }
+  for (const pid of liveBash) endSession(pid);
 }
 process.on('exit', killLiveBash);
 
@@ -347,19 +347,12 @@ export async function runBash(
 ): Promise<string> {
   if (signal?.aborted) return 'not run: interrupted by your owner before it started\n';
   const { p, kept } = startCommand(command, cwd, track?.name ?? 'bash');
-  const killGroup = (): void => {
-    try {
-      process.kill(-p.pid, 'SIGKILL');
-    } catch {
-      p.kill('SIGKILL');
-    }
-  };
+  const killGroup = (): void => endSession(p.pid);
   liveBash.add(p.pid);
   // It must not outlive the body, and a body that is killed stops nothing itself. So something waits beside it on a
   // pipe only the body holds, as beside a script (body/script.ts): when the body is gone, however it went, the pipe
-  // closes and the command's whole group is killed.
-  // No `--` before the group: dash, which is `sh` in the image, takes it for a number and kills nothing.
-  const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+  // closes and all of the command is killed.
+  const watch = Bun.spawn(watchSession(p.pid), { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
   let interrupted = false;
   const onAbort = (): void => {
     interrupted = true;

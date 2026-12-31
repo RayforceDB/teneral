@@ -66,6 +66,8 @@ export interface Source {
   files?: () => string[];
   /** How much room is left where the agent writes (body/room.ts). */
   room?: () => Room | null;
+  /** What runs on with nobody waiting for it (body/leftovers.ts). */
+  leftovers?: () => Leftovers | null;
 }
 
 /**
@@ -840,6 +842,24 @@ const room: Measure<Room> = {
   level: (v) => v.total / Math.max(1, v.free),
 };
 
+// --- what was started and never ended ---
+
+/** The programs left running, the memory they hold, the age of the oldest in days, and the most frequent by name. */
+export interface Leftovers { count: number; bytes: number; days: number; kinds: { what: string; times: number }[] }
+const leftText = (v: Leftovers): string => `${v.count} ${v.count === 1 ? 'program' : 'programs'} left running with nobody waiting for ${v.count === 1 ? 'it' : 'them'}, the oldest for ${v.days} ${v.days === 1 ? 'day' : 'days'}, holding ${gb(v.bytes)} of memory (${v.kinds.map((k) => `${k.what} ${k.times}`).join(', ')})`;
+/**
+ * Nothing says that a program was left: it costs a little each and fails nothing. 36 stand-in servers of tests ran in one
+ * individual's container for up to 22 days, 0.9 GB between them, and were found from outside (31 Dec 2026).
+ */
+const leftovers: Measure<Leftovers> = {
+  id: 'leftovers', what: 'programs left running',
+  count: (src) => src.leftovers?.() ?? null,
+  agent: (v) => (v.count === 0 ? '' : `${leftText(v)}. They are a day old and older, children of process 1, and none is a job of yours: \`ps -eo pid,ppid,etimes,rss,args\` shows them. `
+    + 'Look at each and end by its pid what is left of work that is closed; leave what a kit or open work still uses, and what you cannot tell. Then find what started them and did not end them, and mend that where it is yours, or offer the mending where it is your species\'. Put both on your agenda'),
+  owner: (v) => (v.count === 0 ? '' : leftText(v)),
+  level: (v) => v.count,
+};
+
 // --- what the provider's filter would not take ---
 
 export interface Refusals { times: number; freed: number; given: number; from: { tool: string; times: number }[] }
@@ -962,7 +982,7 @@ const unlooked: Measure<Unlooked> = {
   owner: (v) => `${v.memories} memories in ${v.days} days since it last looked at itself`,
 };
 
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, brought, pastTheTools, voice, mechanics, byHand, repeated, unlooked, takenBack, refusals, ...standings, room, spend] as unknown as readonly Measure<never>[];
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, brought, pastTheTools, voice, mechanics, byHand, repeated, unlooked, takenBack, refusals, ...standings, room, leftovers, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;

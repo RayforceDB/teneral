@@ -17,6 +17,8 @@ interface Seen { method: string; path: string; headers: Record<string, string>; 
 interface Pull { number: number; title: string; body: string; state: string; head: { ref: string; sha: string; label: string }; base: { ref: string }; html_url: string }
 
 if (import.meta.main) {
+  // Its input is a pipe that ends with whoever started it, however that went: it does not outlive a run that was killed.
+  process.stdin.on('end', () => process.exit(0)).on('error', () => process.exit(0)).resume();
   const [bare = '', slug = '', token = ''] = process.argv.slice(2);
   const seen: Seen[] = [];
   const pushes: { user: string; path: string }[] = [];
@@ -209,7 +211,7 @@ export interface FakeHub {
 
 /** Start the stand-in for the bare repository at `bare` (a directory named `<name>.git`). */
 export async function startFakeHub(bare: string, slug: string, token: string): Promise<FakeHub> {
-  const child = Bun.spawn([process.execPath, import.meta.path, bare, slug, token], { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit', env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+  const child = Bun.spawn([process.execPath, import.meta.path, bare, slug, token], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit', env: { PATH: process.env.PATH, HOME: process.env.HOME } });
   const reader = child.stdout.getReader();
   let first = '';
   while (!first.includes('\n')) {

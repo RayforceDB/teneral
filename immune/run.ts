@@ -1,5 +1,7 @@
-// The one way a program is run here and waited for, and git with it. This file loads nothing of the
+// The one way a program is run here and waited for, git with it, and how one is ended with all it started. This file loads nothing of the
 // project, so that anything may load it: the gates, the stem, the species' code, the owner's commands.
+
+import { readFileSync, readdirSync } from 'node:fs';
 
 export interface Ran { code: number; stdout: Buffer; stderr: string; timedOut?: boolean }
 
@@ -56,3 +58,50 @@ export const LINEAGE_BRANCH = 'lineage/local';
 
 /** A commit's id as it is shown to a reader. */
 export const short = (commit: string): string => commit.slice(0, 12);
+
+/** The group and the session of a process that runs, as Linux tells them; null when it is gone, has ended, or cannot be read. */
+export function placeOf(pid: number): { group: number; session: number } | null {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // After the command's name, which may hold anything: state, parent, group, session.
+    const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    return f[0] === 'Z' ? null : { group: Number(f[2]), session: Number(f[3]) };
+  } catch { return null; }
+}
+
+/**
+ * Kills a program that was started in a session of its own (`detached`), with everything it started.
+ *
+ * Its group alone is not all of it: `bun test --parallel` puts each of its workers in a group of its own, and what a test
+ * had started went on for good when a run was ended outright. 36 stand-in servers of such tests were running in one
+ * individual's container on 31 December 2026, up to 22 days old, with 0.9 GB between them. The session holds them all:
+ * a program leaves it only by asking for one of its own. Looked through again until nothing is found, for what was
+ * started meanwhile. This process itself is never killed here.
+ */
+export function endSession(leader: number): void {
+  if (!Number.isSafeInteger(leader) || leader <= 1) return;
+  if (leader !== process.pid) { try { process.kill(-leader, 'SIGKILL'); } catch { try { process.kill(leader, 'SIGKILL'); } catch { /* gone */ } } }
+  for (let pass = 0; pass < 5; pass++) {
+    let names: string[], found = 0;
+    try { names = readdirSync('/proc'); } catch { return; }
+    for (const name of names) {
+      const pid = Number(name);
+      if (!Number.isSafeInteger(pid) || pid === process.pid || placeOf(pid)?.session !== leader) continue;
+      try { process.kill(pid, 'SIGKILL'); found += 1; } catch { /* it ended meanwhile */ }
+    }
+    if (found === 0) return;
+  }
+}
+
+/**
+ * What waits beside such a program for its starter to be gone, however it went, and then does the same: to be run with a
+ * pipe as its input whose other end only the starter holds. In `sh`, since one is started for every command.
+ * No `--` before the group: dash, which is `sh` in the image, takes it for a number and kills nothing.
+ */
+export const watchSession = (leader: number): string[] => ['sh', '-c', `read _
+kill -9 "-$1" 2>/dev/null
+for pass in 1 2 3; do for f in /proc/[0-9]*/stat; do
+  read -r l 2>/dev/null <"$f" || continue
+  set -- "$1" \${l##*) }
+  [ "$5" = "$1" ] && { p=\${f#/proc/}; kill -9 "\${p%/stat}" 2>/dev/null; }
+done; done`, 'sh', String(leader)];

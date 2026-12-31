@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fetchMissing, provideOrgans, type Organ } from '../immune/organs';
+import { endSession, watchSession } from '../immune/run';
 import { dropLeftUnfinished } from '../immune/whole';
 import { KIT_API, gitTreeOf, kitHash, ownKitsOf, readInstalled, writeInstalled } from './kits';
 import type { Tool, ToolContext } from './tools';
@@ -32,12 +33,15 @@ export type KitTests = (dir: string) => Promise<{ code: number; out: string }>;
 
 export const runTests: KitTests = async (dir) => {
   // With what any command of the agent's is given and no more: the owner's keys are no kit's to read (body/path.ts).
-  const p = Bun.spawn([process.execPath, 'test'], { cwd: dir, env: { ...withCommands(bashEnv(process.env)), TENERAL_DIR: dirname(import.meta.dir) }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
-  const timer = setTimeout(() => p.kill('SIGKILL'), TESTS_MS);
+  const p = Bun.spawn([process.execPath, 'test'], { cwd: dir, env: { ...withCommands(bashEnv(process.env)), TENERAL_DIR: dirname(import.meta.dir) }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
+  const watch = Bun.spawn(watchSession(p.pid), { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+  const timer = setTimeout(() => endSession(p.pid), TESTS_MS);
+  // What a test started and left goes with it; it may also hold the pipes open.
+  void p.exited.then(() => endSession(p.pid));
   try {
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     return { code, out: `${out}\n${err}` };
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); watch.kill('SIGKILL'); }
 };
 
 /** Whether a directory holds a test file anywhere in it, past what was installed for it. */
