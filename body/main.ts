@@ -38,7 +38,7 @@ import { openServedPast, sourceOf } from '../brain/past';
 import { openDoor } from './door';
 import { bringModel, modelPin, modelState } from '../brain/model';
 import { OVER_KIND, TROUBLE_KIND, ender, teller } from '../brain/trouble';
-import { REMINDED_KIND, chooseReminder, lately, lookedBy, REMINDER_LOOKED } from '../brain/reminded';
+import { REMINDED_KIND, chooseReminder, chooseTalk, lately, lookedBy, REMINDER_LOOKED } from '../brain/reminded';
 import { EPISODE_KIND, MERGE_KIND } from '../brain/remembered';
 import { sleep } from '../brain/sleep';
 import { birth, composeSystem, loadSoul } from '../brain/soul';
@@ -646,6 +646,7 @@ async function turn(): Promise<{ error: unknown } | null> {
         const before = past.notes([REMINDED_KIND]);
         return chooseReminder(past.find(by, { kinds: ['memory'], limit: REMINDER_LOOKED, words: true }), inFront, lately(before), past, lately(before, 'lines'));
       },
+      talk: (e, inFront) => { past.sync(); return chooseTalk(past, e, inFront); },
       aside: {
         leaveOut: (shown, times) => { past.sync(); return setAside({ journal, gen, past, shown, times, provider: glanceProvider, say, ...(current === null ? {} : { signal: current.signal }) }); },
         freed: () => { past.sync(); const what = freed({ journal, gen, past, say }); if (what !== null) void tellOwner.aside(`${what.length === 1 ? 'one text' : `${what.length} texts`} (from ${[...new Set(what)].join(', ')})`); },

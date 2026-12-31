@@ -343,7 +343,7 @@ export function whoLines(events: JournalEvent[], speakers: Participant[], fresh:
     return `- ${shownName(p.name)} (${keyOf(p)}, ${kind}${circle}${count}): ${what !== '' ? what : first ? 'you have not met them before' : 'you have set nothing down about them yet'}`;
   });
   return `${WHO_SPEAKS}\n` + rows.join('\n')
-    + '\nWhen one of them says who they are, what they work on or answer for, or how they want to be dealt with, set it down: a lasting characteristic with `contact`, anything else with `know`, naming them with who they are, as above: Name (service:id). It is here the next time they speak. '
+    + '\nWhen one of them says who they are, what they work on or answer for, or how they want to be dealt with, or when a way of talking has become yours and theirs, set it down: a lasting characteristic with `contact`, anything else with `know`, naming them with who they are, as above: Name (service:id). It is here the next time they speak. '
     + 'When you come to think one of them is the same person as an account you know elsewhere, do not treat them as one: `contact` with `same_as` and no words sets down what you suppose and the question for your owner. A circle is your owner\'s to give; how far you go with someone follows the circle they are in, and with someone in none you are helpful and ' + OWNER_WORD + '.';
 }
 
