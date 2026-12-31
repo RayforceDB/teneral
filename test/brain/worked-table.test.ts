@@ -87,6 +87,7 @@ test.skipIf(library === null)('the database keeps how the agent worked in tables
   let past = open();
   const check = (upTo: JournalEvent[]): void => {
     const end = Date.parse(upTo.at(-1)!.ts);
+    expect(past.silentLines(end - 7 * DAY).map(e => e.id)).toEqual(journalPast(journal).silentLines(end - 7 * DAY).map(e => e.id));
     for (const since of [end - DAY, end - 7 * DAY, end - 3 * 3_600_000, end + 1]) expect(round(past.worked(), since)).toEqual(round(journalPast(journal).worked(), since) as never);
   };
   check(head);
@@ -173,4 +174,26 @@ test.skipIf(library === null)('the database counts the same of them, after a res
   same(past);
   expect(past.worked().brought(end - DAY)).toMatchObject({ linesOpened: 1 });
   past.close();
+});
+
+test.skipIf(library === null)('silent lines select the last twenty wordless positions, even when a later answered line reuses an id', () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-silent-')), 'journal.jsonl');
+  const events: JournalEvent[] = [];
+  const turn = (line: JournalEvent, text: string) => {
+    events.push(line, ev(T0 + events.length + 1, { type: 'note', kind: 'brain.shown.v1', data: { through: line.id } }),
+      ev(T0 + events.length + 2, { type: 'assistant', text, toolCalls: [] }));
+  };
+  const silent = Array.from({ length: 22 }, (_, i) => {
+    const line = ev(T0 + events.length, { type: 'stimulus', source: 'terminal', text: `Question ${i}` });
+    turn(line, '[teneral: no reply]');
+    return line;
+  });
+  turn(ev(T0 + events.length, { type: 'stimulus', source: 'terminal', id: silent[5]!.id, text: 'Answered' }), 'Yes.');
+  writeFileSync(journal, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  const stored = storePast(journal, ray(), openStore(ray(), journal, undefined, projections()), false);
+  for (const past of [journalPast(journal), stored]) {
+    expect(past.silentLines(T0)).toEqual(silent.slice(-20));
+    expect(past.silentLines(Date.parse(silent[21]!.ts))).toEqual(silent.slice(-1));
+    expect(past.silentLines(T0 + events.length)).toEqual([]);
+  }
 });

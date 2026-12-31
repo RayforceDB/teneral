@@ -59,3 +59,32 @@ test('the agent tries a selection, sets a measure of its own, reads it among the
   expect(readEvents(ctx.journal).findLast((e) => e.type === 'note' && e.kind === MEASURE_DROPPED_KIND)).toMatchObject({ data: { id: 'file-reads', bad: true, shown: '2 in the last day' } });
   expect(await run(ctx, { action: 'list' })).toContain('You have set no measure of your own.');
 });
+
+test('waits points to silent lines without quoting them or mistaking interrupted replies for silence', async () => {
+  const ctx = context();
+  const put = (e: import('../../brain/journal').EventBody) => appendEvent(ctx.journal, ctx.gen, e);
+  const shown = (through: string) => put({ type: 'note', kind: 'brain.shown.v1', data: { through } });
+  const say = (text: string) => put({ type: 'assistant', text, toolCalls: [] });
+  const a = put({ type: 'stimulus', source: 'terminal', text: 'Question?' });
+  put({ type: 'turn.interrupted' }); shown(a.id); say('Yes.');
+  const b = put({ type: 'stimulus', source: 'owner:zulip', text: 'Zulip private 11\nAPI-verified owner message.\nReady?' });
+  shown(b.id);
+  put({ type: 'assistant', text: '', toolCalls: [{ id: 'c', name: 'chat_reply', args: { message: 'zulip:11', content: 'Yes.' } }] });
+  put({ type: 'tool.intent', callId: 'c', name: 'chat_reply', args: { message: 'zulip:11', content: 'Yes.' } });
+  put({ type: 'tool.result', callId: 'c', ok: true, output: 'Reply sent as zulip:21.' });
+  const c = put({ type: 'stimulus', source: 'terminal', text: 'Update the private sample. Отчёт не нужен.' });
+  shown(c.id); say('[teneral: no reply]');
+  const d = put({ type: 'stimulus', source: 'terminal', text: 'Where is the private sample?' });
+  shown(d.id); say('[teneral: no reply]');
+  const ambient = put({ type: 'stimulus', source: 'owner:zulip', text: 'Zulip stream 10\nAPI-verified owner messages in a channel. Nobody addressed you with a mention: this is talk in a channel you are a member of, shown once it paused.' });
+  const chat = put({ type: 'stimulus', source: 'owner:zulip', text: 'Zulip private 12\nAPI-verified owner message.\nWhere is it?' });
+  shown(chat.id); say('[teneral: no reply]');
+  const update = put({ type: 'stimulus', source: 'terminal', text: 'Take the species update with `update`, then ask to mutate. No report is needed: tell me only if something of your own could not be kept, or if it changes something I will notice, in a line and in plain words.' });
+  shown(update.id); say('[teneral: no reply]');
+  const result = await run(ctx, { action: 'show', id: 'waits' });
+  expect(result.split('\n').filter((line) => /^  \d{4}-/.test(line))).toEqual([
+    ...[c, d, chat].map((e) => `  ${e.ts} ${e.id}`),
+    `  ${update.ts} ${update.id} [conditional update]`,
+  ]);
+  for (const hidden of [a.id, b.id, ambient.id, 'private sample']) expect(result).not.toContain(hidden);
+});

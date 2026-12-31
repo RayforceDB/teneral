@@ -1,3 +1,4 @@
+import { isConditionalUpdate } from '../brain/wait-receipts';
 import { appendEvent, type JournalEvent, DAY_MS } from '../brain/journal';
 import { MEASURES, ownerLines, type Measure, type Source } from '../brain/measures';
 import {
@@ -57,7 +58,16 @@ function show(ctx: ToolContext, id: string): string {
     try { line = one.owner(value); } catch { /* a note of an older shape */ }
     if (line !== '') history.push(`  ${e.ts.slice(0, 16).replace('T', ' ')}  ${line}`);
   }
-  return [`${id}: ${one.what}`, ...(own === undefined ? ['A measure of the species: its counting is in brain/measures.ts.'] : [`${about(own)}.`, `Asks: ${own.decide}`, `Defined ${own.at.slice(0, 10)}${own.task === undefined ? '' : `, tied to ${own.task}`}.`]),
+  const examples: string[] = [];
+  if (!own && id === 'waits') {
+    const lines = past.silentLines(Date.now() - 7 * DAY_MS);
+    examples.push('Last 7 days: up to 20 recent owner lines classified as silent, not necessarily unanswered questions. Open the starting events to check later replies and reporting conditions.');
+    for (const e of lines) if (e.type === 'stimulus') {
+      const hint = isConditionalUpdate(e) ? ' [conditional update]' : '';
+      examples.push('  ' + e.ts + ' ' + e.id + hint);
+    }
+  }
+  return [`${id}: ${one.what}`, ...examples, ...(own === undefined ? ['A measure of the species: its counting is in brain/measures.ts.'] : [`${about(own)}.`, `Asks: ${own.decide}`, `Defined ${own.at.slice(0, 10)}${own.task === undefined ? '' : `, tied to ${own.task}`}.`]),
     '', history.length === 0 ? 'Not counted yet.' : 'As it was counted at each look ahead, oldest first:', ...history].join('\n');
 }
 
