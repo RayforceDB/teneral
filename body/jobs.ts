@@ -53,15 +53,15 @@ function member(pid: number): (JobMember & { pgid: number; session: number; zomb
 }
 
 /** All non-zombie processes of what `pgid` leads, a group and a session both (`endSession` in immune/run.ts), with identities that survive a restart. */
-export function groupMembers(pgid: number): JobMember[] {
+export function groupMembers(pgid: number): (JobMember & { pgid: number })[] {
   if (!Number.isSafeInteger(pgid) || pgid <= 0) return [];
   let names: string[];
   try { names = readdirSync('/proc'); } catch { return []; }
-  const found: JobMember[] = [];
+  const found: (JobMember & { pgid: number })[] = [];
   for (const name of names) {
     if (!/^\d+$/.test(name)) continue;
     const p = member(Number(name));
-    if (p !== null && !p.zombie && (p.pgid === pgid || p.session === pgid)) found.push({ pid: p.pid, started: p.started });
+    if (p !== null && !p.zombie && (p.pgid === pgid || p.session === pgid)) found.push({ pid: p.pid, started: p.started, pgid: p.pgid });
   }
   return found.sort((a, b) => a.pid - b.pid);
 }
@@ -93,7 +93,7 @@ export function jobHistory(events: JournalEvent[]): Map<string, JobRecord> {
 
 /** Register only survivors. The command's own bash is normally gone by now. */
 export function trackBackground(journal: string, gen: string, name: string, pgid: number, cwd: string, command: string, kept?: { log: string; exit: string }): JobRecord | null {
-  const members = groupMembers(pgid);
+  const members = groupMembers(pgid).map(({ pid, started }): JobMember => ({ pid, started }));
   if (members.length === 0) return null;
   const job: JobRecord = { name, gen, pgid, cwd, command: command.slice(0, 500), members, state: 'running', ...(kept ?? {}) };
   appendEvent(journal, gen, { type: 'note', kind: JOB_KIND, data: job });
@@ -111,14 +111,17 @@ function sameMember(a: JobMember, b: JobMember): boolean {
  * there now and was not recorded was born after the last of the job had gone. Without this such a
  * job was `unverified` for good: never told as ended, never closed, and looked at every two seconds.
  * What stays `unverified` is a group with processes in it, none of them recorded and none its leader:
- * what the job started later, perhaps, which nothing here can prove.
+ * what the job started later, perhaps, which nothing here can prove. What is left in another group of the same session
+ * and was not recorded proves as little, and does not keep the job from being told as ended: a server left there would
+ * keep it for good. It is not killed on a guess either; the measure of what is left running finds it (body/leftovers.ts).
  */
 export function jobStatus(job: JobRecord): 'running' | 'stopped' | 'gone' | 'unverified' {
   if (job.state === 'stopped') return 'stopped';
   const members = groupMembers(job.pgid);
   if (members.length === 0) return 'gone';
   if (job.members.some((old) => members.some((p) => sameMember(old, p)))) return 'running';
-  return members.some((p) => p.pid === job.pgid) ? 'gone' : 'unverified';
+  const group = members.filter((p) => p.pgid === job.pgid);
+  return group.length === 0 || group.some((p) => p.pid === job.pgid) ? 'gone' : 'unverified';
 }
 
 /** Why a job was closed that had ended by itself before a body that was ending, or a new one, came to stop it: its ending was told to nobody. */

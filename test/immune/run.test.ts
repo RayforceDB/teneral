@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { endSession, placeOf } from '../../immune/run';
 
 test('a program is ended with all it started, also in groups of their own, and nothing else is', async () => {
@@ -23,4 +23,12 @@ test('a program is ended with all it started, also in groups of their own, and n
     expect([placeOf(a!), placeOf(b!)]).toEqual([null, null]);
     expect(placeOf(c!)).toMatchObject({ session: other.pid });
   } finally { endSession(one.pid); endSession(other.pid); }
+});
+
+test('where the group is gone nothing is signalled by the bare number, which may be another\'s by then', () => {
+  const asked: number[] = [];
+  const kill = spyOn(process, 'kill').mockImplementation(((pid: number) => { asked.push(pid); throw new Error('ESRCH'); }) as typeof process.kill);
+  // A number no process has: Linux gives none past 2^22.
+  try { endSession(5_000_000); } finally { kill.mockRestore(); }
+  expect(asked).toEqual([-5_000_000]);
 });

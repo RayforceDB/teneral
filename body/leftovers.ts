@@ -5,19 +5,22 @@ import { DAY_MS } from '../brain/journal';
 
 /** The kinds of program that are named. */
 const KINDS = 5;
-/** Programs that run another file: that file is what they are. */
-const RUNNERS = /^(?:bun|node|deno|sh|bash|dash|python[\d.]*|perl|ruby|env|nice|timeout)$/;
+/** Programs that run another file: named first, that file is what they are. */
+const RUNNERS = /^(?:bun|node|sh|bash|dash|python[\d.]*|perl|ruby)$/;
 /** The processor's ticks in a second and the bytes of a page, as Linux counts them. */
 const TICKS = 100, PAGE = 4096;
 
 interface One { pid: number; parent: number; group: number; session: number; bornMs: number; bytes: number }
 
-/** What a program is, without what it was given: arguments may hold keys. */
+/**
+ * What a program is, without what it was given: arguments may hold keys. The file a runner runs is told only where it is
+ * the very first word after it. Behind an option it could as well be the option's value, a piece of code or a module's argument.
+ */
 function nameOf(words: string[]): string {
   const program = basename(words[0] ?? '');
   if (!RUNNERS.test(program)) return program;
-  const file = words.slice(1).find((w) => !w.startsWith('-') && /^[^\s=]*[./][^\s=]*$/.test(w));
-  return file === undefined ? program : `${program} ${basename(file)}`;
+  const file = words[1];
+  return file === undefined || !/^[\w@./+][\w@./+-]{0,199}$/.test(file) ? program : `${program} ${basename(file)}`;
 }
 
 /**

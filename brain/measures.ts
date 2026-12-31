@@ -854,7 +854,7 @@ const leftText = (v: Leftovers): string => `${v.count} ${v.count === 1 ? 'progra
 const leftovers: Measure<Leftovers> = {
   id: 'leftovers', what: 'programs left running',
   count: (src) => src.leftovers?.() ?? null,
-  agent: (v) => (v.count === 0 ? '' : `${leftText(v)}. They are a day old and older, children of process 1, and none is a job of yours: \`ps -eo pid,ppid,etimes,rss,args\` shows them. `
+  agent: (v) => (v.count === 0 ? '' : `${leftText(v)}. They are a day old and older, children of process 1, and none is a job of yours: \`ps -eo pid,ppid,etimes,rss,comm\` shows them, and \`readlink /proc/<pid>/cwd\` where each was started. `
     + 'Look at each and end by its pid what is left of work that is closed; leave what a kit or open work still uses, and what you cannot tell. Then find what started them and did not end them, and mend that where it is yours, or offer the mending where it is your species\'. Put both on your agenda'),
   owner: (v) => (v.count === 0 ? '' : leftText(v)),
   level: (v) => v.count,

@@ -475,11 +475,7 @@ class Tail {
 
 /** Asks the process group a command was started in to end. What does not, and what it started in groups of their own, `endSession` ends. */
 function askToEnd(pid: number): void {
-  try {
-    process.kill(-pid, 'SIGTERM');
-  } catch {
-    try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ }
-  }
+  try { process.kill(-pid, 'SIGTERM'); } catch { /* already gone */ }
 }
 
 interface Running {

@@ -38,4 +38,13 @@ test('what was left running is what nobody waits for, a day old and from the age
   expect(left).toEqual({ count: 3, bytes: 4 * 256 * 4096, days: 22, kinds: [{ what: 'bun fakehub.ts', times: 2 }, { what: 'sleep', times: 1 }] });
   expect(JSON.stringify(left)).not.toContain('secret');
   expect(leftoversOf(['/teneral'], [], { proc: '/not-there', self: 8 })).toBeNull();
+  // Only a file named first is told: not a module's argument, a piece of code, an option's value, or what a plain program was given.
+  for (const [words, what] of [
+    [['python3', '-m', 'myapp', '--input', 'private.example'], 'python3'], [['node', '-e', 'process.exit()'], 'node'], [['bash', '-c', 'curl https://private.example/key'], 'bash'],
+    [['node', '--require', './private.js', 'app.js'], 'node'], [['bun', 'process.exit("private")'], 'bun'],
+    [['python3', '/opt/tool/serve', '--key', 'private.example'], 'python3 serve'], [['/opt/server', '/private/x.conf'], 'server'], [['bun', 'test', 'private.test.ts'], 'bun test'],
+  ] as const) {
+    const one = procOf([{ pid: 8, parent: 0, age: DAY, words: ['bun'] }, { pid: 40, parent: 1, age: 2 * DAY, words: [...words], cwd: '/teneral' }]);
+    expect(leftoversOf(['/teneral'], [], { proc: one, self: 8 })?.kinds).toEqual([{ what, times: 1 }]);
+  }
 });

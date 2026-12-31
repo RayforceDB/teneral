@@ -5,7 +5,7 @@ import { writeFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOLS } from '../../body/tools';
-import { JOB_KIND, endedBatch, endedJob, jobHistory, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
+import { JOB_KIND, endedBatch, endedJob, jobHistory, jobStatus, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from '../../body/jobs';
 import { readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
 
@@ -127,6 +127,34 @@ test('a group that still holds processes, none of them recorded and none its lea
   } finally {
     Bun.spawnSync(['pkill', '-f', `sleep ${marker}`]);
   }
+});
+
+test('what a job starts later in a group of its own does not keep the job from being told as ended, and is not killed on a guess', async () => {
+  const { ctx } = setup();
+  const said = String(await tool('bash').run({ command: 'sleep .2; set -m; sleep 300 & echo "late $!"', background: true, name: 'late' }, ctx));
+  expect(said).toContain('Started the job late');
+  const job = () => jobHistory(readEvents(ctx.journal)).get('late')!;
+  let late = 0;
+  try {
+    for (let i = 0; i < 200 && jobStatus(job()) !== 'gone'; i++) await Bun.sleep(25);
+    late = Number(/late (\d+)/.exec(readFileSync(job().log!, 'utf8'))![1]);
+    expect(jobStatus(job())).toBe('gone');
+    expect(endedJob(ctx.journal, ctx.gen, readEvents(ctx.journal))?.text).toContain('It exited with status 0.');
+    expect(alive(late)).toBe(true);
+  } finally { if (late > 0) try { process.kill(late, 'SIGKILL'); } catch {} }
+});
+
+test('what a command left in a group of its own is recorded with the job, and stopped with it', async () => {
+  const { ctx } = setup();
+  const said = String(await tool('bash').run({ command: 'set -m; sleep 300 >/dev/null 2>&1 & echo "left $!"', name: 'apart' }, ctx));
+  const left = Number(/left (\d+)/.exec(said)![1]);
+  try {
+    expect(said).toContain('the background job apart');
+    expect(jobStatus(jobHistory(readEvents(ctx.journal)).get('apart')!)).toBe('running');
+    await expect(tool('jobs').run({ action: 'stop', name: 'apart' }, ctx)).resolves.toBe('apart: stopped');
+    for (let i = 0; i < 100 && alive(left); i++) await Bun.sleep(20);
+    expect(alive(left)).toBe(false);
+  } finally { try { process.kill(left, 'SIGKILL'); } catch {} }
 });
 
 test('a job left running is told once when it has ended, and its record is closed first', async () => {

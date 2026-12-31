@@ -80,7 +80,8 @@ export function placeOf(pid: number): { group: number; session: number } | null 
  */
 export function endSession(leader: number): void {
   if (!Number.isSafeInteger(leader) || leader <= 1) return;
-  if (leader !== process.pid) { try { process.kill(-leader, 'SIGKILL'); } catch { try { process.kill(leader, 'SIGKILL'); } catch { /* gone */ } } }
+  // By the group and never by the bare number: where the group is gone, that number may be another's by now.
+  if (leader !== process.pid) { try { process.kill(-leader, 'SIGKILL'); } catch { /* gone */ } }
   for (let pass = 0; pass < 5; pass++) {
     let names: string[], found = 0;
     try { names = readdirSync('/proc'); } catch { return; }
