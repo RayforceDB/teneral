@@ -1136,3 +1136,70 @@ test('a kept step gives way to a better one, and to an end', async () => {
   expect(l.held()).toEqual([]);
   expect(thinkAt(l.past())).toBeUndefined();
 });
+
+const at = (ms: number): string => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+
+test('a step that waited for its time is given then, also when a thought says it again as the push', async () => {
+  for (const [said, given] of [['Read the verdict.', true], ['Ask for another run.', false]] as const) {
+    const l = life([NEW]);
+    brought(l);
+    await l.thinks();
+    const go = (text: string) => { l.does(); l.later(THINK_FLOOR_MS + 1000); return think({ journal: l.journal, gen: 'g', provider: async () => ({ text, toolCalls: [] }), who: () => '', past: l.past(), now: l.now }); };
+    expect(await go(on(`WAIT until ${at(l.now() + 2 * 60_000)}: Read the verdict.`))).toBeNull();
+    l.later(THINK_FLOOR_MS);
+    expect(l.now()).toBeLessThan(pushFrom(l.held()[0]!));
+    // Another step in its place is a new one, and keeps the pace.
+    expect((await go(on(said))) !== null).toBe(given);
+  }
+});
+
+test('news for somebody takes a step that came too soon along, and it is not given again', async () => {
+  const l = life([NEW, `${on('Tell Maria: Tuesday was short.')}\nTELL:\n- Maria: Tuesday was short.`, 'NONE', 'NONE']);
+  brought(l);
+  await l.thinks();
+  l.does();
+  l.later(THINK_FLOOR_MS + 1000);
+  expect((await l.thinksNow())!.text).toContain('Tuesday was short');
+  expect(l.held()[0]!.later).toBeUndefined();
+  l.does();
+  expect(await l.thinks()).toBeNull();
+  expect(l.held()[0]!.pushed).toHaveLength(2);
+});
+
+test('whoever a kept step asks has a day to answer from when it is given', async () => {
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const l = life(['NONE']);
+  const event = brought(l);
+  const h: Held = { of: event.id, owner: true, badly: 'x', different: 'y', people: [{ name: 'Maria', who: 'zulip:20', part: 'has it', heard: 'asked', left: past }, { name: 'Tom', who: '', part: 'knows', heard: '', left: past }], about: [], known: [], untried: [], told: [], over: '', push: '', still: 0,
+    pushed: [{ at: new Date().toISOString(), what: 'Look.' }], later: 'Ask Maria whether it goes well.', laterTo: 'Maria (zulip:20)' };
+  appendEvent(l.journal, 'g', { type: 'note', kind: HELD_KIND, data: { held: h, until: event.id } });
+  expect((await l.thinks())!.text).toContain('Ask Maria whether it goes well.');
+  const [maria, tom] = l.held()[0]!.people;
+  expect(Date.parse(maria!.left) - l.now()).toBeGreaterThan(23 * 3_600_000);
+  expect(tom!.left).toBe(past);
+  expect(l.held()[0]!.laterTo).toBeUndefined();
+});
+
+test('a step that is kept keeps whom it asks', async () => {
+  const l = life([NEW, on('Ask Maria whether it goes well.').replace('PUSH:', 'TO: Maria\nPUSH:')]);
+  brought(l);
+  await l.thinks();
+  l.does();
+  l.later(THINK_FLOOR_MS + 1000);
+  expect(await l.thinksNow()).toBeNull();
+  expect(l.held()[0]).toMatchObject({ later: 'Ask Maria whether it goes well.', laterTo: 'Maria' });
+});
+
+test('what the owner says while the rest of a long turn is thought about puts it off as ever, and what they said before does not', async () => {
+  const l = life([]);
+  longTurn(l);
+  l.later(TALK_MS);
+  await l.thinks();
+  const last = Date.parse(l.past().latest('note', HELD_KIND)!.ts);
+  expect(thinkAt(l.past())).toBe(last + THINK_FLOOR_MS);
+  await Bun.sleep(5);
+  const word = Date.parse(l.hears('owner:zulip', 'one more thing').ts);
+  expect(thinkAt(l.past())).toBe(word + TALK_MS);
+  appendFileSync(l.journal, JSON.stringify({ v: 1, id: 'much', gen: 'g', ts: new Date(word + 29 * 60_000).toISOString(), type: 'stimulus', source: 'owner:zulip', text: 'and more' }) + '\n');
+  expect(thinkAt(l.past())).toBe(word + LOOK_THROUGH_MS);
+});
