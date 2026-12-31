@@ -28,6 +28,7 @@ test('every measure supplies its evidence and displays it without requiring a pr
     ...Array.from({ length: 6 }, (_, i) => [ev({ type: 'stimulus', source: 'terminal', text: 'Where is it?' }), ev({ type: 'note', kind: 'brain.shown.v1', data: { through: `e${n - 1}` } }), ev({ type: 'assistant', text: i < 3 ? '[teneral: no reply]' : 'Here.', toolCalls: [] })]).flat(),
   ];
   recent.push(ev({ type: 'note', kind: 'request.withheld.v1', data: { ids: ['e1'], what: ['room_read'], by: 'rule' } }));
+  recent.push(ev({ type: 'note', kind: 'memory.takenback.v1', data: { episode: 'e1', back: [{ by: 'asked', what: 'the timer was set though the page was out of reach', check: 'one request to the page', event: 'e1' }, { by: 'asked', what: 'the guide was left out', check: 'the first page of the guide', event: 'e2' }] } }));
   const lived = Array.from({ length: 6 }, (_, i): JournalEvent => ({ v: 1, id: `lived${i}`, ts: new Date(at - 2 * 86_400_000).toISOString(), gen: 'g', type: 'note', kind: 'memory.episode.v1', data: { from: 'a', to: 'b', outcome: 'done' } }) as JournalEvent);
   const src = source(recent, { hands: () => ({ pieces: 90, again: 24, kinds: 1, top: [{ code: 'gh api graphql', times: 24, turns: 20, days: 5 }] }), ownTools: () => ['report_total'], standings: { initiative: 'of 9 ideas of your own 4 were done and 1 was given up', account: 'you dropped a measure of your own while it was bad: say why', species: 'the species holds 3 commits you have not taken', kits: 'zulip is behind', lain: 'changes of your own the species does not have: body/x.ts, 3 days' }, notes: (kinds) => [...recent, ...lived].filter((e) => e.type === 'note' && kinds.includes(e.kind)), spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'], repeats: () => [{ text: 'publication off', was: 'Publication stays off', notes: 71, works: 4, open: 2, since: at - 3 * 86_400_000, first: 'e9' }], room: () => ({ place: '/work', free: 4e9, total: 200e9, temp: '/tmp', entries: 6500 }) });
   for (const m of MEASURES as unknown as Measure[]) {
@@ -382,4 +383,20 @@ test('reminders of long ago cost nothing to look past, and an opened memory coun
   expect(performance.now() - start).toBeLessThan(1000);
   const now = [lead(-1, 2_000_000, ['a', 'b']), lead(-2, 2_000_001, ['b']), opens(-1, 2_000_002, 'b'), opens(-2, 2_000_003, 'm1-0'), lead(-3, 2_000_004, ['b'])];
   expect(broughtOf([...old, ...now], since)).toEqual({ times: 3, searched: 0, whole: 3, wholeOpened: 1, lines: 1, linesOpened: 1 });
+});
+
+test('what it told people as so and had to take back is told once it is more than chance, with what would have shown it', () => {
+  const m = (MEASURES as unknown as Measure[]).find((x) => x.id === 'takenback')!;
+  const back = (by: string, what: string, ago = 3_600_000) => ev({ type: 'note', kind: 'memory.takenback.v1', data: { episode: 'e', back: [{ by, what, check: 'one look at the page', event: 'said1' }] } }, ago);
+  const told = (...notes: JournalEvent[]) => { const v = m.count(source([ev({ type: 'tool.intent', callId: 'q', name: 'chat_reply', args: { content: 'done' } })], { notes: () => notes })); return { v, text: m.agent(v, { tools: [] }) }; };
+  expect(told().v).toMatchObject({ asked: 0, self: 0, said: 1 });
+  expect(told(back('asked', 'it was not set up')).text).toBe('');
+  // What it said of itself first is counted and shown, and is never what it is asked about.
+  expect(told(back('self', 'a'), back('self', 'b'), back('self', 'c')).text).toBe('');
+  expect(told(back('asked', 'x', 8 * 86_400_000), back('asked', 'it was not set up')).v).toMatchObject({ asked: 1 });
+  const two = told(back('asked', 'it was not set up'), back('asked', 'a page was left out'), back('self', 'one more'));
+  expect(two.v).toMatchObject({ asked: 2, self: 1 });
+  expect(two.text).toContain('- it was not set up (`said1`). What would have shown it: one look at the page');
+  expect(two.text).not.toContain('one more');
+  expect(m.owner(two.v)).toBe('2 times in a week it took something back after being asked, 1 times by itself, of 1 messages');
 });

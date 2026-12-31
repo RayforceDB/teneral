@@ -7,6 +7,7 @@ import type { Repeat } from './repeats-table';
 import { TEMP_ROOTS } from './runs';
 import type { Chosen, TalliedBy } from './store';
 import { isConditionalUpdate, stepWait, waiting } from './wait-receipts';
+import { TAKEN_BACK_KIND, type TakenBack } from './taken-back';
 import { WITHHELD_KIND } from './withheld';
 import { SELF_KIND, WORKING_KIND, WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, neverCalled, wokeOf, wokeText, workersOf, type Woke, type Workers } from './working';
 
@@ -817,6 +818,30 @@ const refusals: Measure<Refusals> = {
   level: (v) => v.times,
 };
 
+// --- what it said too early ---
+
+export interface TakenBacks { asked: number; self: number; said: number; last: { what: string; check: string; event: string }[] }
+const BACK_SHOWN = 6;
+/** Fewer are chance: nothing is in common to them yet. */
+const BACK_FEW = 2;
+/** What it told people as so and had to take back (brain/taken-back.ts): what they had to ask for is asked of it, what it said of itself is shown beside it. */
+const takenBack: Measure<TakenBacks> = {
+  id: 'takenback', what: 'what it told people as so and had to take back',
+  count: (src) => {
+    const since = src.at - 7 * DAY_MS;
+    const said = src.tallied({ type: 'tool.intent', since: iso(since), sources: VOICE_TOOLS }, null).reduce((n, c) => n + c.n, 0);
+    const back = src.notes([TAKEN_BACK_KIND]).flatMap((e) => (e.type !== 'note' || Date.parse(e.ts) < since ? [] : (e.data as { back?: TakenBack[] } | null)?.back ?? []));
+    if (said === 0 && back.length === 0) return null;
+    const asked = back.filter((b) => b.by === 'asked');
+    return { asked: asked.length, self: back.length - asked.length, said, last: asked.slice(-BACK_SHOWN).map(({ what, check, event }) => ({ what, check, event })) };
+  },
+  agent: (v) => (v.asked < BACK_FEW ? '' : `in the last week you told somebody ${v.asked} times that something was so, done or enough, and it came out only because they doubted it or asked again; ${v.self} times you found it first and said so:\n`
+    + v.last.map((b) => `- ${b.what} (\`${b.event}\`). What would have shown it: ${b.check}`).join('\n')
+    + '\nLook at what these have in common, not at each: a lesson of one case does not reach the next. Decide on the one look you will take before you say such a thing, set it down as a lesson in words that hold for all of them, and put it in place of the narrow ones you hold. Where you cannot look, say that you did not'),
+  owner: (v) => `${v.asked} times in a week it took something back after being asked, ${v.self} times by itself, of ${v.said} messages`,
+  level: (v) => Math.max(BACK_FEW, v.asked),
+};
+
 // --- what it writes again and again, and whether anything was looked at ---
 
 /** What it wrote again and again and was not yet asked about, and how many such things there were in all when they were last counted. Nothing under `due` when it was asked within the day. */
@@ -885,7 +910,7 @@ const unlooked: Measure<Unlooked> = {
   owner: (v) => `${v.memories} memories in ${v.days} days since it last looked at itself`,
 };
 
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, brought, pastTheTools, voice, mechanics, byHand, repeated, unlooked, refusals, ...standings, room, spend] as unknown as readonly Measure<never>[];
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, brought, pastTheTools, voice, mechanics, byHand, repeated, unlooked, takenBack, refusals, ...standings, room, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;

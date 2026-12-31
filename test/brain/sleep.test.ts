@@ -264,7 +264,7 @@ test('a memory is read from the form asked for, with or without marks around the
   expect(parseMemory(MEMORY, 600)).toEqual({
     title: 'Setting up the mail', outcome: 'done',
     text: 'My owner asked me to set up the mail and said "use the work address". I did, and it works.',
-    facts: [], intentions: [], done: [], questions: [], outdated: [], confirmed: [], about: [], procedures: [], lessons: [], matters: [],
+    facts: [], intentions: [], done: [], questions: [], outdated: [], confirmed: [], about: [], procedures: [], lessons: [], takenBack: [], matters: [],
   });
   expect(parseMemory(`\n**Title:** A\n**Outcome:** Failed\n\n${'x'.repeat(50)}`, 600)).toMatchObject({ title: 'A', outcome: 'failed' });
 });
@@ -777,4 +777,15 @@ test('what the owner says in chat is read as they wrote it, without what the sen
   expect(await sleep({ ...s.deps, standing: () => [{ mark: 'S1', where: 'SOUL.md', kit: false, text: 'Merges always go to the operator first.' }] })).toBe('remembered');
   expect(String(s.seen[1]!.at(-1)!.content)).toContain('The message: "merge in the parser yourself"');
   expect(knownIn(readEvents(s.journal)).intentions).toHaveLength(1);
+});
+
+test('what was told somebody and taken back is set down with the message that said it, and only when one of its own did', async () => {
+  const a = [said('is the timer set?'), replied('The timer is set and will report every day.'), said('did you see the page at all?', LONG), replied('No, it refuses me. I had not looked.')];
+  const s = setup([...a, said('thanks', LONG)], [answer(`${MEMORY}\n\nTaken back:\n- [asked] the timer was set for a page out of reach | one request to the page => The timer is set and will\n- [self] something nobody said | a look => words that stand nowhere\n- [asked] what the owner said | a look => did you see the page\n- no form at all`)]);
+  await sleep(s.deps);
+  expect(s.seen[0]!.at(-1)!.content).toContain('Taken back:');
+  const notes = readEvents(s.journal).filter((e) => e.type === 'note' && e.kind === 'memory.takenback.v1');
+  expect(notes.map((e) => (e as { data: unknown }).data)).toEqual([{ episode: a[0]!.id, back: [{ by: 'asked', what: 'the timer was set for a page out of reach', check: 'one request to the page', event: a[1]!.id }] }]);
+  // The memory itself does not carry the list.
+  expect(remembered(readEvents(s.journal)).memories.get(a[0]!.id)!.text).not.toContain('Taken back');
 });

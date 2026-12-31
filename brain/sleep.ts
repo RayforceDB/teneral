@@ -17,6 +17,7 @@ import { AGAINST_KIND, against, ownMessage, putRight, type Found, type Passage }
 import { IDENTITY_KIND, judge, nearest as nearestHeld, type Held } from './identity';
 import { EXAM_KIND } from './exam';
 import { documentOf } from './recall';
+import { TAKEN_BACK_KIND, type TakenBack, type TakenBackData } from './taken-back';
 import { EPISODE_KIND, MERGE_KIND, OUTCOMES, QUARANTINE_KIND, remembered, conversationOf, voicesOf, type MemoryData, type Merge, type MergeData, type Outcome, type QuarantineData, type Remembered } from './remembered';
 import type { ChatMessage, Provider, ToolSpec } from './provider';
 import { saysTooLong } from './retry';
@@ -233,6 +234,11 @@ export function question(episode: Episode, events: JournalEvent[], chars: number
     + 'One or two questions that you or your owner might ask some later month and that this stretch answers. Put each in other words than the stretch used, '
     + 'as someone would who remembers what it was about and not how it was said. After => copy exactly the first six words or so of the one message in this stretch that holds the answer. '
     + 'They are kept to test, later, whether you can still find what you knew.',
+    'Taken back:\n- [asked] <what you told or handed somebody, and what was wrong or missing in it> | <what you could have looked at before you said it> => <the first words of your own message that said it>\n'
+    + 'What you told a person as so, as done or as enough in this stretch, and what turned out in it not to be: you said that something works, is set up, is complete or was looked through, and it was not, or you had not looked. '
+    + 'In the brackets: asked, when it came out because they doubted it, asked again or found it themselves; self, when you found it and said so before anybody asked. '
+    + 'Not what was so when you said it and changed after, not what you gave as a guess, and not a wish of theirs that you could not have known. '
+    + 'After => copy exactly the first six words or so of the message of yours in which you said it. Most stretches have none. They are counted, so that you see how often it comes about and what it has in common.',
     ...(!lessons ? [] : [
       'Lessons:\n- <a few words naming what it is about>: <the lesson> => <the first words of the message above that shows it>\n'
       + 'A lesson is what this stretch taught you about how to act: something went wrong and you now see what would have avoided it, your owner corrected your judgement, '
@@ -327,6 +333,8 @@ export interface Formed {
   procedures: { op: 'new' | 'fix'; id: string; what: string }[];
   /** What this stretch taught about how to act, with the beginning of the message that shows it. */
   lessons: { topic: string; text: string; begins: string }[];
+  /** What the agent told somebody and had to take back, with the beginning of the message of its own that said it. */
+  takenBack: { by: TakenBack['by']; what: string; check: string; begins: string }[];
 }
 
 const FACT_LINE = /^-\s*\[\s*([a-z]+)\s*\]\s*((?:\(\s*(?:replaces|about|confirms)\s+[^)]*\)\s*)*)(.*)$/i;
@@ -349,10 +357,13 @@ const QUESTIONS_MAX = 2;
 /** The most of either that one episode may set down: a list longer than this is not a list of what matters. */
 const LIST_MAX = 12;
 
-type List = 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'about' | 'procedures' | 'lessons';
+type List = 'takenBack' | 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'about' | 'procedures' | 'lessons';
 /** A lesson a stretch gives: `- topic: the lesson => how the message that shows it begins`. One stretch gives one at most. */
 const LESSON_LINE = /^-\s*([^:]{3,120}?)\s*:\s*(.+?)\s*=>\s*(.+)$/;
 const LESSONS_MAX = 1;
+/** `- [asked] what was wrong in it | what would have shown it => how the message that said it begins`. */
+const TAKEN_BACK_LINE = /^-\s*\[\s*(asked|self)\s*\]\s*(.+?)\s*\|\s*(.+?)\s*=>\s*(.+)$/i;
+const TAKEN_BACK_MAX = 4;
 const PROCEDURE_LINE = /^-\s*(new|fix)\s+`?([a-z][a-z0-9-]{1,39})`?\s*[:\u2014-]\s*(.+)$/i;
 /** The most procedures one stretch may name, and the fewest tool calls a stretch must have for the list to be asked for. */
 const PROCEDURES_MAX = 2;
@@ -362,13 +373,13 @@ export interface KeptSkill { id: string; summary: string }
 /** The note that a stretch named a procedure: `{ op, id, what, episode }`. */
 export const PROCEDURE_KIND = 'skill.proposed.v1';
 const ABOUT_LINE = /^-\s*\[\s*([a-z]+)\s*\]\s*(.+)$/i;
-const HEADINGS: Record<string, List> = { 'matters:': 'matters', 'facts:': 'facts', 'intentions:': 'intentions', 'done:': 'done', 'questions:': 'questions', 'outdated:': 'outdated', 'about:': 'about', 'procedures:': 'procedures', 'lessons:': 'lessons' };
+const HEADINGS: Record<string, List> = { 'matters:': 'matters', 'facts:': 'facts', 'intentions:': 'intentions', 'done:': 'done', 'questions:': 'questions', 'outdated:': 'outdated', 'about:': 'about', 'procedures:': 'procedures', 'lessons:': 'lessons', 'taken back:': 'takenBack' };
 
 /** The lists at the end of an answer, and the answer without them. A line that is not in form is left out. */
-function lists(lines: string[]): Pick<Formed, 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'confirmed' | 'about' | 'procedures' | 'lessons'> & { body: string[] } {
+function lists(lines: string[]): Pick<Formed, 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'confirmed' | 'about' | 'procedures' | 'lessons' | 'takenBack'> & { body: string[] } {
   const heading = (line: string): List | null => HEADINGS[plain(line).toLowerCase()] ?? null;
   const first = lines.findIndex((line) => heading(line) !== null);
-  const found: Pick<Formed, 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'confirmed' | 'about' | 'procedures' | 'lessons'> = { matters: [], facts: [], intentions: [], done: [], questions: [], outdated: [], confirmed: [], about: [], procedures: [], lessons: [] };
+  const found: Pick<Formed, 'matters' | 'facts' | 'intentions' | 'done' | 'questions' | 'outdated' | 'confirmed' | 'about' | 'procedures' | 'lessons' | 'takenBack'> = { matters: [], facts: [], intentions: [], done: [], questions: [], outdated: [], confirmed: [], about: [], procedures: [], lessons: [], takenBack: [] };
   if (first === -1) return { body: lines, ...found };
   let list: List | null = null;
   for (const line of lines.slice(first)) {
@@ -413,6 +424,9 @@ function lists(lines: string[]): Pick<Formed, 'matters' | 'facts' | 'intentions'
     } else if (list === 'lessons' && found.lessons.length < LESSONS_MAX) {
       const m = LESSON_LINE.exec(item);
       if (m && m[2]!.trim().length >= 20) found.lessons.push({ topic: m[1]!.trim(), text: m[2]!.trim().slice(0, 2000), begins: m[3]!.trim().replace(/^["'«“]+|["'»”…. ]+$/g, '') });
+    } else if (list === 'takenBack' && found.takenBack.length < TAKEN_BACK_MAX) {
+      const m = TAKEN_BACK_LINE.exec(item);
+      if (m && m[2]!.trim().length >= 8) found.takenBack.push({ by: m[1]!.toLowerCase() as TakenBack['by'], what: m[2]!.trim().slice(0, WHY_CHARS), check: m[3]!.trim().slice(0, WHY_CHARS), begins: m[4]!.trim().replace(/^["'«“]+|["'»”…. ]+$/g, '') });
     } else if (list === 'about' && found.about.length < LIST_MAX) {
       const m = ABOUT_LINE.exec(item);
       const kind = ENTITY_KINDS.find((one) => one === m?.[1]?.toLowerCase());
@@ -647,7 +661,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
     usage = reply.usage;
     const memory = unfinished(reply) ?? (reply.toolCalls.length > 0 ? { problem: 'a tool was called' } : parseMemory(reply.text, chars));
     if (!('problem' in memory)) {
-      const { facts: noted, intentions, done, questions, outdated, confirmed, about, procedures, lessons: taught, matters, ...kept } = memory;
+      const { facts: noted, intentions, done, questions, outdated, confirmed, about, procedures, lessons: taught, takenBack, matters, ...kept } = memory;
       // Whether what this stretch gave is something already held is decided apart, by a request that never sees the stretch
       // (brain/identity.ts), before anything is written: should the agent be woken meanwhile, the memory is formed another time.
       const held = read.knownAsOf(episode);
@@ -667,6 +681,9 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         const place = begins === undefined ? null : cite(begins);
         return place !== null ? { ...fact, at: place.id, said: place.type === 'stimulus' ? ownMessage(place) || undefined : undefined } : { ...fact, text: whole ?? fact.text, at: episode.first, said: undefined };
       });
+      // Only what one of its own messages to somebody shows it said: words of the forming alone count for nothing.
+      const own = lived.filter((e) => e.type === 'assistant' || (e.type === 'tool.intent' && (e.name === 'chat_reply' || e.name === 'chat_send')));
+      const back = takenBack.flatMap(({ begins, ...one }): TakenBack[] => { const place = answering(own, begins); cited.of += 1; if (place === null) cited.lost.push(begins.slice(0, OPENING_CHARS)); return place === null ? [] : [{ ...one, event: place.id }]; });
       const heldFacts: Held[] = held.facts.map((f) => ({ mark: f.mark, text: f.text }));
       const things = d.asked.entities().filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));
       const items = [
@@ -796,6 +813,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         else formed.push({ type: 'note', kind: LESSON_KIND, data: { text: one.text, topic: one.topic, evidence, conversation: episode.first, version: 1, by: 'sleep' } });
         if (found.asked) formed.push({ type: 'note', kind: LESSON_WEIGHED_KIND, data: { episode: episode.first, same: found.lesson !== undefined, ...(found.usage ? { usage: found.usage } : {}) } });
       }
+      if (back.length > 0) formed.push({ type: 'note', kind: TAKEN_BACK_KIND, data: { episode: episode.first, back } satisfies TakenBackData });
       for (const { question, answer } of answers) {
         if (answer !== null) formed.push({ type: 'note', kind: EXAM_KIND, data: { question, events: [answer.id], episode: episode.first } });
       }
