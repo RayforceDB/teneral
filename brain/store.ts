@@ -491,10 +491,11 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
       unbound.delete(projection);
     }
   };
-  /** The events numbered `from` and after, a portion at a time, each with its number. */
-  const replay = (from: number, each: (e: JournalEvent, seq: number) => void): void => {
-    for (let at = from; at < rows; at += PORTION) {
-      const t = ray.table(`(select {from: ${BOUND} where: (and (>= seq ${at}) (< seq ${at + PORTION})) asc: seq seq: seq line: line})`);
+  /** The events numbered `from` and after, up to `to` when it is given, a portion at a time, each with its number. */
+  const replay = (from: number, each: (e: JournalEvent, seq: number) => void, to = rows): void => {
+    const end = Math.min(to, rows);
+    for (let at = from; at < end; at += PORTION) {
+      const t = ray.table(`(select {from: ${BOUND} where: (and (>= seq ${at}) (< seq ${Math.min(at + PORTION, end)})) asc: seq seq: seq line: line})`);
       const seqs = t.columns.seq as BigInt64Array | undefined ?? new BigInt64Array(0);
       const lines = t.columns.line as string[] | undefined ?? [];
       for (let i = 0; i < lines.length; i++) {
@@ -767,7 +768,7 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
       const out: JournalEvent[] = [];
       if (!mounted) return out;
       const from = Number.isSafeInteger(seq) && seq > 0 ? seq : 0;
-      replay(from, (e, at) => { if ((end === undefined || at < end) && !setAside(at, e)) out.push(e); });
+      replay(from, (e, at) => { if (!setAside(at, e)) out.push(e); }, end);
       return out;
     },
     places(ids) {
