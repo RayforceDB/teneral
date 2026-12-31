@@ -37,6 +37,11 @@ import type { Stimulus } from '../body/sensors';
 // ninety seconds; and a complaint the owner had only passed on stayed set down as his own after he said so. So what was said to people is
 // always shown, a step may wait for its time, what cannot be reached is left alone ever longer, and whoever brought a trouble can correct it.
 //
+// Counted over four days (31 Dec 2026): of 66 steps given again for a trouble that had one, 36 came within a quarter of an hour of
+// the one before, and 35 of 83 steps came within five minutes of the owner's last word. One trouble woke the agent seven times in 23
+// minutes, while its owner was talking with it about that very thing. So while the owner speaks nothing is thought about, and each
+// further step for one trouble leaves the agent alone longer.
+//
 // Whoever brings it, and also when the agent noticed it itself: it is held once the agent took it up, by its own judgement; to talk with somebody about their trouble is to take it up.
 // Somebody's words are still a request and no order, and being held gives the agent no right it did not have.
 //
@@ -129,6 +134,12 @@ export const AWAY_MS = 10 * 60_000;
 /** The most pushes one trouble gives in a day. The last of them asks for a word to whoever brought it. */
 export const PUSHES_A_DAY = 12;
 const DAY_MS = 24 * 3_600_000;
+/** How long after the owner's last word nothing is thought about: while they talk with the agent, the talk is what pushes it on. No longer than `LOOK_THROUGH_MS` in all from the first word not thought about. */
+export const TALK_MS = 5 * 60_000;
+/** The least time between two pushes for one trouble: twice as long after each one of the last `PACE_MS`, up to `PUSH_MAX_MS`. */
+export const PUSH_FLOOR_MS = 5 * 60_000;
+export const PUSH_MAX_MS = 3_600_000;
+const PACE_MS = 6 * 3_600_000;
 /** How long somebody who was asked is left alone when no answer comes. */
 const ANSWER_MS = DAY_MS;
 /** How much of what happened one thought is shown: the newest of it. */
@@ -254,6 +265,22 @@ const byTurn = ([w, g]: [number, string], [v, f]: [number, string]): number => v
 /** How long a trouble that waits is left alone, by how often nothing had happened. */
 const stillFor = (still: number): number => Math.min(STILL_MAX_MS, STILL_MS * 2 ** Math.min(still, 10));
 
+/** From when a further push for this one may be given. One it had to wait for by its own time, and word that it is over, are not held back by this. */
+export function pushFrom(h: Pick<Held, 'pushed'>): number {
+  const last = h.pushed.at(-1);
+  if (last === undefined) return 0;
+  const at = Date.parse(last.at), lately = h.pushed.filter((p) => Date.parse(p.at) > at - PACE_MS).length;
+  return at + Math.min(PUSH_MAX_MS, PUSH_FLOOR_MS * 2 ** Math.min(10, lately - 1));
+}
+/** Whether the day's pushes for this one are given, as of a moment. */
+const filled = (h: Pick<Held, 'pushed'>, at: number): boolean => h.pushed.filter((p) => Date.parse(p.at) > at - DAY_MS).length >= PUSHES_A_DAY;
+
+/** Until when the owner is taken to be talking with the agent, by their words among these events. */
+function talkUntil(events: JournalEvent[]): number {
+  const first = events.find(byOwner), last = events.findLast(byOwner);
+  return first === undefined ? 0 : Math.min(Date.parse(last!.ts) + TALK_MS, Date.parse(first.ts) + LOOK_THROUGH_MS);
+}
+
 /** When the next thought is due, as a time: now or earlier when there is something to think about. Undefined when there is nothing to come. */
 export function thinkAt(past: Asked): number | undefined {
   const open = holding(past), last = lastThought(past);
@@ -261,7 +288,9 @@ export function thinkAt(past: Asked): number | undefined {
   // A step whose time comes is given then, whatever else happens or does not; one of a trouble that had its day's fill is not.
   const rest = (last?.at ?? 0) + (last?.failed ? Math.min(STILL_MS, FAILED_MS * 2 ** Math.min(10, Math.max(0, last.unread - 1))) : floorOf(open));
   const steps = open.flatMap((h) => (h.wait === undefined || h.pushed.filter((p) => Date.parse(p.at) > Date.parse(h.wait!.at) - DAY_MS).length >= PUSHES_A_DAY ? [] : [Math.max(rest, Date.parse(h.wait.at))]));
-  if (calls(events, open.length, last?.more)) return last === null ? 0 : last.at + (last.failed ? Math.min(STILL_MS, FAILED_MS * 2 ** Math.min(10, Math.max(0, last.unread - 1))) : last.more ? THINK_FLOOR_MS : open.length > 0 || takenUp(events, false).some(byOwner) ? floorOf(open) : LOOK_THROUGH_MS);
+  // A step that was thought of too soon after the one before is given once its time has come.
+  for (const h of open) if (h.later !== undefined) { const at = Math.max(rest, pushFrom(h)); if (!filled(h, at)) steps.push(at); }
+  if (calls(events, open.length, last?.more)) return Math.max(last?.more ? 0 : talkUntil(events), last === null ? 0 : last.at + (last.failed ? Math.min(STILL_MS, FAILED_MS * 2 ** Math.min(10, Math.max(0, last.unread - 1))) : last.more ? THINK_FLOOR_MS : open.length > 0 || takenUp(events, false).some(byOwner) ? floorOf(open) : LOOK_THROUGH_MS));
   return open.length === 0 ? undefined : Math.min((last?.at ?? 0) + stillFor(Math.min(...open.map((h) => h.still))), ...steps);
 }
 
@@ -645,7 +674,9 @@ export async function think(d: HoldDeps): Promise<Stimulus | null> {
     // That somebody is to hear how it ended is asked for again after a day, in whatever words: until then it was given.
     const again = unheard.length > 0 ? !rested : !soon && pushed.some((p) => same(p.what, wanted));
     const fit = over !== '' || again || to.some((p) => p.left !== '' && Date.parse(p.left) > now) ? '' : wanted;
-    const push = free ? fit : '';
+    // Nor one that comes too soon after the last: it is kept, and given in its time unless a later thought has a better one.
+    const early = dueStep === undefined && unheard.length === 0 && old !== undefined && now < pushFrom(old);
+    const push = free && !early ? fit : '';
     // One that is due and could not be given now, for another's sake or the day's, stays due until it is.
     const waiting: Held['wait'] = dueStep !== undefined && fit !== '' && push === '' ? { at: old?.wait?.at ?? new Date(now).toISOString(), what: dueStep, ...(old?.wait?.tries === undefined ? {} : { tries: old.wait.tries }) } : wait;
     if (push !== '') people = people.map((p) => (to.includes(p) && p.left !== '' ? { ...p, left: new Date(now + ANSWER_MS).toISOString() } : p));
@@ -660,7 +691,7 @@ export async function think(d: HoldDeps): Promise<Stimulus | null> {
       pushed: given === '' ? pushed : [...pushed, { at: new Date(now).toISOString(), what: given }],
       still: quiet && given === '' ? (old?.still ?? 0) + 1 : 0,
       // Beyond a day's fill nothing is kept back: tomorrow's step is thought of tomorrow.
-      ...(wake !== null && unheard.length === 0 && today < PUSHES_A_DAY && fit !== '' && dueStep === undefined ? { later: fit } : {}),
+      ...((wake !== null || early) && unheard.length === 0 && today < PUSHES_A_DAY && fit !== '' && dueStep === undefined ? { later: fit } : {}),
       ...(waiting === undefined ? {} : { wait: waiting }),
       // How often it could not be reached is forgotten once there is another step to take.
       ...(waiting?.tries === undefined && t.push === '' && tried > 0 ? { away: tried } : {}),
@@ -676,7 +707,7 @@ export async function think(d: HoldDeps): Promise<Stimulus | null> {
     // A step that had to stand back is given once there is room, though this thought had nothing to say of it.
     const ripe = h.wait !== undefined && Date.parse(h.wait.at) <= now ? h.wait : undefined;
     const push = ripe?.what ?? h.later;
-    if (wake === null && !more && push !== undefined && h.pushed.filter((p) => Date.parse(p.at) > now - DAY_MS).length < PUSHES_A_DAY) {
+    if (wake === null && !more && push !== undefined && !filled(h, now) && (ripe !== undefined || now >= pushFrom(h))) {
       const { later: _, wait, ...rest } = h;
       const given: Held = { ...rest, ...(ripe === undefined ? (wait === undefined ? {} : { wait }) : ripe.tries === undefined ? {} : { away: ripe.tries }), push, pushed: [...h.pushed, { at: new Date(now).toISOString(), what: push }], still: 0 };
       next.push({ h: given, n: thoughts.length + i });

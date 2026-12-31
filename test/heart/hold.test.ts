@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { appendFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendEvent, readEvents } from '../../brain/journal';
 import { journalPast } from '../../brain/past';
 import { HOLDING_ON, costStart, costStep } from '../../brain/costs-table';
 import type { ChatMessage, Provider } from '../../brain/provider';
-import { AWAY_MS, CAPPED_MS, FAILED_MS, HELD_KIND, HELD_MAX, KNOWN_MAX, LOOK_THROUGH_MS, OTHERS_MAX, PROMISES_MAX, PROMISES_OTHERS_MAX, PROMISE_FLOOR_MS, PUSHES_A_DAY, STILL_MS, THINK_FLOOR_MS, UNHEARD_MAX, dueIn, holding, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
+import { AWAY_MS, CAPPED_MS, FAILED_MS, HELD_KIND, HELD_MAX, KNOWN_MAX, LOOK_THROUGH_MS, OTHERS_MAX, PROMISES_MAX, PROMISES_OTHERS_MAX, PROMISE_FLOOR_MS, PUSHES_A_DAY, PUSH_FLOOR_MS, PUSH_MAX_MS, STILL_MS, TALK_MS, THINK_FLOOR_MS, UNHEARD_MAX, dueIn, holding, pushFrom, think, thinkAt, thoughtsOf, type Held } from '../../heart/hold';
 import { Heart } from '../../heart/coordinator';
 
 const NEW = 'TROUBLE new\nBADLY: The night report comes out short.\nDIFFERENT: Maria can rely on the report every morning.\nPEOPLE:\n- Maria | has it | nothing yet\n- Lena | brought it | asked for a look\nKNOWN:\n- said: Maria thinks the network drops\nUNTRIED:\n- run it while something writes\nOVER: no\nPUSH: Run the report while a second process writes orders, and compare the totals.';
@@ -38,8 +38,9 @@ function life(answers: (string | Error)[]) {
     past: () => journalPast(journal),
     later: (ms: number) => { ahead += ms; },
     now: () => Date.now() + ahead,
-    /** Thinks when a thought is due, a little after the floor. */
-    thinks: () => { ahead += THINK_FLOOR_MS + 1000; return think({ journal, gen: 'g', provider, who: () => '# Rook', past: journalPast(journal), now: l.now }); },
+    /** Thinks when a thought is due and a step may be given: a little after the floor, the owner's last word and the pace of the steps there were. */
+    thinks: () => { ahead = Math.max(ahead + THINK_FLOOR_MS, TALK_MS, ...holding(journalPast(journal)).map((h) => pushFrom(h) - Date.now())) + 1000; return l.thinksNow(); },
+    thinksNow: () => { return think({ journal, gen: 'g', provider, who: () => '# Rook', past: journalPast(journal), now: l.now }); },
     held: (): Held[] => holding(journalPast(journal)),
   };
   return l;
@@ -155,7 +156,7 @@ test('a request that fails or cannot be read changes nothing and loses nothing o
   l.does('bash', { command: './once' }, 'the telling result');
   expect(await l.thinks()).toBeNull();
   // Not asked again at once.
-  expect(await l.thinks()).toBeNull();
+  expect(thinkAt(l.past())! - Date.now()).toBeGreaterThan(FAILED_MS - 60_000);
   expect(l.asked).toHaveLength(2);
   l.later(FAILED_MS);
   expect(await l.thinks()).toBeNull();
@@ -518,6 +519,7 @@ test('a step says whose trouble it is, and sends the agent to others in private 
 test('a thought is the agent\'s own time: it is counted there, and none is had when the day\'s tokens are spent', async () => {
   const l = life([NEW]);
   brought(l);
+  l.later(TALK_MS + 1000);
   expect(dueIn(l.past(), l.now(), 790)).toBeLessThanOrEqual(0);
   await l.thinks();
   expect(l.past().ownSpent(0)).toBe(790);
@@ -685,7 +687,7 @@ test('a step that comes due when the day has had its fill is kept for the next, 
   l.hears('work', 'go on'); l.does();
   expect(await go(on('WAIT'))).toBeNull();
   expect(l.held()[0]!.wait?.what).toBe('Look again.');
-  expect(thinkAt(l.past())! - l.now()).toBeGreaterThan(STILL_MS / 2);
+  expect(thinkAt(l.past())! - Date.now()).toBeGreaterThan(STILL_MS / 2);
   l.later(24 * 3_600_000);
   l.hears('work', 'go on'); l.does();
   expect((await go(on('WAIT')))!.text).toContain('Next: Look again.');
@@ -727,7 +729,7 @@ test('a step for later wakes nobody before its time, and is given then though no
   expect((await go(answers[2]!))!.text).toContain('Next: Read the verdict on the change.');
   expect(l.held()[0]!.wait).toBeUndefined();
   // Given once: nothing is due at once after it.
-  expect(thinkAt(l.past())! - l.now()).toBeGreaterThan(STILL_MS / 2);
+  expect(thinkAt(l.past())! - Date.now()).toBeGreaterThan(STILL_MS / 2);
 });
 
 test('what cannot be reached is tried again after ever longer, and a word about it between puts nothing off', async () => {
@@ -754,7 +756,7 @@ test('what cannot be reached is tried again after ever longer, and a word about 
   expect(gaps.map((g) => Math.round(g / AWAY_MS))).toEqual([1, 2, 4, 8, 16, STILL_MS / AWAY_MS]);
   // Once there is another step it was reached, and the count begins anew.
   l.hears('work', 'go on'); l.does();
-  l.later(THINK_FLOOR_MS + 1000);
+  l.later(PUSH_MAX_MS);
   expect(await go(on('Compare the two totals.'))).not.toBeNull();
   l.hears('work', 'go on'); l.does();
   l.later(THINK_FLOOR_MS + 1000);
@@ -769,7 +771,7 @@ test('a trouble that had its day\u2019s fill does not think in circles over a st
   l.later(THINK_FLOOR_MS + 1000);
   const said = on(`WAIT until ${iso(l.now() + 10 * 60_000)}: Look again.`);
   expect(await think({ journal: l.journal, gen: 'g', provider: async () => ({ text: said, toolCalls: [] }), who: () => '', past: l.past(), now: l.now })).toBeNull();
-  expect(thinkAt(l.past())! - l.now()).toBeGreaterThan(STILL_MS / 2);
+  expect(thinkAt(l.past())! - Date.now()).toBeGreaterThan(STILL_MS / 2);
 });
 
 test('somebody called by the first name alone is the one held already, unless both are named or it could be two', async () => {
@@ -1023,6 +1025,7 @@ const longTurn = (l: ReturnType<typeof life>, last = '') => {
 };
 /** Thinks for as long as a thought is due within its floor, and says what each was shown. */
 const thinksOn = async (l: ReturnType<typeof life>, wait = THINK_FLOOR_MS) => {
+  l.later(TALK_MS);
   const from = l.asked.length;
   for (let i = 0; i < 12 && (thinkAt(l.past()) ?? Infinity) <= l.now() + wait + 1000; i++) { l.later(wait - THINK_FLOOR_MS); await l.thinks(); }
   return l.asked.slice(from).map((_, i) => shownTo(l, from + i));
@@ -1075,4 +1078,61 @@ test('what comes before the rest of a long turn was thought about does not take 
   const shown = await thinksOn(l);
   expect(wordsOf([shownTo(l, 0), ...shown])).toEqual(Array.from({ length: 60 }, (_, i) => i));
   expect(shown.at(-1)).toContain('another matter');
+});
+
+test('while the owner talks nothing is thought about, and no longer than half an hour of it', async () => {
+  const l = life([NEW]);
+  const first = Date.parse(brought(l).ts);
+  expect(thinkAt(l.past())).toBe(first + TALK_MS);
+  l.later(THINK_FLOOR_MS * 2);
+  expect(await l.thinksNow()).toBeNull();
+  expect(l.asked).toHaveLength(0);
+  // Each further word puts it off again, up to a limit: words a while apart are written as they would stand.
+  const say = (after: number) => appendFileSync(l.journal, JSON.stringify({ v: 1, id: `said${after}`, gen: 'g', ts: new Date(first + after).toISOString(), type: 'stimulus', source: 'owner:zulip', text: 'and what now?' }) + '\n');
+  say(4 * 60_000);
+  expect(thinkAt(l.past())).toBe(first + 4 * 60_000 + TALK_MS);
+  say(28 * 60_000);
+  expect(thinkAt(l.past())).toBe(first + LOOK_THROUGH_MS);
+  l.later(LOOK_THROUGH_MS);
+  expect((await l.thinksNow())!.text).toContain('Run the report');
+});
+
+test('a further step for one trouble leaves the agent alone longer each time, is kept meanwhile, and is given though nothing happened', async () => {
+  const l = life([NEW, on('Run it ten times.'), 'NONE', on('Change one thing.'), 'NONE']);
+  brought(l);
+  await l.thinks();
+  const gap = () => pushFrom(l.held()[0]!) - Date.parse(l.held()[0]!.pushed.at(-1)!.at);
+  expect(gap()).toBe(PUSH_FLOOR_MS);
+  l.does();
+  l.later(THINK_FLOOR_MS + 1000);
+  // Thought about, and nobody is woken: the step is kept.
+  expect(await l.thinksNow()).toBeNull();
+  expect(l.held()[0]).toMatchObject({ push: '', later: 'Run it ten times.' });
+  expect(l.held()[0]!.pushed).toHaveLength(1);
+  expect(thinkAt(l.past())).toBe(pushFrom(l.held()[0]!));
+  l.later(PUSH_FLOOR_MS);
+  expect((await l.thinksNow())!.text).toContain('Run it ten times.');
+  expect(l.held()[0]!.later).toBeUndefined();
+  expect(gap()).toBe(PUSH_FLOOR_MS * 2);
+  // After many the pace stays where it is, and after a rest it begins anew.
+  const at = Date.now(), many = (n: number, apart: number) => ({ pushed: Array.from({ length: n }, (_, i) => ({ at: new Date(at - (n - 1 - i) * apart).toISOString(), what: `${i}` })) });
+  expect(pushFrom(many(9, 600_000)) - at).toBe(PUSH_MAX_MS);
+  expect(pushFrom(many(3, 7 * 3_600_000)) - at).toBe(PUSH_FLOOR_MS);
+});
+
+test('a kept step gives way to a better one, and to an end', async () => {
+  const l = life([NEW, on('Run it ten times.'), on('Change one thing.'), on('', 'stopped: leave it')]);
+  brought(l);
+  await l.thinks();
+  for (const step of ['Run it ten times.', 'Change one thing.']) {
+    l.does();
+    l.later(THINK_FLOOR_MS + 1000);
+    expect(await l.thinksNow()).toBeNull();
+    expect(l.held()[0]!.later).toBe(step);
+  }
+  l.does();
+  l.later(THINK_FLOOR_MS + 1000);
+  await l.thinksNow();
+  expect(l.held()).toEqual([]);
+  expect(thinkAt(l.past())).toBeUndefined();
 });

@@ -1,6 +1,6 @@
 import { KIT_API, kitHash, writeInstalled } from '../../body/kits';
 import { afterEach, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { owes } from '../../brain/memory';
@@ -236,20 +236,24 @@ test('a turn that stops half-way is settled at once, and the step it names wakes
 }, 20_000);
 
 const TROUBLE = 'TROUBLE new\nBADLY: The report comes out short.\nDIFFERENT: The report can be relied on.\nKNOWN:\n- concluded: two queries\nUNTRIED:\n- run it beside a writer\nOVER: no\nPUSH: Run it while something writes.';
+/** What the owner brought and the agent looked into, long enough ago that they no longer talk about it (`TALK_MS` in heart/hold.ts). */
+const broughtBefore = (journal: string): void => {
+  const put = (e: Record<string, unknown>, i: number) => appendFileSync(journal, `${JSON.stringify({ v: 1, id: `before${i}`, gen: 'g', ts: new Date(Date.now() - 600_000 + i).toISOString(), ...e })}\n`);
+  [{ type: 'stimulus', source: 'terminal', text: 'the report has started to lie, have a look' },
+    { type: 'assistant', text: '', toolCalls: [{ id: 'b1', name: 'bash', args: { command: 'echo looked' } }] },
+    { type: 'tool.intent', callId: 'b1', name: 'bash', args: { command: 'echo looked' } },
+    { type: 'tool.result', callId: 'b1', ok: true, output: 'looked' },
+    { type: 'assistant', text: 'It is the two queries. Done.', toolCalls: [] }].forEach(put);
+};
 const ofHold = (asked: Asked): boolean => String(asked.messages[0]?.content).startsWith('You are the part of an agent that does not let go');
 
 test('a trouble the owner brought wakes the agent with its next step after the agent thought it was done', async () => {
   let turns = 0;
   const l = life((_n, asked) => {
-    if (ofHold(asked)) return says(turns < 3 ? TROUBLE : 'NONE');
+    if (ofHold(asked)) return says(turns === 0 ? TROUBLE : 'NONE');
     turns += 1;
-    if (turns === 1) return says('', [{ id: 'b1', command: 'echo looked' }]);
-    if (turns === 2) return says('It is the two queries. Done.');
-    if (turns === 3) return says('I ran it beside a writer.');
-    return never();
-  }, false, false, true);
-  await l.until('ready', () => l.types().includes('generation.ready'));
-  tell(l.owner, 'the report has started to lie, have a look');
+    return turns === 1 ? says('I ran it beside a writer.') : never();
+  }, broughtBefore, false, true);
   await l.until('the step is taken', () => l.events().some(e => e.type === 'assistant' && e.text === 'I ran it beside a writer.'), 18_000);
   const woken = l.events().filter(e => e.type === 'stimulus' && e.source === 'work');
   expect(woken).toHaveLength(1);
@@ -257,15 +261,10 @@ test('a trouble the owner brought wakes the agent with its next step after the a
 }, 30_000);
 
 test('a thought about a held trouble is given up for the owner, who is answered at once', async () => {
-  let turns = 0;
   const l = life((_n, asked) => {
     if (ofHold(asked)) return never();
-    turns += 1;
-    if (turns === 1) return says('', [{ id: 'b1', command: 'echo looked' }]);
-    return says(turns === 2 ? 'It is the two queries.' : 'It is settled then.');
-  }, false, false, true);
-  await l.until('ready', () => l.types().includes('generation.ready'));
-  tell(l.owner, 'the report has started to lie, have a look');
+    return says('It is settled then.');
+  }, broughtBefore, false, true);
   await l.until('the thought is asked for', () => l.asked.some(ofHold), 18_000);
   tell(l.owner, 'leave it, it is settled');
   await l.until('the owner is answered', () => l.events().some(e => e.type === 'assistant' && e.text === 'It is settled then.'));
