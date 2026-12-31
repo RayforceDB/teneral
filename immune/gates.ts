@@ -14,7 +14,7 @@ import { protectedChanges } from './protected';
 import { judgeCopies, judgeOutside, type OutsideOptions } from './species-rule';
 import { EXAM_KIND, QUESTIONS_MIN, cloze, examine, leadsIn, questionsOf, rate } from '../brain/exam';
 import { importClosure } from './closure';
-import { git, gitRaw, gitRun, run, pause } from './run';
+import { endSession, git, gitRaw, gitRun, run, pause } from './run';
 
 export interface GateResult {
   ok: boolean;
@@ -473,13 +473,9 @@ class Tail {
 }
 
 
-/** Signals the whole process group a command was started in, so what it started goes with it. */
-function signalGroup(pid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    try { process.kill(pid, signal); } catch { /* already gone */ }
-  }
+/** Asks the process group a command was started in to end. What does not, and what it started in groups of their own, `endSession` ends. */
+function askToEnd(pid: number): void {
+  try { process.kill(-pid, 'SIGTERM'); } catch { /* already gone */ }
 }
 
 interface Running {
@@ -502,16 +498,17 @@ interface Running {
  *
  * So the command is started by this, which leads the group and holds the reading end of a pipe
  * whose writing end only the starter has. The starter writes nothing; when it is gone, however it
- * went, the pipe ends, and this kills the whole group, itself with it. Nothing is looked at on a
+ * went, the pipe ends, and this kills all it started, itself with it (`endSession`). Nothing is looked at on a
  * timer, and there is no moment in which the command runs and this does not. It ends with the
  * command's own exit code, and leaves a request to end to the command: it outlives a SIGTERM, so
  * that the command has its time to end well.
  */
 const UNDER = `
 const { spawn } = require('node:child_process');
+const { endSession } = require(${JSON.stringify(join(import.meta.dir, 'run.ts'))});
 const [cmd, ...args] = JSON.parse(process.argv.at(-1));
 process.on('SIGTERM', () => {});
-const gone = () => { try { process.kill(0, 'SIGKILL'); } catch {} process.exit(1); };
+const gone = () => { try { endSession(process.pid); } catch {} try { process.kill(0, 'SIGKILL'); } catch {} process.exit(1); };
 process.stdin.on('end', gone); process.stdin.on('close', gone); process.stdin.on('error', gone);
 process.stdin.resume();
 const c = spawn(cmd, args, { stdio: ['ignore', 'inherit', 'inherit'] });
@@ -544,19 +541,19 @@ function start(cmd: readonly string[], cwd: string, env: Record<string, string>,
       finish(127);
     });
     child.on('exit', (code) => {
-      // Whatever it left running in its group goes too; such a leftover may also hold the pipes open,
+      // Whatever it left running goes too; such a leftover may also hold the pipes open,
       // so the output is not waited for beyond a moment.
-      if (pid > 0) signalGroup(pid, 'SIGKILL');
+      if (pid > 0) endSession(pid);
       setTimeout(() => finish(code ?? 1), 500);
     });
     child.on('close', (code) => finish(code ?? 1));
   });
   const stop = async (graceMs: number): Promise<boolean> => {
     if (finished || pid === 0) return true;
-    signalGroup(pid, 'SIGTERM');
+    askToEnd(pid);
     await Promise.race([exited, pause(graceMs)]);
     if (finished) return true;
-    signalGroup(pid, 'SIGKILL');
+    endSession(pid);
     await Promise.race([exited, pause(5_000)]);
     return finished;
   };

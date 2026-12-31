@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { appendEvent } from '../brain/journal';
 import { mended } from '../brain/loop';
 import { withCommands } from './path';
+import { endSession, watchSession } from '../immune/run';
 import { Clipped, clip } from './text';
 import { bashEnv, drain, type Tool } from './tools';
 
@@ -35,7 +36,7 @@ const RUNNER = join(import.meta.dir, 'script-runner.ts');
 /** The scripts that run now: a body that ends takes them with it. */
 const live = new Set<number>();
 process.on('exit', () => {
-  for (const pid of live) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } }
+  for (const pid of live) endSession(pid);
 });
 
 /** The most of one text among a call's arguments that the journal keeps. */
@@ -148,12 +149,9 @@ export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
       live.add(p.pid);
       // It must not outlive the body, and a body that is killed stops nothing itself. A script that hears its channel close
       // ends itself (body/script-runner.ts); one that is in a loop hears nothing. So something waits beside it on a pipe only
-      // the body holds: when the body is gone, however it went, the pipe closes and the script's whole group is killed.
-      // No `--` before the group: dash, which is `sh` in the image, takes it for a number and kills nothing.
-      const watch = Bun.spawn(['sh', '-c', 'read _; kill -9 "-$1" 2>/dev/null', 'sh', String(p.pid)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
-      const killGroup = (): void => {
-        try { process.kill(-p.pid, 'SIGKILL'); } catch { try { p.kill('SIGKILL'); } catch { /* gone */ } }
-      };
+      // the body holds: when the body is gone, however it went, the pipe closes and all of the script is killed.
+      const watch = Bun.spawn(watchSession(p.pid), { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+      const killGroup = (): void => endSession(p.pid);
       let interrupted = false;
       const onAbort = (): void => {
         interrupted = true;

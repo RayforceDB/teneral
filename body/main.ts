@@ -47,6 +47,7 @@ import { KIN_NEWS_KIND, newsSince, speciesAccount } from './kin';
 import { Owners, SPENT_KIND, readPairing } from './pairing';
 import { TOOLS, killLiveBash, type Tool, type ToolContext } from './tools';
 import { roomOf } from './room';
+import { leftoversOf } from './leftovers';
 import { KIT_API, gitTreeOf, kitVar, kitsPrompt, loadKits, looseCode, ownKitsOf, readInstalled, type Kits, type KitSensor } from './kits';
 import { kitSettingsFile } from './kit-settings';
 import { asKitTools, kitCore, names } from './kit-core';
@@ -54,7 +55,7 @@ import { KITS_REPOSITORY, primalOf, kitTool, kitsBehind } from './kit-tools';
 import { updateTool } from './update-tool';
 import { scriptTool } from './script';
 import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
-import { JOB_KIND, endedJob, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
+import { JOB_KIND, endedJob, jobHistory, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
 import { GATHER_MS, alongWith, dueEvents, gathered, together, waitingEvents } from './gather';
 import { foregroundPrompt } from './prompt';
 import { COMPARED_KIND, CONTACT_KIND, PARTICIPANT_KIND, PLACE_KIND, compareOnce, enter, meet, supposeAll, whoLines } from './participants';
@@ -738,6 +739,7 @@ async function rest(): Promise<boolean> {
       files: () => looseCode(workspace, dirname(dirname(kitsDir)), kitsNow.loaded),
       ownTools: () => { const taken = readInstalled(kitsDir); return kitsNow.loaded.filter((k) => taken[k.name]?.source === ownKitsOf(kitsDir)).flatMap((k) => k.tools.map((t) => t.spec.name)); },
       room: () => roomOf([dirname(journal), workspace, tmpdir()], tmpdir()),
+      leftovers: () => leftoversOf([dirname(dirname(journal)), workspace, tmpdir()], [...jobHistory(past.notes([JOB_KIND])).values()].filter((j) => j.state === 'running').map((j) => j.pgid)),
       standing: () => passagesOf(soulDir, kitsNow.loaded),
     }).then((slept) => {
       const said = { remembered: 'formed a memory', merged: 'made several memories into one', sorted: 'looked for lessons that say the same', reflected: 'looked over what it is doing', quarantined: 'no memory could be formed of one stretch; it stays in the journal as it happened' };

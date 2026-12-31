@@ -1,3 +1,4 @@
+import { endSession } from '../immune/run';
 // The process a script of the agent runs in (body/script.ts). It knows nothing but the script and
 // the names of the tools it may call; a call goes to the body, which checks it, journals it and
 // runs it, and the script is given what the tool returned.
@@ -59,8 +60,9 @@ process.on('message', (message: unknown) => {
 });
 
 // The body is gone, killed perhaps: nothing is left to answer a call or to read what is returned.
-// The script ends with everything it started (it leads a process group of its own).
+// The script ends with everything it started (it leads a session of its own).
 process.on('disconnect', () => {
+  endSession(process.pid);
   try { process.kill(-process.pid, 'SIGKILL'); } catch { /* not a group of its own */ }
   process.exit(1);
 });
