@@ -33,7 +33,7 @@ import { tokenCount } from './idle';
 
 export const WORKED = 'worked';
 /** Changed with what is made of an event or with the columns below. */
-export const WORKED_VERSION = 8;
+export const WORKED_VERSION = 9;
 /** How far back the rows are kept: a day more than the longest stretch a measure looks back over. */
 const KEPT_MS = 8 * 86_400_000;
 /** The calls whose results have not come that are remembered at once: a result with no call remembered is "a tool"'s. */
