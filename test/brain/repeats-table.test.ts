@@ -177,3 +177,23 @@ test('it is asked of them once a day, of each again only when it has stood twice
   expect(freshOf(told, { repeated: 1 })).toEqual(['repeated']);
   expect(measure(source(at + HOUR, [counted, looked], [old]), [m] as never).told).toEqual({});
 });
+
+test('closed routine steps cannot fill every place ahead of repeated evidence and memories', () => {
+  const ids = Array.from({ length: 41 }, (_, i) => `job${i}`);
+  const events = [...ids, 'live', 'finished'].map(id => meant(id));
+  for (let h = 0; h <= 24; h += 6) {
+    const at = T0 + h * HOUR;
+    for (const [i, id] of ids.entries()) {
+      const tag = String.fromCharCode(97 + Math.floor(i / 26), 97 + i % 26);
+      events.push(work(at, id, `Check the passenger list; check ${tag}route ${tag}entry`));
+    }
+    if (h === 0) continue;
+    events.push(work(at, 'live', 'The ferry is unavailable'), memory(at, 'The lighthouse remains dark'),
+      work(at, 'finished', 'Check again', 'The harbour gate is shut'));
+  }
+  events.push(...[...ids, 'finished'].map(id => done(T0 + 25 * HOUR, id)));
+  const rows = both(events, T0 + 26 * HOUR);
+  expect(rows.find(r => r.text === 'Check the passenger list')).toMatchObject({ works: 41, open: 0 });
+  expect(rows.find(r => r.text === 'The ferry is unavailable')).toMatchObject({ works: 1, open: 1 });
+  expect(rows.map(r => r.text)).toEqual(expect.arrayContaining(['The lighthouse remains dark', 'The harbour gate is shut']));
+});
