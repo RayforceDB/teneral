@@ -1,6 +1,6 @@
 import { OWNER_REASON } from '../back';
 import { type JournalEvent } from '../../brain/journal';
-import { AT_REST, gist, track, type Turn } from '../talk';
+import { AT_REST, gist, outgoingChat, track, type Turn } from '../talk';
 import { splitMarkers } from './images';
 import { clean } from './text';
 import { QUIET_REPLY, quietEnd, quietReply } from '../../brain/quiet';
@@ -442,7 +442,8 @@ export class Transcript {
       case 'tool.intent': {
         const callId = asText(f.callId);
         const entry = this.push({
-          kind: 'tool', callId, name: cut(flat(clean(asText(f.name))), 40) || '?', args: cut(flat(clean(summary(f.args))), 400),
+          kind: 'tool', callId, name: cut(flat(clean(asText(f.name))), 40) || '?',
+          args: outgoingChat(f.name) ? '' : cut(flat(clean(summary(f.args))), 400),
           status: 'running', ms: null, output: '',
         });
         this.tools.set(callId, { entry, at: Date.parse(asText(e.ts)) });
@@ -455,7 +456,11 @@ export class Transcript {
         const ms = Date.parse(asText(e.ts)) - open.at;
         Object.assign(open.entry, {
           status: f.ok === false ? 'failed' : 'ok', ms: Number.isFinite(ms) && ms >= 0 ? ms : null,
-          output: ends(clean(asText(f.output)).trimEnd(), OUTPUT_CHARS), rev: open.entry.rev + 1,
+          // A service error can echo the message. Failure need not mean non-delivery.
+          output: outgoingChat(open.entry.name)
+            ? (f.ok === false ? 'Check the conversation before retrying.' : '')
+            : ends(clean(asText(f.output)).trimEnd(), OUTPUT_CHARS),
+          rev: open.entry.rev + 1,
         });
         return;
       }

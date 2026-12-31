@@ -499,3 +499,16 @@ test('a line typed while the agent works on its own stands on the screen at once
   expect(t.entries).toContain(held);
   expect(of(t, 'owner').map((e) => e.text)).toEqual(['work', 'stop that, look at the deploy', 'and tell me what you find']);
 });
+
+test('outgoing chat previews keep status, not message content, alongside a terminal answer', () => {
+  for (const name of ['chat_reply', 'chat_send']) for (const live of [true, false]) {
+    const begin = [said('Which build?'), intent('c', name, { content: 'chat only' })];
+    expect(of(built(begin, live).t, 'tool')[0]).toMatchObject({ name, args: '', status: 'running' });
+    for (const ok of [true, false]) {
+      const { t } = built([...begin, result('c', ok, 'echo: chat only'), reply('Build 3.')], live);
+      expect(of(t, 'tool')[0]).toMatchObject({ name, status: ok ? 'ok' : 'failed' });
+      expect(JSON.stringify(t.entries)).not.toContain('chat only');
+      expect(of(t, 'reply')[0]?.text).toBe('Build 3.');
+    }
+  }
+});
