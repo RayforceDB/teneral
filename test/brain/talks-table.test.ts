@@ -63,6 +63,9 @@ test('a short line leads to what the two said of it before, in their own convers
     expect(talk.passages).toHaveLength(1);
     expect(texts(talk.passages[0]!)).toEqual(['зачем тебе в письме кнопочки?', 'Кнопочка в конце письма — подпись', 'вопрос номер 0 про погоду']);
     expect(talk.last).toHaveLength(6);
+    // What was said there, by either side, was said in a direct conversation; anything else was not.
+    const ids = [...talk.last.map((l) => l.id), 'nothing', life[0]!.id];
+    expect([...past.direct(ids)].sort()).toEqual(talk.last.map((l) => l.id).sort());
     expect(texts(talk.last).slice(-2)).toEqual(['ответ 11', 'Кстати, чайник вскипел']);
     expect(talk.last.at(-1)!.mine).toBe(true);
     expect(JSON.stringify(talk)).not.toContain('секрет');

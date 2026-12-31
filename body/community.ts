@@ -65,7 +65,10 @@ export const tieOf = (raw: number): number => Math.round(100 * (1 - Math.exp(-ra
 /** How a tie is said in a word. */
 export const tieWord = (tie: number): string => (tie >= 60 ? 'strong' : tie >= 25 ? 'steady' : tie > 0 ? 'slight' : 'none');
 
-export interface Indicators { heard: number; first: string | null; last: string | null; answered: number }
+/** `before`: when they last spoke before the talk that is going on, or null when they had not. What they say now is among the counted. */
+export interface Indicators { heard: number; first: string | null; last: string | null; before: string | null; answered: number }
+/** What someone says within this long is one talk. */
+const TALK_MS = 10 * 60_000;
 export interface Person {
   who: string; name: string; heard: number; addressed: number; answered: number; places: number; first: string; last: string;
   /** The tie between them and the agent, and their standing among the others: each 0 to 100. */
@@ -237,19 +240,24 @@ export function openCommunity(ray: Ray | null, events: JournalEvent[] = [], cloc
     get by() { return ray !== null && table() ? 'database' as const : 'rows' as const; },
     messages: () => rows.length,
     indicators(keys) {
-      if (keys.length === 0 || rows.length === 0) return { heard: 0, first: null, last: null, answered: 0 };
+      if (keys.length === 0 || rows.length === 0) return { heard: 0, first: null, last: null, before: null, answered: 0 };
       if (table()) {
         try {
           // The accounts go over as a column, never as part of the statement: they are ids a service gave.
           ray!.bind(ASKED, { keys: { type: 'sym', data: keys } });
           const t = ray!.table(`(select {from: ${TABLE} where: (and (== own false) (in who (at ${ASKED} 'keys))) heard: (sum n) answered: (sum (as 'I64 answered)) first: (min ts) last: (max ts)})`);
           const count = t.rows === 0 ? 0 : num(t.columns.heard, 0);
-          return count === 0 ? { heard: 0, first: null, last: null, answered: 0 } : { heard: count, answered: num(t.columns.answered, 0), first: iso((t.columns.first as BigInt64Array)[0]), last: iso((t.columns.last as BigInt64Array)[0]) };
+          if (count === 0) return { heard: 0, first: null, last: null, before: null, answered: 0 };
+          const last = iso((t.columns.last as BigInt64Array)[0]);
+          ray!.bind(`${ASKED}_at`, { until: { type: 'timestamp', data: BigInt64Array.of(toRayNs(new Date(Date.parse(last) - TALK_MS).toISOString())) } });
+          const b = ray!.table(`(select {from: ${TABLE} where: (and (and (== own false) (in who (at ${ASKED} 'keys))) (< ts (at (at ${ASKED}_at 'until) 0))) n: (count ts) before: (max ts)})`);
+          return { heard: count, answered: num(t.columns.answered, 0), first: iso((t.columns.first as BigInt64Array)[0]), last, before: b.rows === 0 || num(b.columns.n, 0) === 0 ? null : iso((b.columns.before as BigInt64Array)[0]) };
         } catch { /* gone through below */ }
       }
       const of = heard().filter((r) => keys.includes(r.who));
-      return of.length === 0 ? { heard: 0, first: null, last: null, answered: 0 }
-        : { heard: of.length, answered: of.filter((r) => r.answered).length, first: new Date(Math.min(...of.map((r) => r.ts))).toISOString(), last: new Date(Math.max(...of.map((r) => r.ts))).toISOString() };
+      if (of.length === 0) return { heard: 0, first: null, last: null, before: null, answered: 0 };
+      const times = of.map((r) => r.ts), last = Math.max(...times), earlier = times.filter((ts) => ts < last - TALK_MS);
+      return { heard: of.length, answered: of.filter((r) => r.answered).length, first: new Date(Math.min(...times)).toISOString(), last: new Date(last).toISOString(), before: earlier.length === 0 ? null : new Date(Math.max(...earlier)).toISOString() };
     },
     standing(keys) {
       const of = everyone().filter((p) => keys.includes(p.who));

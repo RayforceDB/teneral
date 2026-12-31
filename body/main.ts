@@ -439,7 +439,7 @@ function whoSpeaks(service: string, speakers: Speaker[]): string {
   const events = noted(PARTICIPANT_KIND, ...communityReads());
   const seen = speakers.map((s) => ({ service, id: s.id, name: s.name, ...(s.bot === undefined ? {} : { bot: s.bot }), ...(s.where === undefined ? {} : { met: s.where }) }));
   community.refresh(events);
-  return whoLines(events, seen, meet(journal, gen, events, seen), community, past.known().facts);
+  return whoLines(events, seen, meet(journal, gen, events, seen), community, past.known().facts, (ids) => past.direct(ids));
 }
 
 /**

@@ -19,7 +19,7 @@ import { REPEATS, repeatsFrom, repeatsOf, repeatsProjection, type Repeat } from 
 import { silentPositions, WORKED, workedFrom, workedProjection } from './worked-table';
 import { workedOf, type Worked } from './measures';
 import { countOf, countStates, firstOf, firstStates, lastOf, lastStates, newestState, statesOf, statesProjection, type StateRow } from './states-table';
-import { TALKS, talkFrom, talkIn, talkOf, placedFrom, talksProjection, talksStart, talksStep, type Talk } from './talks-table';
+import { TALKS, directFrom, directIn, talkFrom, talkIn, talkOf, placedFrom, talksProjection, talksStart, talksStep, type Talk } from './talks-table';
 import { quietFrom, quietOf, wakeStart, wakeStep, wakesProjection } from './wakes-table';
 import { useLift, usedFrom, usedOf, usesProjection } from './uses-table';
 import { aboutFrom, aboutOf, entitiesFrom, entitiesOf, entitiesProjection, entityGraph, read as namings, troublesLikeFrom, troublesLikeOf, type About, type Trouble, type Entity } from './entities-table';
@@ -78,6 +78,8 @@ export interface Past {
   silentLines(since: number): JournalEvent[];
   /** What was said before in the direct conversation this stimulus belongs to, and in no other (brain/talks-table.ts); null when it belongs to none. */
   talk(e: JournalEvent): Talk | null;
+  /** Which of these events were said in a direct conversation, by either side. */
+  direct(ids: readonly string[]): Set<string>;
   /** What the owner said after the event numbered `seq` (from the terminal or a source `owner:…`), in order, of the conversation as it stands. */
   ownerSaidSince(seq: number): JournalEvent[];
   /** The lessons as they stand (brain/lessons.ts), and the conversation being lived as the rules alone cut the journal: the first event of it. */
@@ -432,6 +434,11 @@ export function journalPast(journal: string): Past {
       const said = talkOf(e, state.places), at = all.findIndex((one) => one.id === e.id);
       return said === null ? null : talkIn(state, said.place, said.text, at < 0 ? all.length : at);
     },
+    direct(ids) {
+      const state = talksStart();
+      lines().forEach((line, seq) => { talksStep(state, line.event, seq); });
+      return directIn(state, ids);
+    },
     worked: () => workedOf(lines().map((line) => line.event)),
     repeats: (at) => repeatsOf(lines.all().map((line) => line.event), at),
     hands: (at) => handsOf(lines().map((line) => line.event), at),
@@ -682,6 +689,11 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
       store.sync();
       store.settle(HANDS);
       return handsFrom(ray, at);
+    },
+    direct(ids) {
+      store.sync();
+      store.settle(TALKS);
+      return directFrom(ray, ids);
     },
     talk(e) {
       store.sync();
@@ -1152,6 +1164,7 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
       hands: (at) => through((past) => past.hands(at)),
       silentLines: (since) => through((past) => past.silentLines(since)),
       talk: (e) => through((past) => past.talk(e)),
+      direct: (ids) => through((past) => past.direct(ids)),
       worked: () => ({
         woke: (since) => through((past) => past.worked().woke(since)),
         failures: (since) => through((past) => past.worked().failures(since)),

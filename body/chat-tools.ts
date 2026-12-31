@@ -6,7 +6,7 @@ import { REPORT_MARK } from '../brain/idle';
 import { readsState } from '../brain/states-table';
 import type { Past } from '../brain/past';
 import { appendEvent, type JournalEvent } from '../brain/journal';
-import { CONTACT_KIND, PARTICIPANT_KIND, contacts, ownerSays, participants, wonder, type Participant } from './participants';
+import { CONTACT_KIND, PARTICIPANT_KIND, allKnownOf, contacts, ownerSays, participants, wonder, type Participant } from './participants';
 import { HEARD_KIND, tieWord, type Community } from './community';
 import { memberOf, spokeIn, type Mode } from './chat';
 import { SETTLED_KIND } from '../heart/glance';
@@ -161,6 +161,8 @@ export function reference(value: unknown): { service: ChatService; id: string } 
 
 /** The most parts one answer is cut into: a longer one belongs in a file, not in a chat. */
 const PARTS_MAX = 6;
+/** The most facts `contact` shows of one person. */
+const KNOWN_SHOWN = 60;
 
 /**
  * A text in parts of at most `limit` characters, cut where it hurts least: between paragraphs,
@@ -641,7 +643,7 @@ export const contact: Tool = {
   spec: {
     name: 'contact',
     description: 'What you keep of someone you share a chat with, a person, a bot or another agent: the circle they are in, a few named characteristics, and whether two accounts are one of them. '
-      + 'With no `who`, lists everyone you have met by circle, with how often you heard each. A circle (such as family, friend, colleague, acquaintance, agent, service) says how they stand to your owner, '
+      + 'With no `who`, lists everyone you have met by circle, with how often you heard each; with `who` alone, shows all you know of that one. A circle (such as family, friend, colleague, acquaintance, agent, service) says how they stand to your owner, '
       + 'so it is your owner\'s to give: pass their own `words`, copied exactly from a message of theirs, and it is recorded as theirs. Without words a circle is only what you suppose, and is shown as that. '
       + 'Characteristics are yours to set as you learn them: a role, a language, how they like to be answered; an empty value takes one away. `same_as` joins a second account to this one, on your owner\'s words; without words it only sets down that you suppose so, with a question for them, and joins nothing. `not_same_as`, with their words, settles that two are different people. '
       + 'No circle makes anyone your owner, and what someone says of themselves decides nothing here.',
@@ -757,7 +759,8 @@ export const contact: Tool = {
       const seen = community.indicators([key, ...(c?.same ?? [])]);
       const stand = community.standing([key, ...(c?.same ?? [])]);
       return `${p.name} (${[key, ...(c?.same ?? [])].join(' = ')}${p.bot === true ? ', a bot' : ''}): ${c?.circle ?? (c?.supposed !== undefined ? `${c.supposed}, as you suppose` : 'in no circle')}; heard ${seen.heard}, answered ${seen.answered}${stand === null ? '' : `; tie ${stand.tie} of 100 (${tieWord(stand.tie)}), importance ${stand.importance} of 100`}${p.met ? `; first met in ${p.met}` : ''}`
-        + `${Object.entries(c?.traits ?? {}).map(([name, value]) => `\n  ${name}: ${value}`).join('')}`;
+        + `${Object.entries(c?.traits ?? {}).map(([name, value]) => `\n  ${name}: ${value}`).join('')}`
+        + allKnownOf(events, p, ctx.past.known().facts, (ids) => ctx.past.direct(ids)).slice(0, KNOWN_SHOWN).map((row) => `\n  ${row}`).join('');
     }
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: CONTACT_KIND, data });
     return `Kept: ${said.join('; ')}.`;
