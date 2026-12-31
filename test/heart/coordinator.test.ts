@@ -368,3 +368,34 @@ test('a due clock tick with an actionable agenda reaches the journal and owes a 
   expect(readEvents(journal).at(-1)).toMatchObject({ type: 'stimulus', source: 'clock', text: `${clockText(new Date(now))} ${agenda}` });
   expect(await heart.next()).toBe('turn');
 });
+
+test('a chat close or agenda call cannot settle a separate terminal request in the same turn', () => {
+  const terminal: EventBody = { type: 'stimulus', source: 'terminal', text: 'Which build?' };
+  const chat: EventBody = { type: 'stimulus', source: 'owner:zulip', text: 'Zulip private 1\nWhat time?' };
+  const task = { id: 'w', name: 'work', args: { task: 'Check the build', status: 'queued', next: 'Read the version' } };
+  const work: EventBody[] = [
+    { type: 'assistant', text: '', toolCalls: [task] },
+    { type: 'tool.intent', name: task.name, callId: task.id, args: task.args },
+    { type: 'tool.result', callId: task.id, ok: true, output: 'Work queued.' },
+  ];
+  const args = { message: 'zulip:1', content: 'Noon.', then: 'end' };
+  const close: EventBody[] = [
+    { type: 'assistant', text: '', toolCalls: [{ id: 'm', name: 'chat_reply', args }] },
+    { type: 'tool.intent', name: 'chat_reply', callId: 'm', args },
+    { type: 'tool.result', callId: 'm', ok: true, output: 'Reply sent as zulip:2.' },
+    { type: 'assistant', text: '[teneral: no reply]', toolCalls: [] },
+  ];
+  function looks(...events: EventBody[]) {
+    const journal = setup();
+    for (const e of events) appendEvent(journal, 'g', e);
+    const state = { look: false, pulse: false };
+    afterTurn(state, readEvents(journal).slice(-events.length));
+    return state.look;
+  }
+  expect(looks(chat, ...close)).toBe(false);
+  expect(looks(terminal, { type: 'stimulus', source: 'owner:pairing', text: 'paired' }, ...work, { type: 'assistant', text: 'Recorded.', toolCalls: [] })).toBe(false);
+  expect(looks(terminal, chat, ...close)).toBe(true);
+  expect(looks(chat, terminal, ...work, ...close)).toBe(true);
+  expect(looks(terminal, chat, ...work, { type: 'assistant', text: 'Build 3.', toolCalls: [] })).toBe(true);
+  expect(looks(terminal, chat, ...close, { type: 'turn.interrupted' })).toBe(false);
+});
