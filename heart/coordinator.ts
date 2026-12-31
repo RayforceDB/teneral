@@ -72,6 +72,11 @@ export function afterTurn(state: HeartState, recent: JournalEvent[]): void {
   const lastAsked = recent.findLastIndex(e => e.type === 'assistant' && e.toolCalls.length > 0);
   if (!cut && said.text.trim() === QUIET_REPLY && lastAsked >= 0 && recent.slice(lastAsked).some(e => e.type === 'tool.intent'
     && (e.name === 'chat_reply' || e.name === 'chat_send') && (e.args as { then?: unknown } | null)?.then === 'end')) return;
+  // A closing repeat of a delivered chat_send has a result, but no second delivery intent.
+  const request = recent[lastAsked];
+  if (said.loopCloseFor && said.text === QUIET_REPLY && request?.type === 'assistant' &&
+      request.toolCalls.some(c => c.name === 'chat_send' && (c.args as { then?: unknown } | null)?.then === 'end' &&
+        recent.slice(lastAsked + 1).some(e => e.type === 'tool.result' && e.callId === c.id && e.ok))) return;
   const owners = recent.some(e => e.type === 'stimulus' && fromOwner(e.source));
   // Nothing said leaves nothing behind, but for one case: a turn with the owner in a chat ends
   // so, its words having gone out by a tool, and what it began is as easily lost as any other's.
