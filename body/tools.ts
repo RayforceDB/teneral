@@ -645,11 +645,11 @@ const open: Tool = {
   spec: {
     name: 'open',
     description:
-      'Read your journal as it happened around one event: the event with the id you give, a few events before it and a few after, word for word. ' +
-      'Use it after `recall` or `timeline`, to see what a match or a memory was really about. A memory is what you made of something; this is the thing itself.',
+      'Read a journal event and its neighbours after recall or timeline. Check the original words behind a memory.',
     parameters: {
       type: 'object',
       properties: {
+        whole: { type: 'boolean', description: 'Read just this event, strictly, using the full output budget (no surrounding events)' },
         strict: { type: 'boolean', description: 'Reject clipped events or window instead of returning partial text' },
         event: { type: 'string', description: 'The id of an event, as `recall` and `timeline` give it' },
         before: { type: 'string', description: 'How many events before it to show, 3 unless given, at most 30' },
@@ -660,12 +660,15 @@ const open: Tool = {
   },
   async run(args, ctx) {
     const id = str(args, 'event').trim();
-    const found = ctx.past.around(id, count(args, 'before', 3, 30), count(args, 'after', 6, 30));
+    const whole = (args as {whole?: unknown}).whole ?? false;
+    if (typeof whole !== 'boolean') throw new Error('whole must be a boolean');
+    const found = ctx.past.around(id, whole ? 0 : count(args, 'before', 3, 30), whole ? 0 : count(args, 'after', 6, 30));
     if (found === null) throw new Error(`no event in your journal has the id ${id}`);
     const strict = (args as { strict?: unknown }).strict ?? false;
     if (typeof strict !== "boolean") throw new Error("strict must be a boolean");
-    const window = found.events.map((event, i) => `${i === found.at ? ">> " : ""}${shown(event, OPENED_CHARS, strict)}`).join("\n\n");
+    const window = found.events.map((event, i) => `${i === found.at ? ">> " : ""}${shown(event, whole ? OUTPUT_CAP : OPENED_CHARS, whole || strict)}`).join("\n\n");
     const result = cap(window);
+    if (whole && result !== window) throw new Error("open: clipped single event including header; select shorter fields with events");
     if (strict && result !== window) throw new Error("open: clipped window; reduce before or after");
     return result;
   },
