@@ -11,6 +11,7 @@ import type { Tool } from './tools';
 
 const TYPES = ['stimulus', 'assistant', 'tool.intent', 'tool.result', 'note', 'turn.interrupted', 'mutation.requested', 'mutation.rejected', 'generation.started', 'generation.ready', 'generation.promoted', 'generation.rolledback', 'offer.published'];
 const ROWS = 20;
+const SOURCES = 12, SOURCE_LENGTH = 64, PIECES = 6, PIECE_LENGTH = 200;
 const FIELD_PATHS = 8, PATH_LENGTH = 80;
 /** The most characters of one field of one row. */
 const FIELD = 400;
@@ -57,15 +58,15 @@ const usual = (e: JournalEvent): string[] => (e.type === 'stimulus' ? ['source',
 export const eventsTool: Tool = {
   spec: {
     name: 'events',
-    description: 'Ask your journal by fields, of the database: the events of a type, of a tool, a kind of note or a source, that hold a piece of text, in a stretch of time; the newest or the oldest; with the fields you name; or counted, in all or by type, source or day. '
+    description: 'Filter journal events by type, source, text or time. Show selected fields newest or oldest first, or count by type, source or day. '
       + 'Use it wherever you would read the journal\'s file from a shell: how often something happened, the last notes of a kind, what woke you by source. `recall` is for finding by words and meaning, `open` for reading around one event. '
       + 'What your owner took back is not in it.',
     parameters: {
       type: 'object',
       properties: {
         type: { type: 'string', description: `One of: ${TYPES.join(', ')}` },
-        source: { type: 'array', items: { type: 'string' }, description: 'Whole names, any of which: of a stimulus where it came from (terminal, work, clock, agent:github), of a note its kind, of a tool call the tool' },
-        has: { type: 'array', items: { type: 'string' }, description: 'Pieces of text, one of which stands in the event; case does not matter' },
+        source: { type: 'array', maxItems: SOURCES, items: { type: 'string', maxLength: SOURCE_LENGTH }, description: 'Whole names, any of which: of a stimulus where it came from (terminal, work, clock, agent:github), of a note its kind, of a tool call the tool' },
+        has: { type: 'array', maxItems: PIECES, items: { type: 'string', maxLength: PIECE_LENGTH }, description: 'Pieces of at least two characters, one of which stands in the event; case does not matter' },
         since: { type: 'string', description: 'From this time on: 2026-12-04T08:00:00Z, or how long ago: 36h, 7d' },
         until: { type: 'string', description: 'Before this time, in the same forms' },
         count: { type: 'string', enum: ['all', 'type', 'source', 'day'], description: 'Count instead of showing: in all, or by one of these' },
@@ -89,7 +90,7 @@ export const eventsTool: Tool = {
       if (!TYPES.includes(a.type.trim())) throw new Error(`type must be one of: ${TYPES.join(', ')}`);
       q.type = a.type.trim();
     }
-    const sources = list(a.source, 'source', 12, 64), has = list(a.has, 'has', 6, 200);
+    const sources = list(a.source, 'source', SOURCES, SOURCE_LENGTH), has = list(a.has, 'has', PIECES, PIECE_LENGTH);
     if (sources !== undefined) q.sources = sources;
     if (has !== undefined) {
       if (has.some((piece) => piece.length < 2)) throw new Error('a piece of text in `has` is at least 2 characters');
