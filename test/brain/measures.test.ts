@@ -28,7 +28,7 @@ test('every measure supplies its evidence and displays it without requiring a pr
     ...Array.from({ length: 6 }, (_, i) => [ev({ type: 'stimulus', source: 'terminal', text: 'Where is it?' }), ev({ type: 'note', kind: 'brain.shown.v1', data: { through: `e${n - 1}` } }), ev({ type: 'assistant', text: i < 3 ? '[teneral: no reply]' : 'Here.', toolCalls: [] })]).flat(),
   ];
   recent.push(ev({ type: 'note', kind: 'request.withheld.v1', data: { ids: ['e1'], what: ['room_read'], by: 'rule' } }));
-  const lived = Array.from({ length: 6 }, (_, i): JournalEvent => ({ v: 1, id: `lived${i}`, ts: new Date(at - 2 * 86_400_000).toISOString(), gen: 'g', type: 'note', kind: 'memory.episode.v1', data: { from: 'a', to: 'b', outcome: 'done' } }) as JournalEvent);
+  const lived = Array.from({ length: 6 }, (_, i): JournalEvent => ({ v: 1, id: `lived${i}`, ts: new Date(at - 2 * 86_400_000).toISOString(), gen: 'g', type: 'note', kind: 'memory.episode.v1', data: { from: `a${i}`, to: 'b', start: 's', end: 't', title: 'x', text: 'y', outcome: 'done', takenBack: [{ by: 'asked', what: 'the timer was set though the page was out of reach', check: 'one request to the page', event: `said${i}`, at: new Date(at - 3_600_000).toISOString() }] } }) as JournalEvent);
   const src = source(recent, { hands: () => ({ pieces: 90, again: 24, kinds: 1, top: [{ code: 'gh api graphql', times: 24, turns: 20, days: 5 }] }), ownTools: () => ['report_total'], standings: { initiative: 'of 9 ideas of your own 4 were done and 1 was given up', account: 'you dropped a measure of your own while it was bad: say why', species: 'the species holds 3 commits you have not taken', kits: 'zulip is behind', lain: 'changes of your own the species does not have: body/x.ts, 3 days' }, notes: (kinds) => [...recent, ...lived].filter((e) => e.type === 'note' && kinds.includes(e.kind)), spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'], repeats: () => [{ text: 'publication off', was: 'Publication stays off', notes: 71, works: 4, open: 2, since: at - 3 * 86_400_000, first: 'e9' }], room: () => ({ place: '/work', free: 4e9, total: 200e9, temp: '/tmp', entries: 6500 }) });
   for (const m of MEASURES as unknown as Measure[]) {
     expect(m.what.length).toBeGreaterThan(8);
@@ -382,4 +382,31 @@ test('reminders of long ago cost nothing to look past, and an opened memory coun
   expect(performance.now() - start).toBeLessThan(1000);
   const now = [lead(-1, 2_000_000, ['a', 'b']), lead(-2, 2_000_001, ['b']), opens(-1, 2_000_002, 'b'), opens(-2, 2_000_003, 'm1-0'), lead(-3, 2_000_004, ['b'])];
   expect(broughtOf([...old, ...now], since)).toEqual({ times: 3, searched: 0, whole: 3, wholeOpened: 1, lines: 1, linesOpened: 1 });
+});
+
+test('what it told people as so and had to take back is told once it is more than one message, by when it was said and by the memories that stand', () => {
+  const m = (MEASURES as unknown as Measure[]).find((x) => x.id === 'takenback')!;
+  const day = 86_400_000;
+  type Back = { by: string; what: string; event: string; ago?: number };
+  const memory = (from: string, back: Back[]) => ev({ type: 'note', kind: 'memory.episode.v1', data: { from, to: from, start: 's', end: 't', title: 'x', text: 'y', outcome: 'done', ...(back.length === 0 ? {} : { takenBack: back.map(({ ago = day, ...b }) => ({ ...b, check: 'one look at the page', at: new Date(at - ago).toISOString() })) }) } });
+  const told = (...notes: JournalEvent[]) => { const v = m.count(source([], { notes: (kinds) => notes.filter((e) => e.type === 'note' && kinds.includes(e.kind)) })) as { asked: number; self: number } | null; return { v, text: v === null ? '' : m.agent(v, { tools: [] }) }; };
+  const one = { by: 'asked', what: 'it was not set up', event: 'said1' }, two = { by: 'asked', what: 'a page was left out', event: 'said2' };
+  expect(told().v).toBeNull();
+  expect(told(memory('a', [one])).text).toBe('');
+  const both = told(memory('a', [one]), memory('b', [two, { by: 'self', what: 'one more', event: 'said3' }]));
+  expect(both.v).toMatchObject({ asked: 2, self: 1 });
+  expect(both.text).toContain('- it was not set up (`said1`). What would have shown it: one look at the page');
+  expect(both.text).not.toContain('one more');
+  expect(m.owner(both.v)).toBe('in 2 messages of a week it took something back after being asked, in 1 by itself');
+  // Two mistakes in one message are one message, and what it said of itself first is never what it is asked about.
+  expect(told(memory('a', [one, { ...two, event: 'said1' }, { ...one, by: 'self' }])).v).toMatchObject({ asked: 1, self: 0 });
+  expect(told(memory('a', ['1', '2', '3'].map((event) => ({ by: 'self', what: 'mine', event })))).text).toBe('');
+  // By when it was said: remembered now, said long ago, is not of this week; the seventh day itself is.
+  expect(told(memory('a', [{ ...one, ago: 50 * day }, { ...two, ago: 7 * day }, { by: 'asked', what: 'just before', event: 'said4', ago: 7 * day + 1 }])).v).toMatchObject({ asked: 1 });
+  // Withdrawn, and formed anew: with the same, and with nothing.
+  const first = memory('a', [one]), gone = ev({ type: 'note', kind: 'memory.withdraw.v1', data: { ids: [first.id] } });
+  expect(told(first, gone).v).toBeNull();
+  expect(told(first, gone, memory('a', [one])).v).toMatchObject({ asked: 1 });
+  expect(told(first, gone, memory('a', [])).v).toMatchObject({ asked: 0 });
+  expect(told(first, memory('a', [])).v).toMatchObject({ asked: 0 });
 });

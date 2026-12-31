@@ -264,7 +264,7 @@ test('a memory is read from the form asked for, with or without marks around the
   expect(parseMemory(MEMORY, 600)).toEqual({
     title: 'Setting up the mail', outcome: 'done',
     text: 'My owner asked me to set up the mail and said "use the work address". I did, and it works.',
-    facts: [], intentions: [], done: [], questions: [], outdated: [], confirmed: [], about: [], procedures: [], lessons: [], matters: [],
+    facts: [], intentions: [], done: [], questions: [], outdated: [], confirmed: [], about: [], procedures: [], lessons: [], takenBack: [], matters: [],
   });
   expect(parseMemory(`\n**Title:** A\n**Outcome:** Failed\n\n${'x'.repeat(50)}`, 600)).toMatchObject({ title: 'A', outcome: 'failed' });
 });
@@ -777,4 +777,37 @@ test('what the owner says in chat is read as they wrote it, without what the sen
   expect(await sleep({ ...s.deps, standing: () => [{ mark: 'S1', where: 'SOUL.md', kit: false, text: 'Merges always go to the operator first.' }] })).toBe('remembered');
   expect(String(s.seen[1]!.at(-1)!.content)).toContain('The message: "merge in the parser yourself"');
   expect(knownIn(readEvents(s.journal)).intentions).toHaveLength(1);
+});
+
+const backOf = (journal: string): unknown[] => readEvents(journal).flatMap((e) => (e.type === 'note' && e.kind === 'memory.episode.v1' ? (e.data as { takenBack?: unknown[] }).takenBack ?? [] : []));
+
+test('what was told somebody and taken back is kept with the memory, by the message that said it, and only when one of its own did', async () => {
+  const a = [said('is the timer set?'), replied('The timer is set and will report every day.'), said('did you see the page at all?', LONG), replied('No, it refuses me. I had not looked.')];
+  const s = setup([...a, said('thanks', LONG)], [answer(`${MEMORY}\n\nTaken back:\n- [asked] the timer was set for a page out of reach | one request to the page => The timer is set and will\n- [self] something nobody said | a look => words that stand nowhere\n- [asked] what the owner said | a look => did you see the page\n- no form at all`)]);
+  await sleep(s.deps);
+  expect(s.seen[0]!.at(-1)!.content).toContain('Taken back:');
+  expect(backOf(s.journal)).toEqual([{ by: 'asked', what: 'the timer was set for a page out of reach', check: 'one request to the page', event: a[1]!.id, at: a[1]!.ts }]);
+  expect(remembered(readEvents(s.journal)).memories.get(a[0]!.id)!.text).not.toContain('Taken back');
+});
+
+test('only a message that reached somebody was told: not one that failed, may have gone, or was said to nobody', async () => {
+  const words = 'The timer is set and will report every day.';
+  const sent = (output: string | null, ok = true, name = 'chat_reply') => {
+    const args = name === 'chat_reply' ? { message: 'zulip:5', content: words } : { service: 'zulip', channel: 'shop', topic: 't', content: words };
+    return [ev({ type: 'assistant', text: '', toolCalls: [{ id: 'q1', name, args }] }), ev({ type: 'tool.intent', callId: 'q1', name, args }), ...(output === null ? [] : [ev({ type: 'tool.result', callId: 'q1', ok, output })])];
+  };
+  const cases: [JournalEvent[], number][] = [
+    [sent('Reply sent as zulip:77.'), 1],
+    [sent('Message sent as zulip:77.', true, 'chat_send'), 1],
+    [sent('[not started] You were stopped before this tool ran.', false), 0],
+    [sent('It may have been sent: the service did not answer.'), 0],
+    [sent(null), 0],
+    // Words at the end of a turn that a chat woke are read by nobody.
+    [[replied(words)], 0],
+  ];
+  for (const [events, n] of cases) {
+    const s = setup([said('is the timer set?', undefined, 'owner:zulip'), ...events, replied('No timer was set after all, I am sorry.'), said('thanks', LONG)], [answer(`${MEMORY}\n\nTaken back:\n- [asked] it was not set | one look => The timer is set and will`)]);
+    await sleep(s.deps);
+    expect(backOf(s.journal)).toHaveLength(n);
+  }
 });

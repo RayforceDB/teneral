@@ -85,6 +85,14 @@ function delivered(c: Call, output: string): boolean {
   return ids.length === Number(m[2] ?? 1) && (service !== 'telegram' || chat === undefined || ids.every(id => waitKey(id.slice('telegram:'.length, id.indexOf('.'))) === chat));
 }
 
+/** Whether a message to somebody was sent: only what its service gave a receipt for is, and not what failed, was not started or may have gone. */
+export function sent(e: Extract<JournalEvent, { type: 'tool.intent' }>, result: JournalEvent | undefined): boolean {
+  if (result?.type !== 'tool.result' || !result.ok || (e.name !== 'chat_reply' && e.name !== 'chat_send')) return false;
+  const a = e.args as { service?: unknown; message?: unknown } | null;
+  const service = String((e.name === 'chat_send' ? a?.service : String(a?.message ?? '').split(':', 1)[0]) ?? '').trim().toLowerCase();
+  return delivered({ id: '', gen: '', kind: e.name, service, target: '' }, String(result.output));
+}
+
 function addressed(c: Call, l: Line): boolean {
   return c.kind === 'chat_send' ? l.user === c.target : l.message === c.target || l.alias === c.target;
 }
