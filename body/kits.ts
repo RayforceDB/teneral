@@ -79,6 +79,7 @@ export interface Kit {
 export interface LoadedKit {
   /** Small root programs fingerprinted as part of the verified kit read. */
   programs?: Map<string, string>;
+  assets?: Map<string, string>;
   name: string;
   version: string;
   dir: string;
@@ -129,7 +130,11 @@ const fingerprint = (data: Buffer): string => createHash('sha256').update(data).
 
 /** Compare only with the bytes seen at successful load, never with later additions to a kit. */
 function packagedCopy(base: string, kits: LoadedKit[]): (path: string) => boolean {
-  let bytes = 4 << 20;
+  let bytes = 4 << 20, assetBytes = 16 << 20;
+  const assets = new Map<string, string>();
+  for (const kit of kits) for (const [file, sum] of kit.assets ?? []) {
+    assets.set('memory/kit-assets/' + kit.name + '/' + file, sum);
+  }
   const known = new Map<string, Set<string>>();
   for (const kit of kits) for (const [name, sum] of kit.programs ?? []) {
     const sums = known.get(name) ?? new Set<string>();
@@ -137,13 +142,16 @@ function packagedCopy(base: string, kits: LoadedKit[]): (path: string) => boolea
     known.set(name, sums);
   }
   return path => {
-    const sums = known.get(basename(path));
-    if (!sums || bytes <= 0) return false;
+    const asset = path.startsWith('memory/kit-assets/');
+    const expected = asset ? assets.get(path) : undefined;
+    const sums = asset ? undefined : known.get(basename(path));
+    if (!expected && !sums) return false;
     try {
       const file = join(base, path), info = lstatSync(file);
-      if (!info.isFile() || info.size > PROGRAM_LIMIT || info.size > bytes) return false;
-      bytes -= info.size;
-      return sums.has(fingerprint(readFileSync(file)));
+      if (!info.isFile() || info.size > PROGRAM_LIMIT || info.size > (asset ? assetBytes : bytes)) return false;
+      if (asset) assetBytes -= info.size; else bytes -= info.size;
+      const sum = fingerprint(readFileSync(file));
+      return expected === sum || !!sums?.has(sum);
     } catch { return false; }
   };
 }
@@ -208,7 +216,7 @@ export function installedCopy(dir: string, name: string): { dir: string; entry: 
 }
 
 /** One hash for all a kit's directory holds: every file's path and bytes, in the order of the paths. */
-export function kitHash(dir: string, programs?: Map<string, string>): string {
+export function kitHash(dir: string, programs?: Map<string, string>, assets?: Map<string, string>): string {
   const hash = createHash('sha256');
   const walk = (rel: string): void => {
     for (const name of readdirSync(join(dir, rel)).sort()) {
@@ -216,6 +224,14 @@ export function kitHash(dir: string, programs?: Map<string, string>): string {
       if (statSync(join(dir, path)).isDirectory()) { walk(path); continue; }
       const data = readFileSync(join(dir, path));
       hash.update(`${path}\0`).update(data).update('\0');
+      // Optional assets.sha256: sha256sum lines relative to memory/kit-assets/<kit>/,
+      // starting with a 64-hex asset identity. Only compare with walked paths; never open a path from the list.
+      if (assets && path === 'assets.sha256' && data.length <= PROGRAM_LIMIT && lstatSync(join(dir, path)).isFile()) {
+        for (const line of data.toString('utf8').split('\n')) {
+          const match = /^([a-f0-9]{64})  ([a-f0-9]{64}\/.+)$/.exec(line);
+          if (match) assets.set(match[2]!, match[1]!);
+        }
+      }
       if (programs && rel === '' && CODE.test(name) && data.length <= PROGRAM_LIMIT && programs.size < 256 && lstatSync(join(dir, path)).isFile()) programs.set(name, fingerprint(data));
     }
   };
@@ -345,8 +361,8 @@ export async function loadKits(
     const record = installed[name];
     if (record === undefined) { refuse('it was not taken with the `kit` tool, so nothing says where it came from'); continue; }
     let sum = '';
-    const programs = new Map<string, string>();
-    try { sum = kitHash(kitDir, programs); } catch { /* unreadable: no match */ }
+    const programs = new Map<string, string>(), assets = new Map<string, string>();
+    try { sum = kitHash(kitDir, programs, assets); } catch { /* unreadable: no match */ }
     if (sum !== record.sha256) { refuse('its files are not what was taken; take it again'); continue; }
     // What every agent has is held to what the species pinned, not to what was written down here when it was taken;
     // unless the agent took its own in its place, which is its body's to run.
@@ -439,7 +455,7 @@ export async function loadKits(
     const prompt = [words, (kit.prompt ?? '').trim()].filter((part) => part !== '').join('\n\n');
     if (prompt.length > KIT_PROMPT_CAP) { brought?.(); refuse(`its prompt is ${prompt.length} characters, and at most ${KIT_PROMPT_CAP} are said in every request`); continue; }
     if (entry !== undefined) used.add(`${name}-${record.sha256.slice(0, 16)}`);
-    out.loaded.push({ name, version, dir: kitDir, programs, tools: kit.tools ?? [], sensors: kit.sensors ?? [], prompt, bins: [...(binDir === null ? [] : [binDir]), ...paths], vars });
+    out.loaded.push({ name, version, dir: kitDir, programs, assets, tools: kit.tools ?? [], sensors: kit.sensors ?? [], prompt, bins: [...(binDir === null ? [] : [binDir]), ...paths], vars });
     if (mine) out.notes.push(`I run my own ${name} in place of the one my species pins; once my change to it is merged, I take my species' again (\`kit\` with \`take\`, name \`${name}\`), so that two copies do not drift apart.`);
   }
   // The copies no loaded kit was read from are of versions replaced, dropped or refused, and go: what was read from
