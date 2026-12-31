@@ -1,3 +1,4 @@
+import { waiting, stepWait } from './wait-receipts';
 import { existsSync, statSync } from 'node:fs';
 import { type JournalEvent } from './journal';
 import { episodes, type Episode } from './episodes';
@@ -15,7 +16,7 @@ import { livedFrom, livedOf, livedProjection, livedStart, livedStep, type LivedR
 import { costStart, costStep, costsFrom, costsOf, costsProjection, type Cost, type Costs } from './costs-table';
 import { HANDS, handsFrom, handsOf, handsProjection, type ByHand } from './hands-table';
 import { REPEATS, repeatsFrom, repeatsOf, repeatsProjection, type Repeat } from './repeats-table';
-import { workedFrom, workedProjection } from './worked-table';
+import { silentPositions, WORKED, workedFrom, workedProjection } from './worked-table';
 import { workedOf, type Worked } from './measures';
 import { countOf, countStates, firstOf, firstStates, lastOf, lastStates, newestState, statesOf, statesProjection, type StateRow } from './states-table';
 import { quietFrom, quietOf, wakeStart, wakeStep, wakesProjection } from './wakes-table';
@@ -72,6 +73,8 @@ export interface Past {
   repeats(at: number): Repeat[];
   /** What the agent wrote by hand in the week up to a moment, in ms, and how much of it again (brain/hands-table.ts). */
   hands(at: number): ByHand | null;
+  /** Most recent standing owner lines counted as wordless, not a judgment that a reply was owed. */
+  silentLines(since: number): JournalEvent[];
   /** What the owner said after the event numbered `seq` (from the terminal or a source `owner:…`), in order, of the conversation as it stands. */
   ownerSaidSince(seq: number): JournalEvent[];
   /** The lessons as they stand (brain/lessons.ts), and the conversation being lived as the rules alone cut the journal: the first event of it. */
@@ -411,6 +414,14 @@ export function journalPast(journal: string): Past {
     },
     count: () => lines.all().length,
     ofType: (type) => lines.all().flatMap((line) => (line.event.type === type ? [line.event] : [])),
+    silentLines(since) {
+      const events = lines().map((line) => line.event);
+      const state = waiting(), silent = new Set<number>();
+      events.forEach((e, i) => stepWait(state, e, i, () => {}, (key, outcome) => {
+        if (outcome === 'wordless' && Date.parse(events[key]!.ts) >= since) silent.add(key);
+      }));
+      return events.filter((_, i) => silent.has(i)).slice(-20);
+    },
     worked: () => workedOf(lines().map((line) => line.event)),
     repeats: (at) => repeatsOf(lines.all().map((line) => line.event), at),
     hands: (at) => handsOf(lines().map((line) => line.event), at),
@@ -661,6 +672,11 @@ export function storePast(journal: string, ray: Ray, store: Store, owned: boolea
       store.sync();
       store.settle(HANDS);
       return handsFrom(ray, at);
+    },
+    silentLines(since) {
+      store.sync();
+      store.settle(WORKED);
+      return store.standingAt(silentPositions(ray, since));
     },
     worked() {
       // Each asks the tables as they stand when it is asked: brought up to the journal first.
@@ -1118,6 +1134,7 @@ export function guarded(first: Serving | null, serve: () => Promise<Serving>, jo
       tallied: (q, by) => through((past) => past.tallied(q, by)),
       repeats: (at) => through((past) => past.repeats(at)),
       hands: (at) => through((past) => past.hands(at)),
+      silentLines: (since) => through((past) => past.silentLines(since)),
       worked: () => ({
         woke: (since) => through((past) => past.worked().woke(since)),
         failures: (since) => through((past) => past.worked().failures(since)),

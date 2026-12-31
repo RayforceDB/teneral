@@ -266,3 +266,8 @@ export function workedFrom(ray: Ray, tallied: (type: string, since: number) => n
     },
   };
 }
+
+export function silentPositions(ray: Ray, since: number): number[] {
+  const t = ray.table(`(select {from: ${T('waits')} where: (and (>= ms ${Math.trunc(since)}) (== delay -1)) desc: seq take: 20 seq: seq})`);
+  return col(t, 'seq');
+}

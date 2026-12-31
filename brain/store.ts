@@ -244,6 +244,8 @@ export interface Store {
   notedCount(kinds: readonly string[]): number;
   /** The conversation as it stands from the event numbered `seq` on and before the one numbered `end` (to the last, without it), in order: without what was said in a stretch the owner took back. */
   standingFrom(seq: number, end?: number): JournalEvent[];
+  /** The standing events at exactly these positions, in journal order. */
+  standingAt(positions: readonly number[]): JournalEvent[];
   /** The numbers of the events with these ids, of those that stand; the latest when an id was written twice. */
   places(ids: string[]): Map<string, number>;
   /** Whether the store was thrown away and built again when it was opened, and why. */
@@ -770,6 +772,13 @@ export function openStore(ray: Ray, journal: string, dir = storeDir(journal), pr
       const from = Number.isSafeInteger(seq) && seq > 0 ? seq : 0;
       replay(from, (e, at) => { if (!setAside(at, e)) out.push(e); }, end);
       return out;
+    },
+    standingAt(positions) {
+      if (!mounted || positions.length === 0) return [];
+      ray.bind(ASKED, { positions: { type: 'i64', data: BigInt64Array.from(positions, BigInt) } });
+      const t = ray.table(`(select {from: ${BOUND} where: (in seq (at ${ASKED} 'positions)) asc: seq seq: seq line: line})`);
+      const seqs = t.columns.seq as BigInt64Array | undefined ?? new BigInt64Array(0);
+      return eventsOf(t).filter((e, i) => !setAside(Number(seqs[i]), e));
     },
     places(ids) {
       const out = new Map<string, number>();
