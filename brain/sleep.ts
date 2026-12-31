@@ -17,7 +17,7 @@ import { AGAINST_KIND, against, ownMessage, putRight, type Found, type Passage }
 import { IDENTITY_KIND, judge, nearest as nearestHeld, type Held } from './identity';
 import { EXAM_KIND } from './exam';
 import { documentOf } from './recall';
-import { TAKEN_BACK_KIND, type TakenBack, type TakenBackData } from './taken-back';
+import { saidSo, toldIn, type TakenBack } from './taken-back';
 import { EPISODE_KIND, MERGE_KIND, OUTCOMES, QUARANTINE_KIND, remembered, conversationOf, voicesOf, type MemoryData, type Merge, type MergeData, type Outcome, type QuarantineData, type Remembered } from './remembered';
 import type { ChatMessage, Provider, ToolSpec } from './provider';
 import { saysTooLong } from './retry';
@@ -681,9 +681,9 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         const place = begins === undefined ? null : cite(begins);
         return place !== null ? { ...fact, at: place.id, said: place.type === 'stimulus' ? ownMessage(place) || undefined : undefined } : { ...fact, text: whole ?? fact.text, at: episode.first, said: undefined };
       });
-      // Only what one of its own messages to somebody shows it said: words of the forming alone count for nothing.
-      const own = lived.filter((e) => e.type === 'assistant' || (e.type === 'tool.intent' && (e.name === 'chat_reply' || e.name === 'chat_send')));
-      const back = takenBack.flatMap(({ begins, ...one }): TakenBack[] => { const place = answering(own, begins); cited.of += 1; if (place === null) cited.lost.push(begins.slice(0, OPENING_CHARS)); return place === null ? [] : [{ ...one, event: place.id }]; });
+      // Only what a message of its own shows it said, and one that reached somebody: words of the forming alone count for nothing.
+      const told = takenBack.length === 0 ? [] : toldIn(lived);
+      const back = takenBack.flatMap(({ begins, ...one }): TakenBack[] => { const e = saidSo(told, begins); return e === undefined ? [] : [{ ...one, event: e.id, at: e.ts }]; });
       const heldFacts: Held[] = held.facts.map((f) => ({ mark: f.mark, text: f.text }));
       const things = d.asked.entities().filter((one) => one.kind !== 'person').map((one, i) => ({ mark: `E${i + 1}`, text: `[${one.kind}] ${one.name}`, kind: one.kind, name: one.name }));
       const items = [
@@ -724,7 +724,7 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
       const formed: EventBody[] = [];
       formed.push({
         type: 'note', kind: EPISODE_KIND,
-        data: { ...span(episode), ...kept, ...(matters.length > 0 ? { matters } : {}), ...conversationOf(lived), voices: voicesOf(lived), ...(cited.of > 0 ? { cited } : {}), ...(usage ? { usage } : {}) } satisfies MemoryData & { cited?: typeof cited; usage?: Usage },
+        data: { ...span(episode), ...kept, ...(matters.length > 0 ? { matters } : {}), ...(back.length > 0 ? { takenBack: back } : {}), ...conversationOf(lived), voices: voicesOf(lived), ...(cited.of > 0 ? { cited } : {}), ...(usage ? { usage } : {}) } satisfies MemoryData & { cited?: typeof cited; usage?: Usage },
       });
       // A fact may name the one it replaces only by a mark it was shown: a mark that names nothing, or an intention, replaces nothing.
       // The owner's word is theirs to give; anything else that reads as an instruction is kept but held back (brain/suspect.ts).
@@ -813,7 +813,6 @@ export async function sleep(d: SleepDeps): Promise<Slept> {
         else formed.push({ type: 'note', kind: LESSON_KIND, data: { text: one.text, topic: one.topic, evidence, conversation: episode.first, version: 1, by: 'sleep' } });
         if (found.asked) formed.push({ type: 'note', kind: LESSON_WEIGHED_KIND, data: { episode: episode.first, same: found.lesson !== undefined, ...(found.usage ? { usage: found.usage } : {}) } });
       }
-      if (back.length > 0) formed.push({ type: 'note', kind: TAKEN_BACK_KIND, data: { episode: episode.first, back } satisfies TakenBackData });
       for (const { question, answer } of answers) {
         if (answer !== null) formed.push({ type: 'note', kind: EXAM_KIND, data: { question, events: [answer.id], episode: episode.first } });
       }

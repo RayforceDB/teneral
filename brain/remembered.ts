@@ -1,3 +1,4 @@
+import type { TakenBack } from './taken-back';
 import type { JournalEvent } from './journal';
 import type { Span } from './episodes';
 import { withdrawn, fromOwner } from './owned';
@@ -47,6 +48,8 @@ export interface MemoryData extends Span {
   /** Whose words the stretch was made of. Memories from before this was counted have none. */
   voices?: Voices;
   conversation?: { service: string; place: string };
+  /** What the agent told somebody in the stretch and had to take back. */
+  takenBack?: TakenBack[];
 }
 
 function address(value: unknown): MemoryData['conversation'] {

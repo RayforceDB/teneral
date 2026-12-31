@@ -1,13 +1,14 @@
 import type { JournalEvent } from './journal';
 import { DAY_MS } from './journal';
 import type { Lesson } from './lessons';
-import { EPISODE_KIND } from './remembered';
+import { WITHDRAW_KIND } from './owned';
+import { EPISODE_KIND, remembered } from './remembered';
 import { HANDS_DAYS, type ByHand } from './hands-table';
 import type { Repeat } from './repeats-table';
 import { TEMP_ROOTS } from './runs';
 import type { Chosen, TalliedBy } from './store';
 import { isConditionalUpdate, stepWait, waiting } from './wait-receipts';
-import { TAKEN_BACK_KIND, type TakenBack } from './taken-back';
+import type { TakenBack } from './taken-back';
 import { WITHHELD_KIND } from './withheld';
 import { SELF_KIND, WORKING_KIND, WORKERS_DAYS, WORKER_NOTE, WORKING_DAYS, aloneText, neverCalled, wokeOf, wokeText, workersOf, type Woke, type Workers } from './working';
 
@@ -820,25 +821,31 @@ const refusals: Measure<Refusals> = {
 
 // --- what it said too early ---
 
-export interface TakenBacks { asked: number; self: number; said: number; last: { what: string; check: string; event: string }[] }
+/** Of its messages in a week: in how many something had to be taken back because somebody asked, and in how many others it said so first. */
+export interface TakenBacks { asked: number; self: number; last: { what: string; check: string; event: string }[] }
 const BACK_SHOWN = 6;
-/** Fewer are chance: nothing is in common to them yet. */
+/** One is chance: nothing is in common to it yet. */
 const BACK_FEW = 2;
 /** What it told people as so and had to take back (brain/taken-back.ts): what they had to ask for is asked of it, what it said of itself is shown beside it. */
 const takenBack: Measure<TakenBacks> = {
   id: 'takenback', what: 'what it told people as so and had to take back',
   count: (src) => {
-    const since = src.at - 7 * DAY_MS;
-    const said = src.tallied({ type: 'tool.intent', since: iso(since), sources: VOICE_TOOLS }, null).reduce((n, c) => n + c.n, 0);
-    const back = src.notes([TAKEN_BACK_KIND]).flatMap((e) => (e.type !== 'note' || Date.parse(e.ts) < since ? [] : (e.data as { back?: TakenBack[] } | null)?.back ?? []));
-    if (said === 0 && back.length === 0) return null;
-    const asked = back.filter((b) => b.by === 'asked');
-    return { asked: asked.length, self: back.length - asked.length, said, last: asked.slice(-BACK_SHOWN).map(({ what, check, event }) => ({ what, check, event })) };
+    const notes = src.notes([EPISODE_KIND, WITHDRAW_KIND]);
+    // Of each stretch the memory that stands: one withdrawn, or formed anew since, says nothing any more.
+    const standing = new Set([...remembered(notes).memories.values()].map((m) => m.id));
+    if (standing.size === 0) return null;
+    // By when it was said, not by when it was remembered.
+    const back = notes.flatMap((e) => (e.type === 'note' && standing.has(e.id) ? (e.data as { takenBack?: TakenBack[] }).takenBack ?? [] : []))
+      .filter((b) => Date.parse(b.at) >= src.at - 7 * DAY_MS && Date.parse(b.at) <= src.at).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    // Two mistakes in one message are one time that it spoke too early.
+    const asked = new Set(back.filter((b) => b.by === 'asked').map((b) => b.event));
+    const self = new Set(back.filter((b) => !asked.has(b.event)).map((b) => b.event));
+    return { asked: asked.size, self: self.size, last: back.filter((b) => b.by === 'asked').slice(-BACK_SHOWN).map(({ what, check, event }) => ({ what, check, event })) };
   },
-  agent: (v) => (v.asked < BACK_FEW ? '' : `in the last week you told somebody ${v.asked} times that something was so, done or enough, and it came out only because they doubted it or asked again; ${v.self} times you found it first and said so:\n`
+  agent: (v) => (v.asked < BACK_FEW ? '' : `in ${v.asked} messages of the last week you told somebody that something was so, done or enough, and that it was not came out only because they doubted it or asked again; in ${v.self} others you found it first and said so:\n`
     + v.last.map((b) => `- ${b.what} (\`${b.event}\`). What would have shown it: ${b.check}`).join('\n')
     + '\nLook at what these have in common, not at each: a lesson of one case does not reach the next. Decide on the one look you will take before you say such a thing, set it down as a lesson in words that hold for all of them, and put it in place of the narrow ones you hold. Where you cannot look, say that you did not'),
-  owner: (v) => `${v.asked} times in a week it took something back after being asked, ${v.self} times by itself, of ${v.said} messages`,
+  owner: (v) => `in ${v.asked} messages of a week it took something back after being asked, in ${v.self} by itself`,
   level: (v) => Math.max(BACK_FEW, v.asked),
 };
 
