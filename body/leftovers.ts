@@ -13,8 +13,9 @@ const TICKS = 100;
 interface One { pid: number; parent: number; group: number; session: number; bornMs: number; bytes: number }
 
 /**
- * The memory a program alone holds, also what of it is swapped out: what ending it gives back. What it has resident counts the
- * pages of its program file too, which all that run the same one share: 36 test servers of 5 MB each were told as 0.9 GB.
+ * About what memory a program holds of its own, also what of it is swapped out. What it has resident would count the pages of
+ * its program file too, which all that run the same one share: 36 test servers of 5 MB each were told as 0.9 GB. It stays an
+ * estimate: what a forked child has not yet written to is still shared with its parent, and is counted with both.
  */
 function ownBytes(status: string): number {
   return ['RssAnon', 'VmSwap'].reduce((sum, name) => sum + Number(new RegExp(`^${name}:\\s+(\\d+) kB`, 'm').exec(status)?.[1] ?? 0) * 1024, 0);

@@ -432,7 +432,7 @@ test('what it told people as so and had to take back is told once it is more tha
 test('programs left running are told with what to do about them, as news again when there are twice as many; with none the owner is shown nothing', () => {
   const look = (count: number) => measure(source([], { leftovers: () => ({ count, bytes: count * 5 * 1024 ** 2, days: 22, kinds: count === 0 ? [] : [{ what: 'bun fakehub.ts', times: count }] }) }));
   const told = look(35);
-  expect(told.each.leftovers).toContain('35 programs left running with nobody waiting for them, the oldest for 22 days, holding 175 MB of memory (bun fakehub.ts 35)');
+  expect(told.each.leftovers).toContain('35 programs left running with nobody waiting for them, the oldest for 22 days, holding about 175 MB of memory (bun fakehub.ts 35)');
   expect(told.each.leftovers).toContain('find what started them');
   expect(ownerLines(told.counted).find((l) => l.id === 'leftovers')?.text).toContain('35 programs');
   expect(freshOf(look(40).told, told.told)).not.toContain('leftovers');
