@@ -1542,3 +1542,18 @@ test('closing send keeps distinct messages, retries without receipt, and ordinar
     expect({ mode, attempts }).toEqual({ mode, attempts: 2 });
   }
 });
+
+test('Kimi input overflow retries without old history and retains the latest question', async () => {
+  const s = setup([]);
+  appendEvent(s.journal, 'g1', { type: 'assistant', text: 'x'.repeat(2000), toolCalls: [] });
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'latest' });
+  const provider: Provider = async messages => {
+    s.seen.push(messages);
+    if (s.seen.length === 1) throw new ProviderError('refused', 400, '{"error":{"message":"Input token length too long"}}');
+    return { text: 'done', toolCalls: [] };
+  };
+  await runTurn({ ...s.deps, provider, budget: decideBudget([], null, 10_000) });
+  expect(s.seen).toHaveLength(2);
+  expect(s.seen[0]!.length).toBeGreaterThan(s.seen[1]!.length);
+  expect(s.seen[1]!.map(m => m.content)).toEqual(['SYS', 'latest']);
+});
