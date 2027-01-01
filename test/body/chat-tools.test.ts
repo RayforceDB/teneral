@@ -585,6 +585,31 @@ test('a replayed ambiguous choice expires exactly 24 hours after the original re
   }
 });
 
+test('a confirmed DM reply answers the preceding burst without an echo; edits and echoes do not multiply answers', async () => {
+  const { ctx } = parley({ reply: async (_, id) => id === '8' ? '' : '101' });
+  const hear = (id: number, how = 'dm') => appendEvent(ctx.journal, 'g', { type: 'note', kind: 'chat.heard.v1', data: { id, service: 'parley', place: 'dm:7', sender: how === 'own' ? '99' : '7', how } });
+  const read = () => {
+    ctx.community.refresh(ctx.past.notes(['chat.heard.v1', 'chat.reply-confirmed.v1']));
+    return ctx.community.indicators(['parley:7']);
+  };
+  hear(8); hear(9); hear(9);
+  await expect(chatReply.run({ message: 'parley:8', content: 'hello' }, ctx)).rejects.toThrow('no message id');
+  expect(read()).toMatchObject({ heard: 2, answered: 0 });
+  await chatReply.run({ message: 'parley:9', content: 'hello' }, ctx);
+  expect(read()).toMatchObject({ heard: 2, answered: 2 });
+  hear(101, 'own');
+  expect(read()).toMatchObject({ heard: 2, answered: 2 });
+});
+
+test('safe sixteen-digit DM ids survive receipt replay', async () => {
+  const { ctx } = parley();
+  const id = 1000000000000000;
+  appendEvent(ctx.journal, 'g', { type: 'note', kind: 'chat.heard.v1', data: { id, service: 'parley', place: 'dm:7', sender: '7', how: 'dm' } });
+  await chatReply.run({ message: `parley:${id}`, content: 'hello' }, ctx);
+  const replay = openCommunity(null, ctx.past.notes(['chat.heard.v1', 'chat.reply-confirmed.v1']));
+  expect(replay.indicators(['parley:7']).answered).toBe(1);
+});
+
 test.each(['immediate', 'after work and an unrelated owner DM'])('one private yes confirms only the delivered account and circle, with no second transcription (%s)', async timing => {
   let n = 0;
   const { ctx } = parley({limit:500, knows:(_,__,id)=>['u7','u8'].includes(id), send:async()=>String(++n)});

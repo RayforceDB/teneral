@@ -132,3 +132,15 @@ test('importance is someone\'s standing among the others: who is answered by mos
     expect(c.standing(['zulip:404'])).toBeNull();
   }
 });
+
+test('a receipt refreshes answered without new rows and stops at the targeted DM', () => {
+  const first = heard(0, '7', 'Ann', 'dm:7', 'dm');
+  const target = id;
+  const events = [first, heard(1, '7', 'Ann', 'dm:7', 'dm')];
+  const receipt = ev({ type: 'note', kind: 'chat.reply-confirmed.v1', data: { service: 'zulip', id: target } }, 2);
+  for (const c of both(events)) {
+    expect(c.indicators(['zulip:7']).answered).toBe(0);
+    c.refresh([...events, receipt]);
+    expect(c.indicators(['zulip:7']).answered).toBe(1);
+  }
+});
