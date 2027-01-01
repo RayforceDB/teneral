@@ -814,13 +814,28 @@ export const contact: Tool = {
         if (!selected?.detail && !explicit && !question && source && interpretation && !other && !text(args,'not_same_as')) {
           const first = p.name.split(/\s+/)[0]!.toLowerCase();
           const shared = [...people.values()].filter(x => x.name.split(/\s+/)[0]!.toLowerCase() === first).length > 1;
-          const mentioned = [...people].filter(([,person]) => names.toLowerCase().includes(' ' + person.name.toLowerCase().split(/\s+/)[0] + ' '));
-          const cited = ctx.past.notes([CONTACT_KIND]).some(n => n.type === 'note' &&
-            (n.data as {answer?:string})?.answer === evidence.id && (n.data as {key?:string}).key !== key);
-          const alias = text(args,'alias')?.toLowerCase();
-          const identified = mentioned.length === 1 || (alias && alias.length >= 2 && names.toLowerCase().includes(' ' + alias + ' '));
-          if (!identified || cited || mentioned.some(([id]) => id !== key) || shared || directPeople(events).has(key) || !unique || wordsOf(evidence) !== words || words.trim().split(/\s+/).length < 2)
+          // A description can name several people. Bind each name, not the whole source, to one account.
+          const alias = text(args,'alias');
+          const label = alias?.toLowerCase() ?? first;
+          const indirect = label !== first;
+          // In mixed-case text do not take a lowercase common word beside a known name as a new name.
+          const anotherNamed = [...people].some(([id, person]) => id !== key &&
+            names.toLowerCase().includes(' ' + person.name.toLowerCase().split(/\s+/)[0] + ' '));
+          const identified = indirect ? !!alias && alias.length >= 2 && names.includes(' ' + alias + ' ') &&
+            (!anotherNamed || !/\p{Lu}/u.test(words) || !/^\p{Ll}/u.test(alias))
+            : names.toLowerCase().includes(' ' + first + ' ');
+          const collision = [...people].some(([id, person]) => id !== key &&
+            [person.name, person.name.split(/\s+/)[0]!].some(name => name.toLowerCase() === label));
+          const reused = ctx.past.notes([CONTACT_KIND]).some(n => {
+            if (n.type !== 'note') return false;
+            const previous = n.data as {answer?:string;key?:string;label?:string;interpretation?:string};
+            if (previous?.answer !== evidence.id || previous.key === key) return false;
+            // Older interpretations did not record which alias was used.
+            return previous.label === label || (indirect && !!previous.interpretation && !previous.label);
+          });
+          if (!identified || collision || reused || shared || directPeople(events).has(key) || !unique || wordsOf(evidence) !== words || words.trim().split(/\s+/).length < 2)
             throw new Error('Ambiguous evidence: ask your owner about this account.');
+          data.label = label;
           data.interpretation = interpretation;
           said.push('Tell your owner privately how you understood this, naming the account, so they can correct it');
         } else if (!selected?.detail && !explicit && !question) {

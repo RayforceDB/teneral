@@ -677,3 +677,31 @@ test.each([
   expect(await contact.run({who:'parley:u3',words,alias,source,circle,interpretation:'The exhibition organizer Mira North is the person we discussed.'},ctx)).toContain('by your owner');
   expect(ctx.past.known().intentions.some(i=>i.text.includes(source)&&i.text.includes('parley:u3 as '+circle))).toBe(true);
 });
+
+test.each([['Нина и Lee мои коллеги', 'Нина'], ['Nina and Lee are my colleagues', undefined]])('one cited message can name two distinct contacts: %s', async (words, alias) => {
+  const { ctx } = parley();
+  for (const [id, name] of [['u3','Nina Hart'],['u4','Lee Moss'],['u5','Kit Bell']]) {
+    appendEvent(ctx.journal,'g',{type:'note',kind:'chat.participant.v1',data:{service:'parley',id,name}});
+  }
+  const source = appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text:words}).id;
+  const mark = (who:string, alias?:string) => contact.run({who, alias, words, source, circle:'colleague', interpretation:`The owner names ${who} among colleagues.`},ctx);
+  await expect(mark('parley:u5')).rejects.toThrow('Ambiguous');
+  await expect(mark('parley:u5','Lee')).rejects.toThrow('Ambiguous');
+  if (!alias) await expect(mark('parley:u5','colleagues')).rejects.toThrow('Ambiguous');
+  expect(await mark('parley:u3',alias)).toContain('by your owner');
+  if (alias) await expect(mark('parley:u5',alias)).rejects.toThrow('Ambiguous');
+  expect(await mark('parley:u4')).toContain('by your owner');
+  expect(ctx.past.known().intentions.filter(i=>i.text.includes(source) && i.text.includes('as colleague'))).toHaveLength(2);
+});
+
+test('an older interpretation without a recorded label cannot donate its alias to another account', async () => {
+  const { ctx } = parley();
+  for (const [id,name] of [['u3','Nina Hart'],['u4','Lee Moss']])
+    appendEvent(ctx.journal,'g',{type:'note',kind:'chat.participant.v1',data:{service:'parley',id,name}});
+  const words = 'Нина и Lee мои коллеги';
+  const source = appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text:words}).id;
+  appendEvent(ctx.journal,'g',{type:'note',kind:'chat.contact.v1',data:{key:'parley:u3',answer:source,words,circle:'colleague',interpretation:'Nina Hart'}});
+  const args = {who:'parley:u4', words, source, circle:'colleague', interpretation:'Lee Moss'};
+  await expect(contact.run({...args,alias:'Нина'},ctx)).rejects.toThrow('Ambiguous');
+  expect(await contact.run(args,ctx)).toContain('by your owner');
+});
