@@ -585,7 +585,7 @@ test('a replayed ambiguous choice expires exactly 24 hours after the original re
   }
 });
 
-test('one private yes confirms only the delivered account and circle, with no second transcription', async () => {
+test.each(['immediate', 'after work and an unrelated owner DM'])('one private yes confirms only the delivered account and circle, with no second transcription (%s)', async timing => {
   let n = 0;
   const { ctx } = parley({limit:500, knows:(_,__,id)=>['u7','u8'].includes(id), send:async()=>String(++n)});
   const args = waiting(ctx,'Confirm colleague parley:u5');
@@ -604,12 +604,53 @@ test('one private yes confirms only the delivered account and circle, with no se
   await ask('Jo Lee (parley:u6) — коллега?'); await ask(); say('да'); await expect(confirm()).rejects.toThrow();
   await ask(); say('да','other'); await expect(confirm()).rejects.toThrow();
   await ask('Jo Lee (parley:u5) — коллега? Really?'); say('да'); await expect(confirm()).rejects.toThrow();
+  for (const content of ['Message Jo (parley:u5)?','Jo (parley:u5) is not a colleague?', 'Jo (parley:u5) a colleague or client?']) {
+    await chatSend.run({...args, content, askingCircle:'colleague'},ctx); say('да'); await expect(confirm()).rejects.toThrow();
+  }
   await ask(); say('нет'); say('да'); await expect(confirm()).rejects.toThrow();
-  await ask(); say('да');
+  if (timing === 'immediate') {
+    await ask(); say('да');
+  } else {
+    say('Доброе утро!');
+    appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'work', text: 'Resume a waiting commitment.' });
+    for(let i=0;i<100;i++) appendEvent(ctx.journal,'g',{type:'stimulus', source:'work',text:'background'});
+    appendEvent(ctx.journal,'g',{type:'tool.intent',name:'chat_send',args,callId:'one'});
+    await ask('Jo — партнёр по выставке. В круг коллег добавить Jo Lee (parley:u5)?');
+    say('да');
+    say('да, завтра будет дождь');
+  }
   await expect(confirm('parley:u6')).rejects.toThrow();
   await expect(confirm('parley:u5','friend')).rejects.toThrow();
   expect(await confirm()).toContain('by your owner');
   await expect(confirm('parley:u9','partner')).rejects.toThrow();
   await expect(confirm()).rejects.toThrow();
   expect(await contact.run({who:'parley:u5'},ctx)).toContain(': colleague;');
+});
+
+test('earlier owner words can identify a unique first name, but only from the cited owner message', async () => {
+  const { ctx } = parley();
+  const meet = (id: string, name: string) => appendEvent(ctx.journal, 'g', {
+    type: 'note', kind: 'chat.participant.v1', data: { service: 'parley', id, name },
+  });
+  meet('u5', 'Jo Lee');
+  const words = 'Jo is my colleague';
+  const owner = appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: words });
+  const other = appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'agent:parley', text: words });
+  appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: 'What time is it?' });
+  const confirm = (who: string, source: string) => contact.run({
+    who, circle: 'colleague', words, source, interpretation: 'Jo is the first name on this account.',
+  }, ctx);
+  // The very same words exist from the owner, but the cited speaker matters.
+  await expect(confirm('parley:u5', other.id)).rejects.toThrow();
+  expect(await confirm('parley:u5', owner.id)).toContain('by your owner');
+
+  expect(ctx.past.known().intentions.some(i => i.text.includes(owner.id) && i.text.includes('parley:u5 as colleague') && i.work?.next.includes('first name'))).toBe(true);
+  for (const quote of ['What time is it?', 'Jo is not my colleague', 'Jo is my friend', 'My colleague is away']) {
+    const e = appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text:quote});
+    await expect(contact.run({who:'parley:u5',circle:'colleague',words:quote,source:e.id,interpretation:'First name'},ctx)).rejects.toThrow();
+  }
+  meet('u6', 'Jo Park');
+  const ambiguous = appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: words });
+  await expect(confirm('parley:u6', ambiguous.id)).rejects.toThrow();
+  expect(await contact.run({ who: 'parley:u6' }, ctx)).toContain('in no circle');
 });
