@@ -256,3 +256,21 @@ test('a search made by a script asks no model, and the agent\'s own asks one', {
   await TOOLS.find((t) => t.spec.name === 'recall')!.run({ query: 'heron nest', limit: '2' }, ctx);
   expect(asked).toBe(1);
 });
+
+test('declared tools and destinations are checked before the first of eleven reads', async () => {
+  const { ctx, dir } = setup();
+  const script = scriptTool(tools);
+  writeFileSync(join(dir, 'part'), 'a');
+  const code = `let text = ''; for (let i=0; i<11; i++) text += await tools.read({path:'part'});
+    await tools.write({path:'joined',content:text}); return text;`;
+  const needs = ['read', 'write'];
+  ctx.soul = mkdtempSync(join(tmpdir(), 'script-soul-'));
+  for (const invalid of [{ needs: ['speak'] }, { needs: 'read' }, { paths: 'part' }, { paths: [''] }, { paths: ['bad\0path'] }]) {
+    await expect(script.run({ code, ...invalid }, ctx)).rejects.toThrow('not started:');
+  }
+  await expect(script.run({code, needs: [...needs, 'kit_read']}, ctx)).rejects.toThrow('not started: needs');
+  await expect(script.run({code, paths: ['part', '../outside']}, ctx)).rejects.toThrow('not started: paths[1]');
+  expect(inner(ctx.journal)).toHaveLength(0);
+  expect(await script.run({code, needs, paths: ['part', 'joined', join(ctx.soul, 'note.md')]}, ctx)).toContain('aaaaaaaaaaa');
+  await expect(script.run({code: `await tools.read({path:'../outside'})`, paths:['part']}, ctx)).rejects.toThrow('outside the workspace');
+});

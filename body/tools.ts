@@ -129,7 +129,7 @@ function realpathMissing(path: string, links = 0): string {
 }
 
 /** A tool path must resolve inside the candidate or the soul, following links as the filesystem will. */
-function toolPath(ctx: ToolContext, given: string): string {
+export function toolPath(ctx: ToolContext, given: string): string {
   const candidate = resolve(ctx.workspace, given);
   const real = realpathMissing(candidate);
   const inside = (path: string, root: string): boolean => path === root || path.startsWith(root + '/');
