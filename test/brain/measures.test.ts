@@ -492,6 +492,13 @@ test('what stands still is asked about again when it has stood twice as long or 
   };
   expect(again('an answer about: Count the birds')).toContain('for 25 h');
   expect(again('the spring')).toBeUndefined();
+  // Taken on with its first state in the same note, as the step of a project is: it stands from there, not from the first note after it.
+  const step = (next: string) => {
+    const history = [item(began), over(next)];
+    return measure(source([], { open: { at, held: known(history).intentions }, notes: (kinds) => history.filter((e) => e.type === 'note' && kinds.includes(e.kind)) })).each.stalled;
+  };
+  expect(step('an answer about: Count the birds')).toContain('for 5 h');
+  expect(step('the spring')).toBeUndefined();
   // A look told of it is always news.
   expect(freshOf(look(at + 7 * H, looked).told, { stalled: 1 })).toContain('stalled');
 });

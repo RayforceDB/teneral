@@ -4,7 +4,7 @@ import type { Lesson } from './lessons';
 import { WITHDRAW_KIND } from './owned';
 import { EPISODE_KIND, freshEpisode, remembered } from './remembered';
 import { HANDS_DAYS, type ByHand } from './hands-table';
-import { raisedBy, WORK_KIND, type Intention } from './known';
+import { INTENTION_KIND, known, raisedBy, WORK_KIND, type Intention } from './known';
 import type { Repeat } from './repeats-table';
 import { TEMP_ROOTS } from './runs';
 import type { Chosen, TalliedBy } from './store';
@@ -988,11 +988,16 @@ const stalled: Measure<Stalled> = {
     const { at, held } = src.open;
     // Since what it waits for was last other than it is: to be looked at and left as it was writes its state anew, and moves nothing.
     const waited = new Map<string, { next: unknown; since: string }>();
-    for (const e of src.notes([WORK_KIND])) {
-      const d = e.type === 'note' ? e.data as { intention?: unknown; work?: { status?: unknown; next?: unknown } } | null : null;
-      if (typeof d?.intention !== 'string') continue;
-      if (d.work?.status !== 'waiting') waited.delete(d.intention);
-      else if (waited.get(d.intention)?.next !== d.work.next) waited.set(d.intention, { next: d.work.next, since: e.ts });
+    const say = (id: string, work: { status?: unknown; next?: unknown } | undefined, since: string): void => {
+      if (work?.status !== 'waiting') waited.delete(id);
+      else if (waited.get(id)?.next !== work.next) waited.set(id, { next: work.next, since });
+    };
+    for (const e of src.notes([INTENTION_KIND, WORK_KIND])) {
+      if (e.type !== 'note') continue;
+      // What is taken on with its first state holds it in the same note, and a project's goal beside its step.
+      if (e.kind === INTENTION_KIND) { for (const i of known([e]).intentions) say(i.id, i.work, e.ts); continue; }
+      const d = e.data as { intention?: unknown; work?: { status?: unknown; next?: unknown } } | null;
+      if (typeof d?.intention === 'string') say(d.intention, d.work, e.ts);
     }
     const still = held.flatMap((i): Still[] => {
       const w = i.work, since = Date.parse(waited.get(i.id)?.since ?? w?.at ?? '');
