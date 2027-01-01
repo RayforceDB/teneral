@@ -27,6 +27,24 @@ test('a failed script identifies journal receipts without repeating tool data', 
   expect(inner(ctx.journal).filter(e => e.type === 'tool.result').map(e => [e.callId, e.ok])).toEqual([['batch/1', true], ['batch/2', false]]);
 });
 
+test('a failed script shows its reason within the first 400 characters, after many receipts, and keeps the receipts whole', async () => {
+  const { dir, ctx } = setup();
+  writeFileSync(join(dir, 'f'), 'x');
+  const code = 'for (let i = 0; i < 30; i++) await tools.read({path:"f"}); throw new Error("REASON " + "a".repeat(185) + "🧩" + "z".repeat(3000))';
+  const failure = await scriptTool(tools).run({ code }, ctx, undefined, { id: 'many' }).catch((err: Error) => err.message);
+  expect(failure.slice(0, 400)).toContain('REASON');
+  expect(failure.startsWith('failed; it made 30 calls\n')).toBe(true);
+  const receipts = Array.from({ length: 30 }, (_, i) => `${i + 1} read returned`).join('; ');
+  expect(failure).toContain(`journal many: ${receipts}`);
+  expect(failure.indexOf('journal many:')).toBeLessThan(failure.indexOf('[failure continued]'));
+  expect(failure.split('REASON').length).toBe(2);
+  expect(failure.split('z').length - 1).toBe(3000);
+  expect(failure).toContain("🧩");
+  const plain = await scriptTool(tools).run({ code: `throw new Error("x".repeat(250))` }, ctx).catch((err: Error) => err.message);
+  expect(plain).toContain("x".repeat(250));
+  expect(plain).not.toContain("[failure continued]");
+});
+
 const spoke: string[] = [];
 /** A tool that speaks to someone: no script may call it. */
 const speak: Tool = { spec: { name: 'speak', description: '', parameters: {} }, async run(args) { spoke.push(JSON.stringify(args)); return 'said'; } };
