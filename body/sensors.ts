@@ -45,7 +45,7 @@ export function recordStimulus(path: string, gen: string, s: Stimulus): void {
     ...(of.length > 0 ? [{ type: 'note', kind: GATHERED_KIND, data: { of } } satisfies EventBody] : []),
     ...(s.noted ?? []),
   ])[before.length]!;
-  if (s.privateRoute) appendEvent(path, gen, { type: 'note', kind: PRIVATE_ROUTE_KIND, data: { stimulus: stimulus.id, key: s.privateRoute.key, message: s.privateRoute.message } });
+  if (s.privateRoute) appendEvent(path, gen, { type: 'note', kind: PRIVATE_ROUTE_KIND, data: { stimulus: stimulus.id, key: s.privateRoute.key, message: s.privateRoute.message, ...(s.privateRoute.sender ? { sender: s.privateRoute.sender } : {}) } });
 }
 
 /** Only a source the body itself established as the owner's may hurry a failed-turn retry. */

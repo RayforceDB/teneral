@@ -1,6 +1,7 @@
 import { speciesRef } from '../species/species';
 import { kinIn, kinSaid, speciesAccount } from './kin';
-import { routeFor } from './private-route';
+import { work } from './work';
+import { PRIVATE_ROUTE_KIND, routeFor } from './private-route';
 import { QUESTION_SENT_KIND } from '../brain/known';
 import { REPORT_MARK } from '../brain/idle';
 import { readsState } from '../brain/states-table';
@@ -513,6 +514,7 @@ export const chatSend: Tool = {
         channel: { type: 'string', description: 'The channel, by its name or id' },
         thread: { type: 'string', description: 'With channel: the topic or thread' },
         user: { type: 'string', description: 'Instead of channel: the id of the person to write to' },
+        askingCircle: {type:'string', description:'Circle proposed by a single marked question naming service:id'},
         marks: { type: 'string', description: 'For a verified owner DM: the marks this message answers to, given here and never in content, separated by spaces: the mark of each waiting question it puts to them, so the question counts as asked, and the report\'s mark when it is your report. Your owner reads none of your marks: content is sent as you wrote it, in your own words and your owner\'s language, saying what waits on each answer.' },
         content: { type: 'string' },
         choices: { type: 'array', items: { type: 'string' }, description: 'As in chat_reply' },
@@ -578,11 +580,13 @@ export const chatSend: Tool = {
     }
     const { content, hushed } = meant(service, ctx, outgoing);
     const more = carried(service, args, content);
+    const question = user && intentions.length === 1 && given.length === 1 && !more && content.length <= service.limit
+      ? circleQuestion(ctx, service.name, user, content, events, intentions[0]!, text(args, 'askingCircle')) : undefined;
     const sent = await deliver(service, content, (part, last) => service.send!(ctx, to, part, signal, last ? more : undefined));
     replied(service.name);
     if (intentions.length > 0) {
       try {
-        for (const intention of intentions) appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: QUESTION_SENT_KIND, data: { intention, receipt: sent } });
+        for (const intention of intentions) appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: QUESTION_SENT_KIND, data: { intention, receipt: sent, recipient: {service:service.name, user}, ...(question ? { question } : {}) } });
       } catch {
         return `Message ${sent}. Agenda receipt not recorded; do not resend.`;
       }
@@ -639,20 +643,113 @@ function whom(events: JournalEvent[], who: string): Participant {
   throw new Error(named.length === 0 ? `you have met nobody called ${who}. Name them as a stimulus showed them, the service, a colon and their id` : `${named.length} of those you met are called ${who}: ${named.map((p) => `${p.name} (${p.service}:${p.id})`).join(', ')}. Name the account`);
 }
 
+// Compatibility for callers without an explicit askingCircle. Never interpret owner words here.
+function inferredCircle(sentence: string): string | undefined {
+  const tokens = sentence.toLowerCase().match(/[\p{L}]+/gu) ?? [];
+  if (tokens.some(t => /^(?:no|not|never|isn|wasn|or|nor|either|не|нет|или|либо|ні|нехай|або)$/u.test(t))) return;
+  const labels = [['colleague', /^(?:colleagues?|коллег\p{L}*|колег\p{L}*)$/u],
+    ['friend', /^(?:friends?|друг|друга|друз\p{L}*)$/u], ['partner', /^(?:partners?|партн[её]р\p{L}*)$/u]] as const;
+  const matches = labels.filter(([,pattern]) => tokens.some(t => pattern.test(t)));
+  return matches.length === 1 ? matches[0]![0] : undefined;
+}
+
+// The wake need not be a chat message. Delivery identifies the owner DM;
+// when a prior private conversation is known, also require its route.
+function circleQuestion(ctx: ToolContext, service: string, user: string, content: string, events: JournalEvent[], intention: string, proposed?: string) {
+  const ask = ctx.past.known().intentions.find(i => i.id === intention && i.origin === 'ask' && !i.to);
+  if (!ask || content.split('?').length > 2) return;
+  const accounts = new Set(content.match(/(?<![\w.-])[\w.-]+:[\w.-]*[\w-]/gu));
+  const [key] = accounts;
+  if (!key || accounts.size !== 1 || !contactPeople(events).has(key)) return;
+  if (!content.includes('?')) return;
+  const marked = ask.text.match(/(?<![\w.-])[\w.-]+:[\w.-]*[\w-]/gu);
+  if (marked?.some(id => id !== key)) return;
+  const question = content.replace(key, '').split(/[.!]\s+/u).find(part => part.includes('?'));
+  if (!question) return;
+  // askingCircle describes the agent's own single proposal, not a choice or a request to send.
+  if (/(?:^|[^\p{L}])(?:or|или|либо|або|not|не)(?!\p{L})/iu.test(question) ||
+      /^\s*(?:(?:should|can|may) I )?(?:message|contact|write to|написать|напиши)\s/iu.test(question)) return;
+  const circle = proposed?.toLowerCase() ?? inferredCircle(question);
+  if (!circle || (!proposed && !marked?.includes(key))) return;
+  const owners = new Set(ctx.past.stimuli(['owner:' + service]).map(e => e.id));
+  const dm = ctx.past.notes([PRIVATE_ROUTE_KIND]).findLast(n => {
+    if (n.type !== 'note') return false;
+    const d = n.data as {sender?:string;stimulus?:string};
+    return d?.sender === user && !!d.stimulus && owners.has(d.stimulus);
+  });
+  const route = dm?.type === 'note' ? (dm.data as {key:string}).key : undefined;
+  return { key, circle, route, user, service };
+}
+const affirmative = /^(yes|да)[.!]?$/iu;
+function circleAnswer(ctx: ToolContext, reply: Stimulus, key: string, circle: string, words: string) {
+  if (!affirmative.test(words) || wordsOf(reply) !== words) return;
+  const route = routeFor(ctx.past, reply);
+  if (!route?.sender) return;
+  const offset = (e: JournalEvent) => ctx.past.placeOf(e.id) ?? -1;
+  const end = offset(reply);
+  const prior = ctx.past.stimuli([reply.source]).findLast(x => offset(x) < end && routeFor(ctx.past,x)?.key === route.key);
+  const start = prior ? offset(prior) : -1;
+  const between = (x: JournalEvent) => {
+    if (prior && Date.parse(x.ts) < Date.parse(prior.ts)) return false;
+    const at = offset(x);
+    return at > start && at < end;
+  };
+  const receipts = ctx.past.notes([QUESTION_SENT_KIND]).filter(x => {
+    if (x.type !== 'note' || !between(x)) return false;
+    const to = (x.data as {recipient?: {service:string;user:string}})?.recipient;
+    return !to || (to.user === route.sender && reply.source === 'owner:' + to.service);
+  });
+  const [e] = receipts;
+  if (receipts.length !== 1 || e?.type !== 'note') return;
+  const d = e.data as { intention?: string; receipt?: string; question?: ReturnType<typeof circleQuestion> };
+  const q = d?.question;
+  if (!q || q.key !== key || q.circle !== circle || (q.route && q.route !== route.key) ||
+      q.user !== route.sender || reply.source !== 'owner:' + q.service || !ctx.isOwner?.(q.service, q.user)) return;
+  const prefix = 'sent as ' + q.service + ':';
+  const id = d.receipt?.startsWith(prefix) ? d.receipt.slice(prefix.length) : '';
+  if (!/^\d{1,16}$/u.test(id) || BigInt(id) >= BigInt(route.message)) return;
+  // Only a subsequent question in this conversation can compete with this delivery.
+  const after = (x: JournalEvent) => between(x) && offset(x) > offset(e);
+  if (ctx.past.notes([LOOKUP_KIND]).some(x => x.type === 'note' && after(x) &&
+      (x.data as Partial<Lookup>)?.question?.route === route.key)) return;
+  const since = Date.parse(e.ts);
+  for (const name of ['chat_send','chat_reply','chat_edit']) {
+    for (const call of ctx.past.callsSince(name, since)) {
+      if (call.type !== 'tool.intent' || !after(call)) continue;
+      const a = call.args as Record<string,unknown> | null;
+      if (name === 'chat_edit') {
+        if (a?.message === q.service+':'+id) return;
+        continue;
+      }
+      if (!a || !(typeof a.content === 'string' && /[?？؟]/u.test(a.content) || Array.isArray(a.choices) && a.choices.length)) continue;
+      if (name === 'chat_send') {
+        if (a.service === q.service && a.user === q.user) return;
+      } else if (ctx.past.notes([PRIVATE_ROUTE_KIND]).some(x => {
+        if (x.type !== 'note') return false;
+        const dm = x.data as {key?:string;message?:string};
+        return dm?.key === route.key && a.message === q.service+':'+dm.message;
+      })) return;
+    }
+  }
+  if (!(Date.parse(reply.ts) - Date.parse(e.ts) < 86400000) || !ctx.past.known().intentions.some(i =>
+      i.id === d.intention && i.origin === 'ask' && !i.to && !i.ended)) return;
+  if (ctx.past.notes([CONTACT_KIND]).some(n => n.type === 'note' && (n.data as {answer?:string})?.answer === reply.id)) return;
+  return e.id;
+}
+
 export const contact: Tool = {
   spec: {
     name: 'contact',
-    description: 'What you keep of someone you share a chat with, a person, a bot or another agent: the circle they are in, a few named characteristics, and whether two accounts are one of them. '
-      + 'With no `who`, lists everyone you have met by circle, with how often you heard each; with `who` alone, shows all you know of that one. A circle (such as family, friend, colleague, acquaintance, agent, service) says how they stand to your owner, '
-      + 'so it is your owner\'s to give: pass their own `words`, copied exactly from a message of theirs, and it is recorded as theirs. Without words a circle is only what you suppose, and is shown as that. '
-      + 'Characteristics are yours to set as you learn them: a role, a language, how they like to be answered; an empty value takes one away. `same_as` joins a second account to this one, on your owner\'s words; without words it only sets down that you suppose so, with a question for them, and joins nothing. `not_same_as`, with their words, settles that two are different people. '
-      + 'No circle makes anyone your owner, and what someone says of themselves decides nothing here.',
+    description: 'List contacts or inspect who. Only owner words assign circles or link accounts. For yes/да use one delivered marked DM naming service:id and askingCircle. For earlier clear words without full name give source event and interpretation; tell owner privately, ask if ambiguous. Without words same_as only records a guess and a question. No circle grants authority.',
     parameters: {
       type: 'object',
       properties: {
         who: { type: 'string', description: 'The account, as service:id, or the name the chat gives them. Leave out to list everyone' },
         circle: { type: 'string', description: 'The circle, in your owner\'s word for it' },
         words: { type: 'string', description: 'Your owner\'s own words that say it, copied exactly from their message' },
+        source: {type:'string', description:'Owner stimulus ID'},
+        alias: {type:'string', description:'Unambiguous name in the quote if different'},
+        interpretation: {type:'string', description:'Why these words identify this account and circle'},
         traits: { type: 'object', description: 'Characteristics by name, such as {"role": "maintains the listener", "language": "Russian", "answers": "short"}', additionalProperties: { type: 'string' } },
         same_as: { type: 'string', description: 'Another account of the same one, as service:id' },
         not_same_as: { type: 'string', description: 'An account that is someone else, as service:id' },
@@ -693,20 +790,55 @@ export const contact: Tool = {
       if (!/^[\p{L}][\p{L}\p{N} _-]{1,39}$/u.test(circle)) throw new Error('a circle is a word or two, such as colleague or family');
       if (words === undefined) { data.supposed = circle; said.push(`you suppose ${p.name} is ${circle}; it becomes a circle when your owner says so`); }
       else {
-        if (ownerSays(ctx.past.ownerSaidSince(-1), words) === null) throw new Error('those words do not stand in any message of your owner\'s. A circle is theirs to give: ask them, and copy their answer exactly');
-        const selected = selectedAccount(ctx);
-        const reply = ctx.past.latest('stimulus');
-        const bound = selected?.detail && reply?.type === 'stimulus' && wordsOf(reply) === words &&
+        const source = text(args,'source');
+        const evidence = ownerSays(ctx.past.ownerSaidSince(-1).filter(e => (!source || e.id === source) && (!affirmative.test(words) || (e.type === 'stimulus' && wordsOf(e) === words))), words);
+        if (evidence?.type !== 'stimulus') throw new Error('those words do not stand in any message of your owner\'s. A circle is theirs to give: ask them, and copy their answer exactly');
+        const selected = affirmative.test(words) ? undefined : selectedAccount(ctx);
+        const reply = evidence;
+        data.answer = evidence.id;
+        const bound = selected?.detail && reply.id === ctx.past.latest('stimulus')?.id && wordsOf(reply) === words &&
           selected.service.name === p.service && selected.user === p.id && !/^(?:skip|leave |just send|пропуст|без уточнений|просто )/iu.test(selected.detail);
         // Otherwise require independent evidence that actually names the account or a unique known person.
         const people = contactPeople(events);
         const unique = [...people.values()].filter(person => person.name === p.name).length === 1;
         const names = ' ' + words.replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ';
-        const explicit = words.split(/\s+/u).includes(key) || (unique && !directPeople(events).has(key) && names.includes(' ' + p.name + ' '));
+        const explicit = !affirmative.test(words) && (words.split(/\s+/u).includes(key) || (unique && !directPeople(events).has(key) && names.includes(' ' + p.name + ' ')));
         if (selected?.detail && !bound) {
           throw new Error(`Cannot confirm ${key}: the latest answer must select this account and give its relationship. Copy the full answer exactly; a different account or a skipped question does not count.`);
         }
-        if (!selected?.detail && !explicit) {
+        const question = !explicit && !other && !text(args, 'not_same_as')
+          ? circleAnswer(ctx, reply, key, circle, words) : undefined;
+        if (question) data.question = question;
+        const interpretation = text(args,'interpretation');
+        if (!question && affirmative.test(words)) throw new Error('No single delivered question for that yes; ask again.');
+        if (!selected?.detail && !explicit && !question && source && interpretation && !other && !text(args,'not_same_as')) {
+          const first = p.name.split(/\s+/)[0]!.toLowerCase();
+          const shared = [...people.values()].filter(x => x.name.split(/\s+/)[0]!.toLowerCase() === first).length > 1;
+          // A description can name several people. Bind each name, not the whole source, to one account.
+          const alias = text(args,'alias');
+          const label = alias?.toLowerCase() ?? first;
+          const indirect = label !== first;
+          // In mixed-case text do not take a lowercase common word beside a known name as a new name.
+          const anotherNamed = [...people].some(([id, person]) => id !== key &&
+            names.toLowerCase().includes(' ' + person.name.toLowerCase().split(/\s+/)[0] + ' '));
+          const identified = indirect ? !!alias && alias.length >= 2 && names.includes(' ' + alias + ' ') &&
+            (!anotherNamed || !/\p{Lu}/u.test(words) || !/^\p{Ll}/u.test(alias))
+            : names.toLowerCase().includes(' ' + first + ' ');
+          const collision = [...people].some(([id, person]) => id !== key &&
+            [person.name, person.name.split(/\s+/)[0]!].some(name => name.toLowerCase() === label));
+          const reused = ctx.past.notes([CONTACT_KIND]).some(n => {
+            if (n.type !== 'note') return false;
+            const previous = n.data as {answer?:string;key?:string;label?:string;interpretation?:string};
+            if (previous?.answer !== evidence.id || previous.key === key) return false;
+            // Older interpretations did not record which alias was used.
+            return previous.label === label || (indirect && !!previous.interpretation && !previous.label);
+          });
+          if (!identified || collision || reused || shared || directPeople(events).has(key) || !unique || wordsOf(evidence) !== words || words.trim().split(/\s+/).length < 2)
+            throw new Error('Ambiguous evidence: ask your owner about this account.');
+          data.label = label;
+          data.interpretation = interpretation;
+          said.push('Tell your owner privately how you understood this, naming the account, so they can correct it');
+        } else if (!selected?.detail && !explicit && !question) {
           const reason = !unique ? 'the display name is shared by multiple accounts'
             : directPeople(events).has(key) ? 'a directory match alone cannot confirm a relationship'
             : 'the exact full display name or account is missing';
@@ -762,6 +894,10 @@ export const contact: Tool = {
         + `${Object.entries(c?.traits ?? {}).map(([name, value]) => `\n  ${name}: ${value}`).join('')}`
         + allKnownOf(events, p, ctx.past.known().facts, (ids) => ctx.past.direct(ids)).slice(0, KNOWN_SHOWN).map((row) => `\n  ${row}`).join('');
     }
+    if (data.interpretation) await work.run({
+      status:'queued', task:'Explain circle interpretation for '+key+' as '+circle+' from owner event '+data.answer,
+      next:'Verify the contact note and tell your owner privately how you understood them so they can correct you. Check for an existing delivery first. Basis: '+String(data.interpretation).slice(0,240),
+    },ctx);
     appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: CONTACT_KIND, data });
     return `Kept: ${said.join('; ')}.`;
   },

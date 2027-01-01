@@ -192,9 +192,9 @@ test('chat_fetch saves what someone attached and shows the beginning of a text f
   await expect(chatFetch.run({ service: 'parley', file: 'x' }, bare.ctx)).rejects.toThrow('parley has no way to fetch a file');
 });
 
-function waiting(ctx: ToolContext) {
+function waiting(ctx: ToolContext, question = 'Which address?') {
   ctx.isOwner = (service, user) => service === 'parley' && user === 'u7';
-  appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: INTENTION_KIND, data: { origin: 'ask', text: 'Which address?' } });
+  appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: INTENTION_KIND, data: { origin: 'ask', text: question } });
   const mark = known(readEvents(ctx.journal)).intentions[0]!.mark;
   return { service: 'parley', user: 'u7', content: 'Which address?', question_mark: mark };
 }
@@ -583,4 +583,125 @@ test('a replayed ambiguous choice expires exactly 24 hours after the original re
     Date.now = clock;
     forgetLookups();
   }
+});
+
+test.each(['immediate', 'after work and an unrelated owner DM'])('one private yes confirms only the delivered account and circle, with no second transcription (%s)', async timing => {
+  let n = 0;
+  const { ctx } = parley({limit:500, knows:(_,__,id)=>['u7','u8'].includes(id), send:async()=>String(++n)});
+  const args = waiting(ctx,'Confirm colleague parley:u5');
+  ctx.isOwner = (_,user)=>user==='u7'||user==='u8';
+  for (const id of ['u5','u6']) appendEvent(ctx.journal,'g',{type:'note',kind:'chat.participant.v1',data:{service:'parley',id,name:'Jo Lee'}});
+  appendEvent(ctx.journal,'g',{type:'note',kind:'chat.participant.v1',data:{service:'parley',id:'u9',name:'да'}});
+  function say(text:string, conversationId='private') {
+    const e=appendEvent(ctx.journal,'g',{type:'stimulus',source:'owner:parley',text});
+    appendEvent(ctx.journal,'g',{type:'note',kind:PRIVATE_ROUTE_KIND,data:{stimulus:e.id,
+      ...privateRoute('parley','u7',++n,{audience:'one-to-one',conversationId})}});
+  }
+  const ask=(content='Jo Lee (parley:u5) — коллега?')=>chatSend.run({...args,content},ctx);
+  const confirm=(who='parley:u5',circle='colleague',words='да')=>contact.run({who,circle,words},ctx);
+  say('да'); await expect(confirm()).rejects.toThrow();
+  await chatSend.run({...args,user:'u8',content:'Jo Lee (parley:u5) — коллега?'},ctx); say('да'); await expect(confirm()).rejects.toThrow();
+  await ask('Jo Lee (parley:u6) — коллега?'); await ask(); say('да'); await expect(confirm()).rejects.toThrow();
+  await ask(); say('да','other'); await expect(confirm()).rejects.toThrow();
+  await ask('Jo Lee (parley:u5) — коллега? Really?'); say('да'); await expect(confirm()).rejects.toThrow();
+  for (const content of ['Message Jo (parley:u5)?','Jo (parley:u5) is not a colleague?', 'Jo (parley:u5) a colleague or client?']) {
+    await chatSend.run({...args, content, askingCircle:'colleague'},ctx); say('да'); await expect(confirm()).rejects.toThrow();
+  }
+  const intent = (name:string, args:object) => appendEvent(ctx.journal,'g',{type:'tool.intent',name,args,callId:'call'+n});
+  await ask(); intent('chat_send',{service:'parley',user:'u7',content:'Should we leave now?'}); say('да'); await expect(confirm()).rejects.toThrow();
+  await ask(); intent('chat_edit',{message:'parley:'+n,delete:true}); say('да'); await expect(confirm()).rejects.toThrow();
+  const message = 'parley:'+n;
+  await ask(); intent('chat_reply',{message,content:'One more question?',choices:['yes','no']}); say('да'); await expect(confirm()).rejects.toThrow();
+  await ask(); say('нет'); say('да'); await expect(confirm()).rejects.toThrow();
+  if (timing === 'immediate') {
+    await ask(); say('да');
+  } else {
+    say('Доброе утро!');
+    intent('chat_reply',{message:'parley:'+n,content:'Доброе утро.'});
+    intent('chat_send',{service:'parley',user:'u4',content:'Ready?'});
+    appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'work', text: 'Resume a waiting commitment.' });
+    for(let i=0;i<100;i++) appendEvent(ctx.journal,'g',{type:'stimulus', source:'work',text:'background'});
+    appendEvent(ctx.journal,'g',{type:'tool.intent',name:'chat_send',args,callId:'one'});
+    await chatSend.run({...args,content:'Jo Lee (parley:u5) работает с тобой?',askingCircle:'colleague'},ctx);
+    intent('chat_send',{service:'parley',user:'u4',content:'Anything else?'});
+    intent('chat_reply',{message:'parley:'+(n-1),content:'Here is the file.'});
+    say('да');
+    say('да, завтра будет дождь');
+  }
+  await expect(confirm('parley:u6')).rejects.toThrow();
+  await expect(confirm('parley:u5','friend')).rejects.toThrow();
+  expect(await confirm()).toContain('by your owner');
+  await expect(confirm('parley:u9','partner')).rejects.toThrow();
+  await expect(confirm()).rejects.toThrow();
+  expect(await contact.run({who:'parley:u5'},ctx)).toContain(': colleague;');
+});
+
+test('earlier owner words can identify a unique first name, but only from the cited owner message', async () => {
+  const { ctx } = parley();
+  const meet = (id: string, name: string) => appendEvent(ctx.journal, 'g', {
+    type: 'note', kind: 'chat.participant.v1', data: { service: 'parley', id, name },
+  });
+  meet('u5', 'Jo Lee');
+  const words = 'Jo is my colleague';
+  const owner = appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: words });
+  const other = appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'agent:parley', text: words });
+  appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: 'What time is it?' });
+  const confirm = (who: string, source: string) => contact.run({
+    who, circle: 'colleague', words, source, interpretation: 'Jo is the first name on this account.',
+  }, ctx);
+  // The very same words exist from the owner, but the cited speaker matters.
+  await expect(confirm('parley:u5', other.id)).rejects.toThrow();
+  expect(await confirm('parley:u5', owner.id)).toContain('by your owner');
+
+  expect(ctx.past.known().intentions.some(i => i.text.includes(owner.id) && i.text.includes('parley:u5 as colleague') && i.work?.next.includes('first name'))).toBe(true);
+  for (const quote of ['What time is it?', 'My colleague is away']) {
+    const e = appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text:quote});
+    await expect(contact.run({who:'parley:u5',circle:'colleague',words:quote,source:e.id,interpretation:'First name'},ctx)).rejects.toThrow();
+  }
+  meet('u6', 'Jo Park');
+  const ambiguous = appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: words });
+  await expect(confirm('parley:u6', ambiguous.id)).rejects.toThrow();
+  expect(await contact.run({ who: 'parley:u6' }, ctx)).toContain('in no circle');
+});
+
+test.each([
+  ['Мира мой партнёр по выставке','colleague'],
+  ['Мы с Мирой работаем вместе','colleague'],
+  ['Мира из нашей семьи','family'],
+  ['Мира мой партнёр, а Лев не приедет','partner'],
+])('interpret cited owner words, not a circle vocabulary: %s', async (words,circle) => {
+  const {ctx}=parley();
+  appendEvent(ctx.journal,'g',{type:'note',kind:'chat.participant.v1',data:{service:'parley',id:'u3',name:'Mira North'}});
+  const source=appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text:words}).id;
+  const alias=words.includes('Мирой')?'Мирой':'Мира';
+  expect(await contact.run({who:'parley:u3',words,alias,source,circle,interpretation:'The exhibition organizer Mira North is the person we discussed.'},ctx)).toContain('by your owner');
+  expect(ctx.past.known().intentions.some(i=>i.text.includes(source)&&i.text.includes('parley:u3 as '+circle))).toBe(true);
+});
+
+test.each([['Нина и Lee мои коллеги', 'Нина'], ['Nina and Lee are my colleagues', undefined]])('one cited message can name two distinct contacts: %s', async (words, alias) => {
+  const { ctx } = parley();
+  for (const [id, name] of [['u3','Nina Hart'],['u4','Lee Moss'],['u5','Kit Bell']]) {
+    appendEvent(ctx.journal,'g',{type:'note',kind:'chat.participant.v1',data:{service:'parley',id,name}});
+  }
+  const source = appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text:words}).id;
+  const mark = (who:string, alias?:string) => contact.run({who, alias, words, source, circle:'colleague', interpretation:`The owner names ${who} among colleagues.`},ctx);
+  await expect(mark('parley:u5')).rejects.toThrow('Ambiguous');
+  await expect(mark('parley:u5','Lee')).rejects.toThrow('Ambiguous');
+  if (!alias) await expect(mark('parley:u5','colleagues')).rejects.toThrow('Ambiguous');
+  expect(await mark('parley:u3',alias)).toContain('by your owner');
+  if (alias) await expect(mark('parley:u5',alias)).rejects.toThrow('Ambiguous');
+  expect(await mark('parley:u4')).toContain('by your owner');
+  expect(ctx.past.known().intentions.filter(i=>i.text.includes(source) && i.text.includes('as colleague'))).toHaveLength(2);
+});
+
+test('an older interpretation without a recorded label cannot donate its alias to another account', async () => {
+  const { ctx } = parley();
+  for (const [id,name] of [['u3','Nina Hart'],['u4','Lee Moss']])
+    appendEvent(ctx.journal,'g',{type:'note',kind:'chat.participant.v1',data:{service:'parley',id,name}});
+  const words = 'Нина и Lee мои коллеги';
+  const source = appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text:words}).id;
+  appendEvent(ctx.journal,'g',{type:'note',kind:'chat.contact.v1',data:{key:'parley:u3',answer:source,words,circle:'colleague',interpretation:'Nina Hart'}});
+  const args = {who:'parley:u4', words, source, circle:'colleague', interpretation:'Lee Moss'};
+  await expect(contact.run({...args,alias:'Нина'},ctx)).rejects.toThrow('Ambiguous');
+  expect(await contact.run(args,ctx)).toContain('by your owner');
 });
