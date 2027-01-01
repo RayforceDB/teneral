@@ -54,7 +54,7 @@ import { asKitTools, kitCore, names } from './kit-core';
 import { KITS_REPOSITORY, primalOf, kitTool, kitsBehind } from './kit-tools';
 import { updateTool } from './update-tool';
 import { scriptTool } from './script';
-import { SKILL_TOOLS, keepVerified, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
+import { SKILL_TOOLS, keepVerified, refreshSkillTools, keptSkills, offerFor, openSkills, seedBuiltIn, skillUse } from './skill-tools';
 import { JOB_KIND, endedJob, jobHistory, jobsNow, jobsSince, stopCurrentJobs, stopPreviousJobs, stoppedUnder, tellStopped } from './jobs';
 import { GATHER_MS, alongWith, dueEvents, gathered, together, waitingEvents } from './gather';
 import { foregroundPrompt } from './prompt';
@@ -268,7 +268,10 @@ async function readKits(): Promise<string> {
   if (startKitSensors !== null) kitSensors = startKitSensors(kits.loaded.flatMap((kit) => kit.sensors));
   kitsNow = kits;
   kitsRead = kitsChanged();
-  if (toolsOf !== null) toolsOf.toolNames = allTools.map((tool) => tool.spec.name);
+  if (toolsOf !== null) {
+    try { refreshSkillTools(toolsOf, allTools.map((tool) => tool.spec.name)); }
+    catch (err) { say(`[skills] verification after kit reload failed: ${err instanceof Error ? err.message : String(err)}`); }
+  }
   return [
     kits.loaded.length === 0 ? 'You have no kits now.' : `Your kits now: ${kits.loaded.map((kit) => `${kit.name} ${kit.version}`).join(', ')}. Their tools are yours from your next request.`,
     ...kits.problems.map((problem) => `Not loaded, ${problem.name}: ${problem.why}`),
