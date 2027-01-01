@@ -578,11 +578,14 @@ export const chatSend: Tool = {
     }
     const { content, hushed } = meant(service, ctx, outgoing);
     const more = carried(service, args, content);
+    const candidate = user && intentions.length === 1 && given.length === 1 && !more && content.length <= service.limit
+      ? circleQuestion(ctx, service.name, user, content, events) : undefined;
     const sent = await deliver(service, content, (part, last) => service.send!(ctx, to, part, signal, last ? more : undefined));
     replied(service.name);
     if (intentions.length > 0) {
       try {
-        for (const intention of intentions) appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: QUESTION_SENT_KIND, data: { intention, receipt: sent } });
+        const question = candidate && ctx.past.latest('stimulus')?.id === candidate.prior ? candidate : undefined;
+        for (const intention of intentions) appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: QUESTION_SENT_KIND, data: { intention, receipt: sent, ...(question ? { question } : {}) } });
       } catch {
         return `Message ${sent}. Agenda receipt not recorded; do not resend.`;
       }
@@ -639,14 +642,55 @@ function whom(events: JournalEvent[], who: string): Participant {
   throw new Error(named.length === 0 ? `you have met nobody called ${who}. Name them as a stimulus showed them, the service, a colon and their id` : `${named.length} of those you met are called ${who}: ${named.map((p) => `${p.name} (${p.service}:${p.id})`).join(', ')}. Name the account`);
 }
 
+// A bare affirmative identifies nothing by itself. Bind only the next private answer
+// to one delivered, closed-form question about one account already known to us.
+function circleQuestion(ctx: ToolContext, service: string, user: string, content: string, events: JournalEvent[]) {
+  const prior = ctx.past.latest('stimulus');
+  if (prior?.type !== 'stimulus' || prior.source !== 'owner:' + service) return;
+  const route = routeFor(ctx.past, prior);
+  if (route?.sender !== user) return;
+  for (const [key, p] of contactPeople(events)) {
+    if (p.service !== service || !/^[\w.-]+$/u.test(p.id) || !/^[\p{L} .'-]{1,60}$/u.test(p.name)) continue;
+    for (const [circle, label] of [['colleague','коллега'], ['friend','друг'], ['partner','партнёр']] as const) {
+      const person = p.name + ' (' + key + ')';
+      if (content === person + ' — ' + label + '?' || content === person + ' — ' + circle + '?')
+        return { key, circle, route: route.key, prior: prior.id, message: route.message, user, service };
+    }
+  }
+}
+const affirmative = /^(yes|да)[.!]?$/iu;
+function circleAnswer(ctx: ToolContext, reply: Stimulus, key: string, circle: string, words: string) {
+  if (!affirmative.test(words) || wordsOf(reply) !== words) return;
+  const route = routeFor(ctx.past, reply);
+  if (!route?.sender) return;
+  const window = ctx.past.around(reply.id, 80, 0);
+  if (!window) return;
+  const before = window.events.slice(0, window.at);
+  const prior = before.findLastIndex(e => e.type === 'stimulus' && fromOwner(e.source));
+  if (prior < 0) return;
+  const since = before.slice(prior + 1);
+  const receipts = since.filter(e => e.type === 'note' && e.kind === QUESTION_SENT_KIND);
+  const [e] = receipts;
+  if (receipts.length !== 1 || e?.type !== 'note') return;
+  const sends = since.filter(x => x.type === 'tool.intent' && ['chat_send','chat_reply','chat_lookup','chat_edit'].includes(x.name));
+  if (sends.length > 1 || sends.some(x => x.type !== 'tool.intent' || x.name !== 'chat_send' || since.indexOf(x) > since.indexOf(e))) return;
+  const d = e.data as { intention?: string; receipt?: string; question?: ReturnType<typeof circleQuestion> };
+  const q = d?.question;
+  if (!q || q.prior !== before[prior]!.id || q.key !== key || q.circle !== circle || q.route !== route.key ||
+      q.user !== route.sender || reply.source !== 'owner:' + q.service || !ctx.isOwner?.(q.service, q.user)) return;
+  const prefix = 'sent as ' + q.service + ':';
+  const id = d.receipt?.startsWith(prefix) ? d.receipt.slice(prefix.length) : '';
+  if (!/^\d{1,16}$/u.test(id) || !(BigInt(q.message) < BigInt(id) && BigInt(id) < BigInt(route.message))) return;
+  if (!(Date.now() - Date.parse(e.ts) < 86400000) || !ctx.past.known().intentions.some(i =>
+      i.id === d.intention && i.origin === 'ask' && !i.to && !i.ended && i.text.includes(key))) return;
+  if (ctx.past.notes([CONTACT_KIND]).some(n => n.type === 'note' && (n.data as {answer?:string})?.answer === reply.id)) return;
+  return e.id;
+}
+
 export const contact: Tool = {
   spec: {
     name: 'contact',
-    description: 'What you keep of someone you share a chat with, a person, a bot or another agent: the circle they are in, a few named characteristics, and whether two accounts are one of them. '
-      + 'With no `who`, lists everyone you have met by circle, with how often you heard each; with `who` alone, shows all you know of that one. A circle (such as family, friend, colleague, acquaintance, agent, service) says how they stand to your owner, '
-      + 'so it is your owner\'s to give: pass their own `words`, copied exactly from a message of theirs, and it is recorded as theirs. Without words a circle is only what you suppose, and is shown as that. '
-      + 'Characteristics are yours to set as you learn them: a role, a language, how they like to be answered; an empty value takes one away. `same_as` joins a second account to this one, on your owner\'s words; without words it only sets down that you suppose so, with a question for them, and joins nothing. `not_same_as`, with their words, settles that two are different people. '
-      + 'No circle makes anyone your owner, and what someone says of themselves decides nothing here.',
+    description: "List contacts by circle and frequency, inspect one with who, or update traits (empty values remove). Only your owner assigns circles such as colleague or friend and confirms same_as or not_same_as. Without their exact words, circles and matches are guesses only. For a short yes, chat_send in the current owner DM with one ask mark naming service:id, exactly “Full Name (service:id) — colleague?” (also коллега, friend/друг, partner/партнёр). Pass the next yes/да verbatim with the English circle. No circle grants owner authority.",
     parameters: {
       type: 'object',
       properties: {
@@ -702,11 +746,14 @@ export const contact: Tool = {
         const people = contactPeople(events);
         const unique = [...people.values()].filter(person => person.name === p.name).length === 1;
         const names = ' ' + words.replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ';
-        const explicit = words.split(/\s+/u).includes(key) || (unique && !directPeople(events).has(key) && names.includes(' ' + p.name + ' '));
+        const explicit = !affirmative.test(words) && (words.split(/\s+/u).includes(key) || (unique && !directPeople(events).has(key) && names.includes(' ' + p.name + ' ')));
         if (selected?.detail && !bound) {
           throw new Error(`Cannot confirm ${key}: the latest answer must select this account and give its relationship. Copy the full answer exactly; a different account or a skipped question does not count.`);
         }
-        if (!selected?.detail && !explicit) {
+        const question = !explicit && reply?.type === 'stimulus' && !other && !text(args, 'not_same_as')
+          ? circleAnswer(ctx, reply, key, circle, words) : undefined;
+        if (question) { data.question = question; data.answer = reply!.id; }
+        if (!selected?.detail && !explicit && !question) {
           const reason = !unique ? 'the display name is shared by multiple accounts'
             : directPeople(events).has(key) ? 'a directory match alone cannot confirm a relationship'
             : 'the exact full display name or account is missing';
