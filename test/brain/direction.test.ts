@@ -19,7 +19,7 @@ async function look(events: JournalEvent[], reply: string, places = '', formatio
   const journal = join(mkdtempSync(join(tmpdir(), 'teneral-direction-')), 'journal.jsonl');
   writeFileSync(journal, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
   const seen: ChatMessage[][] = [];
-  const provider: Provider = async (messages) => { seen.push(messages); if (late.length) appendEvents(journal, 'other', late.splice(0)); return { text: reply, toolCalls: [] }; };
+  const provider: Provider = async (messages) => { seen.push(messages); if (late.length) appendEvents(journal, 'other', late.splice(0)); return { text: String(messages.at(-1)!.content).includes('This is about you yourself') ? 'Nothing' : reply, toolCalls: [] }; };
   const past = journalPast(journal);
   await reflect({ budgetChars: 200_000, journal, asked: past, gen: 'g2', provider, specs: [], system: () => 'SYS', now: () => NOW, places: (words) => (words ? places : places.replace(/said: .*/, '')), kits: async () => kits }, past.notes([]), true, formation);
   return { asked: String(seen[0]!.at(-1)!.content), all: seen.map((m) => String(m.at(-1)!.content)), after: readEvents(journal) };
@@ -367,6 +367,16 @@ test('programs left running are put before the agent at a look at itself', async
   await reflect({ journal, asked: journalPast(journal), gen: 'g', provider, specs: [], system: () => 'SYS', budgetChars: 200_000,
     leftovers: () => ({ count: 3, bytes: 80 * 1024 ** 2, days: 16, kinds: [{ what: 'bun fakehub.ts', times: 3 }] }) }, readEvents(journal), true);
   expect(asked.some((q) => q.includes('3 programs left running') && q.includes('end by its pid'))).toBe(true);
+});
+
+test('what was taken on and stands still is told at a look at itself, from the journal alone', async () => {
+  const journal = join(mkdtempSync(join(tmpdir(), 'teneral-stalled-')), 'journal.jsonl');
+  const five = new Date(Date.now() - 5 * 3_600_000).toISOString();
+  writeFileSync(journal, `${JSON.stringify({ v: 1, id: 'birds', ts: five, gen: 'g', type: 'note', kind: 'memory.intention.v1', data: { text: 'Count the birds' } })}\n${JSON.stringify({ v: 1, id: 'birds-work', ts: five, gen: 'g', type: 'note', kind: 'memory.work.v1', data: { intention: 'birds', work: { status: 'waiting', next: 'whether gulls count', attempts: 0, resumeAt: 0 } } })}\n`);
+  const asked: string[] = [];
+  const provider: Provider = async (messages) => { asked.push(JSON.stringify(messages.at(-1))); return charge('Nothing', 1); };
+  await reflect({ journal, asked: journalPast(journal), gen: 'g', provider, specs: [], system: () => 'SYS', budgetChars: 200_000 }, readEvents(journal), true);
+  expect(asked.some((q) => q.includes('Count the birds: for 5 h. Waits for: whether gulls count'))).toBe(true);
 });
 
 test('a disk that fills up is told at a look at itself, once until it is much worse, and again when it fills up anew', async () => {

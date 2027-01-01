@@ -4,6 +4,7 @@ import type { Lesson } from './lessons';
 import { WITHDRAW_KIND } from './owned';
 import { EPISODE_KIND, freshEpisode, remembered } from './remembered';
 import { HANDS_DAYS, type ByHand } from './hands-table';
+import { raisedBy, WORK_KIND, type Intention } from './known';
 import type { Repeat } from './repeats-table';
 import { TEMP_ROOTS } from './runs';
 import type { Chosen, TalliedBy } from './store';
@@ -68,6 +69,8 @@ export interface Source {
   room?: () => Room | null;
   /** What runs on with nobody waiting for it (body/leftovers.ts). */
   leftovers?: () => Leftovers | null;
+  /** What it means to do and has not closed (brain/known.ts), each as it stands at a moment: the clock's, for the journal may end long before it while a thing stands. */
+  open?: { at: number; held: readonly Intention[] };
 }
 
 /**
@@ -957,6 +960,67 @@ const repeated: Measure<Repeated> = {
   owner: (v) => `${v.all} things written again and again in its notes in a week${v.due.length === 0 ? '' : `, ${v.due.length} put before it to hold against the world`}`,
 };
 
+// --- what it took on, and what stands still ---
+
+export interface Still { mark: string; text: string; next: string; raised?: string; since: number }
+/** How many things stand still in all, since when the longest of them does, and those it was not yet asked about, or asked when they had stood half as long. */
+export interface Stalled { at: number; all: number; longest: number; due: Still[] }
+/** As long as somebody would wait before asking what became of it. */
+const STILL_MS = 4 * 3_600_000;
+/** Asked at most so often: each thing comes to stand at an hour of its own, and a look at itself for each would be most of a day. */
+const STALLED_MS = 6 * 3_600_000;
+const STALLED_SHOWN = 6;
+const stillOf = (s: Pick<Still, 'mark' | 'since'>): string => `${s.mark} ${s.since}`;
+const hours = (ms: number): string => { const h = Math.floor(ms / 3_600_000); return h < 48 ? `${h} h` : `${Math.floor(h / 24)} days`; };
+const clipped = (said: string, most: number): string => { const line = said.replace(/\s+/g, ' ').trim(); return line.length <= most ? line : `${line.slice(0, most)}…`; };
+
+/**
+ * What was taken on for somebody and stands still: it waits for a thing that is to arrive by itself, no time is set to look
+ * at it again, and what it waits for has not changed. One individual left a whole audit so for ten hours, its reason written in
+ * its own task, and wrote to its owner three times of other things; the owner had to ask why it stood (1 Jan 2027). Whether
+ * they know is not in any count, so the things are put before the agent with the reason it wrote down. Its own ideas nobody
+ * waits for, what has a time to be looked at is looked at then, and what comes after another thing stands with that one.
+ */
+const stalled: Measure<Stalled> = {
+  id: 'stalled', what: 'what it took on and stands still', paced: true,
+  count: (src) => {
+    if (src.open === undefined) return null;
+    const { at, held } = src.open;
+    // Since what it waits for was last other than it is: to be looked at and left as it was writes its state anew, and moves nothing.
+    const waited = new Map<string, { next: unknown; since: string }>();
+    for (const e of src.notes([WORK_KIND])) {
+      const d = e.type === 'note' ? e.data as { intention?: unknown; work?: { status?: unknown; next?: unknown } } | null : null;
+      if (typeof d?.intention !== 'string') continue;
+      if (d.work?.status !== 'waiting') waited.delete(d.intention);
+      else if (waited.get(d.intention)?.next !== d.work.next) waited.set(d.intention, { next: d.work.next, since: e.ts });
+    }
+    const still = held.flatMap((i): Still[] => {
+      const w = i.work, since = Date.parse(waited.get(i.id)?.since ?? w?.at ?? '');
+      if (i.waits || i.origin !== undefined || w?.status !== 'waiting' || w.checkAt !== undefined || w.after !== undefined || !(at - since >= STILL_MS)) return [];
+      const raised = raisedBy(i);
+      return [{ mark: i.mark, text: clipped(i.text, 200), next: clipped(w.next, 300), ...(raised === '' ? {} : { raised: clipped(raised, 120) }), since }];
+    }).sort((a, b) => a.since - b.since);
+    if (still.length === 0) return null;
+    // Asked is what stood in the count before a look at itself that was carried through; one that moved since is another.
+    const asked = new Map<string, number>();
+    let last = 0, counted: Stalled | undefined;
+    for (const e of src.notes([WORKING_KIND, SELF_KIND])) {
+      if (e.type !== 'note') continue;
+      if (e.kind === WORKING_KIND) { counted = (e.data as { stalled?: Stalled } | null)?.stalled; continue; }
+      if ((e.data as { seen?: Told } | null)?.seen?.stalled === undefined || !Array.isArray(counted?.due) || counted.due.length === 0) continue;
+      last = Date.parse(e.ts);
+      for (const s of counted.due) asked.set(stillOf(s), last - s.since);
+    }
+    const due = at - last < STALLED_MS ? [] : still.filter((s) => at - s.since >= 2 * (asked.get(stillOf(s)) ?? 0));
+    return { at, all: still.length, longest: still[0]!.since, due: due.slice(0, STALLED_SHOWN) };
+  },
+  agent: (v) => (v.due.length === 0 ? '' : `of what you took on, this stands still: it waits for something, no time is set to look at it again, and what it waits for has not changed. Each with what you wrote it waits for:\n`
+    + v.due.map((s) => `- \`${s.mark}\` ${s.text}: for ${hours(v.at - s.since)}${s.raised === undefined ? '' : `, raised by ${s.raised}`}. Waits for: ${s.next}`).join('\n')
+    + '\nLeave out what only watches for a thing that may never come. For each other one ask two things. Does whoever gave it to you know that it stands, what holds it, and what would move it? That a question was put to them does not tell them what waits for the answer. Where they do not know, say under Agenda that you will tell them, in one message for all that is theirs. '
+    + 'And does all of it wait, or only a part? What does not hang on the answer goes on now. Where nobody was asked for what it waits for, the move is yours'),
+  owner: (v) => `${v.all} ${v.all === 1 ? 'thing' : 'things'} it took on ${v.all === 1 ? 'stands' : 'stand'} still, the longest for ${hours(v.at - v.longest)}${v.due.length === 0 ? '' : `; put before it: ${v.due.map((s) => `${s.text} (waits for: ${clipped(s.next, 120)})`).join('; ')}`}`,
+};
+
 // --- how long since it looked at itself ---
 
 export interface Unlooked { memories: number; days: number }
@@ -982,7 +1046,7 @@ const unlooked: Measure<Unlooked> = {
   owner: (v) => `${v.memories} memories in ${v.days} days since it last looked at itself`,
 };
 
-export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, brought, pastTheTools, voice, mechanics, byHand, repeated, unlooked, takenBack, refusals, ...standings, room, leftovers, spend] as unknown as readonly Measure<never>[];
+export const MEASURES: readonly Measure<never>[] = [tools, lessonsHeld, alone, woke, failures, changes, requests, waits, asked, brought, pastTheTools, voice, mechanics, byHand, repeated, stalled, unlooked, takenBack, refusals, ...standings, room, leftovers, spend] as unknown as readonly Measure<never>[];
 
 /** What was counted, by the measure's key: what the look ahead leaves in its note. */
 export type Measured = Record<string, unknown>;

@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import { chosenOf, talliedOf } from '../../brain/past';
 import { equipmentOf, fromTempOf, MEASURES, freshOf, voiceOf, workedOf, askedOf, changesOf, failuresOf, measure, ownerLines, requestsOf, waitsOf, type Measure, type Source, broughtOf } from '../../brain/measures';
 import type { JournalEvent } from '../../brain/journal';
+import { known } from '../../brain/known';
+import { SELF_KIND, WORKING_KIND } from '../../brain/working';
 
 const at = Date.parse('2026-12-03T12:00:00Z');
 let n = 0;
@@ -9,6 +11,9 @@ let n = 0;
 const ev = (more: object, ago = 3_600_000): JournalEvent => ({ id: `e${n++}`, v: 1, gen: 'g', ts: new Date(at - ago + n * 1000).toISOString(), ...more }) as unknown as JournalEvent;
 const call = (name: string, ok: boolean, output: string): JournalEvent[] => { const callId = `c${n}`; return [ev({ type: 'tool.intent', callId, name, args: {} }), ev({ type: 'tool.result', callId, ok, output })]; };
 const source = (recent: JournalEvent[], more: Partial<Source> = {}): Source => ({ at, events: (q) => chosenOf(recent, q, false, Infinity), tallied: (q, by) => talliedOf(recent, q, by), worked: workedOf(recent), tools: ['bash', 'subagent', 'lesson', 'script'], lessons: [], called: () => [{ name: 'bash', n: 400 }], notes: () => [], ...more });
+
+/** A thing taken on, as the work tool records it, with its state last written so many hours before the look. */
+const taken = (text: string, ago: number, work: object = {}, more: object = {}): JournalEvent => ev({ type: 'note', kind: 'memory.intention.v1', data: { text, work: { status: 'waiting', next: `an answer about: ${text}`, attempts: 0, resumeAt: 0, ...work }, ...more } }, ago * 3_600_000);
 
 test('every measure supplies its evidence and displays it without requiring a prescribed action', () => {
   const ids = (MEASURES as unknown as Measure[]).map((m) => m.id);
@@ -29,7 +34,7 @@ test('every measure supplies its evidence and displays it without requiring a pr
   ];
   recent.push(ev({ type: 'note', kind: 'request.withheld.v1', data: { ids: ['e1'], what: ['room_read'], by: 'rule' } }));
   const lived = Array.from({ length: 6 }, (_, i): JournalEvent => ({ v: 1, id: `lived${i}`, ts: new Date(at - 2 * 86_400_000).toISOString(), gen: 'g', type: 'note', kind: 'memory.episode.v1', data: { from: `a${i}`, to: 'b', start: 's', end: 't', title: 'x', text: 'y', outcome: 'done', takenBack: [{ by: 'asked', what: 'the timer was set though the page was out of reach', check: 'one request to the page', event: `said${i}`, at: new Date(at - 3_600_000).toISOString() }] } }) as JournalEvent);
-  const src = source(recent, { hands: () => ({ pieces: 90, again: 24, kinds: 1, top: [{ code: 'gh api graphql', times: 24, turns: 20, days: 5 }] }), ownTools: () => ['report_total'], standings: { initiative: 'of 9 ideas of your own 4 were done and 1 was given up', account: 'you dropped a measure of your own while it was bad: say why', species: 'the species holds 3 commits you have not taken', kits: 'zulip is behind', lain: 'changes of your own the species does not have: body/x.ts, 3 days' }, notes: (kinds) => [...recent, ...lived].filter((e) => e.type === 'note' && kinds.includes(e.kind)), spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'], repeats: () => [{ text: 'publication off', was: 'Publication stays off', notes: 71, works: 4, open: 2, since: at - 3 * 86_400_000, first: 'e9' }], leftovers: () => ({ count: 3, bytes: 8e7, days: 16, kinds: [{ what: 'bun fakehub.ts', times: 3 }] }), room: () => ({ place: '/work', free: 4e9, total: 200e9, temp: '/tmp', entries: 6500 }) });
+  const src = source(recent, { hands: () => ({ pieces: 90, again: 24, kinds: 1, top: [{ code: 'gh api graphql', times: 24, turns: 20, days: 5 }] }), ownTools: () => ['report_total'], standings: { initiative: 'of 9 ideas of your own 4 were done and 1 was given up', account: 'you dropped a measure of your own while it was bad: say why', species: 'the species holds 3 commits you have not taken', kits: 'zulip is behind', lain: 'changes of your own the species does not have: body/x.ts, 3 days' }, notes: (kinds) => [...recent, ...lived].filter((e) => e.type === 'note' && kinds.includes(e.kind)), spend: { tokens: 200, cap: 250 }, files: () => ['memory/coworking-v1/january.cjs'], repeats: () => [{ text: 'publication off', was: 'Publication stays off', notes: 71, works: 4, open: 2, since: at - 3 * 86_400_000, first: 'e9' }], open: { at, held: known([taken('Count the birds', 5)]).intentions }, leftovers: () => ({ count: 3, bytes: 8e7, days: 16, kinds: [{ what: 'bun fakehub.ts', times: 3 }] }), room: () => ({ place: '/work', free: 4e9, total: 200e9, temp: '/tmp', entries: 6500 }) });
   for (const m of MEASURES as unknown as Measure[]) {
     expect(m.what.length).toBeGreaterThan(8);
     const value = m.count(src);
@@ -440,4 +445,53 @@ test('programs left running are told with what to do about them, as news again w
   expect(look(0).each.leftovers).toBeUndefined();
   expect(ownerLines(look(0).counted).find((l) => l.id === 'leftovers')).toBeUndefined();
   expect(measure(source([], { leftovers: () => null })).counted.leftovers).toBeUndefined();
+});
+
+test('what was taken on and stands still is told with what it waits for, and nothing that has a time, comes after another, moves or is its own idea', () => {
+  const first = taken('Count the birds', 9);
+  const held = known([first,
+    taken('Paint the fence', 5, {}, { raised: 'Vera, zulip:7' }),
+    taken('Just asked', 3),
+    taken('Looked at tomorrow', 30, { checkAt: at + 86_400_000 }),
+    taken('Follows the birds', 30, { after: first.id }),
+    taken('Ready to go on', 30, { status: 'queued' }),
+    taken('An idea of its own', 30, {}, { origin: 'own' }),
+    taken('A question to its owner', 30, {}, { origin: 'ask' }),
+  ]).intentions;
+  const look = measure(source([], { open: { at, held } }));
+  expect(look.counted.stalled).toMatchObject({ all: 2, due: [{ text: 'Count the birds' }, { text: 'Paint the fence', raised: 'Vera, zulip:7' }] });
+  expect(look.each.stalled).toContain('Count the birds: for 8 h. Waits for: an answer about: Count the birds');
+  expect(look.each.stalled).toContain('raised by Vera, zulip:7');
+  expect(look.each.stalled).toContain('say under Agenda that you will tell them');
+  expect(ownerLines(look.counted).find((l) => l.id === 'stalled')?.text).toContain('2 things it took on stand still, the longest for 8 h; put before it: Count the birds (waits for: an answer about: Count the birds)');
+  expect(measure(source([], { open: { at, held: [] } })).counted.stalled).toBeUndefined();
+  expect(measure(source([])).counted.stalled).toBeUndefined();
+});
+
+test('what stands still is asked about again when it has stood twice as long or has moved since, and only after a look that was carried through', () => {
+  const H = 3_600_000, began = at - 5 * H;
+  const item = (since: number): JournalEvent => ({ ...taken('Count the birds', 1), id: 'birds', ts: new Date(since).toISOString() });
+  const note = (when: number, kind: string, data: object): JournalEvent => ({ ...ev({ type: 'note', kind, data }), ts: new Date(when).toISOString() });
+  const look = (when: number, notes: JournalEvent[], since = began) => measure(source([], { open: { at: when, held: known([item(since)]).intentions }, notes: (kinds) => notes.filter((e) => e.type === 'note' && kinds.includes(e.kind)) }));
+  const counted = note(at, WORKING_KIND, { stalled: look(at, []).counted.stalled });
+  const looked = [counted, note(at + 1000, SELF_KIND, { what: 'review', seen: { stalled: 1 } })];
+  // Counted and not looked at: it is asked at the next look.
+  expect(look(at + H, [counted]).each.stalled).toContain('Count the birds');
+  // Looked at: not again within six hours, nor before it has stood twice as long; the owner is still shown it.
+  expect(look(at + 4 * H, looked).each.stalled).toBeUndefined();
+  expect(ownerLines(look(at + 4 * H, looked).counted).find((l) => l.id === 'stalled')?.text).toBe('1 thing it took on stands still, the longest for 9 h');
+  expect(look(at + 7 * H, looked).each.stalled).toContain('for 12 h');
+  // Written of after that look, and standing again: another standstill.
+  expect(look(at + 6 * H, looked, at + 2 * H - 2000).each.stalled).toBeUndefined();
+  expect(look(at + 7 * H, looked, at + 2 * H).each.stalled).toContain('for 5 h');
+  // Looked over and left as it was: it has stood since before that. Once it waits for another thing, it has moved.
+  const over = (next: string) => note(at - H, 'memory.work.v1', { intention: 'birds', work: { status: 'waiting', next, attempts: 1, resumeAt: 0 } });
+  const again = (next: string) => {
+    const later = over(next), first = note(began - 20 * H, 'memory.work.v1', { intention: 'birds', work: { status: 'waiting', next: 'an answer about: Count the birds', attempts: 0, resumeAt: 0 } });
+    return measure(source([], { open: { at, held: known([item(began - 20 * H), first, later]).intentions }, notes: (kinds) => [first, later].filter((e) => e.type === 'note' && kinds.includes(e.kind)) })).each.stalled;
+  };
+  expect(again('an answer about: Count the birds')).toContain('for 25 h');
+  expect(again('the spring')).toBeUndefined();
+  // A look told of it is always news.
+  expect(freshOf(look(at + 7 * H, looked).told, { stalled: 1 })).toContain('stalled');
 });
