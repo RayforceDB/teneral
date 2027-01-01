@@ -7,10 +7,19 @@ import { DAY_MS } from '../brain/journal';
 const KINDS = 5;
 /** Programs that run another file: named first, that file is what they are. */
 const RUNNERS = /^(?:bun|node|sh|bash|dash|python[\d.]*|perl|ruby)$/;
-/** The processor's ticks in a second and the bytes of a page, as Linux counts them. */
-const TICKS = 100, PAGE = 4096;
+/** The processor's ticks in a second, as Linux counts them. */
+const TICKS = 100;
 
 interface One { pid: number; parent: number; group: number; session: number; bornMs: number; bytes: number }
+
+/**
+ * About what memory a program holds of its own, also what of it is swapped out. What it has resident would count the pages of
+ * its program file too, which all that run the same one share: 36 test servers of 5 MB each were told as 0.9 GB. It stays an
+ * estimate: what a forked child has not yet written to is still shared with its parent, and is counted with both.
+ */
+function ownBytes(status: string): number {
+  return ['RssAnon', 'VmSwap'].reduce((sum, name) => sum + Number(new RegExp(`^${name}:\\s+(\\d+) kB`, 'm').exec(status)?.[1] ?? 0) * 1024, 0);
+}
 
 /**
  * What a program is, without what it was given: arguments may hold keys. The file a runner runs is told only where it is
@@ -40,7 +49,7 @@ export function leftoversOf(places: readonly string[], jobs: readonly number[], 
       try {
         const stat = readFileSync(`${proc}/${name}/stat`, 'utf8');
         const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-        if (f[0] !== 'Z') all.set(Number(name), { pid: Number(name), parent: Number(f[1]), group: Number(f[2]), session: Number(f[3]), bornMs: (Number(f[19]) / TICKS) * 1000, bytes: Number(f[21]) * PAGE });
+        if (f[0] !== 'Z') all.set(Number(name), { pid: Number(name), parent: Number(f[1]), group: Number(f[2]), session: Number(f[3]), bornMs: (Number(f[19]) / TICKS) * 1000, bytes: ownBytes(readFileSync(`${proc}/${name}/status`, 'utf8')) });
       } catch { /* it ended while it was read */ }
     }
   } catch { return null; }

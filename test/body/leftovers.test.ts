@@ -12,8 +12,10 @@ function procOf(list: { pid: number; parent: number; age: number; words: string[
   for (const p of list) {
     const dir = join(proc, String(p.pid)), f = Array.from({ length: 30 }, () => '0');
     mkdirSync(dir);
-    [f[0], f[1], f[2], f[3], f[19], f[21]] = [p.state ?? 'S', String(p.parent), String(p.pid), String(p.session ?? p.pid), String((30 * DAY - p.age) * 100), '256'];
+    [f[0], f[1], f[2], f[3], f[19]] = [p.state ?? 'S', String(p.parent), String(p.pid), String(p.session ?? p.pid), String((30 * DAY - p.age) * 100)];
     writeFileSync(join(dir, 'stat'), `${p.pid} (a) name) ${f.join(' ')}\n`);
+    // Of 23 MB resident 18 are its program's file, shared by all that run it; 4 MB are its own, and 1 MB of its own is swapped out.
+    writeFileSync(join(dir, 'status'), 'Name:\ta\nVmRSS:\t   22528 kB\nRssAnon:\t    4096 kB\nRssFile:\t   18432 kB\nRssShmem:\t       0 kB\nVmSwap:\t    1024 kB\n');
     writeFileSync(join(dir, 'cmdline'), p.words.map((w) => `${w}\0`).join(''));
     symlinkSync(p.cwd ?? '/', join(dir, 'cwd'));
   }
@@ -35,7 +37,7 @@ test('what was left running is what nobody waits for, a day old and from the age
     hub(30, { age: 3600 }), hub(31, { session: 77 }), hub(32, { state: 'Z' }), { pid: 33, parent: 1, age: 9 * DAY, words: ['/usr/bin/other'], cwd: '/home/teneral-2' },
   ]);
   const left = leftoversOf(['/teneral', '/tmp'], [77], { proc, self: 8 });
-  expect(left).toEqual({ count: 3, bytes: 4 * 256 * 4096, days: 22, kinds: [{ what: 'bun fakehub.ts', times: 2 }, { what: 'sleep', times: 1 }] });
+  expect(left).toEqual({ count: 3, bytes: 4 * 5 * 1024 ** 2, days: 22, kinds: [{ what: 'bun fakehub.ts', times: 2 }, { what: 'sleep', times: 1 }] });
   expect(JSON.stringify(left)).not.toContain('secret');
   expect(leftoversOf(['/teneral'], [], { proc: '/not-there', self: 8 })).toBeNull();
   // Only a file named first is told: not a module's argument, a piece of code, an option's value, or what a plain program was given.

@@ -846,10 +846,10 @@ const room: Measure<Room> = {
 
 /** The programs left running, the memory they hold, the age of the oldest in days, and the most frequent by name. */
 export interface Leftovers { count: number; bytes: number; days: number; kinds: { what: string; times: number }[] }
-const leftText = (v: Leftovers): string => `${v.count} ${v.count === 1 ? 'program' : 'programs'} left running with nobody waiting for ${v.count === 1 ? 'it' : 'them'}, the oldest for ${v.days} ${v.days === 1 ? 'day' : 'days'}, holding ${gb(v.bytes)} of memory (${v.kinds.map((k) => `${k.what} ${k.times}`).join(', ')})`;
+const leftText = (v: Leftovers): string => `${v.count} ${v.count === 1 ? 'program' : 'programs'} left running with nobody waiting for ${v.count === 1 ? 'it' : 'them'}, the oldest for ${v.days} ${v.days === 1 ? 'day' : 'days'}, holding about ${v.bytes < 1024 ** 3 ? `${Math.round(v.bytes / 1024 ** 2)} MB` : gb(v.bytes)} of memory (${v.kinds.map((k) => `${k.what} ${k.times}`).join(', ')})`;
 /**
  * Nothing says that a program was left: it costs a little each and fails nothing. 36 stand-in servers of tests ran in one
- * individual's container for up to 22 days, 0.9 GB between them, and were found from outside (31 Dec 2026).
+ * individual's container for up to 22 days, some 0.15 GB of their own between them, and were found from outside (31 Dec 2026).
  */
 const leftovers: Measure<Leftovers> = {
   id: 'leftovers', what: 'programs left running',
