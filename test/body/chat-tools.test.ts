@@ -607,15 +607,24 @@ test.each(['immediate', 'after work and an unrelated owner DM'])('one private ye
   for (const content of ['Message Jo (parley:u5)?','Jo (parley:u5) is not a colleague?', 'Jo (parley:u5) a colleague or client?']) {
     await chatSend.run({...args, content, askingCircle:'colleague'},ctx); say('да'); await expect(confirm()).rejects.toThrow();
   }
+  const intent = (name:string, args:object) => appendEvent(ctx.journal,'g',{type:'tool.intent',name,args,callId:'call'+n});
+  await ask(); intent('chat_send',{service:'parley',user:'u7',content:'Should we leave now?'}); say('да'); await expect(confirm()).rejects.toThrow();
+  await ask(); intent('chat_edit',{message:'parley:'+n,delete:true}); say('да'); await expect(confirm()).rejects.toThrow();
+  const message = 'parley:'+n;
+  await ask(); intent('chat_reply',{message,content:'One more question?',choices:['yes','no']}); say('да'); await expect(confirm()).rejects.toThrow();
   await ask(); say('нет'); say('да'); await expect(confirm()).rejects.toThrow();
   if (timing === 'immediate') {
     await ask(); say('да');
   } else {
     say('Доброе утро!');
+    intent('chat_reply',{message:'parley:'+n,content:'Доброе утро.'});
+    intent('chat_send',{service:'parley',user:'u4',content:'Ready?'});
     appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'work', text: 'Resume a waiting commitment.' });
     for(let i=0;i<100;i++) appendEvent(ctx.journal,'g',{type:'stimulus', source:'work',text:'background'});
     appendEvent(ctx.journal,'g',{type:'tool.intent',name:'chat_send',args,callId:'one'});
-    await ask('Jo — партнёр по выставке. В круг коллег добавить Jo Lee (parley:u5)?');
+    await chatSend.run({...args,content:'Jo Lee (parley:u5) работает с тобой?',askingCircle:'colleague'},ctx);
+    intent('chat_send',{service:'parley',user:'u4',content:'Anything else?'});
+    intent('chat_reply',{message:'parley:'+(n-1),content:'Here is the file.'});
     say('да');
     say('да, завтра будет дождь');
   }
@@ -645,7 +654,7 @@ test('earlier owner words can identify a unique first name, but only from the ci
   expect(await confirm('parley:u5', owner.id)).toContain('by your owner');
 
   expect(ctx.past.known().intentions.some(i => i.text.includes(owner.id) && i.text.includes('parley:u5 as colleague') && i.work?.next.includes('first name'))).toBe(true);
-  for (const quote of ['What time is it?', 'Jo is not my colleague', 'Jo is my friend', 'My colleague is away']) {
+  for (const quote of ['What time is it?', 'My colleague is away']) {
     const e = appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text:quote});
     await expect(contact.run({who:'parley:u5',circle:'colleague',words:quote,source:e.id,interpretation:'First name'},ctx)).rejects.toThrow();
   }
@@ -653,4 +662,18 @@ test('earlier owner words can identify a unique first name, but only from the ci
   const ambiguous = appendEvent(ctx.journal, 'g', { type: 'stimulus', source: 'terminal', text: words });
   await expect(confirm('parley:u6', ambiguous.id)).rejects.toThrow();
   expect(await contact.run({ who: 'parley:u6' }, ctx)).toContain('in no circle');
+});
+
+test.each([
+  ['Мира мой партнёр по выставке','colleague'],
+  ['Мы с Мирой работаем вместе','colleague'],
+  ['Мира из нашей семьи','family'],
+  ['Мира мой партнёр, а Лев не приедет','partner'],
+])('interpret cited owner words, not a circle vocabulary: %s', async (words,circle) => {
+  const {ctx}=parley();
+  appendEvent(ctx.journal,'g',{type:'note',kind:'chat.participant.v1',data:{service:'parley',id:'u3',name:'Mira North'}});
+  const source=appendEvent(ctx.journal,'g',{type:'stimulus',source:'terminal',text:words}).id;
+  const alias=words.includes('Мирой')?'Мирой':'Мира';
+  expect(await contact.run({who:'parley:u3',words,alias,source,circle,interpretation:'The exhibition organizer Mira North is the person we discussed.'},ctx)).toContain('by your owner');
+  expect(ctx.past.known().intentions.some(i=>i.text.includes(source)&&i.text.includes('parley:u3 as '+circle))).toBe(true);
 });
