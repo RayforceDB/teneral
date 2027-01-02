@@ -244,6 +244,20 @@ test('the round limit ends the turn with a note', async () => {
   expect(s.seen).toHaveLength(2);
 });
 
+test('a reply whose words went to a chat leaves no text in the journal beside the receipt', async () => {
+  const replyTool: Tool = { spec: { name: 'chat_reply', description: '', parameters: {} }, async run() { return 'Reply sent as zulip:42.'; } };
+  const s = setup([
+    { text: 'Here is the full answer, with a summary after.', toolCalls: [{ id: 'r', name: 'chat_reply', args: { message: 'zulip:1', content: 'Here is the full answer.' } }] },
+    { text: '', toolCalls: [] },
+  ], [replyTool]);
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'owner:zulip', text: 'Zulip private 9' });
+  expect(await runTurn(s.deps)).toBe('done');
+  const asst = readEvents(s.journal).find((e) => e.type === 'assistant' && (e.toolCalls ?? []).some((c: { name: string }) => c.name === 'chat_reply'))!;
+  const withSend = asst as { text: string; toolCalls: { name: string }[] };
+  expect(withSend).toMatchObject({ type: 'assistant', text: '' });
+  expect(withSend.toolCalls.map((c: { name: string }) => c.name)).toEqual(['chat_reply']);
+});
+
 test('a model that reuses a call id still sees each result with its own call', async () => {
   let runs = 0;
   const counter: Tool = { spec: { name: 'count', description: '', parameters: {} }, async run() { runs += 1; return `run ${runs}`; } };
