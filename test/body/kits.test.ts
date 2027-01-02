@@ -905,3 +905,26 @@ test('a copy laid out a moment ago by another load is not taken away by this one
   await loadKits(dir, env);
   expect(readdirSync(join(dir, '.loaded')).sort()).toEqual(['here-' + kitHash(join(dir, 'here')).slice(0, 16), 'other-0123456789abcdef', 'other-0123456789abcdef.part-1-x']);
 });
+
+test('only exact installed asset paths and bytes in a verified kit manifest are packaged', async () => {
+  const root = kitsDir();
+  try {
+    const dir = join(root, '.teneral', 'kits'), kit = put(dir, 'report', {});
+    const sha = (s: string) => new Bun.CryptoHasher('sha256').update(s).digest('hex');
+    const id = sha('runtime'), data = 'def f(): pass';
+    const entry = (file: string) => `${sha(data)}  ${id}/${file}\n`;
+    writeFileSync(join(kit, 'assets.sha256'), entry('lib.py') + entry('edited.py'));
+    const base = `memory/kit-assets/report/${id}`;
+    const paths = [`${base}/lib.py`, `${base}/edited.py`, `${base}/other.py`, `${base}.stage/lib.py`, `${base.replace('report', 'other')}/lib.py`];
+    for (const path of paths) {
+      mkdirSync(join(root, path, '..'), { recursive: true });
+      writeFileSync(join(root, path), path.endsWith('edited.py') ? data + ' ' : data);
+    }
+    taken(dir, 'report');
+    const { loaded } = await loadKits(dir, env);
+    const workspace = join(root, 'absent');
+    writeFileSync(join(kit, 'assets.sha256'), entry('other.py'));
+    expect(looseCode(workspace, root, loaded).sort()).toEqual(paths.slice(1).sort());
+    expect(looseCode(workspace, root, (await loadKits(dir, env)).loaded).sort()).toEqual(paths.sort());
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
