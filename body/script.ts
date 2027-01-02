@@ -39,6 +39,9 @@ process.on('exit', () => {
   for (const pid of live) endSession(pid);
 });
 
+/** How much of a failure's reason is shown before the journal receipts. */
+const FAILURE_HEAD = 200;
+
 /** The most of one text among a call's arguments that the journal keeps. */
 export const ARG_CHARS = 4000;
 
@@ -186,8 +189,16 @@ export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
         : done.ok ? 'returned' : 'failed';
       const out = printed.text();
       const parts = [`${status}; it made ${Math.min(made, most)} ${Math.min(made, most) === 1 ? 'call' : 'calls'}`];
+      // A failure's reason comes before the receipts, so a long list of them cannot push it out of a short preview;
+      // what of a long one does not fit there follows them, labeled, not repeated.
+      const failed = done !== null && !done.ok && !interrupted && receipts.length > 0;
+      const value = done ? clip(done.value, OUTPUT_CAP) : '';
+      const head = failed ? value.slice(0, FAILURE_HEAD).replace(/[\uD800-\uDBFF]$/, '') : '';
+      const rest = failed ? value.slice(head.length) : '';
+      if (head !== '') parts.push(head);
       if ((interrupted || !done?.ok) && receipts.length) parts.push(`journal ${within}: ${receipts.join('; ')}`);
-      if (done !== null && done.value !== '') parts.push(clip(done.value, OUTPUT_CAP));
+      if (rest !== '') parts.push(`[failure continued]\n${rest}`);
+      else if (!failed && value !== '') parts.push(value);
       if (out.trim() !== '') parts.push(`[printed]\n${out}`);
       if (done !== null && !done.ok && !interrupted) throw new Error(parts.join('\n'));
       return parts.join('\n');
