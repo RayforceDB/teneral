@@ -1029,3 +1029,11 @@ test('mixed settlement sees both requests and the exact chat receipt even with a
     expect(known(readEvents(s.journal)).intentions).toHaveLength(0);
   }
 });
+
+test('initiative distinguishes answered ticks from held ones without changing the idle run', () => {
+  const events = [heldBack(), tickOf(), ev({ type: 'assistant', text: '', toolCalls: [{ id: 'c', name: 'bash', args: {} }] }), tickOf(), quietOf(), heldBack(), heldBack()];
+  const m = initiative(events);
+  expect(m.idle).toBe(3);
+  expect(initiativeText(m, journalPast(setup(events, []).journal))).toContain('answered without tools: 1, held without asking the model: 2');
+  expect(initiativeText(m, { count: () => 400, standingFrom: () => events.slice(-2) })).toContain('including any held');
+});

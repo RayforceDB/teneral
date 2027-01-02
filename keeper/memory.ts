@@ -74,7 +74,7 @@ function page(past: Past, now: number): string[] {
   const goals = goalsOf(past.notes([GOALS_KIND]));
   if (goals.length > 0) lines.push('', 'What it means its own time to come to, as it last set it down. Tell it where you want something else:', ...goals.map((g) => `  ${brief(g, 200)}`));
   // As it stands now, and so not once more among what was counted at the last look ahead.
-  const measured = initiativeText(initiativeOf(held, past.ofType('generation.rolledback'), past.stands().idle));
+  const measured = initiativeText(initiativeOf(held, past.ofType('generation.rolledback'), past.stands().idle), past);
   if (measured !== '') lines.push('', `What has come of the agent's initiative (said as it is said to the agent): ${measured}.`);
   // How it works, as it was last counted for the agent itself: the same counts, from the same list (brain/measures.ts).
   const counted = past.notes([WORKING_KIND]).at(-1);
