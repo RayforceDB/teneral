@@ -868,3 +868,44 @@ test('the journal is not read again for each of the owner\'s facts when the soul
   };
   expect(await asked(30)).toBe(await asked(1));
 });
+
+import { SUBAGENT_KIND } from '../../body/subagents';
+
+test('mutation protects running and queued worker turns, not finished or resting workers', async () => {
+  const { dir, ctx, tested } = testedWorkspace();
+  const mutate = tool('mutate');
+  const request = { motive: 'fixture' };
+  const record = (name: string, state: string, other = false) => appendEvent(ctx.journal, ctx.gen, {
+    type: 'note', kind: SUBAGENT_KIND,
+    data: { name, state, task: 'private fixture', dir, gen: other ? 'earlier' : ctx.gen,
+      ...(other ? { who: 'other', resting: state === 'told' } : {}) },
+  });
+  // An external session can continue from an older generation.
+  record('resumed', 'running', true);
+  writeFiles(dir, { candidate: 'unstaged' });
+  await expect(mutate.run(request, ctx)).rejects.toThrow(/restart.*resumed/i);
+  expect(git(dir, 'rev-parse', 'HEAD')).toBe(tested);
+  expect(git(dir, 'diff', '--cached', '--name-only')).toBe('');
+  record('resumed', 'told', true);
+  record('waiting', 'queued');
+  await expect(mutate.run({ ...request, interruptJobs: true }, ctx)).rejects.toThrow(/restart.*waiting/i);
+  expect(ctx.mutationCommit).toBeNull();
+  record('waiting', 'ended');
+  writeFiles(dir, { candidate: 'tested' });
+  await mutate.run({ ...request, expectedCommit: tested }, ctx);
+  expect(ctx.mutationCommit).toBe(tested);
+});
+
+test('urgent worker override requires literal true and still checks the tested commit', async () => {
+  const { dir, ctx, tested } = testedWorkspace();
+  appendEvent(ctx.journal, ctx.gen, { type: 'note', kind: SUBAGENT_KIND,
+    data: { name: 'busy', state: 'running', gen: ctx.gen, dir, task: 'fixture' } });
+  const request = { motive: 'fixture', expectedCommit: tested };
+  const mutate = tool('mutate');
+  await expect(mutate.run({ ...request, interruptWorkers: 'true' }, ctx)).rejects.toThrow(/restart.*busy/i);
+  writeFiles(dir, { candidate: 'different' });
+  await expect(mutate.run({ ...request, interruptWorkers: true }, ctx)).rejects.toThrow(/clean/);
+  writeFiles(dir, { candidate: 'tested' });
+  await mutate.run({ ...request, interruptWorkers: true }, ctx);
+  expect(ctx.mutationCommit).toBe(tested);
+});

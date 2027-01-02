@@ -461,16 +461,14 @@ const mutate: Tool = {
     name: 'mutate',
     strict: false, // Keep expectedCommit optional in Responses.
     description:
-      'Commit your workspace and ask the stem to switch you onto it. The stem runs the gates when this turn ends; ' +
-      'if they pass you restart on the new code, otherwise you restart on the current code with the reason. ' +
-      'By default everything in the workspace is committed, untracked files included, unless .gitignore names it. ' +
-      'After successful validation, pass expectedCommit to request only the tested commit without staging or committing.',
+      'Commit all files, including untracked unless ignored. Stem runs gates at turn end and restarts on success or on current code with the failure reason. Pass expectedCommit after validation to skip staging and committing.',
     parameters: {
       type: 'object',
       properties: {
         motive: { type: 'string', description: 'One line: what changed and how you will know it helped' },
         expectedCommit: { type: 'string', description: 'Optional full lowercase commit SHA. HEAD must match and the workspace must be clean.' },
-        interruptJobs: { type: 'boolean', description: 'Urgent restart despite unfinished bash jobs. They may be stopped even if gates fail.' },
+        interruptJobs: { type: 'boolean', description: 'Urgent: risk stopping bash jobs even if gates fail.' },
+        interruptWorkers: { type: 'boolean', description: 'Urgent: risk losing queued or running worker turns.' },
       },
       required: ['motive'],
     },
@@ -484,6 +482,14 @@ const mutate: Tool = {
       if (pending.length) {
         const names = pending.slice(0, 5).map(job => job.name).join(', ');
         throw new Error(`Restart may interrupt ${pending.length} unfinished bash job(s): ${names}. Wait for completion or explicitly set interruptJobs: true for an urgent restart. Nothing committed or requested.`);
+      }
+    }
+    if ((args as { interruptWorkers?: unknown }).interruptWorkers !== true) {
+      // A resting external worker resumed here can still carry its original generation.
+      const active = ctx.past.states('subagent').filter(s => s.state === 'running' || s.state === 'queued');
+      if (active.length) {
+        const names = active.slice(0, 5).map(s => s.key).join(', ');
+        throw new Error(`Restart may interrupt ${active.length} worker turn(s): ${names}. Wait for completion or explicitly set interruptWorkers: true for an urgent restart. Nothing committed or requested.`);
       }
     }
     const requireExpectedHead = () => {
