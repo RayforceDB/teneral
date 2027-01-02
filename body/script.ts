@@ -5,7 +5,7 @@ import { mended } from '../brain/loop';
 import { withCommands } from './path';
 import { endSession, watchSession } from '../immune/run';
 import { Clipped, clip } from './text';
-import { bashEnv, drain, type Tool } from './tools';
+import { bashEnv, drain, toolPath, type Tool } from './tools';
 
 // A script of the agent's own that calls its tools.
 //
@@ -75,14 +75,18 @@ export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
       name: 'script',
       description: [
         'Run JavaScript of your own that calls your tools, in a process of its own (bun). You are shown only what it returns and prints (print or console.log); what the tools returned to it is not shown to you.',
-        `It can call: ${names.join(', ')}. Each is \`await tools.NAME({...})\` with the arguments the tool takes, and gives the text the tool returns; a tool that fails throws. Await every call: one still under way when the script returns may not be made. For open and events use strict:true before parsing to reject clipped output. Everything else you call yourself.`,
+        `It can call: ${names.join(', ')}. Each is \`await tools.NAME({...})\` with the arguments the tool takes, and gives the text the tool returns; a tool that fails throws. Await every call: one still under way when the script returns may not be made. For open and events use strict:true before parsing to reject clipped output. Call kit tools separately.`,
         'Use it when several calls only decide the next ones, or when you need little of much: read many files and keep what matters, search and open what was found, do the same to each of a list. `return` what you need, shortly; a script that is one expression comes to its value.',
         'Not for a single call, and not when you need to see a result whole to judge it.',
         `It has ${o.calls ?? SCRIPT_CALLS} calls, then it is killed with everything it started; nothing limits how long it takes. Every call it made is in your journal under the tool's name.`,
       ].join('\n'),
       parameters: {
         type: 'object',
-        properties: { code: { type: 'string', description: 'The JavaScript: the body of an async function that is given `tools`' } },
+        properties: {
+          code: { type: 'string', description: 'Async function body given tools' },
+          needs: { type: 'array', items: { type: 'string' }, description: 'Optional: check these tool names before starting a batch' },
+          paths: { type: 'array', items: { type: 'string' }, description: 'Optional: check read/write/edit paths are inside workspace or soul before starting' },
+        },
         required: ['code'],
       },
     },
@@ -90,6 +94,18 @@ export function scriptTool(tools: Tool[], o: { calls?: number } = {}): Tool {
       const code = typeof args === 'object' && args !== null ? (args as Record<string, unknown>).code : undefined;
       if (typeof code !== 'string' || code.trim() === '') throw new Error('code is required');
       if (signal?.aborted) return 'not run: interrupted by your owner before it started\n';
+      // Optional declarations, not a grant. Calls still use the live tool and path checks.
+      const { needs = [], paths = [] } = args as Record<string, unknown>;
+      if (!Array.isArray(needs) || !needs.every(n => typeof n === 'string' && names.includes(n))) {
+        throw new Error(`not started: needs must list only script tools: ${names.join(', ')}`);
+      }
+      if (!Array.isArray(paths)) throw new Error('not started: paths must be an array');
+      for (const [i, path] of paths.entries()) {
+        try {
+          if (typeof path !== 'string' || !path || path.includes('\0')) throw new Error();
+          toolPath(ctx, path);
+        } catch { throw new Error(`not started: paths[${i}] must resolve inside workspace or soul`); }
+      }
       const most = o.calls ?? SCRIPT_CALLS;
       const within = call?.id ?? 'script';
 
