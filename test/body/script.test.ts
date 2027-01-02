@@ -258,6 +258,15 @@ test('strict open rejects clipped documents and clipped windows, not literal mar
   expect(await run(first)).toContain('[3 characters dropped here]');
   await expect(run(large)).rejects.toThrow('clipped event');
   await expect(run(first,'8')).rejects.toThrow('clipped window');
+  const whole = (event:string) => scriptTool(tools).run({code:`return tools.open({event:'${event}',whole:true})`},ctx);
+  const payload = JSON.stringify({instructions:'é…'.repeat(6200)});
+  const id = add(payload);
+  const huge = add('z'.repeat(21000));
+  const result = await whole(id);
+  expect(result.endsWith(payload)).toBe(true);
+  expect(result).not.toContain('x'.repeat(100));
+  await expect(whole(huge)).rejects.toThrow('clipped event');
+  await expect(whole(add("y".repeat(19999)))).rejects.toThrow("including header");
 });
 
 test('a search made by a script asks no model, and the agent\'s own asks one', { timeout: 30_000 }, async () => {
