@@ -33,7 +33,7 @@ export function describeDelay(ms: number): string {
  * max_output_tokens` and `string too long, maximum length 64` are refusals of something else, and
  * asked again at half the size they are refused again, with the turn's budget halved for nothing.
  */
-const TOO_LONG = /context[_ ]length|context[_ -]?window|maximum context|too many (input |prompt )?tokens|token limit|(prompt|input|request) is too long|reduce the length of the (messages|input|prompt)/i;
+const TOO_LONG = /context[_ ]length|context[_ -]?window|maximum context|too many (input |prompt )?tokens|token limit|\binput token length too long\b|(prompt|input|request) is too long|reduce the length of the (messages|input|prompt)/i;
 
 /** The provider's way of saying the request was too long. The loop answers that by asking again with less. */
 export function saysTooLong(err: unknown): boolean {

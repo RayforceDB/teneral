@@ -146,3 +146,12 @@ test('too long is said by the provider\'s codes and phrases, not by any refusal 
   // 413 is the size of what was sent, whatever the words.
   expect(saysTooLong(refused(413, ''))).toBe(true);
 });
+
+test('Kimi input token length means context overflow, not a missing tool result or an output limit', () => {
+  const message = 'Input token length too long';
+  expect(failureKind(refused(400, message))).toBe('long');
+  expect(failureKind(refused(400, JSON.stringify({ error: { message } })))).toBe('long');
+  expect(failureKind(refused(400, 'tool_call_id is not found'))).toBe('refused');
+  expect(failureKind(refused(400, 'Output token length too long'))).toBe('refused');
+  expect(failureKind(refused(429, message))).toBe('passing');
+});
