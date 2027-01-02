@@ -114,7 +114,7 @@ export function ownWake(source: string, text: string, held: Pick<Known, 'intenti
 
 import { GOALS_KIND, OWNER_LATELY_MS, goalsKept, goalsOf, ownerLately, standingWaits, standsQuestion, towardQuestion, type Standing } from './direction';
 export { idleOf, idleStart, idleStep, idleTicks, type IdleState } from './idle';
-import { LOOK_ATTEMPT_KIND, REPORT_MARK, SUBAGENT_KIND, idleTicks, usageOf } from './idle';
+import { LOOK_ATTEMPT_KIND, REPORT_MARK, SUBAGENT_KIND, TICK_HELD_KIND, idleOf, idleStart, idleStep, idleTicks, usageOf } from './idle';
 
 /**
  * What the agent's initiative has come to, counted from the journal with no model asked. A memory
@@ -155,14 +155,28 @@ export function initiativeOf(held: Known, rolled: JournalEvent[], idle: number):
 }
 
 /** The same in a line or two of words, for the owner's page and for the agent when it looks ahead; empty when there is nothing to count yet. */
-export function initiativeText(m: Initiative): string {
+export function initiativeText(m: Initiative, past?: Pick<import('./past').Past, 'count' | 'standingFrom'>): string {
   const parts: string[] = [];
   if (m.own.done + m.own.dropped + m.own.open > 0) {
     parts.push(`of your own ideas ${m.own.done} were done, ${m.own.dropped} given up${m.own.undone > 0 ? ` (${m.own.undone} because their generation was rolled back)` : ''}, ${m.own.open} are open`);
   }
   if (m.asked.yes + m.asked.no + m.asked.waiting > 0) parts.push(`of the offers you made your owner, ${m.asked.yes} were taken up, ${m.asked.no} declined, ${m.asked.waiting} wait`);
   if (m.questions.answered + m.questions.waiting > 0) parts.push(`of your questions ${m.questions.answered} were answered, ${m.questions.waiting} wait`);
-  if (m.idle >= PASSED_TICKS) parts.push(`the last ${m.idle} ticks of time of your own ended with nothing done`);
+  if (m.idle >= PASSED_TICKS) {
+    let detail = 'including any held without asking the model';
+    if (past) {
+      // Replay a bounded suffix only for display. If the run began earlier, do not guess the split.
+      const state = idleStart();
+      let held = 0;
+      for (const e of past.standingFrom(Math.max(0, past.count() - 256))) {
+        idleStep(state, e);
+        if (state.clock && state.worked) held = 0;
+        if (e.type === 'note' && e.kind === TICK_HELD_KIND) held++;
+      }
+      if (idleOf(state) === m.idle) detail = `answered without tools: ${m.idle - held}, held without asking the model: ${held}`;
+    }
+    parts.push(`the last ${m.idle} clock ticks were idle (${detail})`);
+  }
   return parts.join('; ');
 }
 
@@ -466,7 +480,7 @@ export async function reflect(d: SleepDeps, events: JournalEvent[], now = false,
   // Worker status is context, not a measure asking for action. Only quotaView asks for a quota choice.
   // Of itself it is asked apart, and only when something of all this is new.
   const standings: Standings = { account };
-  try { standings.initiative = initiativeText(initiativeOf(held, asked.ofType('generation.rolledback'), asked.stands().idle)); } catch { /* counted another day */ }
+  try { standings.initiative = initiativeText(initiativeOf(held, asked.ofType('generation.rolledback'), asked.stands().idle), asked); } catch { /* counted another day */ }
   try { standings.species = d.species?.() ?? ''; } catch { /* asked another day */ }
   try { standings.kits = await d.kits?.() ?? ''; } catch { /* asked another day */ }
   try { standings.lain = d.own?.() ?? ''; } catch { /* asked at the next look */ }
